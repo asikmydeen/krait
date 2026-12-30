@@ -17,6 +17,7 @@ const PLACEHOLDER: i64 = 128;
 const DARK: i64 = 256;
 const LESS_MOTION: i64 = 512;
 const ENABLED: i64 = 1024;
+const DROP_TARGET: i64 = 4096;
 
 // Kinds of values that `layout` does not have.
 const OF_WIDTH: i64 = 6;

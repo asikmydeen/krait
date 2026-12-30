@@ -1,0 +1,3 @@
+.zone { background: #dc2626; }
+.zone:drop-target { background: #16a34a; }
+.zone:not(:drop-target) { opacity: 0.999; }

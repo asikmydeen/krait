@@ -8,7 +8,7 @@ struct Row { id: i64, name: String }
 struct Model { rows: Vec<Row>, text: String, code: String, note: String, is_on: bool, is_stuck: bool, size: i64, said: String, is_asking: bool, count: i64, wide: i64, next: i64, is_big: bool, tab: i64 }
 enum Msg {
     Text(String), Code(String), Note(String), On(bool), Stuck(bool), Size(i64), Said(String), Ask, Close, Delete, Open, Keep, Answer(bool), File(Maybe<String>), Save(Maybe<String>),
-    Reverse, Swap, Insert, Drop(i64), Many(i64), Wide, Later, Big, Tab(i64), Stop,
+    Dropped(Vec<String>), Reverse, Swap, Insert, Drop(i64), Many(i64), Wide, Later, Big, Tab(i64), Stop,
 }
 
 fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
@@ -30,6 +30,7 @@ fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
             m.said = match path { Maybe::Yes(p) => if p.ends_with(".png") { remade(file_read(p)) } else { format("{}: {}", [p.clone(), file_read(p)]) }, Maybe::No => str_from("no file") };
         }
         Msg::Save(path) => { if let Maybe::Yes(p) = path { m.said = str_from(if file_write(p, "saved\n") { "saved" } else { "not saved" }); } }
+        Msg::Dropped(paths) => { m.said = str_from(""); for p in paths { m.said = format("{}{}: {} bytes; ", [m.said, std::path::basename(p), int_to_str(file_size(p))]); } }
         Msg::Reverse => { let old = m.rows.clone(); m.rows = Vec::new(); for i in 0..old.len() { m.rows.push(old[old.len() - 1 - i].clone()); } }
         Msg::Swap => { let a = m.rows[1].clone(); m.rows[1] = m.rows[m.rows.len() - 2].clone(); let last = m.rows.len() - 2; m.rows[last] = a; }
         Msg::Insert => { let old = m.rows.clone(); m.rows = Vec::new(); m.rows.push(new_row(m.next)); m.next += 1; m.rows.extend(&old); }
@@ -127,6 +128,8 @@ fn inputs(m: &Model) -> Ui<Msg> {
             button(on_click = Msg::Open) { text("Open") }
             button(on_click = Msg::Keep) { text("Keep") }
             button(on_click = Msg::Stop) { text("Stop") }
+            row(class = "drop", label = "Zone", on_drop = Msg::Dropped) { text("Files") }
+            row(on_drop = Msg::Dropped) { button(on_drop = Msg::Dropped, disabled = true, on_click = Msg::Ask) { text("Not here") } }
         }
         if m.is_asking {
             dialog(label = "Sure?", on_close = Msg::Close) {

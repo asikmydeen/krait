@@ -129,6 +129,9 @@ const MENU: i64 = 19;
 const ANSWER: i64 = 20;
 const WHERE: i64 = 22;
 const QUIT: i64 = 23;
+/// Files are over the window, or no more, and files that were dropped.
+const CARRY: i64 = 24;
+const DROP: i64 = 25;
 
 /// The Insert key, which `KeyCode` does not have.
 const INSERT: i64 = 14;
@@ -617,6 +620,12 @@ impl<S, M> App<S, M> {
             19 => { self.choose(krait_win_event_key(), krait_win_event_mods()); }
             11 => { if self.pane.marks == 0 && !self.has_pointer() { self.pane.x = -1; self.pane.y = -1; self.point(); } }
             16 => { self.look_at_pictures(true); self.dirty_all(); }
+            24 => { self.carry(krait_win_event_key() == 1); }
+            25 => {
+                let n = self.carry(true);
+                self.carry(false);
+                if n >= 0 { self.send(n, std::ui::DROP, krait_win_event_text(), false); }
+            }
             _ => { self.pane.is_dirty = true; }
         }
         self.settle();
@@ -731,6 +740,15 @@ impl<S, M> App<S, M> {
             self.send(n, std::ui::FRAME, str_from(""), false);
             if self.pane.number != number { return; }
         }
+    }
+
+    /// The user has files over this window, or no more. Returns who would get them, or -1, and tells the system whether
+    /// somebody does.
+    fn carry(&mut self, is_over: bool) -> i64 {
+        let n = if is_over { self.frame.taker(self.at(krait_win_event_x(), krait_win_event_y())) } else { -1 };
+        self.frame.carry_over(n);
+        krait_win_takes(n >= 0);
+        n
     }
 
     /// Each window shows something else for the same elements.
@@ -2330,6 +2348,7 @@ fn key_code(code: i64, text: String) -> KeyCode {
     }
 }
 
+extern fn krait_win_takes(on: bool);
 extern fn krait_win_remade(bytes: str, w: i64, h: i64, quality: i64) -> String;
 extern fn krait_win_remade_why() -> String;
 

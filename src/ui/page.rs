@@ -353,9 +353,11 @@ fn pairs(name: &str, tokens: &[Token], package: usize) -> Vec<(String, String)> 
 }
 
 fn states(when: &Condition) -> String {
-    const NAMES: [(u32, &str); 9] = [
+    const NAMES: [(u32, &str); 10] = [
         (css::HOVER, ":hover"), (css::FOCUS, ":focus"), (css::FOCUS_VISIBLE, ":focus-visible"), (css::FOCUS_WITHIN, ":focus-within"), (css::ACTIVE, ":active"),
         (css::DISABLED, ":disabled"), (css::CHECKED, ":checked"), (css::PLACEHOLDER, ":placeholder-shown"), (css::ENABLED, ":enabled"),
+        // `web_ui.js` sets it.
+        (css::DROP_TARGET, "[data-drop]"),
     ];
     let with = |bits: u32| NAMES.iter().filter(move |(b, _)| bits & b != 0).map(|(_, n)| *n);
     let all: String = with(when.is).map(str::to_string).chain(with(when.is_not).map(|n| format!(":not({})", n))).collect();

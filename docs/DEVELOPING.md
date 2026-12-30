@@ -302,6 +302,9 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
   about that. Code that goes through all elements has to ask `is_here`, or it lays them out for a window that is not theirs.
 - What every element can hear of (`HEARD` in `ui.rs`) goes through `std/ui/pointer.kr`. A window, a page and a test put what happened into the `Frame` (`hovered`, `focused`, `top`, the pointer), and
   ask `next`, `next_scrolled`, `next_frame` and `is_lost` who has to be told until nobody is left. A new event is a bit there, next to `POINTER` in `mod.kr` and `OF_POINTER` in `web_ui.js`.
+- Files that are dropped: `takers` of the `Frame` are the elements with an `on_drop`, and `std/ui/drop.kr` finds the one around the pointer. `runtime/window/drop.c` has the two events and what the program
+  answers, `system.m` the side of macOS, and `carry.c` that of Wayland and X11. The system asks at once whether a file may be dropped, on another thread than the program, so it gets the last answer. In a page
+  `web_ui.js` decides that itself, by a bit of the state of each element.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
   `is_pure_builtin` knows it.

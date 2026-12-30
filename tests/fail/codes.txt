@@ -194,6 +194,8 @@ type_default_unknown E_CHECK
 u64_literal E_SYNTAX
 u64_mixed_bits E_CHECK
 ui_component_types E_TYPE_MISMATCH
+ui_drop E_UI
+ui_drop_types E_TYPE_MISMATCH
 ui_effects E_UI
 ui_handed_on E_UI
 ui_hears E_UI

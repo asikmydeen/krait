@@ -1,0 +1,19 @@
+outer 3
+  /no/hosts
+  /no such/a%41 b
+  /x
+inner 1
+  /no/tmp
+drop: nothing takes it
+drop: nothing takes it
+drop: nothing takes it
+row 1 /row/one
+outer 1
+  /outer
+asked 1
+  /asked
+drop: nothing takes it
+other 1
+  /other
+outer 1
+  /main

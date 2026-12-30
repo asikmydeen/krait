@@ -1,0 +1,8 @@
+outer 4: /a b/c%41%.txt | /two
+lines | /é😀 | /%zz%
+outer 1: /one
+inner /in/it
+outer 1: /around
+row 12
+outer 1: /x
+false true true true true

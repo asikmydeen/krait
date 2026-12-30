@@ -1,0 +1,12 @@
+// Files are dropped on what is in the window, and come as a list of paths.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+enum Msg { Text(String), Files(Vec<String>) }
+fn view(m: &i64) -> Ui<Msg> {
+    ui {
+        menu("File") { item("Open", on_drop = Msg::Files) }
+        text("c", on_drops = Msg::Files)
+    }
+}
+fn main() { let w = std::ui::test::open(0, |m: &mut i64, x: Msg| {}, view); }

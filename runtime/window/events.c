@@ -47,7 +47,7 @@ static void kw_push(kw_event e) {
     pthread_mutex_lock(&kw_lock);
     /* Of many moves in a row only the last one counts. */
     kw_event* last = kw_count ? kw_queued(kw_count - 1) : NULL;
-    if (last && last->kind == e.kind && last->window == e.window && (e.kind == EV_MOVE || e.kind == EV_SCROLL)) {
+    if (last && last->kind == e.kind && last->window == e.window && (e.kind == EV_MOVE || e.kind == EV_SCROLL || e.kind == EV_CARRY)) {
         if (e.kind == EV_SCROLL) { e.key += last->key; e.mods += last->mods; }
         free(last->text);
         *last = e;
@@ -235,6 +235,7 @@ static const char* kw_kind_name(int kind) {
     switch (kind) {
         case EV_NONE: return "a message of a task";
         case EV_MOVE: case EV_LEAVE: return "the pointer";
+        case EV_CARRY: case EV_DROP: return "files over the window";
         case EV_DOWN: return "a press";
         case EV_UP: return "a click";
         case EV_SCROLL: return "scrolling";

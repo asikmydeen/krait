@@ -622,6 +622,8 @@ open one in a [test](STDLIB.md#stdui).
 - `show` of a `list` is the place of a row, and of a `scroll` the `label` of an element in it. When that is another one than before, the `list` or `scroll` moves as far as it needs until one can see it. A row
   that is not there, or `""`, shows nothing.
 - `std::ui::is_dark()` and `std::ui::less_motion()` say what the system wants. Only a function or closure that gives a `Ui` can ask, also in the closures in it. It runs again when the answer changes.
+- `on_drop` takes files that the user drops on the element or on what is in it, unless something in there takes them itself. A variant with one value
+  or a function gets their paths, a `Vec<String>`. An element that is disabled takes none.
 - In a `menu` and a `select` are only `item`, `menu` and `separator`, also from `if`, `match`, `for` and components, and `item` and `separator` are
   nowhere else. Where a component hides that from the compiler, the running program stops. They have no box and take no room. An
   `item` whose `shortcut` is pressed is chosen, and the key does not go to `on_key`.

@@ -31,7 +31,7 @@ typedef struct { kw_m4 matrix; kw_v4 box, uv, view, clip, clip_radius, more, rad
 enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL, SH_LINE, SH_CONIC, SH_PHOTO = 20 };
 
 /* ---- The queue of events (events.c). */
-enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_PICTURE, EV_BLINK = 17, EV_TICK, EV_MENU, EV_ANSWER, EV_AGAIN, EV_WHERE, EV_QUIT };   /* EV_AGAIN: draw again, nothing else is new */
+enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_PICTURE, EV_BLINK = 17, EV_TICK, EV_MENU, EV_ANSWER, EV_AGAIN, EV_WHERE, EV_QUIT, EV_CARRY, EV_DROP };   /* EV_AGAIN: draw again, nothing else is new. EV_CARRY, EV_DROP: see drop.c */
 typedef struct {
     int kind;
     int64_t window;                     /* where it comes from, by its number: 0 is the main one */
@@ -75,6 +75,7 @@ typedef struct {
     bool is_held, is_wanted;                    /* see `kw_hold`; and it has to be drawn once it is free */
     bool is_late;                               /* a picture that moves in it was not ready */
     double change_at;                           /* when a picture that can be seen in it is another one */
+    bool takes;                                 /* the program wants the files that the user has over it (drop.c) */
     /* Only for the program (draw.c): */
     char* shot;                                 /* where the next frame goes, if not to the screen */
     int64_t frames;                             /* counts them */

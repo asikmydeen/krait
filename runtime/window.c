@@ -188,3 +188,5 @@ static krait_string krait_win_remade(krait_str p, int64_t w, int64_t h, int64_t 
     return s;
 }
 static krait_string krait_win_remade_why(void) { return krait_win_text_of(krait_win_remade_no ? krait_win_remade_no : ""); }
+extern void kw_takes(bool on);
+static void krait_win_takes(bool on) { kw_takes(on); }

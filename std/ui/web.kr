@@ -62,6 +62,8 @@ const LOOK: i64 = 16;
 // Kinds of `krait_page_ask`, next to those of a `Question`.
 const COPY: i64 = 5;
 const PASTE: i64 = 6;
+/// Files, as `drop.kr` lists them.
+const DROP: i64 = 17;
 
 // Commands. Each has the element first.
 const NODE: i64 = 1;
@@ -233,6 +235,7 @@ impl<S, M> App<S, M> {
                 self.happens(n, std::ui::SCROLLED);
             }
             15 => { self.frame.ears.ms = x; self.happens(n, std::ui::FRAME); }
+            17 => { if self.frame.taker(n) == n { self.send(n, std::ui::DROP, krait_page_text(), false); } }
             _ => {}
         }
     }
@@ -389,7 +392,7 @@ impl<S, M> App<S, M> {
             krait_page_put(self.frame.own[n].len());
             for i in 0..self.frame.own[n].len() { krait_page_put(self.frame.own[n][i]); }
         }
-        if what & std::ui::NEW_STATE != 0 { krait_page_put((if self.frame.is_checked[n] { 1 } else { 0 }) + (if self.frame.is_disabled[n] { 2 } else { 0 }) + (if self.frame.is_hidden[n] { 4 } else { 0 })); }
+        if what & std::ui::NEW_STATE != 0 { krait_page_put((if self.frame.is_checked[n] { 1 } else { 0 }) + (if self.frame.is_disabled[n] { 2 } else { 0 }) + (if self.frame.is_hidden[n] { 4 } else { 0 }) + (if self.frame.takers.contains(n) { 8 } else { 0 })); }
         if what & std::ui::NEW_ICON != 0 { krait_page_put(self.frame.drawing[n]); }
         if what & std::ui::NEW_TEXT != 0 {
             if kind == std::ui::IMAGE { krait_page_put(short(self.frame.drawing[n])); }

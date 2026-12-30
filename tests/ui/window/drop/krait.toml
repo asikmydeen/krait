@@ -1,0 +1,6 @@
+[package]
+name = "drop"
+entry = "main.kr"
+
+[ui]
+styles = ["app.css"]

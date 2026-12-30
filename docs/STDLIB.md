@@ -575,6 +575,36 @@ useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` fo
 `std::ui::key(code)` is that key alone. On Linux `command` is the Control key, and `control` the Super key.
 [More of these](#the-pointer-the-screen-and-time) are about the pointer, the focus, scrolling and the frames of the screen.
 
+All but what is in a menu take files as well: `on_drop = |paths: Vec<String>| -> Msg { .. }`, or `on_drop = Msg::Added` for a variant with a `Vec<String>`.
+
+```krait
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { songs: Vec<String> }
+enum Msg { Added(Vec<String>) }
+
+fn update(m: &mut Model, msg: Msg) { match msg { Msg::Added(paths) => m.songs.extend(&paths) } }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui { column(label = "Songs", width = 300, height = 200, on_drop = Msg::Added) { for s in m.songs key s { text(s) } } }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { songs: Vec::new() }, update, view);
+    w.drop_on("Songs", &"/music/a.flac|/music/b.flac".split("|"));
+    assert(w.has_text("/music/b.flac"), "both are there");
+}
+```
+
+- The innermost element with an `on_drop` around the pointer gets them, all in one message. A folder is one path. Only files count, not a text or a picture out of a page.
+- While the user has files over it, that element has the state `:drop-target` of [CSS](SPEC.md#classes-and-properties-of-css): `.songs:drop-target { background: #dbeafe }`. For the
+  same with Tailwind write `@custom-variant drop-target (&:drop-target);` into its file, and then `drop-target:bg-blue-100`.
+- The files stay where they are: to have them, copy them with [`std::fs::copy`](#stdfs).
+- A page never knows where a file is. It gives paths such as `/files/drop1.0/a.flac`, with the name at the end, under which `file_read` finds what was in the file
+  when it was dropped. All of it is in memory then, and folders are left out.
+
 Every element with `overflow: auto`, or `overflow-x` or `overflow-y`, can be scrolled too. As in a browser, what is in it
 gets smaller first, unless it has `flex_shrink = 0.0`.
 
@@ -955,6 +985,7 @@ model, give it to the task, and compare it with that in the message.
 | `w.drag(name, from, to)` | the left button goes down at `from`, moves to `to` and goes up: `w.drag("Position", (0, 6), (150, 6))`, in pixels from the corner of this element. Some `on_pointer` there has to take it |
 | `w.point(name, pointer) -> bool` | one of these alone, such as `std::ui::pointer(Phase::Down, 10.0, 6.0)`, whose fields say the rest. Returns whether there was a message |
 | `w.copied()`, `w.set_clipboard(text)` | what is in the clipboard, of which each test has its own |
+| `w.drop_on(name, &paths)`, `w.carry_over(name)` | drops files on the element or text with this name, which the innermost `on_drop` gets; has files over it without letting go, and `""` ends that |
 | `w.set_system(is_dark, has_less_motion)` | what the system says that its user wants, both `false` at first |
 | `w.advance(ms)` | so many milliseconds pass: first come the messages of `inbox.every`, each at its time, and then one frame for each `on_frame` that can be seen. Nothing else makes them come in a test |
 | `w.start_clock()`, `w.look_now(name)` | from then on `transition` and `animation` take their time, which passes only with `advance`; and how something looks on its way. Without a clock everything is at once as it is in the end |

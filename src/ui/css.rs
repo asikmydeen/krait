@@ -227,6 +227,8 @@ pub const LESS_MOTION: u32 = 512;
 pub const ENABLED: u32 = 1024;
 /// Only for a page, which can be on a phone. A window has a mouse.
 pub const MOUSE: u32 = 2048;
+/// The user has files over it that it takes. No browser has a name for that.
+pub const DROP_TARGET: u32 = 4096;
 
 /// When a rule counts: with all of `is`, none of `is_not`, and a window at least `from` and
 /// less than `to` pixels wide.
@@ -664,6 +666,7 @@ fn state(name: &str) -> Option<u32> {
         "enabled" => ENABLED,
         "checked" => CHECKED,
         "placeholder-shown" => PLACEHOLDER,
+        "drop-target" => DROP_TARGET,
         _ => return None,
     })
 }

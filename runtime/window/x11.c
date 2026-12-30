@@ -213,10 +213,11 @@ X_OPEN("libxcb-present.so.0", X_PRESENT)
     X(_NET_WM_WINDOW_TYPE) X(_NET_WM_WINDOW_TYPE_NORMAL) X(_NET_WM_WINDOW_TYPE_DROPDOWN_MENU) X(_NET_WM_WINDOW_TYPE_POPUP_MENU) X(_NET_WM_WINDOW_TYPE_COMBO) \
     X(_NET_STARTUP_ID) X(_NET_STARTUP_INFO) X(_NET_STARTUP_INFO_BEGIN) X(_GTK_FRAME_EXTENTS) X(_GTK_SHOW_WINDOW_MENU) X(_GTK_EDGE_CONSTRAINTS) X(_MOTIF_WM_HINTS) X(_KDE_NET_WM_BLUR_BEHIND_REGION) \
     X(_XSETTINGS_SETTINGS) X(CLIPBOARD) X(CLIPBOARD_MANAGER) X(SAVE_TARGETS) X(TARGETS) X(MULTIPLE) X(ATOM_PAIR) X(TIMESTAMP) X(INCR) X(TEXT) X(KRAIT_SAVED) X(KRAIT_KINDS) \
-    X(KRAIT_PASTE_0) X(KRAIT_PASTE_1) X(KRAIT_PASTE_2) X(KRAIT_PASTE_3)
+    X(KRAIT_PASTE_0) X(KRAIT_PASTE_1) X(KRAIT_PASTE_2) X(KRAIT_PASTE_3) X(KRAIT_DROP) \
+    X(XdndAware) X(XdndEnter) X(XdndPosition) X(XdndStatus) X(XdndLeave) X(XdndDrop) X(XdndFinished) X(XdndSelection) X(XdndTypeList) X(XdndActionCopy)
 /* Behind them are those that are no words of C, and two with the number of the screen in them. */
 #define X_IN_LIST(name) A##name,
-enum { X_NAMES(X_IN_LIST) A_UTF8, A_PLAIN, A_TAP, A_SYNAPTICS, A_SETTINGS, A_COMPOSITOR, X_ATOMS };
+enum { X_NAMES(X_IN_LIST) A_UTF8, A_PLAIN, A_TAP, A_SYNAPTICS, A_SETTINGS, A_COMPOSITOR, A_FILES, X_ATOMS };
 static x_id x_atoms[X_ATOMS];
 #define ATOM(name) x_atoms[A##name]
 
@@ -1454,7 +1455,9 @@ static void x_take_piece(bool is_first) {
     if (data) xl.XFree(data);
 }
 static bool x_is_saved;                         /* the manager of the clipboard has it */
+static void x_drag_answered(const x_answer* a), x_drag_piece(bool is_first), x_takes(void);
 static void x_answered(const x_answer* a) {
+    if (a->board == ATOM(XdndSelection)) { x_drag_answered(a); return; }
     pthread_mutex_lock(&ds_lock);
     if (a->board == ATOM(CLIPBOARD_MANAGER)) { x_is_saved = true; pthread_cond_broadcast(&x_board_says); }
     else if (a->board == ATOM(CLIPBOARD) && a->target == ATOM(TARGETS)) {
@@ -1587,6 +1590,7 @@ static void x_property(const x_property_event* e) {
         if (e->name == ATOM(RESOURCE_MANAGER)) x_look_again();
         if (e->name == ATOM(_NET_SUPPORTED) || e->name == ATOM(_KDE_NET_WM_BLUR_BEHIND_REGION)) { x_read_supported(); x_read_compositor(); x_look_again(); }
     } else if (e->window == x.manager) { if (e->name == ATOM(_XSETTINGS_SETTINGS)) x_look_again(); }
+    else if (e->window == x.board && e->name == ATOM(KRAIT_DROP)) { if (e->state == 0) x_drag_piece(false); }
     else if (e->window == x.board) {
         pthread_mutex_lock(&ds_lock);
         if (e->state == 0 && x_paste_is.comes_in_pieces && !x_paste_is.is_done && e->name == x_paste_property()) x_take_piece(false);
@@ -1614,7 +1618,9 @@ static void x_mind_focus(void* of) {
     (void)of;
     if (!x_own()->had_focus) x_focused(&(x_focus_event){ .type = X_FOCUS_OUT });
 }
+static bool x_drag_said(const x_message* m);    /* carry.c, as the other two */
 static void x_said(const x_message* m) {
+    if (x_drag_said(m)) return;
     if (m->kind == ATOM(MANAGER) && m->window == x.root) {
         if ((x_id)m->data.l[1] == x_atoms[A_SETTINGS] || (x_id)m->data.l[1] == x_atoms[A_COMPOSITOR]) { x_read_compositor(); x_look_again(); }
         return;
@@ -1780,7 +1786,7 @@ static void x_open_extensions(void) {
     snprintf(number[0], 32, "_XSETTINGS_S%d", x.screen);
     snprintf(number[1], 32, "_NET_WM_CM_S%d", x.screen);
 #define X_AS_TEXT(name) #name,
-    const char* names[] = { X_NAMES(X_AS_TEXT) "text/plain;charset=utf-8", "text/plain", "libinput Tapping Enabled", "Synaptics Off", number[0], number[1] };
+    const char* names[] = { X_NAMES(X_AS_TEXT) "text/plain;charset=utf-8", "text/plain", "libinput Tapping Enabled", "Synaptics Off", number[0], number[1], "text/uri-list" };
     xl.XInternAtoms(x.display, (char**)(uintptr_t)names, X_ATOMS, 0, x_atoms);
 }
 static void x_title(void) {
@@ -1811,6 +1817,9 @@ static void x_open_window(void) {
     long pid = getpid(), kind = (long)ATOM(_NET_WM_WINDOW_TYPE_NORMAL), hints[9] = { 1 | 2 | 1 << 6, 1, 1 }, leader = (long)kw_first.sys->x->window;      /* it takes the keys, begins as a window, and belongs to the main one */
     hints[8] = leader;
     x_put_longs(d, x_own()->window, ATOM(WM_CLIENT_LEADER), X_WINDOW, &leader, 1);
+    /* Files can be dropped on it, by this version of the protocol. */
+    long drops = 5;
+    x_put_longs(d, x_own()->window, ATOM(XdndAware), X_ATOM, &drops, 1);
     /* What the user did last has opened it, so it gets the keys, unless something else was used since. */
     long since = (long)x.time;
     if (kw_on != &kw_first && since) x_put_longs(d, x_own()->window, ATOM(_NET_WM_USER_TIME), X_CARDINAL, &since, 1);
@@ -1941,5 +1950,5 @@ static const ds_system x_system = {
     .open = x_open, .close = x_close, .title = x_title, .open_gpu = x_open_gpu, .file = x_file, .before_poll = x_before_poll,
     .frame = x_frame, .shows = x_shows, .shown = x_shown, .is_in_frame = x_is_in_frame, .resize = x_resize, .place = x_is_at,
     .pixels = x_pixels, .put = x_put, .pop = x_pop, .unpop = x_unpop, .act = x_act, .cursor = x_cursor,
-    .copy = x_copy, .paste = x_paste, .has_text = x_has_text,
+    .copy = x_copy, .paste = x_paste, .has_text = x_has_text, .takes = x_takes,
 };

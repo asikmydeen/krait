@@ -12,6 +12,7 @@
 #include "window/draw.c"
 #include "window/metal.m"
 #include "window/remake.c"
+#include "window/drop.c"
 
 static bool kw_opened;                          /* with the lock */
 /* Only for the main thread. */
@@ -1007,6 +1008,7 @@ static void kw_play_seen(NSWindow* window, double x, double y) {
    `type` alone is a space, and `settle` waits until all pictures are there. `window 1` chooses the first window beside the main one, in the
    order in which they were opened, for the steps after it, and `window 0` that again. `windows` says which there are, and `close` presses the button that
    closes the one that is chosen. */
+static void kw_play_files(KWView* view, NSString* step);     /* system.m */
 static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     if (i >= steps.count) return;
     NSArray<NSString*>* w = [[steps[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] componentsSeparatedByString:@" "];
@@ -1037,6 +1039,7 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
         else if (kw_last_button == 2) kw_push((kw_event){ .kind = EV_UP, .window = number, .x = w[1].doubleValue, .y = w[2].doubleValue, .key = 2 });
         else [window sendEvent:mouse(NSEventTypeLeftMouseUp)];
     } else if ([what isEqualToString:@"move"]) { [view mouseMoved:mouse(NSEventTypeMouseMoved)];
+    } else if ([what isEqualToString:@"carry"] || [what isEqualToString:@"drop"]) { kw_play_files(view, steps[i]);
     } else if ([what isEqualToString:@"scroll"]) { kw_push((kw_event){ .kind = EV_SCROLL, .window = number, .x = w[1].doubleValue, .y = w[2].doubleValue, .key = w.count > 4 ? (int64_t)(w[4].doubleValue * 64) : 0, .mods = (int64_t)(w[3].doubleValue * 64) });
     } else if ([what isEqualToString:@"glide"]) {
         /* `glide x y by times`, 120 in a second. */
@@ -2006,6 +2009,7 @@ static void kw_make(kw_win* w, const char* title, NSSize size) {
     window.tabbingMode = NSWindowTabbingModeDisallowed;
     KWView* view = o->view = [[KWView alloc] initWithFrame:r];
     view->own = o;
+    [view registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
     view.wantsLayer = YES;
     view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
     if (!w->how.has_bar) {

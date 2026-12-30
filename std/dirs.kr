@@ -72,9 +72,13 @@ fn in_list(list: str, variable: str, home: str) -> String {
         let line = l.trim();
         if !line.starts_with(start) || !line.ends_with("\"") || line.len() <= start.len() { continue; }
         let path = plain(line.slice(start.len(), line.len() - 1));
-        if path == "$HOME" || path == "$HOME/" { found = str_from(home); }
-        else if path.starts_with("$HOME/") { found = std::path::join(home, path.slice(6, path.len())); }
-        else if path.starts_with("/") { found = path; }
+        if path == "$HOME" || path == "$HOME/" {
+            found = str_from(home);
+        } else if path.starts_with("$HOME/") {
+            found = std::path::join(home, path.slice(6, path.len()));
+        } else if path.starts_with("/") {
+            found = path;
+        }
     }
     found
 }

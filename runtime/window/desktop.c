@@ -69,6 +69,7 @@ typedef struct {
     void (*copy)(const char* p, size_t n, bool is_primary);
     char* (*paste)(bool is_primary);            /* from malloc, or NULL; from any thread and without `ds_lock` */
     bool (*has_text)(void);
+    void (*takes)(void);                        /* `kw_takes` was called, so whoever has files over the window hears it; on the main thread */
     bool (*place)(double* x, double* y);        /* where what the program draws begins on the screen, in its pixels; NULL if no window can know that */
 } ds_system;
 static const ds_system ds_nothing;
@@ -82,6 +83,7 @@ static bool ds_is_open;                         /* the main window was shown */
 /* For screen readers (atspi.c): from any thread, also with `ds_lock`. */
 static void at_items_are_new(void), at_panels_are_new(void);
 static void at_watch(void);                     /* on the thread for D-Bus, once there is a bus */
+static void ds_play_files(const char* what, double x, double y, const char* paths);     /* carry.c */
 static void at_play(const char* step);          /* `read` in a test, on the main thread; calls `ds_play` when it is done */
 
 /* What the desktop is set to. */
@@ -2053,6 +2055,9 @@ static void ds_play(void* of) {
         /* `up` is for the button that went down last. */
         if (is_click || IS("down")) last_button = 0;
         if (is_click || IS("up")) { e.kind = EV_UP; e.clicks = 0; e.key = last_button; kw_push(e); }
+    } else if (IS("carry") || IS("drop")) {
+        const char* paths = n > 2 ? strchr(step + strlen(what) + 1 + strlen(w[1]) + 1, ' ') : "";
+        ds_play_files(what, x, y, IS("carry") ? (n > 2 ? "yes" : "") : paths ? paths + 1 : "");
     } else if (IS("scroll")) { ds_push((kw_event){ .kind = EV_SCROLL, .x = x, .y = y, .key = n > 4 ? (int64_t)(atof(w[4]) * 64) : 0, .mods = n > 3 ? (int64_t)(atof(w[3]) * 64) : 0 });
     } else if (IS("glide")) {
         /* `glide x y by times`, 120 in a second. */

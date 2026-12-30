@@ -2652,6 +2652,8 @@ mod tests {
         assert_eq!([order(0), order(1), order(4), order(6)], [1, 2, 4, 1]);
         // In a wide window `:hover` still wins: it says more.
         assert_eq!([order(8), order(9)], [3, 2]);
+        let l = look(&sheet(".a { order: 1 } .a:drop-target:not(:hover) { order: 2 }"), "a").unwrap();
+        assert_eq!((l.states, [0, 1, 2, 3].map(|row| l.rows[row][0][2])), (css::HOVER | css::DROP_TARGET, [1, 1, 2, 1]));
     }
 
     #[test]

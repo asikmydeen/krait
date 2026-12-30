@@ -371,6 +371,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `std/ui/layout.kr` | `tests/ui/css_compare.py --runs 10000` (3 min, needs Chrome), then with `--runs 400 --save` if places changed on purpose; `tests/ui_fuzz.py`; `benchmarks/ui/layout.kr` before and after |
 | `src/ui/svg.rs`, `src/ui/icons.rs`, `std/ui/pictures.kr` | `cargo test --release svg`; `tests/pass/ui_icon.kr`, `ui_image.kr`; `tests/ui/css_compare.py --pictures`; on a Mac `tests/ui/window/pictures/`, and look at the picture |
 | `runtime/window/remake.c`, `sys_encode` in `system.m` and `pango.c` | on a Mac and on Linux `tests/ui/window/remake.kr` with `remake.py`, as `tests/run.sh` does it; `tests/web/ui.py $K` for `ui_remake` in `web_ui.js` |
+| `std/ui/drop.kr`, `runtime/window/{drop,carry}.c`, `system.m` | `tests/pass/ui_drop.kr`; `tests/ui/window/drop/` on macOS and Linux with `drop.py`, as `tests/run.sh` does it; on Linux `tests/ui/window/dragged.py $K`, which drags them with a real pointer; `tests/web/ui.py $K` |
 | `std/ui/menu.kr` | `tests/pass/ui_menu.kr`, `ui_menu_icon.kr`, `tests/fail/ui_menu.kr`; on a Mac `tests/ui/window/menu.kr`, and open the menus by hand: a test shows none |
 | `std/ui/reader.kr` | `tests/pass/ui_spoken.kr`; on a Mac `tests/ui/window/reader.kr` |
 | `std/ui/{matrix,motion,space,moving}.kr` | `tests/pass/ui_looks.kr`, `tests/pass/ui_moving.kr`; on a Mac `tests/ui/window/looks.kr` and `graphics.kr`, and look at their pictures; `tests/ui/class_compare.py --moves` |

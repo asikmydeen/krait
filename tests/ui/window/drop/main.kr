@@ -1,0 +1,56 @@
+// Files that are dropped on a window, played by `events.txt`: who gets them, who does not, and how it looks meanwhile.
+mod std;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Model { is_asking: bool, has_other: bool, has_zone: bool, count: i64 }
+enum Msg { Outer(Vec<String>), Inner(Vec<String>), Never(Vec<String>), Asked(Vec<String>), Other(Vec<String>), Row(i64, String), Ask, Answer, Open, Close, Gone }
+
+fn say(who: str, paths: &Vec<String>) {
+    println(who, paths.len());
+    for p in paths { println(" ", p.replace("\n", "<line>")); }
+}
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    m.count += 1;
+    match msg {
+        Msg::Outer(p) => say("outer", &p),
+        Msg::Inner(p) => say("inner", &p),
+        Msg::Never(p) => say("never", &p),
+        Msg::Asked(p) => say("asked", &p),
+        Msg::Other(p) => say("other", &p),
+        Msg::Row(i, p) => println("row", i, p),
+        Msg::Ask => { m.is_asking = true; }
+        Msg::Answer => { m.is_asking = false; }
+        Msg::Open => { m.has_other = true; }
+        Msg::Close => { m.has_other = false; }
+        Msg::Gone => { m.has_zone = !m.has_zone; }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(label = "Outer", class = "zone", width = 400, height = 200, on_drop = Msg::Outer) {
+            text("Drop here", height = 40)
+            if m.has_zone { column(label = "Inner", class = "zone", width = 200, height = 60, on_drop = Msg::Inner) { text("or here", height = 40) } }
+            button(on_drop = Msg::Never, disabled = true, on_click = Msg::Ask, width = 200, height = 40) { text("Not now") }
+        }
+        row(height = 40) {
+            button(on_click = Msg::Ask, width = 100) { text("Ask") }
+            button(on_click = Msg::Open, width = 100) { text("Open") }
+            button(on_click = Msg::Gone, width = 100) { text("Gone") }
+        }
+        for i in 0..2 { row(height = 30, on_drop = |p: Vec<String>| -> Msg { Msg::Row(i, p.join("+")) }) { text(int_to_str(i)) } }
+        if m.is_asking {
+            dialog(label = "Which?", on_close = Msg::Answer) {
+                column(width = 200, height = 100, background = "white", on_drop = Msg::Asked) { text("Files") }
+            }
+        }
+        if m.has_other { window("Other", width = 300, height = 200, on_close = Msg::Close, on_drop = Msg::Other) { text("All of it") } }
+    }
+}
+
+fn main() {
+    let m = Model { is_asking: false, has_other: false, has_zone: true, count: 0 };
+    std::ui::run_with("Drop", m, Inbox::new(), update, view);
+}

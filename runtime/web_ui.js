@@ -7,7 +7,7 @@ const ROW = 3, TEXT = 4, BUTTON = 5, INPUT = 6, CHECKBOX = 7, GRID = 8, STACK = 
 const TAGS = { [TEXT]: "p", [BUTTON]: "button", [INPUT]: "input", [CHECKBOX]: "input", [IMAGE]: "img", [AREA]: "textarea", [SELECT]: "select", [MENU]: "optgroup", [ITEM]: "option", [SEPARATOR]: "hr", [DIALOG]: "dialog" }
 const BASES = { [ROW]: "r", [GRID]: "g", [STACK]: "k", [SCROLL]: "v", [ROLL]: "l" }
 // Events, as in `web.kr`.
-const CLICK = 1, TYPED = 2, SUBMIT = 3, CHECK = 4, KEY = 5, CLOSE = 6, SIGHT = 7, SIZE = 8, OPEN_MENU = 9, ANSWER = 10, POINTER = 11, OVER = 12, FOCUS = 13, SCROLLED = 14, FRAME = 15, LOOK = 16
+const CLICK = 1, TYPED = 2, SUBMIT = 3, CHECK = 4, KEY = 5, CLOSE = 6, SIGHT = 7, SIZE = 8, OPEN_MENU = 9, ANSWER = 10, POINTER = 11, OVER = 12, FOCUS = 13, SCROLLED = 14, FRAME = 15, LOOK = 16, DROP = 17
 const DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3
 // What an element hears of, as bits: the events of `mod.kr`.
 const OF_POINTER = 8, OF_HOVER = 16, OF_FOCUS = 32, OF_SCROLL = 64, OF_FRAME = 128
@@ -16,7 +16,7 @@ const KEYS = { Enter: 1, Escape: 2, Tab: 3, Backspace: 4, Delete: 5, ArrowUp: 6,
 const NODE = 1, INSIDE = 2, ROWS = 3, DIALOGS = 4, SHOW = 6
 const NEW_NODE = 1, NEW_TEXT = 2, NEW_LABEL = 4, NEW_HINT = 8, NEW_LOOK = 16, NEW_OWN = 32, NEW_ROOM = 64, NEW_STATE = 128, NEW_ICON = 256, NEW_ROWS = 512
 // Bits of a state.
-const IS_CHECKED = 1, IS_DISABLED = 2, IS_HIDDEN = 4
+const IS_CHECKED = 1, IS_DISABLED = 2, IS_HIDDEN = 4, TAKES_FILES = 8
 // Browsers have a limit for how high something can be, from 17,000,000 pixels on.
 const HIGHEST = 8e6
 const ROWS_AT_ONCE = 8
@@ -89,6 +89,9 @@ export function page(tables) {
       // The browser closes no dialog by itself: whether it goes is up to the program.
       on("cancel", e => { if (e.target.$k == DIALOG) e.preventDefault() }, true)
       on("scroll", e => { if (e.target.$k == ROLL) slide(e.target); if (e.target.$h & OF_SCROLL) scrolled(e.target); measure() }, { capture: true, passive: true })
+      on("dragover", over)
+      on("dragleave", e => carry(taker(e.relatedTarget)))
+      on("drop", drop)
       addEventListener("resize", () => { send(SIZE, innerHeight); measure() })
       for (const q of asks) q.addEventListener("change", () => send(LOOK, looksOf()))
       // Of a mouse, `mousedown` knows how many clicks it was, and keeps the browser from selecting. It does not come for what is disabled.
@@ -230,6 +233,35 @@ export function page(tables) {
       }
     }
 
+    // Files that the user has over the page: `taker` in `std/ui/drop.kr` says who gets them. In a program that takes some, those that are
+    // dropped beside it do nothing. Else the browser would leave the page for them.
+    let carried = null, takes = false, drops = 0
+    function taker(t) {
+      for (; t && t != doc; t = t.parentNode) {
+        if (t.$state & TAKES_FILES) return t.$state & IS_DISABLED ? null : t
+        if (t.$k == DIALOG) break
+      }
+      return null
+    }
+    function carry(el) { if (el == carried) return; if (carried) carried.removeAttribute("data-drop"); if (el) el.setAttribute("data-drop", ""); carried = el }
+    function over(e) {
+      if (!takes || !e.dataTransfer.types.includes("Files")) return
+      e.preventDefault()
+      carry(taker(e.target))
+      e.dataTransfer.dropEffect = carried ? "copy" : "none"
+    }
+    // A page never knows where a file is. The program gets a path in the memory of the page, where all of it is, with its name at the end.
+    function drop(e) {
+      if (!takes || !e.dataTransfer.types.includes("Files")) return
+      e.preventDefault()
+      const el = taker(e.target), at = "/files/drop" + ++drops + "."
+      carry(null)
+      if (!el) return
+      const files = [...e.dataTransfer.items].filter(i => i.kind == "file" && !i.webkitGetAsEntry?.()?.isDirectory).map(i => i.getAsFile()).filter(Boolean)
+      const read = async (f, i) => { const path = at + i + "/" + f.name; try { host.files.set(path, new Uint8Array(await f.arrayBuffer())); return path } catch { return "" } }
+      Promise.all(files.map(read)).then(all => { const list = all.filter(Boolean).map(p => p.replaceAll("%", "%25").replaceAll("\n", "%0A")); if (list.length) send(DROP, el, [], list.join("\n")) })
+    }
+
     function typed(el) { touched = el; send(TYPED, el, [], el.value) }
 
     function key(e) {
@@ -353,6 +385,7 @@ export function page(tables) {
       if (what & NEW_STATE) {
         const now = words[i++], other = el.$state ^ now
         el.$state = now
+        if (now & TAKES_FILES) takes = true
         if (other & IS_DISABLED) el.disabled = !!(now & IS_DISABLED)
         if (other & IS_HIDDEN) el.toggleAttribute("hidden", !!(now & IS_HIDDEN))
         if (other & IS_CHECKED) { if (kind == CHECKBOX) el.checked = !!(now & IS_CHECKED); if (kind == ITEM) dirty.add(selectOf(el) || el) }

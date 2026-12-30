@@ -25,6 +25,7 @@ mod space;
 mod style;
 mod test;
 mod window;
+mod drop;
 
 /// Shows a window until the user closes it. `update` changes the model as a message says, and
 /// `view` gives what the window shows for it.
@@ -117,6 +118,8 @@ const HOVER: i64 = 16;
 const FOCUS: i64 = 32;
 const SCROLLED: i64 = 64;
 const FRAME: i64 = 128;
+/// Files, for the element that `drop.kr` finds.
+const DROP: i64 = 20;
 
 enum KeyCode {
     /// What the key writes, with Shift if that is pressed: `a`, `A`, `?`.
@@ -603,6 +606,9 @@ struct Frame<M> {
     answer: Maybe<M>,
     /// What elements hear of the pointer and so on.
     ears: std::ui::pointer::Ears,
+    /// The elements with an `on_drop`, and that of them over which the user has files, or -1.
+    takers: Vec<i64>,
+    carried: i64,
 }
 
 fn frame<M>() -> Frame<M> {
@@ -624,7 +630,7 @@ fn frame<M>() -> Frame<M> {
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false, has_blends: false,
         style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
-        asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No, ears: std::ui::pointer::ears(),
+        asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No, takers: Vec::new(), carried: -1, ears: std::ui::pointer::ears(),
     }
 }
 
@@ -780,6 +786,7 @@ impl<M> Frame<M> {
                 self.areas.remove(i);
                 self.papers.remove(i);
             }
+            if self.takers.len() > 0 { let i = self.takers.index_of(n); if i >= 0 { self.takers.remove(i); } }
             if self.kind[n] == DIALOG { self.dialogs.remove(self.dialogs.index_of(n)); self.relinked.push(self.window_of(n)); }
             if self.kind[n] == WINDOW { self.drop_window(n); }
             if self.kind[n] == ROLL {
@@ -798,6 +805,7 @@ impl<M> Frame<M> {
 
     /// `n` is gone, so what is around it is not under the pointer any more either.
     fn leave(&mut self, n: i64) {
+        if self.carried == n { self.carry_over(-1); }
         let now = self.pane;
         for i in 0..self.panes.len() {
             if self.panes.len() > 1 { self.choose(i); }

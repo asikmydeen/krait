@@ -178,7 +178,7 @@ fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
 | `list` | | `row_height`; its block is one `for`, of which only the visible rows exist |
 
 A name that the program does not have is looked for in `std::ui`. All elements take `class`, `style`,
-`label`, `hidden`, `on_key`, the events that every element can hear of, and [properties of style](#styles).
+`label`, `hidden`, `on_key`, `on_drop`, the events that every element can hear of, and [properties of style](#styles).
 
 `input`, `checkbox` and `select` need a `label`, and a `button` needs a text in it or a `label`. A program without
 them does not compile (`E_UI`). Screen readers say this name, and tests find elements by it.
@@ -193,6 +193,7 @@ them does not compile (`E_UI`). Screen readers say this name, and tests find ele
 | `on_key = \|k: Key\| -> Maybe<Msg> { .. }` | with `Maybe::No` the key goes on to the element around it |
 | `on_pointer = \|p: Pointer\| -> Maybe<Msg> { .. }` | the same for a button that goes down. Who takes it has the pointer until that is up |
 | `on_hover`, `on_focus`, `on_scroll`, `on_frame` | a variant with one payload, or a function, gets the value |
+| `on_drop = \|paths: Vec<String>\| -> Msg { .. }` | files that the user drops on it, or `Msg::Added` for a variant with the paths |
 
 An event goes to the innermost element that takes it, and to no other. An event of an element that is
 gone in the meantime is dropped.
@@ -465,7 +466,7 @@ A row is three: what layout needs, what texts inherit, and what is only drawn. S
 
 | | Supported | Error |
 |---|---|---|
-| Selectors | `.name`, with the states `:hover`, `:focus`, `:focus-visible`, `:focus-within`, `:active`, `:disabled`, `:enabled`, `:checked`, `:placeholder-shown`; `:not` with one of these, `:is` and `:where` around them | descendants, siblings, `:nth-child`, `:has`, attributes, `::before` |
+| Selectors | `.name`, with the states `:hover`, `:focus`, `:focus-visible`, `:focus-within`, `:active`, `:disabled`, `:enabled`, `:checked`, `:placeholder-shown`, and `:drop-target`, which is no CSS of browsers; `:not` with one of these, `:is` and `:where` around them | descendants, siblings, `:nth-child`, `:has`, attributes, `::before` |
 | Conditions | `width` of the window, `prefers-color-scheme`, `prefers-reduced-motion`, `hover`; `@supports` is decided by the compiler | `@container`, others |
 | Structure | nesting, `@layer`, `@property`, custom properties on `:root` and in a class | `@import` of an address, `@font-face` |
 | Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |

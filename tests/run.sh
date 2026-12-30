@@ -1490,6 +1490,11 @@ if [ "$windows" != no ]; then
         window "window with icons and images" pictures/main pictures/events "$TMP/pictures"
         seen "pictures of icons and images" python3 -B "$W/pictures/pictures.py" check "$TMP/shot"
     fi
+    # Files that are dropped on it, and how it looks before.
+    if LANE=screen on "files dropped on a window" "pictures of that"; then
+        window "files dropped on a window" drop/main drop/events
+        seen "pictures of that" python3 -B "$W/drop/drop.py" "$TMP/shot"
+    fi
     # Pictures that a program makes from others, for which it needs no window.
     if SLOW=1 on "pictures from others" "what is in them"; then
         mkdir -p "$TMP/remade"

@@ -817,7 +817,7 @@ static const way_call way_text_calls[] = { (way_call)way_text_enter, (way_call)w
 
 /* ---- The clipboard, and what is selected with the mouse: 0 and 1 of what follows. */
 typedef struct { int uses; size_t n; char text[]; } way_copied;     /* `uses` with `ds_lock` */
-typedef struct { void* proxy; int mime; bool is_primary; } way_offer;   /* `mime` is the best of those below, or -1 */
+typedef struct { void* proxy; int mime; bool is_primary, has_files; } way_offer;     /* `mime` is the best of those below, or -1 */
 static const char* const way_mimes[] = { "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING" };
 enum { MIMES = sizeof way_mimes / sizeof *way_mimes };
 static struct { void* device, *source; way_copied* own; way_offer* offer; } way_board[2];
@@ -907,7 +907,28 @@ static void way_copy(const char* p, size_t n, bool is_primary) {
     pthread_mutex_unlock(&ds_lock);
 }
 static bool way_has_text(void) { return way_board[0].own || (way_board[0].offer && way_board[0].offer->mime >= 0); }
-/* Another program that does not say anything for two seconds is not waited for any longer. */
+/* All that comes out of this end of a pipe, from malloc and with a 0 behind it. Who does not say anything for two seconds is not waited for
+   any longer. */
+static char* way_read(int from, size_t* count) {
+    size_t n = 0, room = 4096;
+    char* text = malloc(room);
+    if (!text) abort();
+    for (;;) {
+        struct pollfd f = { .fd = from, .events = POLLIN };
+        int is = poll(&f, 1, 2000);
+        if (is < 0 && errno == EINTR) continue;
+        if (is <= 0) break;
+        if (n + 1 >= room) { room *= 2; text = realloc(text, room); if (!text) abort(); }
+        ssize_t got = read(from, text + n, room - n - 1);
+        if (got < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+        if (got <= 0) break;
+        n += (size_t)got;
+    }
+    close(from);
+    text[n] = 0;
+    *count = n;
+    return text;
+}
 static char* way_paste(bool is_primary) {
     pthread_mutex_lock(&ds_lock);
     way_copied* own = way_board[is_primary].own;
@@ -921,29 +942,15 @@ static char* way_paste(bool is_primary) {
     }
     pthread_mutex_unlock(&ds_lock);
     if (ends[0] < 0) return text;
-    size_t n = 0, room = 4096;
-    text = malloc(room);
-    if (!text) abort();
-    for (;;) {
-        struct pollfd f = { .fd = ends[0], .events = POLLIN };
-        int is = poll(&f, 1, 2000);
-        if (is < 0 && errno == EINTR) continue;
-        if (is <= 0) break;
-        if (n + 1 >= room) { room *= 2; text = realloc(text, room); if (!text) abort(); }
-        ssize_t got = read(ends[0], text + n, room - n - 1);
-        if (got < 0 && (errno == EAGAIN || errno == EINTR)) continue;
-        if (got <= 0) break;
-        n += (size_t)got;
-    }
-    close(ends[0]);
-    text[n] = 0;
-    return text;
+    size_t n;
+    return way_read(ends[0], &n);
 }
 
 static void way_offer_mime(void* of, void* p, const char* mime) {
     (void)p;
     way_offer* o = of;
     for (int i = 0; i < MIMES; i++) if (!strcmp(mime, way_mimes[i]) && (o->mime < 0 || i < o->mime)) o->mime = i;
+    o->has_files |= !strcmp(mime, "text/uri-list");
 }
 static void way_offer_actions(void* of, void* p, uint32_t n) { (void)of; (void)p; (void)n; }
 static const way_call way_offer_calls[] = { (way_call)way_offer_mime, (way_call)way_offer_actions, (way_call)way_offer_actions };
@@ -956,7 +963,7 @@ static void way_offer_new(void* of, void* p, void* proxy) {
     (void)p;
     way_offer* o = malloc(sizeof *o);
     if (!o) abort();
-    *o = (way_offer){ proxy, -1, of != NULL };
+    *o = (way_offer){ .proxy = proxy, .mime = -1, .is_primary = of != NULL };
     LISTEN(proxy, way_offer_calls, o);
     /* Each of them is told at once what it is for, so there are never many. */
     way_drop_offer(way_offered[7]);
@@ -975,11 +982,10 @@ static void way_selection(void* of, void* p, void* proxy) {
     way_board[k].offer = proxy ? way_take_offer(proxy) : NULL;
     pthread_mutex_unlock(&ds_lock);
 }
-/* Nothing can be dropped on the window yet. */
-static void way_drag_enter(void* of, void* p, uint32_t serial, void* surface, int32_t x, int32_t y, void* proxy) { (void)of; (void)p; (void)serial; (void)surface; (void)x; (void)y; way_drop_offer(way_dragged); way_dragged = proxy ? way_take_offer(proxy) : NULL; }
-static void way_drag_leave(void* of, void* p) { (void)of; (void)p; way_drop_offer(way_dragged); way_dragged = NULL; }
-static void way_drag_motion(void* of, void* p, uint32_t time, int32_t x, int32_t y) { (void)of; (void)p; (void)time; (void)x; (void)y; }
-static const way_call way_device_calls[] = { (way_call)way_offer_new, (way_call)way_drag_enter, (way_call)way_drag_leave, (way_call)way_drag_motion, (way_call)way_drag_leave, (way_call)way_selection };
+/* Files that are dragged over the window: carry.c. */
+static void way_drag_enter(void* of, void* p, uint32_t serial, void* surface, int32_t x, int32_t y, void* proxy), way_drag_leave(void* of, void* p);
+static void way_drag_motion(void* of, void* p, uint32_t time, int32_t x, int32_t y), way_drag_drop(void* of, void* p), way_takes(void);
+static const way_call way_device_calls[] = { (way_call)way_offer_new, (way_call)way_drag_enter, (way_call)way_drag_leave, (way_call)way_drag_motion, (way_call)way_drag_drop, (way_call)way_selection };
 static const way_call way_primary_device_calls[] = { (way_call)way_offer_new, (way_call)way_selection };
 
 /* ---- A menu: a surface that goes when the user presses beside it, which the desktop sees to. */
@@ -1299,5 +1305,5 @@ static const ds_system way_system = {
     .open = way_open, .close = way_close, .title = way_title, .open_gpu = way_open_gpu, .file = way_file, .before_poll = way_before_poll, .after_poll = way_after_poll,
     .frame = way_frame, .shows = way_shows, .shown = way_shown, .layout = way_layout, .resize = way_resize,
     .pixels = way_pixels, .put = way_put, .pop = way_pop, .unpop = way_unpop, .act = way_act, .cursor = way_cursor,
-    .copy = way_copy, .paste = way_paste, .has_text = way_has_text,
+    .copy = way_copy, .paste = way_paste, .has_text = way_has_text, .takes = way_takes,
 };

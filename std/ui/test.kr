@@ -439,6 +439,7 @@ impl<S, M> Window<S, M> {
             if self.frame.hovered == nodes[i] { again.point_at(others[i]); }
             if self.frame.pressed_on == nodes[i] { again.press_on(others[i]); }
             if self.frame.focused == nodes[i] { again.focus_on(others[i], true); }
+            if self.frame.carried == nodes[i] { again.carry_over(others[i]); }
         }
         self.frame.choose(0);
         arrange_all(&mut again, &self.sizes());
@@ -650,6 +651,23 @@ impl<S, M> Window<S, M> {
     fn copied(&self) -> String { self.clipboard.clone() }
 
     fn set_clipboard(&mut self, text: str) { self.clipboard = str_from(text); }
+    /// Drags files over the element or text with this name, or away for `""`. Who would get them has the state `drop-target`.
+    fn carry_over(&mut self, name: str) {
+        let n = if name == "" { -1 } else { self.frame.taker(self.find(name)) };
+        self.frame.changed.clear();
+        self.frame.carry_over(n);
+        self.settle();
+    }
+
+    /// Drops files on the element or text with this name: the innermost `on_drop` around it gets their paths.
+    fn drop_on(&mut self, name: str, paths: &Vec<String>) {
+        let found = self.find(name);
+        let n = self.frame.taker(found);
+        assert(n >= 0, format("neither `{}` nor anything around it takes files now: it needs an `on_drop`, and must not be disabled", [str_from(name)]));
+        assert(self.frame.is_usable(found), format("`{}` is behind the `dialog` that is open", [str_from(name)]));
+        self.frame.carry_over(-1);
+        self.send(n, std::ui::DROP, std::ui::drop::listed(paths), false);
+    }
 
     /// Gives it the focus, as the Tab key does, or takes it away for `""`.
     fn focus(&mut self, name: str) {

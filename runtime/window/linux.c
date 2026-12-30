@@ -7,12 +7,14 @@
 #include "shaders/shaders.h"
 #include "vulkan.c"
 #include "remake.c"
+#include "drop.c"
 #include "pango.c"
 #include "desktop.c"
 #include "input.c"
 #include "atspi.c"
 #include "wayland.c"
 #include "x11.c"
+#include "carry.c"
 
 /* Wayland, or else X11. For a test `KRAIT_UI_SYSTEM` says which of them, and one that is played runs without a screen where
    there is none. */

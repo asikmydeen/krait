@@ -1,0 +1,71 @@
+//! Files that the user drags over a window and drops there. The system says where the pointer is, and the innermost element
+//! around that place with an `on_drop` gets them. Until then it is in the state `drop-target` of `std::ui::style`.
+//! Several paths are one text on their way here: a line for each, in which `%0A` is the end of a line and `%25` a `%`.
+
+use std::ui::Frame;
+use std::vec::Vec;
+
+impl<M> Frame<M> {
+    /// The view has an `on_drop` for it.
+    fn can_drop(&mut self, n: i64) {
+        self.takers.push(n);
+        self.mark_new(n, std::ui::NEW_STATE);
+    }
+
+    /// The element that gets what is dropped on `n`, or -1. What is in front of all others keeps it from those behind.
+    fn taker(&self, n: i64) -> i64 {
+        if self.takers.len() == 0 { return -1; }
+        let mut at = if n < 0 { self.window } else { n };
+        while at >= 0 {
+            if self.takers.contains(at) { return if self.is_disabled[at] { -1 } else { at }; }
+            if self.kind[at] == std::ui::DIALOG || self.kind[at] == std::ui::WINDOW { return -1; }
+            at = self.around(at);
+        }
+        -1
+    }
+
+    /// Files are over `n` now, which takes them, or over nothing for -1. There is one pointer for all windows.
+    fn carry_over(&mut self, n: i64) {
+        if n == self.carried { return; }
+        self.mark(self.carried, std::ui::style::DROP_TARGET, false, false);
+        self.carried = n;
+        self.mark(n, std::ui::style::DROP_TARGET, true, false);
+    }
+
+    /// What the user has dropped.
+    fn dropped(&self) -> Vec<String> { paths(self.typed_text) }
+}
+
+fn paths(list: str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in list.split("\n") { if line != "" { out.push(plain(line)); } }
+    out
+}
+
+/// The same paths as one text.
+fn listed(paths: &Vec<String>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for p in paths { out.push(p.replace("%", "%25").replace("\n", "%0A")); }
+    out.join("\n")
+}
+
+/// Without the numbers of bytes that an address has after each `%`.
+fn plain(text: str) -> String {
+    let n = text.len();
+    let bytes: Buffer<u8> = buffer_filled(max(n, 1), 0);
+    let mut count = 0;
+    let mut i = 0;
+    while i < n {
+        let mut b = str_byte(text, i);
+        i += 1;
+        if b == b'%' && i + 1 < n && digit(str_byte(text, i)) >= 0 && digit(str_byte(text, i + 1)) >= 0 {
+            b = (digit(str_byte(text, i)) * 16 + digit(str_byte(text, i + 1))) as u8;
+            i += 2;
+        }
+        buffer_set(bytes, count, b);
+        count += 1;
+    }
+    str_from_bytes(bytes, count)
+}
+
+fn digit(b: u8) -> i64 { if b >= 48 && b <= 57 { b as i64 - 48 } else if b >= 97 && b <= 102 { b as i64 - 87 } else if b >= 65 && b <= 70 { b as i64 - 55 } else { -1 } }

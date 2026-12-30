@@ -1,0 +1,65 @@
+// `on_drop`: the innermost element around the place gets the paths, whatever is in their names.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { said: String, has_inner: bool, is_asking: bool, is_off: bool }
+enum Msg { Outer(Vec<String>), Inner(String), Row(i64), Asked, Said(String) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Outer(paths) => { m.said = format("outer {}: {}", [int_to_str(paths.len()), paths.join(" | ")]); m.has_inner = !m.has_inner; }
+        Msg::Inner(path) => { m.said = format("inner {}", [path]); }
+        Msg::Row(i) => { m.said = format("row {}", [int_to_str(i)]); }
+        Msg::Asked => { m.is_asking = false; m.said = str_from("asked"); }
+        Msg::Said(s) => { m.said = s; }
+    }
+}
+
+fn rows(count: i64) -> Ui<Msg> { ui { for i in 0..count { row(on_drop = |p: Vec<String>| -> Msg { Msg::Row(i * 10 + p.len()) }) { text(format("row {}", [int_to_str(i)])) } } } }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(on_drop = Msg::Outer) {
+            text("Outer")
+            if m.has_inner { row(on_drop = |p: Vec<String>| -> Msg { Msg::Inner(p[0].clone()) }) { icon("folder", label = "Inner") } }
+            button(on_drop = Msg::Outer, on_click = Msg::Asked, disabled = m.is_off) { text("Button") }
+            input(label = "Name", value = "", on_input = Msg::Said)
+        }
+        rows(2)
+        text(m.said, label = "said")
+        text("Nothing")
+        if m.is_asking { dialog(label = "Sure?", on_close = Msg::Asked) { text("In front") } }
+    }
+}
+
+fn list(all: str) -> Vec<String> { all.split("|") }
+
+/// Whether nobody takes a file that is dropped there.
+fn fails(name: str, is_off: bool, is_asking: bool) -> bool {
+    std::task::attempt(|| {
+        let mut w = std::ui::test::open(Model { said: str_from(""), has_inner: true, is_asking: is_asking, is_off: is_off }, update, view);
+        w.drop_on(name, &list("/x"));
+    }).is_err()
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { said: str_from(""), has_inner: true, is_asking: false, is_off: false }, update, view);
+    w.drop_on("Outer", &list("/a b/c%41%.txt|/two\nlines|/é😀|/%zz%"));
+    println(w.model.said);
+    w.drop_on("Outer", &list("/one"));
+    println(w.model.said);
+    w.carry_over("Inner");
+    w.drop_on("Inner", &list("/in/it"));
+    println(w.model.said);
+    w.carry_over("Inner");
+    w.drop_on("Name", &list("/around"));                // the inner one goes while files are over it
+    println(w.model.said);
+    w.carry_over("");
+    w.drop_on("row 1", &list("/x|/y"));
+    println(w.model.said);
+    w.drop_on("Button", &list("/x"));
+    println(w.model.said);
+
+    println(fails("Outer", false, false), fails("Nothing", false, false), fails("Button", true, false), fails("Outer", false, true), fails("In front", false, true));
+}

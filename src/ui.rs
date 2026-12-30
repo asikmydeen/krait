@@ -79,6 +79,8 @@ const KEY: &str = "on_key";
 const HEARD: &[(&str, &str, &str)] = &[("on_pointer", "POINTER", "pointer_in"), ("on_hover", "HOVER", "is_in_now"), ("on_focus", "FOCUS", "is_in_now"), ("on_scroll", "SCROLLED", "scroll_now"), ("on_frame", "FRAME", "ms_now")];
 /// What a view can ask about the system: the function, the method of `Frame`, and the variable that has the answer.
 const ASKED: [(&str, &str, &str); 2] = [("std::ui::is_dark", "is_dark", "__dark"), ("std::ui::less_motion", "less_motion", "__calm")];
+/// The same for files that are dropped on it. It is one like those of `ELEMENTS`.
+const DROP: (&str, &str) = ("on_drop", "DROP");
 const STYLE: &str = "std::ui::style";
 
 /// Whether `ui { }` has an element of this name. The loader asks for a name that the program
@@ -1391,8 +1393,10 @@ impl Lower {
                 self.has_ears = true;
                 self.said.properties.push((value.span, property.clone()));
                 self.set(if el.name == "list" { "set_show" } else { "set_show_label" }, own, value, here, site, out, place);
-            } else if let Some((_, event)) = el.events.iter().find(|(p, _)| *p == property) {
-                if is_window {
+            } else if let Some((_, event)) = el.events.iter().chain([&DROP]).find(|(p, _)| *p == property) {
+                if property == DROP.0 {
+                    site.make.push(run(ask("can_drop", vec![plus("__n", own, here)], here)));
+                } else if is_window {
                     // Only then it has a button for it.
                     site.make.push(run(ask("can_close", vec![plus("__n", own, here)], here)));
                 }
@@ -1400,6 +1404,7 @@ impl Lower {
                 let value_of = match *event {
                     "INPUT_TEXT" => Some("typed"),
                     "CHANGE" => Some("checked_now"),
+                    "DROP" => Some("dropped"),
                     _ => None,
                 };
                 let message = self.message(value, value_of, place);
@@ -1456,7 +1461,7 @@ impl Lower {
                 if constant { site.make.push(set) } else { out.push(set) }
             } else {
                 let common = if is_window { &[] } else { COMMON };
-                let has = el.properties.iter().chain(common).copied().chain(el.events.iter().map(|(p, _)| *p)).chain([KEY]).chain(HEARD.iter().map(|h| h.0)).chain(["class", "style"]);
+                let has = el.properties.iter().chain(common).copied().chain(el.events.iter().map(|(p, _)| *p)).chain([KEY, DROP.0]).chain(HEARD.iter().map(|h| h.0)).chain(["class", "style"]);
                 self.error(here, format!("`{}` has no property `{}`; it has {}, and those of CSS such as `width`", el.name, property, listed(has)));
             }
             seen.insert(property);

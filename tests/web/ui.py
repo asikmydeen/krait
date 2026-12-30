@@ -353,6 +353,29 @@ def alone(chrome, url, tmp):
             break
         time.sleep(0.01)
     check("what is in it", open(kept).read() != "saved\n" if os.path.exists(kept) else "there is no file")
+    # Files that are dropped: on a zone, on something in one that is disabled, and beside all.
+    files = [os.path.join(tmp, n) for n in ("note.txt", "50%.txt")]
+    shutil.copy(files[0], files[1])
+    look = "[getComputedStyle(named('Zone')).backgroundColor, document.querySelectorAll('[data-drop]').length]"
+
+    def carry(element, *kinds):
+        x, y = p.middle(element)
+        for kind in kinds:
+            p.call("Input.dispatchDragEvent", type=kind, x=x, y=y, data={"items": [], "files": files, "dragOperationsMask": 1})
+    p.click("named('Delete')")
+    p.click("document.querySelector('.q button:last-child')")
+    wants(p, "before files are dropped", "named('said').textContent", "deleted")
+    carry("named('Files')", "dragEnter", "dragOver")
+    wants(p, "files over a zone", look, ["rgb(0, 255, 0)", 1])
+    carry("named('Not here')", "dragOver")
+    wants(p, "files over a button that takes none now", look, ["rgba(0, 0, 0, 0)", 0])
+    carry("named('Not here')", "drop")
+    carry("named('Text')", "dragEnter", "dragOver", "drop")
+    p.js("new Promise(r=>setTimeout(r,200))")
+    wants(p, "files dropped beside it", "[named('said').textContent, location.pathname.length < 20]", ["deleted", True])
+    carry("named('Files')", "dragEnter", "dragOver", "drop")
+    wants(p, "files dropped on a zone", "named('said').textContent", "note.txt: 17 bytes; 50%.txt: 17 bytes; ")
+    wants(p, "a zone after that", look, ["rgba(0, 0, 0, 0)", 0])
     # A row that has the focus keeps it when others change places around it, and so does what is typed.
     p.click("named('Rows')")
     p.js("named('Drop 5').focus()")

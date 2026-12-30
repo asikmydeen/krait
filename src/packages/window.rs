@@ -5,7 +5,7 @@ use crate::objects::{self, Code, Object};
 use std::path::Path;
 
 /// The first one includes the others, by these names.
-const MAC: [(&str, &str); 9] = [
+const MAC: [(&str, &str); 10] = [
     ("window.m", include_str!("../../runtime/window.m")),
     ("window/shared.h", include_str!("../../runtime/window/shared.h")),
     ("window/events.c", include_str!("../../runtime/window/events.c")),
@@ -15,9 +15,10 @@ const MAC: [(&str, &str); 9] = [
     ("window/metal.m", include_str!("../../runtime/window/metal.m")),
     ("window/remake.c", include_str!("../../runtime/window/remake.c")),
     ("window/system.m", include_str!("../../runtime/window/system.m")),
+    ("window/drop.c", include_str!("../../runtime/window/drop.c")),
 ];
 /// The same for Linux.
-const LINUX: [(&str, &str); 16] = [
+const LINUX: [(&str, &str); 18] = [
     ("window/linux.c", include_str!("../../runtime/window/linux.c")),
     ("window/shared.h", include_str!("../../runtime/window/shared.h")),
     ("window/events.c", include_str!("../../runtime/window/events.c")),
@@ -27,6 +28,8 @@ const LINUX: [(&str, &str); 16] = [
     ("window/shaders/shaders.h", include_str!("../../runtime/window/shaders/shaders.h")),
     ("window/vulkan.c", include_str!("../../runtime/window/vulkan.c")),
     ("window/remake.c", include_str!("../../runtime/window/remake.c")),
+    ("window/drop.c", include_str!("../../runtime/window/drop.c")),
+    ("window/carry.c", include_str!("../../runtime/window/carry.c")),
     ("window/pango.c", include_str!("../../runtime/window/pango.c")),
     ("window/desktop.c", include_str!("../../runtime/window/desktop.c")),
     ("window/input.c", include_str!("../../runtime/window/input.c")),

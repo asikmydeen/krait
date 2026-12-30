@@ -13,3 +13,5 @@
 .turn { animation: turn 2s linear infinite }
 @keyframes turn { to { transform: rotate(360deg) } }
 @media (min-width: 700px) { .side { flex-direction: row } }
+.drop { padding: 4px }
+.drop:drop-target { background-color: #00ff00 }

@@ -1,4 +1,4 @@
-# What an app keeps and makes: folders, settings, files, pictures
+# What an app keeps and gets: folders, settings, files, pictures
 
 ```krait
 mod std;
@@ -40,3 +40,6 @@ Settings are one JSON file, and `localStorage` in a page. `s.problem` is not `""
 
     p.size() -> (i64, i64)              p.to_png() -> Result<String, String>, the bytes
     p.resized(300, 0) -> Result<Picture, String>    0 keeps the shape; p.to_jpeg(quality)
+
+Files that the user drops on any element: `column(class = "zone", on_drop = Msg::Added)` for a variant
+`Added(Vec<String>)`. CSS: `.zone:drop-target { .. }`. Tests: `w.drop_on("label", &paths)`.

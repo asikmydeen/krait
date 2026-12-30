@@ -1,0 +1,39 @@
+wait 200
+shot SHOT1
+carry 300 20
+carry 310 25
+shot SHOT2
+drop 310 25 /no/hosts|/no such/a%41 b|/x
+carry 50 60
+shot SHOT3
+drop 50 60 /no/tmp
+carry 50 60
+carry
+shot SHOT4
+drop 50 60 /no/tmp
+carry 50 120
+drop 50 120 /never
+carry 50 220
+drop 50 220 /beside
+carry 50 290
+drop 50 290 /row/one
+carry 50 60
+click 250 220
+shot SHOT5
+carry 50 150
+drop 50 150 /outer
+click 50 220
+carry 450 320
+drop 450 320 /asked
+carry 5 5
+drop 5 5 /behind
+key 2
+click 150 220
+wait 300
+window 1
+carry 250 180
+drop 250 180 /other
+window 0
+carry 50 20
+drop 50 20 /main
+quit
