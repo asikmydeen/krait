@@ -5226,7 +5226,8 @@ fn hidden_from_threads(t: &Type, checked: &Checked, closures: &[(Type, Vec<Type>
     seen.push(t.clone());
     match t {
         Type::Named(n) if n == port::PORT_END => None,
-        Type::Named(n) if n.starts_with("std::task::") && checked.opaque.contains_key(n) => Some("tasks and what they share stay on the thread that made them; give the thread a value that it can own".to_string()),
+        // A `Shared` of a thread would be a copy, whose changes nobody else sees.
+        Type::Named(n) if n.starts_with("std::task::") && (checked.opaque.contains_key(n) || n.starts_with("std::task::Shared<")) => Some("tasks and what they share stay on the thread that made them; give the thread a value that it can own".to_string()),
         Type::Named(n) if n == "std::io::Input" => Some("a `Reader` stays on the thread that made it; make it in the new one".to_string()),
         Type::Named(n) if checked.opaque.contains_key(n) => Some(format!("a `{}` stays on the thread that made it", n)),
         Type::Foreign(Lang::Js) => Some("a `Js` stays on the thread of `main`, the only one that can use JavaScript; give the thread a value of Krait".to_string()),

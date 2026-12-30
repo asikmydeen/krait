@@ -1891,13 +1891,13 @@ fn yes() -> Claim {
     Claim::All(Vec::new())
 }
 
-/// Whether nothing in it is left open.
 /// That one of the claims holds, without those that never do.
 fn one_of(mut all: Vec<Claim>) -> Claim {
     all.retain(|c| !matches!(c, Claim::Any(none) if none.is_empty()));
     if all.len() == 1 { all.remove(0) } else { Claim::Any(all) }
 }
 
+/// Whether nothing in it is left open.
 fn is_whole(c: &Claim) -> bool {
     match c {
         Claim::Unknown => false,

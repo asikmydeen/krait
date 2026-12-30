@@ -742,8 +742,9 @@ impl Pattern {
         match self {
             Pattern::Lit(e) => whole(e).map(|n| (Some(n), Some(n))),
             Pattern::Range { low, high, inclusive } => {
-                let high = high.as_ref().map(|e| whole(e).map(|n| if *inclusive { n } else { n - 1 }));
-                Some((low.as_ref().map(whole).unwrap_or(None), high.unwrap_or(None)))
+                // An end that is no number is not the same as none: all of this is unknown then.
+                let end = |e: &Option<Expr>| e.as_ref().map_or(Some(None), |e| whole(e).map(Some));
+                Some((end(low)?, end(high)?.map(|n| if *inclusive { n } else { n - 1 })))
             }
             _ => None,
         }

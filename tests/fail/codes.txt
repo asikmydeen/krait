@@ -181,6 +181,7 @@ rust_returns_view E_CHECK E_UNSUPPORTED
 rust_type_moved E_MOVED_VALUE
 rust_type_used E_CHECK E_MOVED_VALUE E_THREAD
 rust_wide_tuple E_CHECK
+shared_thread E_THREAD
 str_consume_method E_BORROW
 str_mut_method E_BORROW
 str_outlives_string E_TYPE_MISMATCH

@@ -824,6 +824,9 @@ for f in tests/pass/*.kr examples/*.kr; do
     fi
     before=$("$BIN" run --interp "$f" 2>&1 </dev/null)
     after=$("$BIN" run --interp "$TMP/fmt_a.kr" 2>&1 </dev/null)
+    # An error that the program prints may name its file.
+    copy="$TMP/fmt_a.kr"
+    after=${after//$copy/$f}
     if [ "$before" != "$after" ]; then
         echo "FAIL (fmt changed behaviour): $f"
         diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed 's/^/    /'

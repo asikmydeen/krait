@@ -1,0 +1,14 @@
+// A `Shared` stays on its thread: another one would have a copy, and nobody would see what it writes there.
+mod std;
+use std::task::{on_thread, Shared};
+
+struct Model { count: Shared<i64> }
+
+fn main() {
+    let s = Shared::new(1);
+    let other = s.clone();
+    join(spawn(|| { s.set(7); }));
+    println(other.get());
+    let m = Model { count: Shared::new(2) };
+    println(on_thread(|| -> i64 { m.count.get() }).await);
+}
