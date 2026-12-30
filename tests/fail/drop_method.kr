@@ -1,0 +1,3 @@
+struct File { fd: i64 }
+impl File { fn drop(&mut self) { println("closed", self.fd); } }
+fn main() { let f = File { fd: 3 }; println(f.fd); }

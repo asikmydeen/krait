@@ -30,14 +30,28 @@ pub fn desugar(program: &mut Program) -> Vec<(Span, String)> {
             own.insert(f.name.clone());
         }
     }
+    let mut drops = false;
     for item in &mut program.items {
         match item {
-            Item::Fn(f) => function(f, &own),
-            Item::Impl { methods, .. } => methods.iter_mut().for_each(|f| function(f, &own)),
+            Item::Fn(f) => drops |= function(f, &own),
+            Item::Impl { methods, .. } => methods.iter_mut().for_each(|f| drops |= function(f, &own)),
             _ => {}
         }
     }
+    if !drops {
+        idle_drops(program, &mut errors);
+    }
     errors
+}
+
+/// In a program that never calls `x.drop()`, a method of that name is meant to run by itself.
+fn idle_drops(program: &Program, errors: &mut Vec<(Span, String)>) {
+    for item in &program.items {
+        let Item::Impl { methods, ty, .. } = item else { continue };
+        for f in methods.iter().filter(|f| f.name == "drop" && !f.is_extern && matches!(f.params.as_slice(), [(this, _)] if this == "self")) {
+            errors.push((f.span, format!("nothing calls `{}::drop`, and no code of the program runs by itself when a value goes; {}", ty, crate::suggest::DROP)));
+        }
+    }
 }
 
 struct Sugar<'a> {
@@ -45,14 +59,18 @@ struct Sugar<'a> {
     functions: &'a HashSet<String>,
     bindings: HashSet<String>,
     unnamed: usize,
+    /// Whether something calls a method `drop`.
+    drops: bool,
 }
 
-fn function(f: &mut FnDecl, own: &HashSet<String>) {
-    let mut s = Sugar { functions: own, bindings: f.params.iter().map(|(n, _)| n.clone()).collect(), unnamed: 0 };
+/// Rewrites `f`, and says whether it calls a method `drop`.
+fn function(f: &mut FnDecl, own: &HashSet<String>) -> bool {
+    let mut s = Sugar { functions: own, bindings: f.params.iter().map(|(n, _)| n.clone()).collect(), unnamed: 0, drops: false };
     for e in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
         s.expr(e);
     }
     s.block(&mut f.body);
+    s.drops
 }
 
 impl Sugar<'_> {
@@ -141,6 +159,7 @@ impl Sugar<'_> {
                 self.block(&mut c.body);
             }
             ExprKind::Value(b) => self.block(b),
+            ExprKind::MethodCall(_, name, _) => self.drops |= name == "drop",
             ExprKind::Call(name, args) if !self.shadows(name) => {
                 for i in reads(name) {
                     let Some(a) = args.get_mut(*i) else { break };

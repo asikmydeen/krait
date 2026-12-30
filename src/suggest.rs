@@ -90,6 +90,9 @@ const SHARED: &str = "write `std::task::Shared::new(x)`: tasks that have a `clon
 const CHANNEL: &str = "write `std::task::Channel::new(8)`, a queue with room for 8 values";
 const ROUND: &str = "write `float_to_str(x, 2)` for a text with 2 decimals, or `floor(x + 0.5)`";
 
+/// What a method `drop` that nothing calls was meant for.
+pub const DROP: &str = "write `extern type File { drop: fclose }` for a handle of C, or `std::task::finally(|| { ... }, || { x.drop(); })` around the work that uses it";
+
 /// What to write for names that Rust and other languages have: what they are used
 /// on, `fn` for functions and paths, the names, and the hint. `tests/names_test.py`
 /// has an example of each.

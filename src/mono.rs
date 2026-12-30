@@ -449,6 +449,7 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
                 }
                 if let Some(tn) = &trait_name {
                     match registry.traits.get(tn) {
+                        None if tn == "Drop" => errors.push(MonoError { span, msg: format!("unknown trait `Drop`: no code of the program runs by itself when a value goes; {}", crate::suggest::DROP) }),
                         None => errors.push(MonoError { span, msg: format!("unknown trait `{}`", tn) }),
                         Some(sigs) => {
                             for sig in sigs.clone() {

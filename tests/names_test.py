@@ -538,6 +538,8 @@ MESSAGES = {
     "await_number": [(4, "type `i64` has no methods; only a task, a thread and an object of Python or JavaScript can be awaited: leave out the `.await`, or start a task with `async { ... }`")],
     "await_twice": [(5, "use of moved value `a`; it was given away at line 4, column 13: lend it there with `&a`")],
     "channel_type": [(5, "argument 1 of `std::task::Channel<i64>::send`: expected `i64`, found `str`; use `str_parse_int(...)`")],
+    "drop_method": [(2, "nothing calls `File::drop`, and no code of the program runs by itself when a value goes; write `extern type File { drop: fclose }` for a handle of C, or `std::task::finally(|| { ... }, || { x.drop(); })` around the work that uses it")],
+    "drop_trait": [(2, "unknown trait `Drop`: no code of the program runs by itself when a value goes; write `extern type File { drop: fclose }` for a handle of C, or `std::task::finally(|| { ... }, || { x.drop(); })` around the work that uses it")],
     "extern_abi": [(1, "expected `fn`, `struct` or `type` after `extern`, found string literal; leave out the name of the ABI: `extern fn f(x: i64) -> i64;` is a function of C"), (1, "expected `{`, found `;`")],
     "extern_javascript": [(1, "expected `fn`, `struct` or `type` after `extern`, found identifier `javascript`; write `extern js fn`")],
     "extern_type_by_value": [(2, "extern `use_it` parameter `h`: only numbers, `bool`, `CStr`, `Ptr`, functions and references to an `extern struct` or `extern type` can cross the C boundary, found `Handle`; take `&Handle`, since Krait keeps the value and frees it")],

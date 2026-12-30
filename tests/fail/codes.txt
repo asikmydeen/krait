@@ -36,6 +36,8 @@ const_mut_borrow E_IMMUTABLE
 const_range E_LITERAL_RANGE E_UNKNOWN_NAME
 const_type E_TYPE_MISMATCH E_UNKNOWN_NAME
 decreases E_CHECK
+drop_method E_CHECK
+drop_trait E_UNKNOWN_NAME
 dyn_contains_itself E_CHECK
 dyn_method_alias E_BORROW
 dyn_not_impl E_TYPE_MISMATCH

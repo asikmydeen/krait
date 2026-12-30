@@ -356,6 +356,8 @@ fn main() {
   path: `Vec::new()`, or `Vec::new<i64>()`.
 - `impl` also works on the builtin `String` type; `str` values can call the
   same methods.
+- A method with the name `drop` is no destructor. If it takes only `self` and nothing calls one, it is
+  an error: see [Memory](#23-not-implemented-yet).
 ### Traits
 
 ```krait
@@ -1531,7 +1533,8 @@ operand is actually evaluated, preserving short-circuit evaluation.
 - **Memory**: reference counting frees values at scope exit and for dropped
   temporaries, including temporaries on the right-hand side of `&&` / `||`
   (compiled into a helper so they are created and dropped only when that
-  operand is evaluated); there are no user-defined destructors.
+  operand is evaluated); there are no user-defined destructors: a method `drop` that nothing calls
+  is an error. An [`extern type`](#handles-of-c) names the function of C that frees it, and
   `std::task::finally` runs a function after some work, also after an error.
 - **Concurrency**: tasks run on one thread. There are no channels or locks between
   threads. A task is cancelled only where it allows that: a `std::task::Scope` stops its
