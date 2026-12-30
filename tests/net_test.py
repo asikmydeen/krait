@@ -1770,6 +1770,8 @@ PARTS = {name[5:]: f for name, f in list(globals().items()) if name.startswith("
 
 def main():
     global ARGS, TMP
+    # Whoever starts this in the background may have it ignored, and then the servers do so too, as they should.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("parts", nargs="*", metavar="part")
     p.add_argument("--short", action="store_true")

@@ -4,8 +4,10 @@ light
 wait 200
 shot SHOT1.png
 pass 150
+settle
 shot SHOT2.png
 pass 110
+settle
 shot SHOT3.png
 click 400 330
 click 480 330
@@ -17,8 +19,10 @@ click 682 293
 click 640 360
 click 60 50
 pass 100
+settle
 shot SHOT5.png
 pass 9640
+settle
 shot SHOT4.png
 click 670 330
 calm
