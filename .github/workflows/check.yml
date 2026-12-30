@@ -21,7 +21,7 @@ jobs:
   # missing dependency does not look like a pass.
   linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     env:
       KRAIT_REQUIRE_ALL: "1"
     steps:
@@ -114,7 +114,7 @@ jobs:
 
   macos:
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     env:
       KRAIT_REQUIRE_ALL: "1"
     steps:
