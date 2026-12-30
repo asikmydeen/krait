@@ -440,6 +440,11 @@ impl<'a> Core<'a> {
             ExprKind::Value(b) => return self.block(b, &mut env.clone(), End::Give),
             ExprKind::Index(base,at) => return env.read(base,at,true),
             ExprKind::Call(name,args) if name=="buffer_get" && args.len()==2 => return env.read(&args[0],&args[1],false),
+            // How the checker writes the call of a closure that has the name of a function.
+            ExprKind::CallValue(f, args) => match &f.kind {
+                ExprKind::Var(name) => return env.call(self, name, args, e.span).unwrap_or_else(|| Err(not_a_value(e))),
+                _ => return Err(not_a_value(e)),
+            },
             ExprKind::Call(name, args) => {
                 if let Some(result)=env.call(self,name,args,e.span) {return result;}
                 // A closure or a function of the program comes before the builtin.
