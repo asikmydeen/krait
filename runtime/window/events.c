@@ -166,17 +166,58 @@ int64_t kw_now_is(void) { return (int64_t)(kw_clock() * 1e6); }
 enum { MOST_TIMES = 100000 };
 static double kw_since, *kw_cpu, *kw_gpu;       /* the times of the GPU with the lock */
 static size_t kw_frames, kw_gpu_frames;
+/* What a frame is spent on: what the program does until it draws, drawing, room on the screen, and the commands for the GPU. `slow` is for
+   what of all that came before it the program took longest, and how long. */
+enum { PART_PROGRAM, PART_PAINT, PART_SCREEN, PART_GPU, PARTS };
+typedef struct { double until[PARTS], slow; int slow_kind; } kw_parts;
+static kw_parts kw_this_frame, kw_longest;
+static double kw_longest_since, kw_taken_at;    /* when the event was taken that the program has now, or 0 */
+static int kw_taken;
 static void kw_time_frames(void) {
     if (!getenv("KRAIT_UI_TIMES")) return;
     kw_cpu = calloc(MOST_TIMES, sizeof *kw_cpu);
     kw_gpu = calloc(MOST_TIMES, sizeof *kw_gpu);
     if (!kw_cpu || !kw_gpu) abort();
 }
+/* The program is done with the event that it had. */
+static void kw_time_event(void) {
+    if (kw_taken_at == 0) return;
+    double took = kw_real_clock() - kw_taken_at;
+    if (took > kw_this_frame.slow) { kw_this_frame.slow = took; kw_this_frame.slow_kind = kw_taken; }
+    kw_taken_at = 0;
+}
+/* It takes this one, or with EV_NONE the messages of its tasks. */
+static void kw_time_from(int kind) {
+    if (!kw_cpu) return;
+    kw_time_event();
+    kw_taken = kind;
+    kw_taken_at = kw_real_clock();
+    if (kw_since == 0) kw_since = kw_taken_at;
+}
+/* This part of the frame ends. A frame that is drawn a second time began with the first. */
+static void kw_time_part(int part) {
+    if (!kw_cpu || (part == PART_PROGRAM && kw_this_frame.until[part] > 0)) return;
+    if (part == PART_PROGRAM) kw_time_event();
+    kw_this_frame.until[part] = kw_real_clock();
+}
 /* A frame is ready for the GPU. */
 static void kw_time_frame(void) {
-    if (!kw_cpu || kw_on->shot || kw_frames == MOST_TIMES) return;
-    if (kw_since > 0) kw_cpu[kw_frames++] = kw_real_clock() - kw_since;
+    if (!kw_cpu) return;
+    kw_time_part(PART_GPU);
+    if (!kw_on->shot && kw_since > 0 && kw_frames < MOST_TIMES) {
+        double took = kw_cpu[kw_frames++] = kw_this_frame.until[PART_GPU] - kw_since;
+        if (took > kw_longest.until[PART_GPU] - kw_longest_since) { kw_longest = kw_this_frame; kw_longest_since = kw_since; }
+    }
     kw_since = 0;
+    kw_this_frame = (kw_parts){ 0 };
+}
+/* The program waits, and nothing that it did has to be drawn. With the lock. */
+static void kw_time_nothing(void) {
+    if (!kw_cpu) return;
+    kw_taken_at = 0;
+    for (size_t i = 0; i < kw_all_count; i++) if (kw_all[i]->is_wanted) return;
+    kw_since = 0;
+    kw_this_frame = (kw_parts){ 0 };
 }
 static void kw_gpu_took(double seconds) {
     if (!kw_gpu) return;
@@ -185,6 +226,24 @@ static void kw_gpu_took(double seconds) {
     pthread_mutex_unlock(&kw_lock);
 }
 static int kw_by_size(const void* a, const void* b) { double x = *(const double*)a, y = *(const double*)b; return x < y ? -1 : x > y; }
+static const char* kw_kind_name(int kind) {
+    switch (kind) {
+        case EV_NONE: return "a message of a task";
+        case EV_MOVE: case EV_LEAVE: return "the pointer";
+        case EV_DOWN: return "a press";
+        case EV_UP: return "a click";
+        case EV_SCROLL: return "scrolling";
+        case EV_KEY: case EV_TEXT: case EV_MARK: return "a key";
+        case EV_SIZE: return "a new size";
+        case EV_CLOSE: return "closing a window";
+        case EV_PICTURE: return "a picture";
+        case EV_TICK: return "what moves";
+        case EV_MENU: return "a menu item";
+        case EV_ANSWER: return "an answer";
+        case EV_READ: case EV_DO: case EV_WHERE: return "a screen reader";
+        default: return "the system";
+    }
+}
 static void kw_say_pictures(void);              /* draw.c */
 static void kw_say_times(void) {
     if (!kw_cpu || !kw_frames) return;
@@ -193,6 +252,8 @@ static void kw_say_times(void) {
     qsort(kw_cpu, n, sizeof *kw_cpu, kw_by_size);
     qsort(kw_gpu, g, sizeof *kw_gpu, kw_by_size);
     fprintf(stderr, "%zu frames, from event to drawn: median %.2f ms, 99%% %.2f ms, most %.2f ms; GPU: median %.2f ms, most %.2f ms\n", n, kw_cpu[n / 2] * 1e3, kw_cpu[n * 99 / 100] * 1e3, kw_cpu[n - 1] * 1e3, g ? kw_gpu[g / 2] * 1e3 : 0, g ? kw_gpu[g - 1] * 1e3 : 0);
+    const double* t = kw_longest.until;
+    fprintf(stderr, "the longest frame: %.2f ms in the program, of these %.2f ms for %s; %.2f ms to draw, %.2f ms until the screen had room, %.2f ms for the commands of the GPU\n", (t[PART_PROGRAM] - kw_longest_since) * 1e3, kw_longest.slow * 1e3, kw_kind_name(kw_longest.slow_kind), (t[PART_PAINT] - t[PART_PROGRAM]) * 1e3, (t[PART_SCREEN] - t[PART_PAINT]) * 1e3, (t[PART_GPU] - t[PART_SCREEN]) * 1e3);
     kw_say_pictures();
     pthread_mutex_unlock(&kw_lock);
 }
@@ -203,7 +264,7 @@ static void kw_say_times(void) {
 bool kw_await(void (*call)(void)) {
     pthread_mutex_lock(&kw_lock);
     bool waits = !kw_count || kw_all_waits();
-    if (waits) kw_waits = call;
+    if (waits) { kw_waits = call; kw_time_nothing(); }
     pthread_mutex_unlock(&kw_lock);
     return waits;
 }
@@ -221,7 +282,7 @@ int64_t kw_next(void) {
         pthread_mutex_unlock(&kw_lock);
         if (kw_e.kind >= EV_OWN) sys_own(&kw_e);
     } while (kw_e.kind >= EV_OWN);
-    if (kw_cpu && kw_e.kind && kw_since == 0) kw_since = kw_real_clock();
+    kw_time_from(kw_e.kind);
     if (kw_e.kind == EV_SHOT) {
         pthread_mutex_lock(&kw_lock);
         kw_win* w = kw_win_of(kw_e.window);

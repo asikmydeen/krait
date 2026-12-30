@@ -610,7 +610,11 @@ keeps it in its cache. Nothing of a browser is in there.
 - **Shortcuts** go to the menu bar of the system first, and to `std/ui/menu.kr` if that has none. What a text needs that is being typed in goes there before both.
 - **Scrolling**: a wheel or two fingers scroll the innermost element that can still go that way, for each direction by itself. A bar can be dragged,
   and comes to the pointer when that is pressed beside it. Keys that nobody takes scroll what is around the focus or the pointer.
-- `KRAIT_UI_TIMES=1` says at the end how long frames took. `KRAIT_UI_PLAY` plays events, see `tests/ui/window/`.
+- **A frame on a Mac** is shown by the main thread, together with the size of the window that it is for. Of several drawables that are presented in one transaction Core Animation
+  shows the first and drops the rest, and all that waits for the main thread runs in one. So only the newest frame waits, and each gets a transaction of its own (`mt_show_waiting`). When Metal has no drawable, the window
+  is drawn again.
+- `KRAIT_UI_TIMES=1` says at the end how long frames took, from the event or the message of a task on, and for the longest one what the time was spent on. `KRAIT_UI_PLAY` plays events, see `tests/ui/window/`.
+  `hang 100` keeps the main thread busy for so many milliseconds, and `seen 40 60` says which color the screen shows there, both on a Mac.
   On a Mac the window is on the screen meanwhile, but takes neither the focus nor, unless the play has `read at`, the real mouse, which goes to what is below it.
 
 On an Apple M5 Pro, a window of 900 x 640 points with a `list` of 1,000,000 rows took 0.36 ms from event to drawn frame (median of 607

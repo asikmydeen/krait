@@ -1583,6 +1583,7 @@ static void kw_start(int w, int h, double px) {
 
 /* Starts a frame, with the size that the window has now. */
 void kw_begin(void) {
+    kw_time_part(PART_PROGRAM);
     pthread_mutex_lock(&kw_lock);
     double w = kw_on->w, h = kw_on->h, px = kw_on->scale;
     kw_frame_size = kw_on->asked_size;
@@ -1632,12 +1633,14 @@ static void kw_wait_for_change(void) {
 bool kw_end(int64_t background) {
     if (!kw_on->shot) sys_over();
     if (kw_is_full) return false;
+    kw_time_part(PART_PAINT);
     pthread_mutex_lock(&kw_lock);
     kw_on->frames_drawn++;
     pthread_mutex_unlock(&kw_lock);
     bool is_shot = kw_on->shot;
     kw_wait_for_change();
     gpu_texture* target = gpu_begin(kw_shapes, kw_shape_count, kw_stops, kw_stop_count, kw_frame_w, kw_frame_h, is_shot);
+    kw_time_part(PART_SCREEN);
     kw_v4 clear = kw_nothing;
     if (background & 255) clear = (kw_v4){ (float)(background >> 24 & 255) / 255.0f, (float)(background >> 16 & 255) / 255.0f, (float)(background >> 8 & 255) / 255.0f, 1 };
     if (target) kw_encode_all(target, &clear, is_shot);
@@ -1646,6 +1649,13 @@ bool kw_end(int64_t background) {
     if (shows) sys_shows(kw_frame_size);
     gpu_end(kw_frame_size);
     if (shows) sys_shown();
+    if (!target && !is_shot) {
+        /* The screen gave nothing to draw into, so nobody saw this. A hidden window is drawn again when it is seen. */
+        pthread_mutex_lock(&kw_lock);
+        bool is_hidden = kw_on->is_hidden;
+        pthread_mutex_unlock(&kw_lock);
+        if (!is_hidden) kw_again_at(kw_on, kw_real_clock() + 0.1);
+    }
     if (!is_shot) return true;
     if (target) {
         int w = gpu_texture_width(target), h = gpu_texture_height(target);

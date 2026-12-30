@@ -1,0 +1,23 @@
+// Frames that the program draws while the main thread of the system is busy. Then all of them come to the screen in one turn, and the
+// newest one has to stay there although nothing else happens. tests/run.sh plays `newest.txt`, on a Mac.
+mod std;
+use std::ui::{Inbox, Ui};
+
+fn update(m: &mut i64, message: i64, inbox: &Inbox<i64>) {
+    m = message;
+    println("now", message);
+    if message == 1 {
+        let inbox = inbox.clone();
+        async { sleep_ms(80); inbox.send(2); sleep_ms(30); inbox.send(3); };
+    }
+}
+
+fn view(m: &i64) -> Ui<i64> {
+    ui {
+        button(label = "Begin", on_click = 1, width = "100%", height = "100%", background = match m { 0 => "#ff0000", 1 => "#0000ff", 2 => "#ffff00", _ => "#00ff00" }) {}
+    }
+}
+
+fn main() {
+    std::ui::run_with("Newest", 0, Inbox::new<i64>(), update, view);
+}

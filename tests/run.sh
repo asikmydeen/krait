@@ -1111,6 +1111,8 @@ if [ "$windows" = yes ]; then
     window "selecting in a window" select select
     KRAIT_UI_KEYS=linux window "selecting with the keys of Linux" select select_linux
     window "window with tasks" tasks tasks
+    # Several frames while the system is busy: the newest one has to be on the screen, not only drawn.
+    if [ "$SYSTEM" = Darwin ]; then window "newest frame of a window" newest newest; fi
     # Icons and images: the script writes them, and looks at what the window made of them.
     mkdir -p "$TMP/pictures"
     python3 -B "$W/pictures/pictures.py" make "$TMP/pictures"

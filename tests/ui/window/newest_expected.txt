@@ -1,0 +1,6 @@
+seen #f00
+now 1
+now 2
+now 3
+seen #0f0
+seen #0f0

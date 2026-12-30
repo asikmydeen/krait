@@ -213,9 +213,11 @@ static id<MTLCommandQueue> mt_queue;
     int64_t number;                             /* of the window */
     CAMetalLayer* layer;                        /* its size is of the main thread */
     /* With the lock: */
-    id<CAMetalDrawable> waiting;                /* drawn for a window that is being resized */
+    id<CAMetalDrawable> waiting;                /* the newest frame that the main thread did not show yet */
     int ahead;                                  /* how many frames the screen does not have yet, counted while there are other windows */
     int64_t given;
+    /* Only for the main thread: */
+    bool has_shown;                             /* the transaction that goes on has a frame of it */
 }
 @end
 @implementation MTScreen
@@ -267,13 +269,20 @@ static void mt_resize(MTScreen* s, double w, double h, double scale) {
     s->layer.contentsScale = scale;
     s->layer.drawableSize = CGSizeMake(round(w * scale), round(h * scale));
 }
-/* Shows the frame that was made for a new size, if nobody did that yet. */
-static void mt_show_waiting(MTScreen* s) {
+/* Shows the newest frame, if nobody did that yet. Of several frames in one transaction the system shows the first and drops
+   the others, and what runs in one turn of the main thread is in one transaction. So each has one of its own. Only a frame for a new
+   size stays in the one that is there, which brings the window its size. */
+static void mt_show_waiting(MTScreen* s, bool is_resized) {
     pthread_mutex_lock(&kw_lock);
     id<CAMetalDrawable> d = s->waiting;
     s->waiting = nil;
     pthread_mutex_unlock(&kw_lock);
+    if (!d) return;
+    if (s->has_shown) [CATransaction flush];
     [d present];
+    s->has_shown = is_resized;
+    if (is_resized) kw_later(^{ if (s->has_shown) [CATransaction flush]; s->has_shown = false; });
+    else [CATransaction flush];
 }
 /* The layer goes with its last frame. */
 static void gpu_close(gpu_screen* s) {
@@ -509,17 +518,16 @@ static void gpu_end(int64_t size_number) {
         if (drawable) mt_goes(s, drawable);
         NS_VALID_UNTIL_END_OF_SCOPE id<CAMetalDrawable> old = nil;      /* as in `gpu_close` */
         pthread_mutex_lock(&kw_lock);
-        bool is_new = size_number > kw_on->shown_size;
-        if (is_new) {
-            kw_on->shown_size = size_number;
+        if (drawable) {
             old = s->waiting;
             s->waiting = drawable;
+        }
+        if (size_number > kw_on->shown_size) {
+            kw_on->shown_size = size_number;
             pthread_cond_broadcast(&kw_drawn);
         }
         pthread_mutex_unlock(&kw_lock);
-        /* Metal shows it with the size of the window. If nobody waited for it, it is shown now. */
-        if (is_new) kw_later(^{ mt_show_waiting(s); });
-        else if (s->layer.presentsWithTransaction) kw_later(^{ [drawable present]; });
-        else [drawable present];
+        /* One that waits for a new size shows it with that. If nobody did, it is shown now. */
+        if (drawable) kw_later(^{ mt_show_waiting(s, false); });
     }
 }

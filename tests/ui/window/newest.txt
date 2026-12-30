@@ -1,0 +1,10 @@
+wait 300
+seen 40 60
+click 40 60
+hang 250
+wait 300
+seen 40 60
+size 420 300
+wait 200
+seen 400 280
+quit

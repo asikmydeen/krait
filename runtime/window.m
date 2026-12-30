@@ -6,6 +6,7 @@
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <dlfcn.h>
 #include "window/shared.h"
 #include "window/events.c"
 #include "window/draw.c"
@@ -544,7 +545,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     pthread_mutex_lock(&kw_lock);
     while (w->shown_size < mine) if (pthread_cond_timedwait(&kw_drawn, &kw_lock, &until)) break;
     pthread_mutex_unlock(&kw_lock);
-    mt_show_waiting(own->screen);
+    mt_show_waiting(own->screen, true);
 }
 @end
 
@@ -945,6 +946,23 @@ static void kw_play_focus(KWOwn* o) {
     kw_front = o;
     kw_push((kw_event){ .kind = EV_FOCUS, .window = o->number, .key = 1 });
 }
+/* What the screen shows of the window at this place, from its upper left corner on: a digit for red, green and blue. A program may always
+   look at its own windows. The SDK does not name the function any more, but systems have it. */
+static void kw_play_seen(NSWindow* window, double x, double y) {
+    CGImageRef (*look)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    CGImageRef all = look ? look(CGRectNull, kCGWindowListOptionIncludingWindow, (uint32_t)window.windowNumber, kCGWindowImageBoundsIgnoreFraming) : NULL;
+    if (!all) { printf("seen: nothing\n"); return; }
+    double w = window.frame.size.width, h = window.frame.size.height, bar = h - window.contentView.frame.size.height;
+    uint8_t p[4] = { 0 };
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(p, 1, 1, 8, 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextDrawImage(c, CGRectMake(-x, y + bar - h, w, h), all);
+    printf("seen #%x%x%x\n", (p[0] + 8) / 17, (p[1] + 8) / 17, (p[2] + 8) / 17);
+    CGContextRelease(c);
+    CGColorSpaceRelease(space);
+    CGImageRelease(all);
+}
+
 /* Events for tests, as if a user had made them: `click 20 40;type tea;key 1;wait 100;shot a.png;quit`.
    `type` alone is a space, and `settle` waits until all pictures are there. `window 1` chooses the first window beside the main one, in the
    order in which they were opened, for the steps after it, and `window 0` that again. `windows` says which there are, and `close` presses the button that
@@ -1045,6 +1063,10 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     } else if ([what isEqualToString:@"close"]) {
         if (window.styleMask & NSWindowStyleMaskClosable) [window performClose:nil]; else printf("close: it has no button for that\n");
     } else if ([what isEqualToString:@"wait"]) { wait = w[1].doubleValue / 1000;
+    } else if ([what isEqualToString:@"hang"]) {
+        /* `hang 100`: the main thread does nothing for so many milliseconds, as when the system is slow. */
+        usleep((useconds_t)(w[1].doubleValue * 1000));
+    } else if ([what isEqualToString:@"seen"]) { kw_play_seen(window, w[1].doubleValue, w[2].doubleValue);
     } else if ([what isEqualToString:@"settle"]) {
         if (!kw_is_settled()) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 50), dispatch_get_main_queue(), ^{ kw_play(steps, i); }); return; }
     } else if ([what isEqualToString:@"shot"]) { kw_push((kw_event){ .kind = EV_SHOT, .window = number, .text = strdup(w[1].UTF8String) }); wait = 0.2;
