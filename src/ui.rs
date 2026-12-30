@@ -22,11 +22,13 @@ pub mod files;
 mod fonts;
 mod icons;
 mod page;
+mod picture;
 mod style;
 mod svg;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::ast::*;
 use page::Place as Layer;
@@ -297,10 +299,11 @@ impl Looks {
                 Problem { at: At::File(manifest.clone(), line), msg, is_style: true }
             })?;
             // As `krait.toml` has it.
-            let folder = std::path::Path::new(&manifest).parent().unwrap_or(std::path::Path::new(""));
+            let folder = std::path::Path::new(&manifest).parent().unwrap_or(Path::new(""));
             self.files.push(f.strip_prefix(folder).map_or(name.clone(), |p| p.display().to_string()));
             self.folders.push(f.parent().unwrap_or(std::path::Path::new("")).to_path_buf());
             sheet.read(&text, self.files.len() - 1).map_err(|(line, msg)| Problem { at: At::File(name, line), msg, is_style: true })?;
+            sheet.name_from(self.files.len() - 1, f.parent().unwrap_or(Path::new("")));
         }
         self.sheets.insert(package, sheet);
         Ok(package)
@@ -317,7 +320,10 @@ impl Looks {
             self.to_page(package, layer, id, &words);
             return Ok(id);
         }
-        let mut look = style::look(&self.sheets[&package], &words).map_err(|e| {
+        let files = RefCell::new(std::mem::take(&mut self.named));
+        let look = style::look(&self.sheets[&package], &files, &words);
+        self.named = files.into_inner();
+        let mut look = look.map_err(|e| {
             let mut msg = e.message;
             if let Some(s) = e.spot {
                 msg = format!("{} ({}:{})", msg, self.files[s.file], s.line);
@@ -360,7 +366,7 @@ impl Looks {
     fn color(&mut self, text: &str, span: Span) -> Result<i64, Problem> {
         let package = self.open(span)?;
         let wrong = |msg: String| Problem { at: At::Program(span), msg, is_style: true };
-        let look = style::own(&self.sheets[&package], &[("background-color".to_string(), text.to_string())]).map_err(|(_, msg)| wrong(msg))?;
+        let look = style::own(&self.sheets[&package], &RefCell::default(), &[("background-color".to_string(), text.to_string())]).map_err(|(_, msg)| wrong(msg))?;
         match look.color() {
             Some(c) => Ok(c),
             None if look.rows.len() > 1 => Err(wrong(format!("`{}` is another color when the window is dark or has another size, and a drawing does not notice; ask `std::ui::is_dark()`, and write both", text))),
@@ -370,7 +376,7 @@ impl Looks {
 
     fn to_page(&mut self, package: usize, layer: Layer, id: i64, words: &str) {
         if let Some(page) = &mut self.page {
-            page.classes(&self.sheets[&package], package, layer, id, words);
+            page.classes(&self.sheets[&package], &self.named, package, layer, id, words);
         }
     }
 
@@ -378,8 +384,13 @@ impl Looks {
     /// `is_choice` says that it is one of several values that the program chooses.
     fn own(&mut self, properties: &[(String, String, Span)], is_choice: bool) -> Result<i64, Problem> {
         let package = self.open(properties[0].2)?;
-        let pairs: Vec<(String, String)> = properties.iter().map(|(n, v, _)| (n.clone(), v.clone())).collect();
-        let mut look = style::own(&self.sheets[&package], &pairs).map_err(|(i, msg)| {
+        // In a program paths are from the folder with `krait.toml`.
+        let folder = self.packages.get(package).and_then(|p| Path::new(&p.1).parent()).unwrap_or(Path::new(""));
+        let pairs: Vec<(String, String)> = properties.iter().map(|(n, v, _)| (n.clone(), if v.contains("url(") { picture::text_from(v, folder) } else { v.clone() })).collect();
+        let files = RefCell::new(std::mem::take(&mut self.named));
+        let look = style::own(&self.sheets[&package], &files, &pairs);
+        self.named = files.into_inner();
+        let mut look = look.map_err(|(i, msg)| {
             let (name, _, span) = &properties[i];
             Problem { at: At::Program(*span), msg: format!("`{}`: {}", name.replace('-', "_"), msg), is_style: true }
         })?;
@@ -392,7 +403,7 @@ impl Looks {
         let id = self.table.add(look);
         if let Some(page) = &mut self.page {
             let sheet = &self.sheets[&package];
-            if is_choice { page.choice(sheet, package, id, &pairs[0]) } else { page.own(sheet, package, id, &pairs) }
+            if is_choice { page.choice(sheet, &self.named, package, id, &pairs[0]) } else { page.own(sheet, &self.named, package, id, &pairs) }
         }
         Ok(id)
     }
@@ -590,6 +601,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         return Err(l.errors);
     }
     l.has_stuck |= l.looks.table.has_sticky();
+    let has_tiles = l.looks.table.has_tiles();
     // A page has all that as CSS and SVG, which the program does not see.
     if let Some(page) = l.looks.page.take() {
         crate::web::keep(crate::web::Looks {
@@ -614,10 +626,11 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         ("std::ui::fonts::names", l.looks.fonts.names()),
     ];
     // These say whether something is there that this program does not have.
-    let switches: [(bool, &[&str]); 7] = [
+    let switches: [(bool, &[&str]); 8] = [
         (l.has_ears, &["std::ui::pointer::is_used"]),
         (l.has_talls, &["std::ui::rows::is_used"]),
         (l.has_stuck, &["std::ui::stuck::is_used"]),
+        (has_tiles, &["std::ui::tiles::is_used", "std::ui::tiles::has_tiles"]),
         (l.has_canvas, &["std::ui::canvas::is_used"]),
         (l.has_gauges, &["std::ui::gauge::is_used", "std::ui::gauge::is_gauge", "std::ui::gauge::is_held"]),
         (l.has_tabs, &["std::ui::tabs::is_used"]),

@@ -840,6 +840,8 @@ fn main() {
   colors stay. Paths and all basic shapes work, with groups, `transform`, lines and `opacity`. Gradients, texts, `use`, masks, filters, dashes and CSS are errors.
 - **An image** is as large as its picture has pixels. With one of `width` and `height`, or limits such as `max_width = "100%"`, it keeps its shape. `object_fit` and
   `object_position` say what becomes of a picture that has another shape than its element. A photo is turned as its camera was.
+- **A picture behind what is in an element** is `background_image = "url(img/leaves.png)"`, with `background_size = "cover"`, `background_position` and `background_repeat` as in CSS. That is a
+  constant: the file goes into the program, from the folder with `krait.toml`, and has to be there when it is compiled. In a file of CSS the path is from where that file is.
 - In a window a file is read in the background, and until then the image has the size that its properties give it, or none. One that cannot be read shows nothing, and is
   named once on stderr. When the file changes while it is shown, the new one is shown. All formats of the system work. A GIF, APNG or WebP that moves does so from when it is
   shown for the first time, as often as the file says; if the user wants less motion, only its first picture is shown.

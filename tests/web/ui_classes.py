@@ -67,6 +67,9 @@ def differs(ours, theirs):
             if k == "animation":
                 # Only its name is another one.
                 x, y = x[1:] + [x[0] == "none"], y[1:] + [y[0] == "none"]
+            if k == "background-image":
+                # Each has its files somewhere else.
+                x, y = (re.sub(r"[^\"]*/|\?v=\w+", "", v) for v in (x, y))
             colors = k.endswith("color") or k == "shadows"
             if not same(x, y, 1 if colors else 0.15 if k == "place" else 0.03):
                 return "`%s` of element %d is %s, and should be %s" % (k, i, x, y)
@@ -80,6 +83,7 @@ def batch(chrome, number, classes, css, args, tmp):
     size, dark = (r.choice([360, 700, 900, 1200]), 600), r.random() < 0.4
     folder = os.path.join(tmp, "w%d" % number)
     os.makedirs(folder)
+    cc.write_pictures(folder)
     for name, text in [("app.css", css), ("krait.toml", '[package]\nname = "x"\n\n[ui]\nstyles = ["app.css"]\n'), ("main.kr", program(trees))]:
         with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
             f.write(text)

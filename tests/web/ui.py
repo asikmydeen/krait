@@ -485,6 +485,8 @@ def played(chrome, name, program, size, args, tmp, play=None, touches=False):
             look["prefers-reduced-motion" if what == "calm" else "prefers-color-scheme"] = "reduce" if what == "calm" else what
             p.call("Emulation.setEmulatedMedia", features=[{"name": k, "value": v} for k, v in look.items()])
         elif what == "shot":
+            # Pictures in a background come when they have been read.
+            p.js("new Promise(r=>setTimeout(r,200))")
             shots.append(os.path.join(args.pictures or tmp, name + "-" + rest[0] + ("" if rest[0].endswith(".png") else ".png")))
             p.picture(shots[-1])
         elif what == "wait" and int(rest[0]) > 200:
@@ -598,6 +600,13 @@ def told(chrome, args, tmp):
         want = (["false false"] + says, log)
         check("what a browser is told", got != want and f"{got}\nand should be\n{want}")
         p.close()
+
+
+def surfaces(chrome, args, tmp):
+    """What stands in a background: the script that looks at the window looks at the page too."""
+    folder = os.path.join(ROOT, "tests/ui/window/surfaces")
+    shots = played(chrome, "surfaces", os.path.join(folder, "main.kr"), (600, 240), args, tmp, os.path.join(folder, "events"))
+    looked_at("pictures of surfaces", "surfaces/surfaces.py", ["check", *shots])
 
 
 def refused(args, tmp):
@@ -744,7 +753,7 @@ def main():
             if args.measure:
                 return measure(chrome, args, tmp)
             refused(args, tmp)
-            for name, of in [("told", told), ("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched), ("rows", scrolled), ("sticky", kept)]:
+            for name, of in [("told", told), ("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched), ("rows", scrolled), ("sticky", kept), ("surfaces", surfaces)]:
                 if not args.only or args.only == name:
                     of(chrome, args, tmp)
             for name, folder, steps, size in [("tasks", "examples/ui/tasks", TASKS, (900, 640)), ("covers", "examples/ui/covers", COVERS, (860, 560)), ("all", "tests/web/ui", ALL, (800, 600))]:

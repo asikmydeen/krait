@@ -280,6 +280,20 @@ static void kw_lay_stops(float length, bool repeats, int space, int way) {
     kw_said_count = 0;
 }
 
+/* Where the next gradient or picture of a background is, and how far it is from one to the next: 0 along an axis where there is only one. */
+static bool kw_has_tile;
+static kw_v4 kw_next_tile, kw_next_step;
+/* These lengths are 64 times finer than others. */
+void kw_tile(int64_t x, int64_t y, int64_t w, int64_t h, int64_t by_x, int64_t by_y) {
+    double f = kw_px / 4096;
+    float left = roundf((float)((double)x * f)), top = roundf((float)((double)y * f));
+    kw_has_tile = true;
+    /* What is there once has its edges on whole pixels. Of many the last one would be too far away then. */
+    kw_next_tile = (kw_v4){ left, top, by_x > 0 ? (float)((double)w * f) : fmaxf(roundf((float)((double)w * f)), 1), by_y > 0 ? (float)((double)h * f) : fmaxf(roundf((float)((double)h * f)), 1) };
+    kw_next_step = (kw_v4){ (float)((double)by_x * f), (float)((double)by_y * f), 0, 0 };
+}
+static void kw_put_tile(kw_shape* s) { s->sides[1] = kw_next_tile; s->sides[2] = kw_next_step; kw_has_tile = false; kw_has_rare = true; }
+
 /* A box with the corners, borders and stops that were said before. */
 void kw_fill(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color, double angle) {
     kw_shape* s = kw_add(SH_BOX);
@@ -294,6 +308,8 @@ void kw_fill(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color, double a
     int space = (int)(how / 4 % 4);
     /* How far the middle of what is in the border is from that of the box. */
     float right = (s->widths.w - s->widths.y) / 2, down = (s->widths.x - s->widths.z) / 2;
+    bool has_tile = kw_has_tile;
+    if (has_tile) { wide = fmaxf(kw_next_tile.z, 1e-3f); high = fmaxf(kw_next_tile.w, 1e-3f); right = down = 0; kw_put_tile(s); }
     kw_has_rare |= kind == 2 || how & 1 || space;
     for (int i = 0; i < 4; i++) kw_has_rare |= kw_each(&s->widths)[i] > 0 && s->sides[i].w < 1;
     s->more.x = (float)(kind == 0 ? SH_GRADIENT : kind == 1 ? SH_RADIAL : SH_CONIC);
@@ -310,7 +326,7 @@ void kw_fill(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color, double a
         if (kind == 2) s->uv.z = (float)(angle / 360);
         else length = kw_gradient_at.z;
     }
-    s->from = (kw_v4){ (float)kw_stop_count, (float)(how & 1), (float)space, 0 };
+    s->from = (kw_v4){ (float)kw_stop_count, (float)(how & 1), (float)space, has_tile };
     kw_lay_stops(length, how & 1, space, (int)(how / 16));
     s->more.w = (float)kw_stop_count - s->from.x;
     if (s->more.w < 2) s->from.y = 0;
@@ -1154,25 +1170,46 @@ static void kw_photo(gpu_texture* t, kw_v4 whole, kw_v4 room, kw_v4 radius, doub
     s->color.w = kw_opacity;
 }
 
+/* The texture of a picture that is shown with this size, or NULL if it is still on its way or cannot be seen. */
+static gpu_texture* kw_picture_now(const char* p, int64_t n, int64_t ident, kw_v4 size, bool is_seen, double* change) {
+    kw_picture_of* e = kw_picture_for(p, n, ident);
+    kw_uses(e);
+    /* One size for many, so that not each step of a window that gets larger decodes it again. */
+    int64_t side = 64;
+    while ((float)side < fmaxf(size.z, size.w) && side < MOST_PIXELS) side *= 2;
+    pthread_mutex_lock(&kw_lock);
+    kw_watch(e);
+    *change = INFINITY;
+    gpu_texture* t = e->moving && is_seen ? kw_moving_now(e, change) : e->texture;
+    bool is_small = e->side < (e->wide ? kw_least(side, kw_most(e->wide, e->high)) : side);
+    if (is_seen && is_small && !e->is_busy && !e->is_bad) kw_load_from(e, p, n, side);
+    pthread_mutex_unlock(&kw_lock);
+    return is_seen ? t : NULL;
+}
+
 /* A picture that is `wide` and `high`, of which can be seen what is in the box `x` `y` `w` `h`. That
    has the corners that were said before. */
 void kw_picture(const char* p, int64_t n, int64_t ident, int64_t x, int64_t y, int64_t w, int64_t h, int64_t left, int64_t top, int64_t wide, int64_t high) {
     if (!n) return;
-    kw_picture_of* e = kw_picture_for(p, n, ident);
-    kw_uses(e);
     kw_v4 whole = kw_box(left, top, wide, high), room = kw_box(x, y, w, h);
-    /* One size for many, so that not each step of a window that gets larger decodes it again. */
-    int64_t side = 64;
-    while ((float)side < fmaxf(whole.z, whole.w) && side < MOST_PIXELS) side *= 2;
-    bool is_seen = whole.z >= 1 && whole.w >= 1 && room.z >= 1 && room.w >= 1;
-    pthread_mutex_lock(&kw_lock);
-    kw_watch(e);
-    double change = INFINITY;
-    gpu_texture* t = e->moving && is_seen ? kw_moving_now(e, &change) : e->texture;
-    bool is_small = e->side < (e->wide ? kw_least(side, kw_most(e->wide, e->high)) : side);
-    if (is_seen && is_small && !e->is_busy && !e->is_bad) kw_load_from(e, p, n, side);
-    pthread_mutex_unlock(&kw_lock);
-    if (is_seen && t) kw_photo(t, whole, room, kw_next_radius, change);
+    double change;
+    gpu_texture* t = kw_picture_now(p, n, ident, whole, whole.z >= 1 && whole.w >= 1 && room.z >= 1 && room.w >= 1, &change);
+    if (t) kw_photo(t, whole, room, kw_next_radius, change);
+}
+
+/* A picture as the background of a box, with the corners and the place that were said before. */
+void kw_tiles(const char* p, int64_t n, int64_t ident, int64_t x, int64_t y, int64_t w, int64_t h) {
+    kw_v4 room = kw_box(x, y, w, h);
+    double change;
+    gpu_texture* t = n ? kw_picture_now(p, n, ident, kw_next_tile, kw_next_tile.z > 0 && kw_next_tile.w > 0 && room.z >= 1 && room.w >= 1, &change) : NULL;
+    if (!t) { kw_has_tile = false; return; }
+    kw_photos = kw_grown(kw_photos, kw_photo_count, &kw_photo_room, sizeof *kw_photos);
+    kw_photos[kw_photo_count++] = (kw_photo_of){ t, kw_shape_count, kw_in, change, 0 };
+    kw_shape* s = kw_add(SH_TILES);
+    s->box = room;
+    s->radius = kw_corners(kw_next_radius, room);
+    s->color.w = kw_opacity;
+    kw_put_tile(s);
 }
 
 static int kw_by_use(const void* a, const void* b) { int64_t x = (*(kw_picture_of* const*)a)->used, y = (*(kw_picture_of* const*)b)->used; return x < y ? -1 : x > y; }
@@ -1395,7 +1432,7 @@ static uint64_t kw_key(int i) {
             s.from.x = 0;
             h = kw_mixed(h, &s, sizeof s);
             if (count) h = kw_mixed(h, kw_stops + from, count * sizeof *kw_stops);
-            if (s.more.x == SH_PHOTO || s.more.x == SH_DRAWN) { size_t p = kw_photo_from(j); if (p < kw_photo_count && kw_photos[p].shape == j) { uint64_t t = kw_photos[p].key ? kw_photos[p].key : gpu_texture_number(kw_photos[p].texture); h = kw_mixed(h, &t, sizeof t); } }
+            if (s.more.x == SH_PHOTO || s.more.x == SH_DRAWN || s.more.x == SH_TILES) { size_t p = kw_photo_from(j); if (p < kw_photo_count && kw_photos[p].shape == j) { uint64_t t = kw_photos[p].key ? kw_photos[p].key : gpu_texture_number(kw_photos[p].texture); h = kw_mixed(h, &t, sizeof t); } }
         }
     }
     return h ? h : 1;

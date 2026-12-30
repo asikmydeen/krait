@@ -2,9 +2,11 @@
 //! window that makes a difference, a row of properties with numbers. `std/ui/style.kr` reads
 //! them with the same numbers (`Property`). No CSS is left when a program runs.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::css::{self, closing, split, trim, Condition, Declaration, Rule, Sheet, Spot, Token};
+use super::files::Files;
 use super::fonts;
 
 /// One property of a row: which it is, the kind of its value, and two numbers.
@@ -71,6 +73,9 @@ mod p {
     pub const GRADIENT_OF: i64 = 152; pub const STOP_AT: i64 = 153; pub const HINT: i64 = 154;
     /// The last `STOP` in OKLab, times 1,000,000, when it was said as light: what no screen has can still be on the way.
     pub const STOP_LIGHT: i64 = 155;
+    /// Lists with one entry (or two, for x and y) for each picture of the background, after one for the property.
+    pub const BACKGROUND_SIZE: i64 = 160; pub const BACKGROUND_SIZE_OF: i64 = 161; pub const BACKGROUND_AT: i64 = 163; pub const BACKGROUND_AT_OF: i64 = 164;
+    pub const BACKGROUND_REPEAT: i64 = 166; pub const BACKGROUND_REPEAT_OF: i64 = 167;
     /// Only here: whether the line of a border (of four) or outline is `none`, whatever its width.
     pub const NO_BORDER: i64 = 200; pub const NO_OUTLINE: i64 = 204;
 }
@@ -91,6 +96,11 @@ const DROP_SHADOW: i64 = 10;
 const LINEAR: i64 = 0;
 const RADIAL: i64 = 1;
 const CONIC: i64 = 2;
+/// A file, by its number. Its `GRADIENT_SIZE` is that of the picture in it.
+const PICTURE: i64 = 3;
+// Kinds of the first `BACKGROUND_SIZE_OF`.
+const COVER: i64 = 20;
+const CONTAIN: i64 = 21;
 const REPEATS: i64 = 1;
 const CIRCLE: i64 = 2;
 /// Times one of `SPACES`.
@@ -189,6 +199,11 @@ impl Table {
         })
     }
 
+    /// Whether there is a picture in a background, or a gradient that does not just fill it.
+    pub fn has_tiles(&self) -> bool {
+        self.rows[2].iter().flatten().any(|e| (p::BACKGROUND_SIZE..=p::BACKGROUND_REPEAT_OF).contains(&e[0]) || e[0] == p::GRADIENT_OF && e[1] == PICTURE)
+    }
+
     /// Whether something that the program uses is `sticky`.
     pub fn has_sticky(&self) -> bool {
         self.rows[0].iter().flatten().any(|e| e[0] == p::ABSOLUTE && e[2] == 3)
@@ -276,13 +291,13 @@ fn group(id: i64) -> usize {
 }
 
 /// The rows for properties that an element has itself: `width = "50%"`.
-pub fn own(sheet: &Sheet, properties: &[(String, String)]) -> Result<Look, (usize, String)> {
+pub fn own(sheet: &Sheet, files: &RefCell<Files>, properties: &[(String, String)]) -> Result<Look, (usize, String)> {
     let mut rule = Rule { class: Some(String::new()), part: 0, when: Condition::ALWAYS, declarations: Vec::new(), layer: Vec::new(), specificity: 0, order: 0, problem: None };
     for (i, (name, value)) in properties.iter().enumerate() {
         let value = css::value(value).map_err(|msg| (i, msg))?;
         rule.declarations.push(Declaration { name: name.clone(), value, is_important: false, spot: Spot { file: 0, line: i } });
     }
-    rows(sheet, vec![&rule], 0, "").map_err(|e| (e.spot.map_or(0, |s| s.line), e.message))
+    rows(sheet, files, vec![&rule], 0, "").map_err(|e| (e.spot.map_or(0, |s| s.line), e.message))
 }
 
 /// The numbers of a property that a program can compute, and what it computes.
@@ -356,12 +371,12 @@ pub fn is_property(name: &str) -> bool {
 }
 
 /// Those that `computed` does not have.
-const PROPERTIES: [&str; 86] = [
+const PROPERTIES: [&str; 89] = [
     "display", "flex-direction", "flex-wrap", "flex-flow", "flex", "aspect-ratio", "align-items", "align-self", "align-content", "justify-content",
     "justify-items", "justify-self", "place-items", "place-self", "place-content", "grid-template-columns", "grid-template-rows", "grid-auto-columns",
     "grid-auto-rows", "grid-auto-flow", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end", "position",
     "overflow", "overflow-x", "overflow-y", "box-sizing", "visibility", "white-space", "font-style", "text-align", "text-decoration", "text-decoration-line",
-    "text-overflow", "font-family", "background-image", "border", "border-style", "border-top-left-radius", "border-top-right-radius",
+    "text-overflow", "font-family", "background-image", "background-size", "background-position", "background-repeat", "border", "border-style", "border-top-left-radius", "border-top-right-radius",
     "border-bottom-right-radius", "border-bottom-left-radius", "box-shadow", "cursor", "outline-offset", "outline-style", "outline", "inline-size",
     "block-size", "min-inline-size", "max-inline-size", "border-start-start-radius", "translate", "transform", "transform-origin", "transform-style",
     "perspective-origin", "backface-visibility", "filter", "backdrop-filter", "transition", "transition-property", "transition-duration",
@@ -376,7 +391,9 @@ fn changing(name: &str) -> Vec<i64> {
     let can = |id: &i64| matches!(id, 6..=8 | 10..=15 | 17..=34 | 80..=95 | 110..=129) || *id == p::COLOR;
     match name {
         "all" => return vec![0],
-        "background" => return vec![p::BACKGROUND, p::GRADIENT],
+        "background" => return vec![p::BACKGROUND, p::GRADIENT, p::BACKGROUND_SIZE, p::BACKGROUND_AT],
+        "background-size" => return vec![p::BACKGROUND_SIZE],
+        "background-position" => return vec![p::BACKGROUND_AT],
         "background-image" => return vec![p::GRADIENT],
         "flex" => return vec![p::GROW, p::SHRINK, p::BASIS],
         "inline-size" => return vec![p::SIZE],
@@ -435,7 +452,7 @@ pub fn declarations<'s>(sheet: &'s Sheet, text: Option<&str>, part: usize) -> Ve
 }
 
 /// The rows for the classes in `text`.
-pub fn look(sheet: &Sheet, text: &str) -> Result<Look, Wrong> {
+pub fn look(sheet: &Sheet, files: &RefCell<Files>, text: &str) -> Result<Look, Wrong> {
     let mut rules: Vec<&Rule> = Vec::new();
     for class in text.split_whitespace() {
         let own: Vec<&Rule> = sheet.rules.iter().filter(|r| r.class.as_deref() == Some(class)).collect();
@@ -454,7 +471,7 @@ pub fn look(sheet: &Sheet, text: &str) -> Result<Look, Wrong> {
         }
     }
     let own = |part: usize| -> Vec<&Rule> { rules.iter().filter(|r| r.part == part || r.part == 0 && r.declarations.iter().any(|d| d.name.starts_with("--"))).copied().collect() };
-    let mut out = rows(sheet, own(0), 0, text)?;
+    let mut out = rows(sheet, files, own(0), 0, text)?;
     if rules.iter().any(|r| r.part > 0) {
         for r in rules.iter().filter(|r| r.part > 0) {
             if let Some(d) = r.declarations.iter().find(|d| !is_for_a_part(&d.name)) {
@@ -464,7 +481,7 @@ pub fn look(sheet: &Sheet, text: &str) -> Result<Look, Wrong> {
         }
         for part in 1..=css::PARTS.len() {
             let is_said = rules.iter().any(|r| r.part == part);
-            out.parts.push(rows(sheet, if is_said { own(part) } else { Vec::new() }, part, text)?);
+            out.parts.push(rows(sheet, files, if is_said { own(part) } else { Vec::new() }, part, text)?);
         }
     }
     Ok(out)
@@ -473,11 +490,11 @@ pub fn look(sheet: &Sheet, text: &str) -> Result<Look, Wrong> {
 /// Whether a part of a `slider` or `progress` can have it: it is only a box, whose place goes by the value.
 fn is_for_a_part(name: &str) -> bool {
     let (base, sides) = side_of(name);
-    name.starts_with("--") || matches!(name, "width" | "height" | "display" | "color" | "opacity" | "box-shadow" | "background" | "background-color" | "background-image" | "border-style")
+    name.starts_with("--") || matches!(name, "width" | "height" | "display" | "color" | "opacity" | "box-shadow" | "background" | "background-color" | "background-image" | "background-size" | "background-position" | "background-repeat" | "border-style")
         || name.starts_with("outline") || name.starts_with("border-") && name.ends_with("radius") || !sides.is_empty() && base.starts_with("border") || matches!(base.as_str(), "border" | "border-width" | "border-color")
 }
 
-fn rows(sheet: &Sheet, rules: Vec<&Rule>, part: usize, text: &str) -> Result<Look, Wrong> {
+fn rows(sheet: &Sheet, files: &RefCell<Files>, rules: Vec<&Rule>, part: usize, text: &str) -> Result<Look, Wrong> {
     let shared: Vec<&Rule> = sheet.rules.iter().filter(|r| r.class.is_none() && r.problem.is_none()).collect();
     let used = |f: &mut dyn FnMut(&Condition)| {
         rules.iter().for_each(|r| f(&r.when));
@@ -508,7 +525,7 @@ fn rows(sheet: &Sheet, rules: Vec<&Rule>, part: usize, text: &str) -> Result<Loo
         for combination in 0..1u32 << bits.len() {
             let now = bits.iter().enumerate().filter(|(i, _)| combination >> i & 1 == 1).fold(0, |a, (_, b)| a | b);
             let holds = |r: &&&Rule| r.when.holds(now, width);
-            let mut out = Row { sheet, custom: HashMap::new(), values: HashMap::new(), font: None, names: None, frames: std::mem::take(&mut frames), families: std::mem::take(&mut families), note: None, notes: std::mem::take(&mut notes) };
+            let mut out = Row { sheet, files, custom: HashMap::new(), values: HashMap::new(), font: None, names: None, frames: std::mem::take(&mut frames), families: std::mem::take(&mut families), note: None, notes: std::mem::take(&mut notes) };
             out.cascade(shared.iter().filter(holds).copied().collect(), rules.iter().filter(holds).copied().collect(), part)?;
             rows.push(out.entries());
             (frames, families, notes) = (out.frames, out.families, out.notes);
@@ -564,6 +581,7 @@ impl Sum {
 
 struct Row<'s> {
     sheet: &'s Sheet,
+    files: &'s RefCell<Files>,
     /// The values of custom properties, `--name`.
     custom: HashMap<String, &'s Declaration>,
     values: HashMap<i64, Vec<Entry>>,
@@ -645,7 +663,7 @@ impl<'s> Row<'s> {
         }
         let mut steps = Vec::new();
         for (at, own) in places {
-            let mut row = Row { sheet, custom: self.custom.clone(), values: HashMap::new(), font: self.font, names: None, frames: Vec::new(), families: Vec::new(), note: None, notes: Vec::new() };
+            let mut row = Row { sheet, files: self.files, custom: self.custom.clone(), values: HashMap::new(), font: self.font, names: None, frames: Vec::new(), families: Vec::new(), note: None, notes: Vec::new() };
             let mut ease = None;
             for d in own {
                 let fail = |msg: String| (format!("`{}` in `@keyframes {}`: {}", d.name, name, msg), Some(d.spot));
@@ -1030,52 +1048,193 @@ impl<'s> Row<'s> {
         }
     }
 
-    /// `none`, or gradients with commas between them. The first is above the others.
+    /// `none`, or gradients and pictures with commas between them. The first is above the others.
     fn gradients(&mut self, t: &[Token]) -> Value<()> {
         let mut out = vec![[p::GRADIENT, 0, 0, 0]];
-        if !is_none(t) {
-            for one in split(t, ',') {
-                if !is_none(&one) {
-                    out.extend(self.gradient(&one)?);
-                }
+        let layers = split(t, ',');
+        if !layers.iter().all(|one| is_none(one)) {
+            for one in layers {
+                // One without anything has its place in the other lists all the same.
+                if is_none(&one) { out.push([p::GRADIENT_OF, PICTURE, -1, 0]) } else { out.extend(self.gradient(&one)?) }
             }
         }
         self.values.insert(p::GRADIENT, out);
         Ok(())
     }
 
-    /// Gradients, and a color behind them. What is not said is none, whatever other rules say.
+    /// Gradients and pictures, each with its place, size and repetition, and a color behind them. What is not said is none, whatever other
+    /// rules say.
     fn background(&mut self, t: &[Token]) -> Value<()> {
-        let mut out = vec![[p::GRADIENT, 0, 0, 0]];
+        // The 1 says that the lists of the others are empty too.
+        let mut out = vec![[p::GRADIENT, 1, 0, 0]];
         let mut paint = (0, 0);
+        let mut lists = [p::BACKGROUND_SIZE, p::BACKGROUND_AT, p::BACKGROUND_REPEAT].map(|id| vec![[id, 0, 0, 0]]);
         let layers = split(t, ',');
         for (i, layer) in layers.iter().enumerate() {
             let mut has_picture = false;
-            for w in words(layer) {
+            let (mut at, mut size, mut repeat, mut is_after) = (Vec::new(), Vec::new(), Vec::new(), false);
+            // `center/cover` has no space in it.
+            let mut apart = Vec::new();
+            let mut depth = 0;
+            for t in layer {
+                match t {
+                    Token::Function(_) | Token::Open(_) => depth += 1,
+                    Token::Close(_) => depth -= 1,
+                    _ => {}
+                }
+                if *t == Token::Delim('/') && depth == 0 { apart.extend([Token::Space, t.clone(), Token::Space]) } else { apart.push(t.clone()) }
+            }
+            for w in words(&apart) {
                 if is_none(&w) {
                     continue;
                 }
+                let is_place = matches!(w.as_slice(), [Token::Ident(n)] if matches!(n.as_str(), "left" | "right" | "top" | "bottom" | "center" | "auto" | "cover" | "contain"))
+                    || matches!(w.first(), Some(Token::Length(..) | Token::Percent(_) | Token::Number(_))) || matches!(w.first(), Some(Token::Function(f)) if matches!(f.as_str(), "calc" | "min" | "max" | "clamp"));
                 if matches!(w.first(), Some(Token::Function(f)) if f.ends_with("gradient") || f == "url") {
                     if has_picture {
-                        return Err("a comma is missing between two gradients".to_string());
+                        return Err("a comma is missing between two gradients or pictures".to_string());
                     }
                     has_picture = true;
                     out.extend(self.gradient(&w)?);
+                } else if w == [Token::Delim('/')] && !at.is_empty() && !is_after {
+                    is_after = true;
+                } else if is_place {
+                    if is_after { size.push(w) } else { at.push(w) }
+                } else if matches!(w.as_slice(), [Token::Ident(n)] if n.contains("repeat") || n == "space" || n == "round") {
+                    repeat.push(w);
                 } else if i + 1 == layers.len() {
                     paint = color(&w)?;
                 } else {
-                    return Err(format!("`{}` is not supported; there are gradients, and after the last one a color", text_of(&w)));
+                    return Err(format!("`{}` is not supported; there are gradients and pictures with their place, size and repetition, and with the last one a color", text_of(&w)));
                 }
+            }
+            if is_after && size.is_empty() {
+                return Err("the size after the `/` is missing".to_string());
+            }
+            if has_picture {
+                lists[0].extend(Self::background_size(self, if size.is_empty() { &[] } else { &size })?);
+                lists[1].extend(Self::background_at(self, &at)?);
+                lists[2].extend(Self::background_repeat(self, &repeat)?);
             }
         }
         self.values.insert(p::GRADIENT, out);
+        for list in lists {
+            self.values.remove(&list[0][0]);
+            // What only says how it is anyway is left out: such a gradient just fills the box.
+            if list[1..].iter().any(|e| e[2..] != [0, 0] || e[1] == COVER || e[1] == CONTAIN || e[0] == p::BACKGROUND_SIZE_OF && e[1] != AUTO) {
+                self.values.insert(list[0][0], list);
+            }
+        }
         self.put(p::BACKGROUND, paint.0, paint.1, 0);
         Ok(())
     }
 
+    /// One of the lists that say more about the pictures of a background.
+    fn backgrounds(&mut self, id: i64, t: &[Token], one: impl Fn(&Self, &[Vec<Token>]) -> Value<Vec<Entry>>) -> Value<()> {
+        let mut out = vec![[id, 0, 0, 0]];
+        for part in split(t, ',') {
+            let w = words(&part);
+            if w.is_empty() {
+                return Err("a value is missing between two commas".to_string());
+            }
+            out.extend(one(self, &w)?);
+        }
+        self.values.insert(id, out);
+        Ok(())
+    }
+
+    /// `cover`, `contain`, or one or two lengths, of which each can be `auto`.
+    fn background_size(&self, w: &[Vec<Token>]) -> Value<Vec<Entry>> {
+        let both = |x: [i64; 3], y: [i64; 3]| Ok(vec![[p::BACKGROUND_SIZE_OF, x[0], x[1], x[2]], [p::BACKGROUND_SIZE_OF + 1, y[0], y[1], y[2]]]);
+        let one = |t: &[Token]| -> Value<[i64; 3]> {
+            if is_word(t, "auto") {
+                return Ok([AUTO, 0, 0]);
+            }
+            let s = self.length(&sum(t)?)?;
+            if s[1] < 0 && s[2] <= 0 || s[2] < 0 && s[1] <= 0 { Err("a picture cannot have less than no size".to_string()) } else { Ok(s) }
+        };
+        match w {
+            [] => both([AUTO, 0, 0], [AUTO, 0, 0]),
+            [t] if is_word(t, "cover") => both([COVER, 0, 0], [AUTO, 0, 0]),
+            [t] if is_word(t, "contain") => both([CONTAIN, 0, 0], [AUTO, 0, 0]),
+            [x] => both(one(x)?, [AUTO, 0, 0]),
+            [x, y] => both(one(x)?, one(y)?),
+            _ => Err("a size is `cover`, `contain`, or one or two lengths, of which each can be `auto`".to_string()),
+        }
+    }
+
+    /// `center`, `left 20%`, or `right 5px bottom 25%`.
+    fn background_at(&self, w: &[Vec<Token>]) -> Value<Vec<Entry>> {
+        let at = match w {
+            [] => [[PART, 0, 0]; 2],
+            [_, _, _, ..] => self.from_sides(w)?,
+            _ => self.position(w)?,
+        };
+        Ok((0..2).map(|i| [p::BACKGROUND_AT_OF + i as i64, at[i][0], at[i][1], at[i][2]]).collect())
+    }
+
+    /// Sides with how far something is from each.
+    fn from_sides(&self, w: &[Vec<Token>]) -> Value<[[i64; 3]; 2]> {
+        let bad = || "a place is one or two lengths or words, or two sides that can have a length each, such as `right 5px bottom 25%`".to_string();
+        let mut at: [Option<[i64; 3]>; 2] = [None; 2];
+        let mut centers = 0;
+        let mut i = 0;
+        while i < w.len() {
+            let [Token::Ident(side)] = w[i].as_slice() else { return Err(bad()) };
+            i += 1;
+            let (axis, is_far) = match side.as_str() {
+                "left" => (0, false), "right" => (0, true), "top" => (1, false), "bottom" => (1, true),
+                "center" => { centers += 1; continue; }
+                _ => return Err(bad()),
+            };
+            let mut far = [PART, 0, 0];
+            if let Some(next) = w.get(i).filter(|n| !matches!(n.as_slice(), [Token::Ident(_)])) {
+                far = self.length(&sum(next)?)?;
+                i += 1;
+            }
+            if is_far {
+                if !matches!(far[0], LENGTH | PART) {
+                    return Err(format!("how far it is from the {} side has to be in pixels or percent", side));
+                }
+                far = [PART, -far[1], WHOLE as i64 - far[2]];
+            }
+            if at[axis].replace(far).is_some() {
+                return Err(bad());
+            }
+        }
+        if centers + at.iter().flatten().count() != 2 {
+            return Err(bad());
+        }
+        Ok(at.map(|a| a.unwrap_or([PART, 0, WHOLE as i64 / 2])))
+    }
+
+    /// `no-repeat`, `repeat-x`, or one word for each direction.
+    fn background_repeat(&self, w: &[Vec<Token>]) -> Value<Vec<Entry>> {
+        let one = |t: &[Token]| one_of(t, &["repeat", "no-repeat", "space", "round"]);
+        let (x, y) = match w {
+            [] => (0, 0),
+            [t] if is_word(t, "repeat-x") => (0, 1),
+            [t] if is_word(t, "repeat-y") => (1, 0),
+            [t] => (one(t)?, one(t)?),
+            [a, b] => (one(a)?, one(b)?),
+            _ => return Err("there are one or two words, such as `no-repeat`".to_string()),
+        };
+        Ok(vec![[p::BACKGROUND_REPEAT_OF, 0, x, y]])
+    }
+
+    /// `url(leaves.png)`, a file that goes into the program.
+    fn picture(&self, t: &[Token]) -> Value<Vec<Entry>> {
+        let [Token::Function(_), Token::Text(path), Token::Close(_)] = t else { return Err(format!("`{}` names no file", text_of(t))) };
+        let (number, size) = self.files.borrow_mut().picture(path)?;
+        Ok(vec![[p::GRADIENT_OF, PICTURE, number as i64, 0], [p::GRADIENT_SIZE, LENGTH, size[0] * 64, 0], [p::GRADIENT_SIZE + 1, LENGTH, size[1] * 64, 0]])
+    }
+
     /// `linear-gradient(to right, red, blue 50%)`, `repeating-conic-gradient(from 45deg at 20% top, red 0 10deg, blue 0 20deg)`.
     fn gradient(&self, t: &[Token]) -> Value<Vec<Entry>> {
-        let [Token::Function(f), inside @ .., Token::Close(_)] = t else { return Err(format!("`{}` is not supported; there are gradients", text_of(t))) };
+        let [Token::Function(f), inside @ .., Token::Close(_)] = t else { return Err(format!("`{}` is not supported; there are gradients, and `url()` with a file", text_of(t))) };
+        if f == "url" {
+            return self.picture(t);
+        }
         let (kind, repeats) = match f.as_str() {
             "linear-gradient" => (LINEAR, 0),
             "radial-gradient" => (RADIAL, 0),
@@ -1083,7 +1242,7 @@ impl<'s> Row<'s> {
             "repeating-linear-gradient" => (LINEAR, REPEATS),
             "repeating-radial-gradient" => (RADIAL, REPEATS),
             "repeating-conic-gradient" => (CONIC, REPEATS),
-            _ => return Err(format!("`{}()` is not supported; there are `linear-gradient()`, `radial-gradient()` and `conic-gradient()`, and the same with `repeating-`", f)),
+            _ => return Err(format!("`{}()` is not supported; there are `linear-gradient()`, `radial-gradient()` and `conic-gradient()`, the same with `repeating-`, and `url()`", f)),
         };
         let parts = split(inside, ',');
         let first = parts.first().map(|p| words(p)).unwrap_or_default();
@@ -1723,6 +1882,9 @@ impl<'s> Row<'s> {
             "background-color" => self.set_color(p::BACKGROUND, t)?,
             "background-image" => self.gradients(t)?,
             "background" => self.background(t)?,
+            "background-size" => self.backgrounds(p::BACKGROUND_SIZE, t, Self::background_size)?,
+            "background-position" => self.backgrounds(p::BACKGROUND_AT, t, Self::background_at)?,
+            "background-repeat" => self.backgrounds(p::BACKGROUND_REPEAT, t, Self::background_repeat)?,
             "border-radius" => {
                 if t.contains(&Token::Delim('/')) {
                     return Err("corners are round, not oval; there can be no `/`".to_string());
@@ -2594,7 +2756,7 @@ mod tests {
     }
 
     fn first(css: &str, class: &str) -> Vec<Entry> {
-        look(&sheet(css), class).map_err(|e| e.message).unwrap().rows.swap_remove(0)
+        look(&sheet(css), &RefCell::default(), class).map_err(|e| e.message).unwrap().rows.swap_remove(0)
     }
 
     #[test]
@@ -2609,7 +2771,7 @@ mod tests {
         let css = sheet("@font-face { font-family: 'My Font'; src: url(a.ttf); font-weight: 900 100 } @font-face { font-family: Other; src: local('x'), url(b.woff2) format('woff2'), url(b.otf); font-style: italic; font-weight: bold } \
             .a { font-family: my font, OTHER, Nobody, serif, monospace } .b { font-family: 'Other' } .c { font-family: Inter, monospace, Other } .d { font-family: cursive, serif } .e { font-family: Inter } .f { font-family: 3px }");
         assert_eq!(css.faces.iter().map(|f| (f.family.as_str(), f.files.join(" "), f.weights, f.is_italic)).collect::<Vec<_>>(), [("My Font", "a.ttf".to_string(), (100, 900), false), ("Other", "b.woff2 b.otf".to_string(), (700, 700), true)]);
-        let of = |class| look(&css, class).map(|l| (l.families, l.notes.len(), l.rows[0][0])).map_err(|e| e.message);
+        let of = |class| look(&css, &RefCell::default(), class).map(|l| (l.families, l.notes.len(), l.rows[0][0])).map_err(|e| e.message);
         let row = |family| [p::FAMILY, 0, family, 0];
         assert_eq!(of("a").unwrap(), (vec![(vec!["My Font".to_string(), "Other".to_string()], 1)], 0, row(fonts::GENERIC)));
         assert_eq!(of("b").unwrap(), (vec![(vec!["Other".to_string()], 0)], 0, row(fonts::GENERIC)));
@@ -2617,7 +2779,7 @@ mod tests {
         assert_eq!(of("d").unwrap(), (Vec::new(), 0, row(1)));
         assert!(of("e").unwrap_err().contains("or a font that an `@font-face` names"));
         assert!(of("f").unwrap_err().contains("it takes names"));
-        let mut l = look(&css, "a").map_err(|e| e.message).unwrap();
+        let mut l = look(&css, &RefCell::default(), "a").map_err(|e| e.message).unwrap();
         l.name_fonts(&[7]);
         assert_eq!(l.rows[0][0], row(7));
         for (text, says) in [("font-weight: 100 200 300", "from which one to which"), ("font-style: oblique 10deg", "`normal` or `italic`"), ("unicode-range: U+26", "not supported"), ("size-adjust: 90%", "not supported")] {
@@ -2628,7 +2790,7 @@ mod tests {
 
     /// The entries of one property on an element.
     fn one(name: &str, value: &str) -> Result<Vec<Entry>, String> {
-        own(&Sheet::default(), &[(name.to_string(), value.to_string())]).map(|mut l| l.rows.swap_remove(0)).map_err(|e| e.1)
+        own(&Sheet::default(), &RefCell::default(), &[(name.to_string(), value.to_string())]).map(|mut l| l.rows.swap_remove(0)).map_err(|e| e.1)
     }
 
     #[test]
@@ -2674,7 +2836,7 @@ mod tests {
         assert_eq!(bits("linear-gradient(in oklch longer hue to right, red, blue)"), 2 * 4 + 16);
         assert_eq!(bits("repeating-radial-gradient(circle in hsl, red, blue)"), 1 + 2 + 3 * 4);
         assert_eq!((bits("conic-gradient(red, blue)"), bits("conic-gradient(red, oklch(0.5 0.1 20))"), bits("conic-gradient(in srgb, red, oklch(0.5 0.1 20))")), (0, 4, 0));
-        assert_eq!(of("none, linear-gradient(red, blue), none, radial-gradient(red, blue)").iter().filter(|e| e[0] == 152).map(|e| e[1]).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(of("none, linear-gradient(red, blue), none, radial-gradient(red, blue)").iter().filter(|e| e[0] == 152).map(|e| e[1]).collect::<Vec<_>>(), [3, 0, 3, 1]);
         assert_eq!(of("linear-gradient(oklch(0.5 0.1 0) 10%, red)")[1..4], [[101, 0, 0x904961ff, 0], [155, 500000, 100000, 0], [153, 5, 0, 10000000]]);
         assert_eq!(one("background-blend-mode", "normal, screen").unwrap(), [[89, 0, 0, 0], [89, 0, 2, 1]]);
         assert_eq!(one("background-blend-mode", "normal, normal").unwrap(), [[89, 0, 0, 0]]);
@@ -2682,17 +2844,42 @@ mod tests {
         assert!(one("mix-blend-mode", "plus-darker").unwrap_err().contains("`plus-darker` is not supported"));
         // `background` says all of it.
         let css = ".a { background-image: linear-gradient(red, blue); background-color: red } .b { background: none } .c { background: linear-gradient(red, blue), linear-gradient(red, blue) lime }";
-        assert_eq!(first(css, "a b"), [[80, 0, 0, 0], [100, 0, 0, 0]]);
+        assert_eq!(first(css, "a b"), [[80, 0, 0, 0], [100, 1, 0, 0]]);
         assert_eq!(first(css, "a c")[0], [80, 0, 0x00ff00ff, 0]);
         for (value, says) in [
             ("conic-gradient(red 3px, blue)", "no place in a `conic-gradient()`"), ("linear-gradient(red, 10%)", "between two colors"), ("linear-gradient(10%, red, blue)", "no angle"), ("linear-gradient(red, 10%, 20%, blue)", "between two colors"),
             ("linear-gradient(in lab, red, blue)", "`lab` is not supported"), ("linear-gradient(to up, red, blue)", "no direction"), ("conic-gradient(45deg, red, blue)", "there can be `from 45deg"), ("linear-gradient(red blue)", "a comma goes before"),
-            ("url(x.png)", "`url()` is not supported"), ("radial-gradient(circle 1px 2px, red, blue)", "one radius"),
+            ("url(no.png)", "cannot read no.png"), ("radial-gradient(circle 1px 2px, red, blue)", "one radius"),
         ] {
             let e = one("background-image", value).unwrap_err();
             assert!(e.contains(says), "{}: {}", value, e);
         }
-        assert!(one("background", "red, linear-gradient(red, blue)").unwrap_err().contains("after the last one a color"));
+        assert!(one("background", "red, linear-gradient(red, blue)").unwrap_err().contains("with the last one a color"));
+    }
+
+    #[test]
+    fn backgrounds_have_a_size_a_place_and_a_repetition() {
+        let of = |name: &str, t: &str| one(name, t).unwrap()[1..].to_vec();
+        assert_eq!(of("background-size", "cover, 50% auto, 20px"), [[161, 20, 0, 0], [162, 0, 0, 0], [161, 5, 0, 50000000], [162, 0, 0, 0], [161, 1, 1280, 0], [162, 0, 0, 0]]);
+        assert_eq!(of("background-position", "center, bottom 5px left"), [[164, 5, 0, 50000000], [165, 5, 0, 50000000], [164, 5, 0, 0], [165, 5, -320, 100000000]]);
+        assert_eq!(of("background-position", "right 5px bottom 25%"), [[164, 5, -320, 100000000], [165, 5, 0, 75000000]]);
+        assert_eq!(of("background-position", "top 3px center"), [[164, 5, 0, 50000000], [165, 1, 192, 0]]);
+        assert_eq!(of("background-repeat", "repeat-x, no-repeat, space round"), [[167, 0, 0, 1], [167, 0, 1, 1], [167, 0, 2, 3]]);
+        // All of it in one property. A layer without a picture has no place in the lists.
+        let all = one("background", "linear-gradient(red, blue) center/20px 10% no-repeat, radial-gradient(red, blue) round left top, lime").unwrap();
+        let only = |from: i64, to: i64| all.iter().filter(|e| e[0] >= from && e[0] <= to).copied().collect::<Vec<_>>();
+        assert_eq!(only(160, 162), [[160, 0, 0, 0], [161, 1, 1280, 0], [162, 5, 0, 10000000], [161, 0, 0, 0], [162, 0, 0, 0]]);
+        assert_eq!(only(163, 165), [[163, 0, 0, 0], [164, 5, 0, 50000000], [165, 5, 0, 50000000], [164, 5, 0, 0], [165, 5, 0, 0]]);
+        assert_eq!(only(166, 167), [[166, 0, 0, 0], [167, 0, 1, 1], [167, 0, 3, 3]]);
+        assert_eq!(only(80, 80), [[80, 0, 0x00ff00ff, 0]]);
+        for (name, value, why) in [
+            ("background-size", "cover 3px", "no length"), ("background-size", "-3px", "less than no size"), ("background-size", "1px 2px 3px", "one or two lengths"), ("background-size", "1px,,2px", "between two commas"),
+            ("background-position", "left right top", "two sides"), ("background-position", "right 5vw top", "in pixels or percent"), ("background-position", "1px 2px 3px", "two sides"),
+            ("background-repeat", "twice", "`repeat`, `no-repeat`, `space`"), ("background", "linear-gradient(red, blue) center/", "size after the `/`"), ("background", "url(https://a/b.png)", "no file of the program"),
+        ] {
+            let e = one(name, value).unwrap_err();
+            assert!(e.contains(why), "{}: {}: {}", name, value, e);
+        }
     }
 
     #[test]
@@ -2723,7 +2910,7 @@ mod tests {
             @keyframes bad { 10px { opacity: 0 } }
             .a { animation: turn 1s infinite } .b { --by: 2deg } .c { animation-name: grow } .d { animation-name: none, turm } .e { animation-name: text } .f { animation-name: bad }";
         let s = sheet(css);
-        let l = look(&s, "a").unwrap();
+        let l = look(&s, &RefCell::default(), "a").unwrap();
         assert_eq!(l.rows[0][..2], [[134, 0, 0, 0], [145, 0, 0, 0]]);
         let steps = &l.frames[0].steps;
         let turn = |x: i64| [[111, 1, 0, 0], [114, 5, x, 0]];
@@ -2734,12 +2921,12 @@ mod tests {
         // A `var()` in there is that of the element, so these are others.
         let mut t = Table::new();
         for class in ["a", "a b", "b a"] {
-            t.add(look(&s, class).unwrap());
+            t.add(look(&s, &RefCell::default(), class).unwrap());
         }
         assert_eq!((t.looks.len(), t.frames.len()), (3, 2));
         assert_eq!(t.rows[2].iter().filter(|r| r.contains(&[145, 0, 1, 0])).count(), 1);
         for (class, says) in [("c", "`width` in `@keyframes grow`: this is for layout"), ("d", "no CSS has `@keyframes turm`; did you mean `turn`?"), ("e", "of a text only its `color`"), ("f", "the steps of `@keyframes` are")] {
-            let e = look(&s, class).err().unwrap();
+            let e = look(&s, &RefCell::default(), class).err().unwrap();
             assert!(e.message.contains(says), "{}", e.message);
         }
     }
@@ -2765,13 +2952,13 @@ mod tests {
     #[test]
     fn a_row_for_each_combination() {
         let css = ".a { order: 1; &:hover { order: 2 } } @media (width >= 40rem) { .a { order: 3 } } @media (prefers-color-scheme: dark) { .a:not(:disabled) { order: 4 } }";
-        let l = look(&sheet(css), "a").unwrap();
+        let l = look(&sheet(css), &RefCell::default(), "a").unwrap();
         assert_eq!((l.states, l.widths.clone(), l.rows.len()), (css::HOVER | css::DISABLED | css::DARK, vec![640 * 64], 16));
         let order = |row: usize| l.rows[row][0][2];
         assert_eq!([order(0), order(1), order(4), order(6)], [1, 2, 4, 1]);
         // In a wide window `:hover` still wins: it says more.
         assert_eq!([order(8), order(9)], [3, 2]);
-        let l = look(&sheet(".a { order: 1 } .a:drop-target:not(:hover) { order: 2 }"), "a").unwrap();
+        let l = look(&sheet(".a { order: 1 } .a:drop-target:not(:hover) { order: 2 }"), &RefCell::default(), "a").unwrap();
         assert_eq!((l.states, [0, 1, 2, 3].map(|row| l.rows[row][0][2])), (css::HOVER | css::DROP_TARGET, [1, 1, 2, 1]));
     }
 
@@ -2793,7 +2980,7 @@ mod tests {
 
     #[test]
     fn where_a_picture_goes() {
-        let of = |t: &str| own(&Sheet::default(), &[("object-position".to_string(), t.to_string())]).map(|l| {
+        let of = |t: &str| own(&Sheet::default(), &RefCell::default(), &[("object-position".to_string(), t.to_string())]).map(|l| {
             let r = &l.rows[0];
             assert_eq!((r[0][0], r[1][0], r[0][1], r[1][1]), (107, 108, PART, PART));
             [r[0][2] / 64, r[0][3] / 1000000, r[1][2] / 64, r[1][3] / 1000000]
@@ -2813,19 +3000,19 @@ mod tests {
     fn what_cannot_be_done_is_said_where_it_is_used() {
         let css = ".a {\n  float: left;\n}\n.b > .c { order: 1 }\n.d::before { order: 1 }\n.e { order: 1 }";
         let s = sheet(css);
-        let e = look(&s, "a").err().unwrap();
+        let e = look(&s, &RefCell::default(), "a").err().unwrap();
         assert_eq!((e.message.as_str(), e.spot), ("the class `a` cannot be used: `float`: this property is not supported", Some(Spot { file: 0, line: 2 })));
-        assert!(look(&s, "c").err().unwrap().message.contains("depends on other elements"));
-        assert!(look(&s, "d").err().unwrap().message.contains("`::before` is not supported"));
-        assert!(look(&s, "e").is_ok());
-        assert!(look(&s, "f").err().unwrap().message.starts_with("no CSS has a class `f`"));
+        assert!(look(&s, &RefCell::default(), "c").err().unwrap().message.contains("depends on other elements"));
+        assert!(look(&s, &RefCell::default(), "d").err().unwrap().message.contains("`::before` is not supported"));
+        assert!(look(&s, &RefCell::default(), "e").is_ok());
+        assert!(look(&s, &RefCell::default(), "f").err().unwrap().message.starts_with("no CSS has a class `f`"));
     }
 
     #[test]
     fn equal_rows_are_there_once() {
         let s = sheet(".a { order: 1; color: red } .b { order: 1; color: blue } .c { order: 1; color: red }");
         let mut t = Table::new();
-        let ids: Vec<i64> = ["a", "b", "c"].iter().map(|c| t.add(look(&s, c).unwrap())).collect();
+        let ids: Vec<i64> = ["a", "b", "c"].iter().map(|c| t.add(look(&s, &RefCell::default(), c).unwrap())).collect();
         assert_eq!(ids, [1, 2, 1]);
         assert_eq!(t.rows.each_ref().map(Vec::len), [2, 3, 1]);
         assert!(t.text().ends_with(" 1 0 0 0"));
@@ -2835,17 +3022,17 @@ mod tests {
     fn parts_of_a_slider_are_looks_of_their_own() {
         let s = sheet(".a { --c: #ff0000; opacity: 0.5 } .a::slider-thumb { background: var(--c); width: 20px } .a:hover::slider-thumb { opacity: 0 } .b { opacity: 0.5 } .c { &::slider-fill { background: blue } }");
         let mut t = Table::new();
-        let ids: Vec<i64> = ["a", "b", "c"].iter().map(|c| t.add(look(&s, c).unwrap())).collect();
+        let ids: Vec<i64> = ["a", "b", "c"].iter().map(|c| t.add(look(&s, &RefCell::default(), c).unwrap())).collect();
         // What `.a` and `.b` say about the element itself is the same, but not what they are.
         assert_ne!(ids[0], ids[1]);
         assert_eq!(t.looks[ids[0] as usize].2, t.looks[ids[1] as usize].2);
-        let thumb = look(&s, "a").unwrap().parts.remove(2);
+        let thumb = look(&s, &RefCell::default(), "a").unwrap().parts.remove(2);
         assert_eq!((thumb.states, thumb.rows.len()), (css::HOVER, 2));
         assert!(thumb.rows[0].contains(&[p::BACKGROUND, 0, 0xff0000ff, 0]) && !thumb.rows[0].iter().any(|e| e[0] == p::OPACITY));
         assert_eq!(t.looks[ids[2] as usize].3.map(|p| p > 0), [false, true, false]);
         assert!(t.text().ends_with(&format!(" 2 {} 0 0 {} {} 0 {} 0", ids[0], t.looks[ids[0] as usize].3[2], ids[2], t.looks[ids[2] as usize].3[1])));
         for (css, words) in [(".x::slider-thumb { margin: 1px }", "`margin`: this property is not supported for `::slider-thumb`"), (".x::slider-thumb:hover { opacity: 1 }", "write a state before it, as in `:hover::slider-thumb`")] {
-            assert!(look(&sheet(css), "x").err().unwrap().message.contains(words), "{}", css);
+            assert!(look(&sheet(css), &RefCell::default(), "x").err().unwrap().message.contains(words), "{}", css);
         }
     }
 
@@ -2853,7 +3040,7 @@ mod tests {
     fn each_property_is_known() {
         let s = Sheet::default();
         for name in PROPERTIES {
-            let e = own(&s, &[(name.to_string(), "?".to_string())]).err().map(|e| e.1).unwrap_or_default();
+            let e = own(&s, &RefCell::default(), &[(name.to_string(), "?".to_string())]).err().map(|e| e.1).unwrap_or_default();
             assert!(!e.contains("this property is not supported"), "{}", name);
         }
     }

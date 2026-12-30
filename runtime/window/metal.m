@@ -35,14 +35,19 @@ static float4 shown_as(float4 g, float hue, int space) {\n\
   return float4(saturate(x) * g.a, g.a); }\n\
 /* What `kw_has_rare` in shared.h is about. */\n\
 constant bool has_rare [[function_constant(0)]];\n\
+/* Where `p` is in the tile of a background that it is on, and how much of it that covers. No line is between two that touch. */\n\
+static float tiled(constant Shape& s, float2 p, thread float2& q) {\n\
+  float2 size = s.sides[1].zw, by = s.sides[2].xy; q = p - s.sides[1].xy; q -= select(float2(0), by * floor(q / max(by, 1e-3)), by > 0);\n\
+  float2 m = select(saturate(min(q, size - q) + 0.5), float2(1), by == size); return m.x * m.y; }\n\
 static float4 rare_gradient(constant Shape& s, constant Stop* stops, float2 q) {\n\
-  int kind = int(s.more.x); float4 w = s.widths;\n\
+  int kind = int(s.more.x); float4 w = s.widths; float part = 1;\n\
+  if (s.from.w > 0) { part = tiled(s, q + s.box.xy + s.box.zw / 2, q); q -= s.sides[1].zw / 2; }\n\
   if (any(w > 0)) { float2 size = max(s.box.zw - float2(w.w + w.y, w.x + w.z), 1e-3); q -= size * floor((q - float2(w.w - w.y, w.x - w.z) / 2) / size + 0.5); }\n\
   float t = kind == 5 ? dot(q, s.uv.xy) + s.uv.z : kind == 6 ? length((q - s.uv.xy) / s.uv.zw) : fract(atan2(q.x - s.uv.x, s.uv.y - q.y) / (2 * M_PI_F) - s.uv.z);\n\
   int n = int(s.more.w), space = int(s.from.z); constant Stop* c = stops + int(s.from.x); float4 g = ready(c[0].color); float hue = c[0].place.y;\n\
   if (s.from.y > 0) { float a = c[0].place.x, by = c[n - 1].place.x - a; t = a + fract((t - a) / by) * by; }\n\
   for (int k = 1; k < n; k++) { float a = c[k - 1].place.x, b = c[k].place.x, f = t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t); g = mix(g, ready(c[k].color), f); hue = mix(hue, c[k].place.y, f); }\n\
-  return space > 0 ? shown_as(g, hue, space) : g; }\n\
+  return (space > 0 ? shown_as(g, hue, space) : g) * part; }\n\
 static float ramp(float x) { float t = 1 / (1 + 0.3275911 * abs(x)); float e = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-x * x); return x < 0 ? -e : e; }\n\
 static float blurred(float2 p, float2 h, float4 r, float sigma) {\n\
   if (sigma < 0.25) return cover(edge(p, h, r));\n\
@@ -77,6 +82,7 @@ fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer
       float4 m = s.sides[0]; float2 g = float2(m.x * p.x + m.z * p.y, m.y * p.x + m.w * p.y) + s.sides[1].xy; float t = s.more.z > 1 ? length(g) : g.x; constant Stop* c = stops + int(s.from.x); fill = ready(c[0].color);\n\
       for (int k = 1; k < n; k++) { float a = c[k - 1].place.x, b = c[k].place.x; fill = mix(fill, ready(c[k].color), t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t)); } }\n\
     out = fill * whole; }\n\
+  else if (has_rare && kind == 21) { constexpr sampler soft(filter::linear, mip_filter::linear); float2 q, size = s.sides[1].zw; float part = tiled(s, in.p, q); out = photo.sample(soft, q / size, gradient2d(float2(1 / size.x, 0), float2(0, 1 / size.y))) * s.color.a * part * cover(edge(p, h, s.radius)); }\n\
   else if (kind == 1) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * blurred(p - c, h + s.uv.z, max(s.radius + (s.uv.z > 0 ? select(float4(0), float4(s.uv.z), s.radius > 0) : float4(s.uv.z)), 0.0), s.more.z) * (1 - cover(edge(p, h, s.radius))); }\n\
   else if (kind == 2) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * (1 - blurred(p - c, max(h - s.uv.z, 0.0), max(s.radius - s.uv.z, 0.0), s.more.z)) * cover(edge(p, h, s.radius)); }\n\
   else {\n\

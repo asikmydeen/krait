@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::css::{self, closing, trim, Condition, Declaration, Sheet, Token};
+use super::files::Files;
 use super::style::{self, words};
 
 /// Where a look is used: the first letter of its class.
@@ -119,14 +120,14 @@ impl<'s> Values<'s> {
 
 impl Page {
     /// The look with this number is that of the classes in `text`.
-    pub fn classes(&mut self, sheet: &Sheet, package: usize, place: Place, id: i64, text: &str) {
+    pub fn classes(&mut self, sheet: &Sheet, files: &Files, package: usize, place: Place, id: i64, text: &str) {
         if id != 0 && !self.rules.contains_key(&(place, id)) {
-            let blocks = self.blocks(sheet, package, style::declarations(sheet, Some(text), 0));
+            let blocks = self.blocks(sheet, files, package, style::declarations(sheet, Some(text), 0));
             self.rules.insert((place, id), blocks);
             for part in 1..=css::PARTS.len() {
                 let all = style::declarations(sheet, Some(text), part);
                 if !all.is_empty() {
-                    let blocks = self.blocks(sheet, package, all);
+                    let blocks = self.blocks(sheet, files, package, all);
                     self.parts.insert((place, id, part), blocks);
                 }
             }
@@ -134,37 +135,38 @@ impl Page {
     }
 
     /// The same for constant properties of an element.
-    pub fn own(&mut self, sheet: &Sheet, package: usize, id: i64, properties: &[(String, String)]) {
+    pub fn own(&mut self, sheet: &Sheet, files: &Files, package: usize, id: i64, properties: &[(String, String)]) {
         if id != 0 && !self.rules.contains_key(&(Place::Own, id)) {
-            let blocks = self.properties(sheet, package, properties);
+            let blocks = self.properties(sheet, files, package, properties);
             self.rules.insert((Place::Own, id), blocks);
         }
     }
 
     /// And for one that the program chooses.
-    pub fn choice(&mut self, sheet: &Sheet, package: usize, id: i64, property: &(String, String)) {
+    pub fn choice(&mut self, sheet: &Sheet, files: &Files, package: usize, id: i64, property: &(String, String)) {
         if id != 0 && !self.choices.contains_key(&id) {
-            let blocks = self.properties(sheet, package, std::slice::from_ref(property));
+            let blocks = self.properties(sheet, files, package, std::slice::from_ref(property));
             self.choices.insert(id, blocks.into_iter().flat_map(|b| b.pairs).collect());
         }
     }
 
-    fn properties(&mut self, sheet: &Sheet, package: usize, properties: &[(String, String)]) -> Vec<Block> {
+    fn properties(&mut self, sheet: &Sheet, files: &Files, package: usize, properties: &[(String, String)]) -> Vec<Block> {
         let all: Vec<Declaration> = properties.iter().filter_map(|(name, value)| Some(Declaration { name: name.clone(), value: css::value(value).ok()?, is_important: false, spot: css::Spot::default() })).collect();
-        self.blocks(sheet, package, all.iter().map(|d| (&Condition::ALWAYS, d)).collect())
+        self.blocks(sheet, files, package, all.iter().map(|d| (&Condition::ALWAYS, d)).collect())
     }
 
-    fn blocks<'s>(&mut self, sheet: &'s Sheet, package: usize, all: Vec<(&'s Condition, &'s Declaration)>) -> Vec<Block> {
+    fn blocks<'s>(&mut self, sheet: &'s Sheet, files: &Files, package: usize, all: Vec<(&'s Condition, &'s Declaration)>) -> Vec<Block> {
         let mut values = Values::new(sheet, all.iter().filter(|(_, d)| d.name.starts_with("--")).copied().collect());
         let mut out: Vec<(Condition, String, Vec<Token>)> = Vec::new();
         for (when, d) in all.iter().filter(|(_, d)| !d.name.starts_with("--")) {
             let Some(mut value) = values.put_in(&d.value, 0) else { continue };
             if matches!(d.name.as_str(), "animation" | "animation-name") {
-                self.animations(&mut values, package, &mut value);
+                self.animations(&mut values, files, package, &mut value);
             }
             if d.name == "font-family" && package > 0 {
                 value = own_fonts(sheet, package, &value);
             }
+            files.name_in(&mut value);
             // What always counts from here on is what was said before for nothing.
             if when.is_always() {
                 out.retain(|(_, name, _)| *name != d.name);
@@ -203,7 +205,7 @@ impl Page {
     }
 
     /// Gives each name of `@keyframes` in `value` the one it has in the page.
-    fn animations(&mut self, values: &mut Values, package: usize, value: &mut [Token]) {
+    fn animations(&mut self, values: &mut Values, files: &Files, package: usize, value: &mut [Token]) {
         for t in value {
             let (Token::Ident(name) | Token::Text(name)) = &*t else { continue };
             let Some(frames) = values.sheet.keyframes.get(name) else { continue };
@@ -215,7 +217,9 @@ impl Page {
                 for d in own.iter().filter(|d| !d.is_important) {
                     let names = d.value.windows(2).filter_map(|w| if let [Token::Function(f), Token::Ident(n)] = w { (f == "var").then(|| n.clone()) } else { None });
                     values.open.extend(names);
-                    inside.extend(pairs(&d.name, &d.value, package).into_iter().map(|(n, v)| format!("{}:{}", n, v)));
+                    let mut value = d.value.clone();
+                    files.name_in(&mut value);
+                    inside.extend(pairs(&d.name, &value, package).into_iter().map(|(n, v)| format!("{}:{}", n, v)));
                 }
                 text += &format!("{}{{{}}}", at.join(","), inside.join(";"));
             }
@@ -461,7 +465,7 @@ mod tests {
         sheet.read(text, 0).unwrap();
         let mut page = Page::default();
         page.elements.extend(elements);
-        page.classes(&sheet, 0, Place::Class, 1, classes);
+        page.classes(&sheet, &Files::default(), 0, Place::Class, 1, classes);
         page.css(&HashMap::from([(0, sheet)]))
     }
 
@@ -499,7 +503,7 @@ mod tests {
             let mut sheet = Sheet::default();
             sheet.read("@font-face { font-family: Inter; src: url(a.ttf) } .x { font-family: inter, Arial, serif }", 0).unwrap();
             let mut page = Page::default();
-            page.classes(&sheet, package, Place::Class, 1, "x");
+            page.classes(&sheet, &Files::default(), package, Place::Class, 1, "x");
             assert_eq!(page.css(&HashMap::from([(package, sheet)])), wanted);
         }
     }

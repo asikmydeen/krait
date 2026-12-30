@@ -1,0 +1,5 @@
+light
+stop
+settle
+shot SHOT
+quit

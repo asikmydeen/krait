@@ -17,7 +17,7 @@ fn view(n: &i64, on: bool) -> Ui<i64> {
         column(class = wide())
         column(class = if on { "" } else { wide() })
         column(float = "left")
-        column(background = "url(x.png)")
+        column(background = "url(https://x.org/a.png)")
         column(padding = "1px 2px 3px 4px 5px", margin = "1em")
         column(width = "var(--none)")
         column(class = "p-4")

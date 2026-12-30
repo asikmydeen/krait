@@ -28,14 +28,19 @@ vec4 shown_as(vec4 g, float hue, int space) {
   return vec4(saturate(x) * g.a, g.a); }
 
 /* What `kw_has_rare` in shared.h is about. */
+/* Where `p` is in the tile of a background that it is on, and how much of it that covers. No line is between two that touch. */
+float tiled(vec2 p, out vec2 q) {
+  vec4 tile = S.sides[1]; vec2 size = tile.zw, by = S.sides[2].xy; q = p - tile.xy; q -= mix(vec2(0), by * floor(q / max(by, 1e-3)), greaterThan(by, vec2(0)));
+  vec2 m = mix(saturate(min(q, size - q) + 0.5), vec2(1), equal(by, size)); return m.x * m.y; }
 vec4 rare_gradient(vec2 q) {
-  int kind = int(S.more.x); vec4 w = S.widths, box = S.box;
+  int kind = int(S.more.x); vec4 w = S.widths, box = S.box; float part = 1;
+  if (S.from.w > 0) { part = tiled(q + box.xy + box.zw / 2, q); q -= S.sides[1].zw / 2; }
   if (any(greaterThan(w, vec4(0)))) { vec2 size = max(box.zw - vec2(w.w + w.y, w.x + w.z), 1e-3); q -= size * floor((q - vec2(w.w - w.y, w.x - w.z) / 2) / size + 0.5); }
   vec4 uv = S.uv, from = S.from; float t = kind == 5 ? dot(q, uv.xy) + uv.z : kind == 6 ? length((q - uv.xy) / uv.zw) : fract(atan(q.x - uv.x, uv.y - q.y) / 6.28318531 - uv.z);
   int n = int(S.more.w), space = int(from.z), at = int(from.x); vec4 g = ready(stops[at].color); float hue = stops[at].place.y;
   if (from.y > 0) { float a = stops[at].place.x, by = stops[at + n - 1].place.x - a; t = a + fract((t - a) / by) * by; }
   for (int k = 1; k < n; k++) { float a = stops[at + k - 1].place.x, b = stops[at + k].place.x, f = t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t); g = mix(g, ready(stops[at + k].color), f); hue = mix(hue, stops[at + k].place.y, f); }
-  return space > 0 ? shown_as(g, hue, space) : g; }
+  return (space > 0 ? shown_as(g, hue, space) : g) * part; }
 #endif
 float ramp(float x) { float t = 1 / (1 + 0.3275911 * abs(x)); float e = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-x * x); return x < 0 ? -e : e; }
 float blurred(vec2 p, vec2 h, vec4 r, float sigma) {
@@ -71,6 +76,9 @@ void main() {
       vec4 m = S.sides[0]; vec2 g = vec2(m.x * p.x + m.z * p.y, m.y * p.x + m.w * p.y) + S.sides[1].xy; float t = S.more.z > 1 ? length(g) : g.x; int at = int(S.from.x); fill = ready(stops[at].color);
       for (int k = 1; k < n; k++) { float a = stops[at + k - 1].place.x, b = stops[at + k].place.x; fill = mix(fill, ready(stops[at + k].color), t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t)); } }
     c = fill * whole; }
+#ifdef RARE
+  else if (kind == 21) { vec2 q, size = S.sides[1].zw; float part = tiled(in_p, q); c = textureGrad(sampler2D(photo, smaller), q / size, vec2(1 / size.x, 0), vec2(0, 1 / size.y)) * S.color.a * part * cover(edge(p, h, S.radius)); }
+#endif
   else if (kind == 1) { vec4 uv = S.uv, r = S.radius; c = ready(S.color) * blurred(p - uv.xy, h + uv.z, max(r + (uv.z > 0 ? mix(vec4(0), vec4(uv.z), greaterThan(r, vec4(0))) : vec4(uv.z)), 0.0), S.more.z) * (1 - cover(edge(p, h, r))); }
   else if (kind == 2) { vec4 uv = S.uv, r = S.radius; c = ready(S.color) * (1 - blurred(p - uv.xy, max(h - uv.z, 0.0), max(r - uv.z, 0.0), S.more.z)) * cover(edge(p, h, r)); }
   else {

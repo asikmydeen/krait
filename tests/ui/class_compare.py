@@ -24,9 +24,11 @@ import os
 import random
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,7 +52,7 @@ MOVED = r"-?(translate|rotate|scale|skew|origin|perspective|backface|transform|h
 TIMED = r"(transition|duration|delay|ease|animate|will-change|pointer-events|select)(-|$)"
 TEXT = r"underline|overline|line-through|no-underline|truncate|line-clamp-|whitespace-"
 # What `std/ui/layout.kr` does in its own way (docs/UI_DESIGN.md), and gradients, which are not compared.
-NOT = r"baseline|aspect-|(^|:)block$|\[clip-path|bg-\[(url|length|position)|bg-(auto|cover|contain|size-.*|position-.*|top.*|bottom.*|left|right|center|repeat.*|no-repeat)$|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|radial|conic|none|\[(repeating|conic|linear))|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
+NOT = r"baseline|aspect-|(^|:)block$|\[clip-path|bg-\[url\(dots\.png\),linear|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|radial|conic|none|\[(repeating|conic|linear))|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
 
 
 def pick(r, all, pattern, most):
@@ -232,7 +234,7 @@ d.fonts.load("16px T").then(()=>{
   timed.set(e,t) }
  every.forEach(e=>important(e,{transition:"none",animation:"none"}))
  for(const e of every){ const c=f.contentWindow.getComputedStyle(e); if(!e.checkVisibility())continue
-  const m={filter:filters(c.filter),"backdrop-filter":filters(c.backdropFilter),"transform-style":c.transformStyle,"backface-visibility":c.backfaceVisibility,"pointer-events":c.pointerEvents,"mix-blend-mode":c.mixBlendMode,isolation:c.isolation,"background-blend-mode":c.backgroundBlendMode,"user-select":c.userSelect}
+  const m={filter:filters(c.filter),"backdrop-filter":filters(c.backdropFilter),"transform-style":c.transformStyle,"backface-visibility":c.backfaceVisibility,"pointer-events":c.pointerEvents,"mix-blend-mode":c.mixBlendMode,isolation:c.isolation,"background-blend-mode":c.backgroundBlendMode,"background-image":c.backgroundImage,"background-size":c.backgroundSize,"background-position":c.backgroundPosition,"background-repeat":c.backgroundRepeat,"user-select":c.userSelect}
   m.depth=rows(c.perspective=="none"?new DOMMatrix():around(new DOMMatrix("perspective("+c.perspective+")"),c.perspectiveOrigin))
   important(e,{transform:single(c)||"none",translate:"none",rotate:"none",scale:"none"})
   m.matrix=rows(around(new DOMMatrix(c.transform),c.transformOrigin)); moved.set(e,m) }
@@ -312,6 +314,8 @@ def looks(line):
         elif k == "animation":
             m = re.match(r"([\d.e-]+)s (.*\)) ([\d.e-]+)s (\S+) (\S+) (\S+) (\S+) @\d+$", v)
             out[k] = [float(m.group(1)), m.group(2), float(m.group(3)), m.group(4), m.group(5), m.group(6), m.group(7)]
+        elif k == "background-image":
+            out[k] = ", ".join(filter(None, [out.get(k), re.sub(r"file \d+, ", "", v)]))
         elif k == "text-overflow":
             out["ellipsis"] = True
         else:
@@ -319,9 +323,23 @@ def looks(line):
     return out
 
 
+# What the pictures of `tailwind_classes.py` are for Krait: their numbers go by the order in which a program uses them.
+PICTURES = {"dots.png": "16px 16px", "flag.png": "60px 40px"}
+
+
+def write_pictures(folder):
+    for name, size in PICTURES.items():
+        w, h = (int(x[:-2]) for x in size.split())
+        part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        rows = b"".join(b"\0" + bytes([30, 64, 175] * w) for _ in range(h))
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+
+
 def in_krait(trees, css, size, dark, args, tmp, number):
     folder = os.path.join(tmp, "k%d" % number)
     os.makedirs(folder)
+    write_pictures(folder)
     with open(os.path.join(folder, "app.css"), "w", encoding="utf-8") as f:
         f.write(css)
     with open(os.path.join(folder, "krait.toml"), "w") as f:
@@ -350,6 +368,36 @@ def in_krait(trees, css, size, dark, args, tmp, number):
             rows.append((numbers, {**looks(kind.group(1)), "matrix": m[:16], "depth": m[16:32], "now": m[32:]}))
         out.append(rows)
     return out
+
+
+def layers(text, one):
+    return [one(re.findall(r"calc\([^()]*\)|[^ ]+", x)) for x in re.split(r", (?![^()]*\))", text)]
+
+
+def sizes(text):
+    """`auto` for the height may be left out."""
+    return layers(text, lambda w: w + ["auto"] if len(w) == 1 and w[0] not in ("cover", "contain") else w)
+
+
+def repeats(text):
+    return layers(text, lambda w: {"repeat-x": ["repeat", "no-repeat"], "repeat-y": ["no-repeat", "repeat"]}.get(w[0], w * 2 if len(w) == 1 else w))
+
+
+def places(text):
+    """How far from the left or upper edge: percent and pixels."""
+    def number(t):
+        return [sum(float(sign.replace(" ", "") + x) for sign, x, unit in re.findall(r"([-+] ?|)([\d.]+)(%|px)", t) if unit == u) for u in ("%", "px")]
+
+    def one(w):
+        out = [[50.0, 0.0], [50.0, 0.0]] if len(w) > 2 else []
+        for i, t in enumerate(w):
+            if t in ("left", "top", "right", "bottom"):
+                x = number(w[i + 1])
+                out[t in ("top", "bottom")] = [100 - x[0], 0 - x[1]] if t in ("right", "bottom") else x
+            elif len(w) <= 2:
+                out.append(number(t))
+        return out
+    return layers(text, one)
 
 
 def near(a, b, most):
@@ -431,6 +479,9 @@ def differs(ours, theirs):
             ("filter", same_filters(look["filter"], want["filter"])), ("backdrop-filter", same_filters(look["backdrop-filter"], want["backdrop-filter"])),
             ("transform-style", at("transform-style", "flat") == want["transform-style"]), ("backface-visibility", at("backface-visibility", "visible") == want["backface-visibility"]),
             ("pointer-events", at("pointer-events", "auto") == want["pointer-events"]), ("mix-blend-mode", at("mix-blend-mode", "normal") == want["mix-blend-mode"]),
+            ("background-image", at("background-image", "none") == re.sub(r"url\((.*?)\)", lambda m: PICTURES[m.group(1).strip('"').split("/")[-1]], want["background-image"])),
+            ("background-size", sizes(at("background-size", "auto")) == sizes(want["background-size"])), ("background-position", places(at("background-position", "0% 0%")) == places(want["background-position"])),
+            ("background-repeat", repeats(at("background-repeat", "repeat")) == repeats(want["background-repeat"])),
             ("isolation", at("isolation", "auto") == want["isolation"]), ("background-blend-mode", at("background-blend-mode", "normal") == want["background-blend-mode"]), ("user-select", at("user-select", "auto") == want["user-select"]), ("transition", look["transition"] == transitions(want["transition"])),
             ("animation", at("animation", None) == animation(want["animation"])), ("now", same_now(look["now"], want)),
             ("text-overflow", at("ellipsis", False) == want["ellipsis"]),

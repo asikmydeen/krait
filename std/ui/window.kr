@@ -118,6 +118,8 @@ extern fn krait_win_icon(icon: i64, x: i64, y: i64, w: i64, h: i64, color: i64);
 extern fn krait_win_canvas_text(i: i64, text: str);
 extern fn krait_win_canvas(calls: Ptr, count: i64, x: i64, y: i64, size: i64, weight: i64, italic: i64, family: i64, spacing: i64);
 extern fn krait_win_picture_size(source: str, id: i64) -> i64;
+extern fn krait_win_tile(x: i64, y: i64, w: i64, h: i64, by_x: i64, by_y: i64);
+extern fn krait_win_tiles(file: i64, x: i64, y: i64, w: i64, h: i64);
 extern fn krait_win_picture(source: str, id: i64, x: i64, y: i64, w: i64, h: i64, left: i64, top: i64, wide: i64, high: i64);
 
 // What `krait_win_next` gives.
@@ -2520,8 +2522,8 @@ fn paint_box(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
     let has_border = z.border_before[0] + z.border_before[1] + z.border_after[0] + z.border_after[1] > 0;
     // The last gradient is below the others, with the color behind it, and the first one has the border.
     let count = l.gradients.len();
-    if count > 0 && l.background_blend.len() > 0 {
-        paint_blended(l, z, x, y, w, h);
+    if count > 0 && (l.background_blend.len() > 0 || std::ui::tiles::has_tiles(l)) {
+        if l.background_blend.len() > 0 { paint_blended(l, z, x, y, w, h); } else { paint_layers(l, z, x, y, w, h); }
         if has_border { say_border(z, l.border_color.clone()); krait_win_fill(x, y, w, h, 0, 0.0); }
         paint_insets(l, z, x, y, w, h);
         return;
@@ -2552,12 +2554,37 @@ fn paint_blended(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
         let k = count - 1 - i;
         krait_win_blend(l.background_blend[k % l.background_blend.len()]);
         krait_win_layer(1.0, 1.0);
-        say_border(z, [0; 4]);
-        say_gradient(&l.gradients[k], w - z.border_before[0] - z.border_after[0], h - z.border_before[1] - z.border_after[1]);
-        krait_win_fill(x, y, w, h, 0, l.gradients[k].angle as f64 / 64.0);
+        paint_layer(l, k, z, x, y, w, h);
         krait_win_layer_end();
     }
     krait_win_layer_end();
+}
+
+/// The same without mixing.
+fn paint_layers(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
+    if l.background % 256 > 0 { krait_win_fill(x, y, w, h, l.background, 0.0); }
+    let count = l.gradients.len();
+    for i in 0..count { paint_layer(l, count - 1 - i, z, x, y, w, h); }
+}
+
+/// One gradient or picture of a background. It counts from within the border, and goes on under that.
+fn paint_layer(l: &Look, k: i64, z: &Style, x: i64, y: i64, w: i64, h: i64) {
+    let wide = w - z.border_before[0] - z.border_after[0];
+    let high = h - z.border_before[1] - z.border_after[1];
+    let angle = l.gradients[k].angle;
+    if !std::ui::tiles::has_tiles(l) {
+        say_border(z, [0; 4]);
+        say_gradient(&l.gradients[k], wide, high);
+        krait_win_fill(x, y, w, h, 0, angle as f64 / 64.0);
+        return;
+    }
+    let finer = std::ui::tiles::FINER;
+    let t = std::ui::tiles::tile(l, k, wide, high);
+    if t.size[0] <= 0 || t.size[1] <= 0 { return; }
+    krait_win_tile((x + z.border_before[0]) * finer + t.at[0], (y + z.border_before[1]) * finer + t.at[1], t.size[0], t.size[1], t.by[0], t.by[1]);
+    if l.gradients[k].kind == std::ui::style::PICTURE { krait_win_tiles(angle, x, y, w, h); return; }
+    say_gradient(&l.gradients[k], t.size[0] / finer, t.size[1] / finer);
+    krait_win_fill(x, y, w, h, 0, angle as f64 / 64.0);
 }
 
 fn say_filter(f: &Filter) { krait_win_filter(f.kind, f.amount, f.x, f.y, f.color); }

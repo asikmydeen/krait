@@ -77,6 +77,38 @@ SPACES = [
     # Three that lie on each other in a ring, without going through each other.
     space(plane("background: #ef4444; height: 40px; transform: rotateY(15deg)"), plane("background: #3b82f6; width: 40px; transform: rotateX(15deg)"), plane("background: #22c55e; height: 40px; top: 60px; transform: rotateZ(45deg) rotateY(-20deg)")),
 ]
+# Pictures and gradients in a background, with a size, a place and a repetition.
+BEHIND = [
+    "url(photo.png)", "url(photo.png) no-repeat", "url(photo.png) center/cover", "url(photo.png) center/contain no-repeat", "url(photo.png) 0 0/contain", "url(photo.png) right bottom/50% auto no-repeat",
+    "url(photo.png) 25% 75%/60px", "url(photo.png) right 10px bottom 20%/auto 40px no-repeat", "url(photo.png) -20px -10px/100% 100%", "url(photo.png) 0 0/40px 30px repeat-x", "url(photo.png) center/40px 30px repeat-y",
+    "url(photo.png) 0 0/33px 21px space", "url(photo.png) 0 0/33px 21px round", "url(photo.png) 0 0/33px auto round space", "url(photo.png) 50% 50%/90px 80px space", "url(dots.png)", "url(dots.png) 3px 5px", "url(dots.png) 0 0/7.5px",
+    "url(dots.png) center/33.333% auto", "url(flag.png) center no-repeat, url(dots.png) 0 0/24px, gold", "url(flag.png) center/80% no-repeat, linear-gradient(red, blue)", "url(photo.png) top 5px center/20px 20px no-repeat #fde68a",
+    "radial-gradient(circle, #334155 1px, transparent 1px) 0 0/16px 16px", "linear-gradient(red, blue) 10px 10px/50px 40px no-repeat", "linear-gradient(90deg, #0003 1px, transparent 0) 0 0/20px 20px, linear-gradient(#0003 1px, transparent 0) 0 0/20px 20px",
+    "conic-gradient(#ddd 25%, white 0 50%, #ddd 0 75%, white 0) 0 0/24px 24px", "linear-gradient(45deg, #f472b6, #60a5fa) center/30% 30% space", "repeating-linear-gradient(45deg, red 0 5px, blue 5px 10px) 50% 0/60px 100% no-repeat",
+    "url(photo.png) 0 0/auto 30px, lime; background-blend-mode: multiply", "url(photo.png); background-size: 25px, cover", "url(tall.jpg) center/contain no-repeat",
+]
+
+
+def make_pictures(folder):
+    y, x = numpy.mgrid[0:80, 0:120]
+    photo = numpy.stack([x * 2, y * 3, 255 - x - y, numpy.full_like(x, 255)], axis=2)
+    photo[20:50, 30:70] = (255, 255, 255, 255)
+    photo[25:45, 35:50] = (220, 38, 38, 255)
+    Image.fromarray(photo.astype("uint8"), "RGBA").save(os.path.join(folder, "photo.png"))
+    y, x = numpy.mgrid[0:16, 0:16]
+    dots = numpy.stack([numpy.full_like(x, 30), numpy.full_like(x, 64), numpy.full_like(x, 175), numpy.clip(255 * (6 - numpy.hypot(x - 7.5, y - 7.5)), 0, 255)], axis=2)
+    Image.fromarray(dots.astype("uint8"), "RGBA").save(os.path.join(folder, "dots.png"))
+    flag = numpy.zeros((40, 60, 4), "uint8")
+    flag[4:36, 4:56] = (22, 163, 74, 160)
+    flag[14:26, 4:56] = (255, 255, 255, 255)
+    Image.fromarray(flag, "RGBA").save(os.path.join(folder, "flag.png"))
+    # Taken with a camera that was held upright.
+    turned = Image.fromarray(photo.astype("uint8"), "RGBA").convert("RGB")
+    exif = turned.getexif()
+    exif[0x112] = 6
+    turned.save(os.path.join(folder, "tall.jpg"), quality=95, exif=exif)
+
+
 BLENDS = "multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity plus-lighter normal".split()
 BLUE = ("left: 30px; top: 20px; width: 60px; height: 100px; mix-blend-mode: multiply; background: #38bdf8", [])
 SCENES = {
@@ -95,6 +127,8 @@ SCENES = {
         ("background: linear-gradient(90deg, black, white), orange; background-blend-mode: luminosity; opacity: 0.5", []), ("mix-blend-mode: plus-lighter; background: #808080", []),
     ]),
     "spaces": grid_of(SPACES, (200, 180)),
+    "backgrounds": grid(["background: " + b for b in BEHIND]),
+    "backgrounds-in-boxes": grid(["border: 7px solid rgb(0 0 0 / 0.3); border-left-width: 20px; border-radius: 24px; background: " + b for b in BEHIND]),
     "gradients-turned": grid(["border-radius: 30px; transform: rotate(%ddeg) scale(0.8); background: %s" % (i * 13, g) for i, g in enumerate(GRADIENTS)]),
 }
 
@@ -301,6 +335,7 @@ def main():
     canvases = ["canvas", "canvas-text", "fonts"] + ["canvas-page", "canvas-text-page"] * bool(os.environ.get("WASI_SDK_PATH"))
     for name in args.scenes or [*SCENES, *canvases]:
         with tempfile.TemporaryDirectory() as tmp:
+            make_pictures(tmp)
             ours, theirs = os.path.join(tmp, "krait.png"), os.path.join(tmp, "browser.png")
             if name not in SCENES:
                 if name == "fonts":

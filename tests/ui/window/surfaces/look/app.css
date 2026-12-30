@@ -1,0 +1,6 @@
+/* The path of a picture is from this folder. */
+.once { background-image: url(quarters.png); background-repeat: no-repeat }
+.cover { background-image: url("quarters.png"); background-size: cover; background-position: right }
+.many { background: url(./quarters.png) 5px 0 / 20px auto }
+.above { background: url(quarters.png) center no-repeat, linear-gradient(#0f766e, #0f766e) 0 0 / 50% 100% no-repeat, #fef9c3; border: 10px solid #1e293b80 }
+.dots { background-image: radial-gradient(circle, #be123c 5px, transparent 5px); background-size: 20px 20px }

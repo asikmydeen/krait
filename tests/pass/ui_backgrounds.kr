@@ -1,0 +1,37 @@
+// Backgrounds with a size, a place and a repetition: what CSS comes to, where the first one is and how far the next, and what is between
+// two of them while they change.
+mod std;
+use std::ui::Ui;
+
+fn view(m: &bool) -> Ui<i64> {
+    ui {
+        column(label = "once", background = "linear-gradient(red, blue) 10px 25%/50% 20px no-repeat, #fff")
+        column(label = "cover", background_image = "linear-gradient(red, blue)", background_size = "cover", background_position = "right 5px bottom 25%")
+        column(label = "rows", background_image = "radial-gradient(red, blue)", background_size = "30px auto", background_repeat = "repeat-x")
+        column(label = "round", background_image = "linear-gradient(red, blue)", background_size = "30px 30px", background_repeat = "round space")
+        column(label = "space", background_image = "linear-gradient(red, blue)", background_size = "60px", background_position = "50% 0", background_repeat = "space no-repeat")
+        column(label = "two", background_image = "linear-gradient(red, blue), linear-gradient(lime, gold), linear-gradient(red, gold)", background_size = "10px, 20px 5px")
+        column(label = "moves", background_image = "linear-gradient(red, blue)", background_size = if m { "10px 20px" } else { "50% 40px" }, background_position = if m { "0 0" } else { "100% 10px" }, transition = "background-size 1s linear, background-position 1s linear")
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(true, |m: &mut bool, x: i64| {}, view);
+    for name in ["once", "cover", "rows", "round", "space", "two"] {
+        println(name, w.look(name));
+        let l = w.frame.looks[w.frame.look_of[w.find(name)]].clone();
+        for i in 0..l.gradients.len() {
+            // In a box of 100 x 80, and in pixels.
+            let t = std::ui::tiles::tile(&l, i, 6400, 5120);
+            let z = |x: i64| -> String { std::ui::test::short(x as f64 / 4096.0) };
+            println("  at", z(t.at[0]), z(t.at[1]), "size", z(t.size[0]), z(t.size[1]), "every", z(t.by[0]), z(t.by[1]));
+        }
+    }
+    w.start_clock();
+    w.model = false;
+    w.refresh();
+    w.advance(500);
+    println("half", w.look_now("moves"));
+    w.advance(600);
+    println("then", w.look_now("moves"));
+}

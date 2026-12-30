@@ -1554,6 +1554,11 @@ if [ "$windows" != no ]; then
         check "pictures from others" 0 "$("$TMP/remake" "$TMP/remade" 2>&1 | diff - "$W/remake_expected.txt" >>"$TMP/note"; echo $?)"
         check "what is in them" 0 "$(python3 -B "$W/remake.py" check "$TMP/remade" >"$TMP/note" 2>&1; echo $?)"
     fi
+    # Pictures of files in a background, which the script looks at. `tests/web/ui.py` does the same with a page.
+    if LANE=screen on "surfaces of a window" "pictures of surfaces"; then
+        window "surfaces of a window" surfaces/main surfaces/events
+        seen "pictures of surfaces" python3 -B "$W/surfaces/surfaces.py" check "$TMP/shot"
+    fi
     # Matrices, gradients, blend modes, pictures that move, and planes that go through each other.
     if LANE=screen on "graphics of a window" "pictures of graphics"; then
         mkdir -p "$TMP/pictures"

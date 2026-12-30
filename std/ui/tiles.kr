@@ -1,0 +1,102 @@
+//! Where the pictures and gradients of a background are, by the rules of CSS: `background-size`, `background-position` and
+//! `background-repeat`. Each is drawn as one shape, however often it is there: the shaders know how far it is from one to the next.
+
+use std::ui::layout::Size;
+use std::ui::style::{Look, COVER, CONTAIN, PICTURE};
+use std::vec::Vec;
+
+/// Lengths are in 1/4096 of a pixel here, so that many that are next to each other end where they should.
+const FINER: i64 = 64;
+
+/// The first one, from the corner of the part within the border, and how far the next one is, or 0 if there is none.
+struct Tile { at: [i64; 2], size: [i64; 2], by: [i64; 2] }
+
+/// `src/ui.rs` puts `false` here for a program that has only gradients which fill their boxes.
+fn is_used() -> bool { true }
+
+/// Whether something else is in the background than colors and gradients that fill it.
+fn has_tiles(l: &Look) -> bool {
+    if !is_used() || l.gradients.len() == 0 { return false; }
+    if l.background_size.len() + l.background_at.len() + l.background_repeat.len() > 0 { return true; }
+    for g in l.gradients { if g.kind == PICTURE { return true; } }
+    false
+}
+
+/// A list that is too short starts again.
+fn item(list: &Vec<[Size; 2]>, i: i64, usual: Size) -> [Size; 2] { if list.len() == 0 { [usual.clone(), usual] } else { list[i % list.len()].clone() } }
+
+fn given(s: &Size, whole: i64) -> i64 { s.px * FINER + whole * (s.part / 100) / (std::ui::layout::WHOLE / 100) }
+
+/// Of number `i` in a box that has the room `w` and `h` within its border.
+fn tile(l: &Look, i: i64, w: i64, h: i64) -> Tile {
+    let room = [max(w, 0) * FINER, max(h, 0) * FINER];
+    let is_picture = l.gradients[i].kind == PICTURE;
+    // A gradient has no size and no shape of its own.
+    let own = if is_picture { [l.gradients[i].size[0].px * FINER, l.gradients[i].size[1].px * FINER] } else { room.clone() };
+    let rule = item(&l.background_size, i, std::ui::layout::auto());
+    let how = if l.background_repeat.len() == 0 { [0; 2] } else { l.background_repeat[i % l.background_repeat.len()].clone() };
+    let is_free = [rule[0].kind == std::ui::layout::AUTO, rule[1].kind == std::ui::layout::AUTO];
+    let mut size = own.clone();
+    if own[0] <= 0 || own[1] <= 0 { return Tile { at: [0; 2], size: [0; 2], by: [0; 2] }; }
+    if rule[0].kind == COVER || rule[0].kind == CONTAIN {
+        // Whether the width decides, and the height comes from that.
+        let by_width = (room[0] / FINER * (own[1] / FINER) < room[1] / FINER * (own[0] / FINER)) != (rule[0].kind == COVER);
+        size = if by_width { [room[0], scaled(own[1], room[0], own[0])] } else { [scaled(own[0], room[1], own[1]), room[1]] };
+    } else {
+        for a in 0..2 { if !is_free[a] { size[a] = max(given(&rule[a], room[a]), 0); } }
+        for a in 0..2 { if is_picture && is_free[a] && !is_free[1 - a] { size[a] = scaled(own[a], size[1 - a], own[1 - a]); } }
+    }
+    // As many as fit, a bit larger or smaller. A picture keeps its shape if nothing says how large it is in the other direction.
+    for a in 0..2 {
+        if how[a] != ROUND || size[a] <= 0 { continue; }
+        let was = size[a];
+        size[a] = max(room[a] / max((room[a] + was / 2) / was, 1), 1);
+        if is_picture && is_free[1 - a] && how[1 - a] != ROUND { size[1 - a] = scaled(size[1 - a], size[a], was); }
+    }
+    let place = item(&l.background_at, i, std::ui::layout::length(0));
+    let mut out = Tile { at: [0; 2], size: size.clone(), by: [0; 2] };
+    for a in 0..2 {
+        out.at[a] = given(&place[a], room[a] - size[a]);
+        if size[a] <= 0 { continue; }
+        if how[a] == REPEAT || how[a] == ROUND { out.by[a] = size[a]; }
+        let count = room[a] / size[a];
+        if how[a] == SPACE && count > 1 { out.at[a] = 0; out.by[a] = size[a] + (room[a] - count * size[a]) / (count - 1); }
+    }
+    out
+}
+
+/// `x` times `to` / `from`. All of them can be large.
+fn scaled(x: i64, to: i64, from: i64) -> i64 { (x as f64 * (to as f64 / from as f64) + 0.5) as i64 }
+
+// `background-repeat`, for each direction.
+const REPEAT: i64 = 0;
+const NO_REPEAT: i64 = 1;
+const SPACE: i64 = 2;
+const ROUND: i64 = 3;
+
+// --- for tests ---------------------------------------------------------------
+
+fn size_text(s: &Size) -> String { if s.kind == std::ui::layout::AUTO { str_from("auto") } else { std::ui::style::place_text(s) } }
+
+/// In the words of CSS.
+fn describe(l: &Look, out: &mut Vec<String>) {
+    let text = std::ui::style::place_text;
+    if l.background_size.len() > 0 {
+        let mut all: Vec<String> = Vec::new();
+        for s in l.background_size {
+            all.push(if s[0].kind == COVER { str_from("cover") } else if s[0].kind == CONTAIN { str_from("contain") } else { format("{} {}", [size_text(&s[0]), size_text(&s[1])]) });
+        }
+        out.push(format("background-size: {}", [all.join(", ")]));
+    }
+    if l.background_at.len() > 0 {
+        let mut all: Vec<String> = Vec::new();
+        for s in l.background_at { all.push(format("{} {}", [text(&s[0]), text(&s[1])])); }
+        out.push(format("background-position: {}", [all.join(", ")]));
+    }
+    if l.background_repeat.len() > 0 {
+        let mut all: Vec<String> = Vec::new();
+        let names = ["repeat", "no-repeat", "space", "round"];
+        for r in l.background_repeat { all.push(format("{} {}", [str_from(names[r[0]]), str_from(names[r[1]])])); }
+        out.push(format("background-repeat: {}", [all.join(", ")]));
+    }
+}

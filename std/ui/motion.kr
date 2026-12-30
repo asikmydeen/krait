@@ -12,7 +12,7 @@ use std::vec::Vec;
 struct Part { what: i64, t: f64 }
 
 /// The properties of a `Look` that can change.
-fn drawn() -> [i64; 25] { [80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 93, 94, 95, 96, 100, 110, 111, 112, 113, 117, 119, 120, 124, 125, 129] }
+fn drawn() -> [i64; 28] { [80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 93, 94, 95, 96, 100, 110, 111, 112, 113, 117, 119, 120, 124, 125, 129, 160, 163, 166] }
 
 fn whole(x: f64) -> i64 { floor(min(max(x, -1000000000000000.0), 1000000000000000.0) + 0.5) as i64 }
 
@@ -270,6 +270,28 @@ fn are_same_gradients(a: &Vec<Gradient>, b: &Vec<Gradient>) -> bool {
     true
 }
 
+fn are_same_pairs(a: &Vec<[Size; 2]>, b: &Vec<[Size; 2]>) -> bool {
+    if a.len() != b.len() { return false; }
+    for i in 0..a.len() { if !is_same_pair(&a[i], &b[i]) { return false; } }
+    true
+}
+
+/// Lists of which the shorter one starts again. What is not said is `usual`. Between `auto` or `cover` and a length is nothing.
+fn mix_pairs(a: &Vec<[Size; 2]>, b: &Vec<[Size; 2]>, usual: Size, t: f64) -> Vec<[Size; 2]> {
+    let of = |list: &Vec<[Size; 2]>, i: i64| -> [Size; 2] { if list.len() == 0 { [usual.clone(), usual.clone()] } else { list[i % list.len()].clone() } };
+    let mut count = max(a.len(), b.len());
+    // As many as both have, each a whole number of times.
+    while a.len() > 0 && b.len() > 0 && (count % a.len() != 0 || count % b.len() != 0) { count += 1; }
+    let mut out: Vec<[Size; 2]> = Vec::new();
+    for i in 0..count {
+        let from = of(a, i);
+        let to = of(b, i);
+        let is_mixed = is_fixed(&from[0]) && is_fixed(&to[0]) && is_fixed(&from[1]) && is_fixed(&to[1]);
+        out.push(if is_mixed { mix_pair(&from, &to, t) } else if t < 0.5 { from } else { to });
+    }
+    out
+}
+
 // --- looks -------------------------------------------------------------------
 
 /// Whether a transition of `what` has something to do, where 0 is any property that is drawn.
@@ -295,6 +317,13 @@ fn differs(a: &Look, b: &Look, what: i64) -> bool {
         124 => !are_same_filters(&a.filters, &b.filters),
         125 => !are_same_filters(&a.backdrop, &b.backdrop),
         129 => a.refraction != b.refraction,
+        160 => !are_same_pairs(&a.background_size, &b.background_size),
+        163 => !are_same_pairs(&a.background_at, &b.background_at),
+        166 => {
+            if a.background_repeat.len() != b.background_repeat.len() { return true; }
+            for i in 0..a.background_repeat.len() { if a.background_repeat[i][0] != b.background_repeat[i][0] || a.background_repeat[i][1] != b.background_repeat[i][1] { return true; } }
+            false
+        }
         _ => false,
     }
 }
@@ -326,6 +355,9 @@ fn put(out: &mut Look, a: &Look, b: &Look, what: i64, t: f64) {
         124 => { out.filters = mix_filters(&a.filters, &b.filters, t); }
         125 => { out.backdrop = mix_filters(&a.backdrop, &b.backdrop, t); }
         129 => { out.refraction = max(mix_whole(a.refraction, b.refraction, t), 0); }
+        160 => { out.background_size = mix_pairs(&a.background_size, &b.background_size, std::ui::layout::auto(), t); }
+        163 => { out.background_at = mix_pairs(&a.background_at, &b.background_at, std::ui::layout::length(0), t); }
+        166 => { out.background_repeat = if t < 0.5 { a.background_repeat.clone() } else { b.background_repeat.clone() }; }
         _ => {}
     }
 }
@@ -462,7 +494,7 @@ fn is_over(a: &Animation, now: i64) -> bool {
 fn heading(id: i64) -> i64 {
     if id == std::ui::style::NO_SHADOWS { return std::ui::style::SHADOWS; }
     if id >= 80 && id <= 95 || id == std::ui::style::GRADIENT || id >= 110 && id <= 113 { return id; }
-    if id == 117 || id == 119 || id == 120 || id >= 122 && id <= 125 || id == 129 { return id; }
+    if id == 117 || id == 119 || id == 120 || id >= 122 && id <= 125 || id == 129 || id == 160 || id == 163 || id == 166 { return id; }
     0
 }
 

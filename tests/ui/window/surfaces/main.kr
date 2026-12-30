@@ -1,0 +1,25 @@
+// Pictures in a background: files of the program that its CSS names, once, as large as the box, and again and again.
+// `events.txt` takes a picture, and `surfaces.py` looks at it.
+mod std;
+use std::ui::Ui;
+
+fn view(m: &i64) -> Ui<i64> {
+    ui {
+        stack(width = "100%", height = "100%", background = "white") {
+            column(class = "once", position = "absolute", left = 10, top = 10, width = 80, height = 60) {}
+            column(class = "cover", position = "absolute", left = 110, top = 10, width = 60, height = 60) {}
+            column(class = "many", position = "absolute", left = 210, top = 10, width = 80, height = 60, border_radius = 20) {}
+            column(class = "above", position = "absolute", left = 310, top = 10, width = 100, height = 60) {}
+            column(class = "dots", position = "absolute", left = 430, top = 10, width = 60, height = 60) {}
+            column(background_image = "url(look/quarters.png)", background_size = if m > 0 { "100% 100%" } else { "auto" }, position = "absolute", left = 510, top = 10, width = 80, height = 60) {}
+        }
+    }
+}
+
+fn main() {
+    let mut o = std::ui::options("Surfaces");
+    o.width = 600;
+    o.height = 240;
+    std::ui::run_as(o, 1, std::ui::Inbox::new<i64>(), |m: &mut i64, x: i64, inbox: &std::ui::Inbox<i64>| {}, view);
+    println("closed");
+}

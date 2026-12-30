@@ -323,6 +323,11 @@ struct Stop { color: i64, at: Size, is_hint: bool, light: [i64; 3] }
 const LINEAR: i64 = 0;
 const RADIAL: i64 = 1;
 const CONIC: i64 = 2;
+/// A picture in the program: `angle` is the number of its file, or -1 for `none`, and `size` how large it is.
+const PICTURE: i64 = 3;
+// Kinds of the first length of `background_size`.
+const COVER: i64 = 20;
+const CONTAIN: i64 = 21;
 // Bits of its `how`. What `draw.c` gets is the kind plus 4 times that.
 const REPEATS: i64 = 1;
 const CIRCLE: i64 = 2;
@@ -472,6 +477,10 @@ struct Look {
     level: i64,
     /// The first is above the others.
     gradients: Vec<Gradient>,
+    /// How large each of these is, where, and how it repeats in both directions: see `tiles.kr`. Empty if nothing is said.
+    background_size: Vec<[Size; 2]>,
+    background_at: Vec<[Size; 2]>,
+    background_repeat: Vec<[i64; 2]>,
     /// How each of these is mixed with what is below it in the box, by the numbers of `blend_name`. Empty if none is.
     background_blend: Vec<i64>,
     /// `mix-blend-mode`, and `isolation`.
@@ -516,7 +525,7 @@ fn look(color: i64) -> Look {
     let none = std::ui::layout::length(0);
     Look {
         background: 0, border_color: [color; 4], radius: [none.clone(), none.clone(), none.clone(), none], shadows: Vec::new(), opacity: 1000,
-        outline: 0, outline_color: color, outline_offset: 0, has_ellipsis: false, has_level: false, level: 0, gradients: Vec::new(), background_blend: Vec::new(), blend: 0, is_isolated: false,
+        outline: 0, outline_color: color, outline_offset: 0, has_ellipsis: false, has_level: false, level: 0, gradients: Vec::new(), background_size: Vec::new(), background_at: Vec::new(), background_repeat: Vec::new(), background_blend: Vec::new(), blend: 0, is_isolated: false,
         moves: Vec::new(), move_counts: [0; 4], origin: middle(), origin_depth: 0, perspective: 0, perspective_origin: middle(), keeps_depth: false, hides_back: false,
         filters: Vec::new(), backdrop: Vec::new(), refraction: 0, transitions: Vec::new(), animations: Vec::new(), timing: Vec::new(),
         fit: std::ui::pictures::FILL, fit_at: middle(),
@@ -560,7 +569,19 @@ impl Look {
                     self.shadows[last].spread = b;
                 }
                 98 => { let last = self.shadows.len() - 1; self.shadows[last].color = paint; }
-                100 => { self.gradients = Vec::new(); }
+                100 => {
+                    self.gradients = Vec::new();
+                    // `background` says all of it.
+                    if kind == 1 { self.background_size = Vec::new(); self.background_at = Vec::new(); self.background_repeat = Vec::new(); }
+                }
+                160 => { self.background_size = Vec::new(); }
+                161 => self.background_size.push([size_of(kind, a, b, w, h), std::ui::layout::auto()]),
+                162 => { let last = self.background_size.len() - 1; self.background_size[last][1] = size_of(kind, a, b, w, h); }
+                163 => { self.background_at = Vec::new(); }
+                164 => self.background_at.push([size_of(kind, a, b, w, h), std::ui::layout::length(0)]),
+                165 => { let last = self.background_at.len() - 1; self.background_at[last][1] = size_of(kind, a, b, w, h); }
+                166 => { self.background_repeat = Vec::new(); }
+                167 => self.background_repeat.push([a, b]),
                 152 => self.gradients.push(Gradient {
                     kind: kind, how: b, angle: if kind == RADIAL { 0 } else { a }, at: middle(), extent: if kind == RADIAL { a } else { 0 },
                     size: [std::ui::layout::auto(), std::ui::layout::auto()], stops: Vec::new(),
@@ -778,7 +799,11 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
     let plain = font();
     let mut out: Vec<String> = Vec::new();
     if l.background != 0 { out.push(format("background-color: {}", [color_text(l.background)])); }
-    for g in l.gradients { if g.stops.len() > 0 { out.push(gradient_text(&g)); } }
+    for g in l.gradients {
+        // The names of files are gone.
+        if g.kind == PICTURE { out.push(if g.angle < 0 { str_from("background-image: none") } else { format("background-image: file {}, {}px {}px", [int_to_str(g.angle), std::ui::test::pixel_text(g.size[0].px), std::ui::test::pixel_text(g.size[1].px)]) }); } else if g.stops.len() > 0 { out.push(gradient_text(&g)); }
+    }
+    std::ui::tiles::describe(l, &mut out);
     if l.background_blend.len() > 0 {
         let mut names: Vec<String> = Vec::new();
         for m in l.background_blend { names.push(str_from(blend_name(m))); }
@@ -1005,6 +1030,8 @@ fn property_name(what: i64) -> String {
         124 => "filter",
         125 => "backdrop-filter",
         129 => "-krait-refraction",
+        160 => "background-size",
+        163 => "background-position",
         _ => "?",
     })
 }
