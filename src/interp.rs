@@ -26,8 +26,8 @@ thread_local! {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StructData {
-    pub name: String,
-    pub fields: Vec<(String, Value)>,
+    pub name: Rc<str>,
+    pub fields: Vec<(Rc<str>, Value)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,7 +52,8 @@ pub enum Value {
     /// Heap-allocated, growable string (the `String` type).
     OwnedStr(Text),
     Array(Vec<Value>),
-    Struct(Box<StructData>),
+    /// Shared until somebody writes to it, since a call takes a copy of what it is lent.
+    Struct(Rc<StructData>),
     /// A reference to a caller's storage, shared for the duration of a call.
     Ref(Rc<RefCell<Value>>),
     /// Enum value: enum name, variant name, payload.
@@ -115,7 +116,7 @@ impl Value {
             Value::Buffer(b) => Value::Buffer(Rc::new(RefCell::new(all(&b.borrow())))),
             Value::Struct(s) => {
                 let mut s = s.clone();
-                s.fields.iter_mut().for_each(|f| f.1 = f.1.with_own_storage());
+                Rc::make_mut(&mut s).fields.iter_mut().for_each(|f| f.1 = f.1.with_own_storage());
                 Value::Struct(s)
             }
             Value::Enum(e) => {
@@ -690,8 +691,8 @@ fn empty_value(t: &Type, checked: &Checked) -> Value {
                 Value::Enum(Rc::new(EnumData { name: n.clone(), variant: variant.clone(), payload: all(payload) }))
             }
             None => {
-                let fields = checked.structs[n].iter().map(|(f, t)| (f.clone(), empty_value(t, checked))).collect();
-                Value::Struct(Box::new(StructData { name: n.clone(), fields }))
+                let fields = checked.structs[n].iter().map(|(f, t)| (f.as_str().into(), empty_value(t, checked))).collect();
+                Value::Struct(Rc::new(StructData { name: n.as_str().into(), fields }))
             }
         },
         _ => Value::Int(0),
@@ -699,7 +700,7 @@ fn empty_value(t: &Type, checked: &Checked) -> Value {
 }
 
 /// The fields of a struct before they get their values.
-fn vacant_fields(decl: &[(String, Type)]) -> Vec<(String, Value)> {
+fn vacant_fields(decl: &[(Rc<str>, Type)]) -> Vec<(Rc<str>, Value)> {
     decl.iter().map(|(n, _)| (n.clone(), Value::Unit)).collect()
 }
 
@@ -845,11 +846,11 @@ fn vec_storage(v: &Value) -> Option<(Rc<RefCell<Vec<Value>>>, usize)> {
     match v {
         Value::Ref(cell) => vec_storage(&cell.borrow()),
         Value::Struct(sd) => {
-            let (_, buf) = sd.fields.iter().find(|(k, _)| k == "buf")?;
+            let (_, buf) = sd.fields.iter().find(|(k, _)| &**k == "buf")?;
             let Value::Buffer(b) = buf else { return None };
             let held = b.borrow().len();
             // The rest of the buffer holds fillers.
-            let len = match sd.fields.iter().find(|(k, _)| k == "len") {
+            let len = match sd.fields.iter().find(|(k, _)| &**k == "len") {
                 Some((_, Value::Int(n))) => held.min(usize::try_from(*n).unwrap_or(0)),
                 _ => held,
             };
@@ -864,7 +865,7 @@ fn vec_storage(v: &Value) -> Option<(Rc<RefCell<Vec<Value>>>, usize)> {
 fn vec_len_of(v: &Value) -> Option<i64> {
     if let Value::Struct(sd) = v {
         for (k, val) in &sd.fields {
-            if k == "len" {
+            if &**k == "len" {
                 if let Value::Int(n) = val {
                     return Some(*n);
                 }
@@ -947,7 +948,7 @@ fn reach<'v>(e: &Expr, env: &'v Env) -> Option<&'v Value> {
             _ => None,
         },
         ExprKind::Field(b, field) => match reach(b, env)? {
-            Value::Struct(sd) => sd.fields.iter().find(|(k, _)| k == field).map(|(_, v)| v),
+            Value::Struct(sd) => sd.fields.iter().find(|(k, _)| **k == **field).map(|(_, v)| v),
             Value::Tuple(items) => items.get(field.parse::<usize>().ok()?),
             _ => None,
         },
@@ -961,7 +962,7 @@ fn append(root: &mut Value, place: &Expr, more: &[u8]) -> bool {
     fn at(v: &mut Value, place: &Expr, then: &mut dyn FnMut(&mut Value) -> bool) -> bool {
         match &place.kind {
             ExprKind::Field(base, field) => at(v, base, &mut |v| match v {
-                Value::Struct(sd) => sd.fields.iter_mut().find(|(k, _)| k == field).is_some_and(|(_, v)| through(v, then)),
+                Value::Struct(sd) => Rc::make_mut(sd).fields.iter_mut().find(|(k, _)| **k == **field).is_some_and(|(_, v)| through(v, then)),
                 Value::Tuple(items) => field.parse::<usize>().ok().and_then(|i| items.get_mut(i)).is_some_and(|v| through(v, then)),
                 _ => false,
             }),
@@ -1025,7 +1026,7 @@ impl Own<'_> {
 pub struct Interp<'a> {
     fns: FnvMap<String, &'a FnDecl>,
     variants: FnvMap<String, String>,
-    structs: HashMap<String, Rc<Vec<(String, Type)>>>,
+    structs: HashMap<String, Rc<Vec<(Rc<str>, Type)>>>,
     opts: RunOptions,
     /// `stack_here` when the program began.
     stack: usize,
@@ -1103,7 +1104,7 @@ impl<'a> Interp<'a> {
             fns,
             variants,
             consts,
-            structs: checked.structs.iter().map(|(n, fields)| (n.clone(), Rc::new(fields.clone()))).collect(),
+            structs: checked.structs.iter().map(|(n, fields)| (n.clone(), Rc::new(fields.iter().map(|(f, t)| (f.as_str().into(), t.clone())).collect()))).collect(),
             opts,
             stack: 0,
             own: Own::default(),
@@ -1620,10 +1621,10 @@ impl<'a> Interp<'a> {
                             .ok_or_else(|| self.err(e.span, ErrorKind::Bounds, format!("tuple has no field `{}`", field))),
                         Err(_) => Err(self.err(e.span, ErrorKind::Type, format!("tuple has no field `{}`", field))),
                     },
-                    Value::Struct(sd) => sd
+                    Value::Struct(sd) => Rc::make_mut(sd)
                         .fields
                         .iter_mut()
-                        .find(|(k, _)| k == field)
+                        .find(|(k, _)| **k == **field)
                         .map(|(_, v)| v)
                         .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field))),
                     other => Err(self.err(e.span, ErrorKind::Type, format!("cannot access field on {}", other.type_name()))),
@@ -1894,7 +1895,7 @@ impl<'a> Interp<'a> {
                         Value::Struct(sd) => sd
                             .fields
                             .iter()
-                            .find(|(k, _)| k == field)
+                            .find(|(k, _)| **k == **field)
                             .map(|(_, v)| deref_value(v.clone()))
                             .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field))),
                         other => Err(self.err(
@@ -1924,7 +1925,7 @@ impl<'a> Interp<'a> {
                     };
                     vals[at].1 = self.coerce(v, ty, e.span)?;
                 }
-                Ok(Value::Struct(Box::new(StructData { name: name.clone(), fields: vals })))
+                Ok(Value::Struct(Rc::new(StructData { name: name.as_str().into(), fields: vals })))
             }
             ExprKind::ArrayRepeat(elem, n) => {
                 let v = self.eval(elem, env)?;
@@ -2078,9 +2079,9 @@ impl<'a> Interp<'a> {
                 .ok_or_else(|| self.err(e.span, ErrorKind::Bounds, format!("tuple has no field `{}`", field))),
             Value::Struct(sd) => sd
                 .fields
-                .into_iter()
-                .find(|(k, _)| k == field)
-                .map(|(_, v)| deref_value(v))
+                .iter()
+                .find(|(k, _)| **k == *field)
+                .map(|(_, v)| deref_value(v.clone()))
                 .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field))),
             other => Err(self.err(
                 e.span,
@@ -2090,17 +2091,17 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn fields_of(&self, name: &str, e: &Expr) -> Result<Rc<Vec<(String, Type)>>, RuntimeError> {
+    fn fields_of(&self, name: &str, e: &Expr) -> Result<Rc<Vec<(Rc<str>, Type)>>, RuntimeError> {
         self.structs.get(name).cloned().ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("unknown struct `{}`", name)))
     }
 
     /// The place of `field`, which `e` has as number `i`, among those that the struct declares.
     #[inline]
-    fn field_at(&self, decl: &[(String, Type)], i: usize, field: &str, e: &Expr) -> Result<usize, RuntimeError> {
-        if decl.get(i).is_some_and(|(n, _)| n == field) {
+    fn field_at(&self, decl: &[(Rc<str>, Type)], i: usize, field: &str, e: &Expr) -> Result<usize, RuntimeError> {
+        if decl.get(i).is_some_and(|(n, _)| **n == *field) {
             return Ok(i);
         }
-        let found = decl.iter().position(|(n, _)| n == field);
+        let found = decl.iter().position(|(n, _)| **n == *field);
         found.ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field)))
     }
 
@@ -2108,7 +2109,7 @@ impl<'a> Interp<'a> {
     /// plain functions named `Type::method`.
     fn method_of(&self, v: &Value, name: &str, e: &Expr) -> Result<&'a FnDecl, RuntimeError> {
         let of = match v {
-            Value::Struct(sd) => sd.name.as_str(),
+            Value::Struct(sd) => &*sd.name,
             Value::Enum(ed) => ed.name.as_str(),
             Value::OwnedStr(_) | Value::Str(_) => "String",
             Value::Buffer(_) => "Buffer",
@@ -3267,7 +3268,7 @@ impl<'a> Interp<'a> {
                     Some(v) => self.apply_steps(v, &steps[1..], value, span),
                     None => Err(self.err(span, ErrorKind::Type, format!("tuple has no field `{}`", f))),
                 },
-                Value::Struct(sd) => match sd.fields.iter_mut().find(|(k, _)| k == f) {
+                Value::Struct(sd) => match Rc::make_mut(sd).fields.iter_mut().find(|(k, _)| **k == *f) {
                     Some((_, v)) => self.apply_steps(v, &steps[1..], value, span),
                     None => Err(self.err(span, ErrorKind::Type, format!("no field `{}`", f))),
                 },

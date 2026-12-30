@@ -113,7 +113,7 @@ pub fn seen(v: Value) -> Value {
     match v {
         Value::Task(t) => Value::Task(Rc::new(Handle { task: t.task.clone(), left: None })),
         Value::Struct(mut s) => {
-            s.fields.iter_mut().for_each(|f| f.1 = seen(std::mem::replace(&mut f.1, Value::Unit)));
+            Rc::make_mut(&mut s).fields.iter_mut().for_each(|f| f.1 = seen(std::mem::replace(&mut f.1, Value::Unit)));
             Value::Struct(s)
         }
         Value::Enum(e) => Value::Enum(Rc::new(EnumData { name: e.name.clone(), variant: e.variant.clone(), payload: all(&e.payload) })),
@@ -1301,7 +1301,7 @@ impl<'a> Walk<'_, '_, 'a> {
                         };
                         vals[at].1 = self.with(|it| it.coerce(v, ty, e.span))?;
                     }
-                    Ok(Value::Struct(Box::new(StructData { name: name.clone(), fields: vals })))
+                    Ok(Value::Struct(Rc::new(StructData { name: name.as_str().into(), fields: vals })))
                 }
                 // Where a variable is read, only the indexes on the way can wait.
                 ExprKind::Index(..) | ExprKind::Field(..) if root_name(e).is_some() => {
