@@ -19,6 +19,7 @@
 
 mod css;
 mod icons;
+mod page;
 mod style;
 mod svg;
 
@@ -26,6 +27,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::ast::*;
+use page::Place as Layer;
 
 const UI: &str = "std::ui::Ui";
 const FRAME: &str = "std::ui::Frame";
@@ -137,6 +139,8 @@ struct Place {
 enum Within {
     /// The start of a `ui { }`, or of the block of a component: only the running program knows.
     Any,
+    /// The same of what is shown as a page, where nothing is around it for sure.
+    Top,
     /// A `menu` or a `select`.
     Menu,
     Element,
@@ -158,6 +162,11 @@ struct Lower {
     said: Said,
     looks: Looks,
     icons: Icons,
+    /// Functions whose elements are the outermost ones of a window.
+    tops: HashSet<String>,
+    /// For a page: the files of images that are named in the program, and whether anything wants to know about keys.
+    images: Vec<String>,
+    has_keys: bool,
 }
 
 /// What the program says for what it became, for the messages of the checker.
@@ -200,6 +209,8 @@ struct Looks {
     files: Vec<String>,
     known: HashMap<(usize, String), i64>,
     table: style::Table,
+    /// The same as CSS, for `--target web`.
+    page: Option<page::Page>,
 }
 
 impl Looks {
@@ -234,14 +245,15 @@ impl Looks {
     }
 
     /// The number of the look for the classes in `text`.
-    fn classes(&mut self, text: &str, span: Span) -> Result<i64, Problem> {
+    fn classes(&mut self, text: &str, span: Span, layer: Layer) -> Result<i64, Problem> {
         let package = self.open(span)?;
         let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if words.is_empty() {
             return Ok(0);
         }
-        if let Some(id) = self.known.get(&(package, words.clone())) {
-            return Ok(*id);
+        if let Some(id) = self.known.get(&(package, words.clone())).copied() {
+            self.to_page(package, layer, id, &words);
+            return Ok(id);
         }
         let look = style::look(&self.sheets[&package], &words).map_err(|e| {
             let mut msg = e.message;
@@ -256,19 +268,32 @@ impl Looks {
             Problem { at: At::Program(span), msg, is_style: true }
         })?;
         let id = self.table.add(look);
+        self.to_page(package, layer, id, &words);
         self.known.insert((package, words), id);
         Ok(id)
     }
 
+    fn to_page(&mut self, package: usize, layer: Layer, id: i64, words: &str) {
+        if let Some(page) = &mut self.page {
+            page.classes(&self.sheets[&package], package, layer, id, words);
+        }
+    }
+
     /// The same for properties of an element, each with its place.
-    fn own(&mut self, properties: &[(String, String, Span)]) -> Result<i64, Problem> {
+    /// `is_choice` says that it is one of several values that the program chooses.
+    fn own(&mut self, properties: &[(String, String, Span)], is_choice: bool) -> Result<i64, Problem> {
         let package = self.open(properties[0].2)?;
         let pairs: Vec<(String, String)> = properties.iter().map(|(n, v, _)| (n.clone(), v.clone())).collect();
         let look = style::own(&self.sheets[&package], &pairs).map_err(|(i, msg)| {
             let (name, _, span) = &properties[i];
             Problem { at: At::Program(*span), msg: format!("`{}`: {}", name.replace('-', "_"), msg), is_style: true }
         })?;
-        Ok(self.table.add(look))
+        let id = self.table.add(look);
+        if let Some(page) = &mut self.page {
+            let sheet = &self.sheets[&package];
+            if is_choice { page.choice(sheet, package, id, &pairs[0]) } else { page.own(sheet, package, id, &pairs) }
+        }
+        Ok(id)
     }
 }
 
@@ -397,6 +422,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         files: Vec::new(),
         known: HashMap::new(),
         table: style::Table::new(),
+        page: crate::web::is_on().then(page::Page::default),
     };
     let icons = Icons {
         packages: graph.packages.iter().map(|p| (p.icons.clone(), p.dir.join("krait.toml").display().to_string())).collect(),
@@ -412,7 +438,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. }) => Some(name.clone()),
         _ => None,
     });
-    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons };
+    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons, tops: HashSet::new(), images: Vec::new(), has_keys: false };
     for item in &program.items {
         match item {
             Item::Fn(f) if message_of(&f.ret).is_some() => {
@@ -431,6 +457,9 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
             Item::Enum(e) => l.variants.extend(e.variants.iter().map(|(v, held)| (format!("{}::{}", e.name, v), held.len()))),
             _ => {}
         }
+    }
+    if crate::web::is_on() {
+        l.for_page(program);
     }
     for item in &mut program.items {
         match item {
@@ -453,6 +482,19 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
     if !l.errors.is_empty() {
         return Err(l.errors);
     }
+    // A page has all that as CSS and SVG, which the program does not see.
+    if let Some(page) = l.looks.page.take() {
+        crate::web::keep(crate::web::Looks {
+            css: page.css(&l.looks.sheets),
+            absolute: page.absolute(),
+            placed: page.placed(),
+            choices: page.choices().map(|(id, pairs)| (id, pairs.to_vec())).collect(),
+            icons: l.icons.shapes.iter().map(|i| svg::page(i)).collect(),
+            images: std::mem::take(&mut l.images),
+            has_keys: l.has_keys,
+        });
+        (l.looks.table, l.icons.shapes) = (style::Table::new(), Vec::new());
+    }
     let mut texts = [
         ("std::ui::style::table_text", l.looks.table.text()),
         ("std::ui::pictures::icon_names", l.icons.names.join(" ")),
@@ -470,6 +512,41 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
     // What is in an element is longer, and comes first.
     l.said.elements.sort_by_key(|(long, _)| std::cmp::Reverse(long.len()));
     Ok(l.said)
+}
+
+/// Calls `f` for each expression in a function, but not in its elements.
+fn every(b: &Block, f: &mut dyn FnMut(&Expr)) {
+    fn of(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+        f(e);
+        match &e.kind {
+            ExprKind::Closure(c) => every(&c.body, f),
+            ExprKind::Value(b) => every(b, f),
+            _ => e.children().into_iter().for_each(|x| of(x, f)),
+        }
+    }
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) | StmtKind::Let { init: e, .. } => of(e, f),
+            StmtKind::Assign { target, value } => {
+                of(target, f);
+                of(value, f);
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                of(cond, f);
+                std::iter::once(then_block).chain(else_block).for_each(|b| every(b, f));
+            }
+            StmtKind::While { cond, body, .. } => {
+                of(cond, f);
+                every(body, f);
+            }
+            StmtKind::Block(b) => every(b, f),
+            StmtKind::Match { scrutinee, arms } => {
+                of(scrutinee, f);
+                arms.iter().for_each(|a| every(&a.body, f));
+            }
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
 }
 
 /// `f` without its body.
@@ -715,6 +792,36 @@ impl Lower {
         self.types.contains(name)
     }
 
+    /// Finds the views that `std::ui::run` and the like get by name, and what no page can do.
+    fn for_page(&mut self, program: &Program) {
+        const RUNS: [&str; 3] = ["std::ui::run", "std::ui::run_with", "std::ui::run_as"];
+        let mut folders = Vec::new();
+        // One of the program itself has nothing to do with it.
+        let mut has_own = false;
+        let mut look = |e: &Expr| match &e.kind {
+            ExprKind::Call(n, args) | ExprKind::GenericCall(n, _, args) if RUNS.contains(&n.as_str()) => {
+                if let Some(Expr { kind: ExprKind::Var(view), .. }) = args.last() {
+                    self.tops.insert(view.clone());
+                }
+            }
+            ExprKind::MethodCall(_, m, _) if m == "open_folder" => folders.push(e.span),
+            _ => {}
+        };
+        for item in &program.items {
+            match item {
+                Item::Fn(f) => every(&f.body, &mut look),
+                Item::Impl { ty, methods, .. } => {
+                    has_own |= !ty.to_string().starts_with("std::ui::Inbox") && methods.iter().any(|f| f.name == "open_folder");
+                    methods.iter().for_each(|f| every(&f.body, &mut look));
+                }
+                _ => {}
+            }
+        }
+        for span in folders.into_iter().filter(|_| !has_own) {
+            self.error(span, "a page cannot open a folder; let the user choose files with `open_file`".to_string());
+        }
+    }
+
     fn error(&mut self, span: Span, msg: String) {
         self.errors.push(Problem { at: At::Program(span), msg, is_style: false });
     }
@@ -788,7 +895,7 @@ impl Lower {
         }
         let scope = parameters(&f.params);
         let message = self.signature_types(&mut f.params, &mut f.ret, f.span);
-        let mut place = Place { scope, message, within: Within::Any };
+        let mut place = Place { scope, message, within: if self.tops.contains(&f.name) { Within::Top } else { Within::Any } };
         self.body(&mut f.body, &mut place);
     }
 
@@ -888,7 +995,7 @@ impl Lower {
             ExprKind::Call(n, args) if n == STYLE => {
                 match args.as_mut_slice() {
                     [text] => {
-                        self.class_ids(text);
+                        self.class_ids(text, Layer::Style);
                         *n = "std::ui::styled".to_string();
                         None
                     }
@@ -1166,8 +1273,15 @@ impl Lower {
             self.error(span, format!("`{}` cannot stand in a menu, which the system shows; there are `item`, `menu` and `separator`, also in an `if`, `match` or `for`", el.name));
         } else if place.within == Within::Element && is_entry && el.name != "menu" {
             self.error(span, format!("`{}` can only stand in a `menu` or a `select`", el.name));
-        } else if place.within != Within::Any && is_window {
+        } else if crate::web::is_on() && is_window {
+            self.error(span, "a page cannot open a `window`; show what is in it as a `dialog`, or in a part of the page with an `if`".to_string());
+        } else if place.within == Within::Top && el.name == "menu" {
+            self.error(span, "a page has no menu bar; put the `menu` in an element, whose context menu it is then, or use buttons".to_string());
+        } else if place.within != Within::Any && place.within != Within::Top && is_window {
             self.error(span, "a `window` can only stand at the outermost level of a `ui { }`, also in an `if`, `match` or `for` there; write `ui { column { ... } window(\"Title\") { ... } }`".to_string());
+        }
+        if let Some(page) = &mut self.looks.page {
+            page.elements.insert(el.name);
         }
         let within = &Place { within: if matches!(el.name, "menu" | "select") { Within::Menu } else { Within::Element }, ..place.clone() };
         let own = site.nodes;
@@ -1208,6 +1322,7 @@ impl Lower {
                 self.said.properties.push((value.span, property.clone()));
                 self.set(&format!("set_window_{}", property), own, value, here, site, out, place);
             } else if property == "shortcut" && is_entry {
+                self.has_keys = true;
                 match &value.kind {
                     ExprKind::Str(text) => match shortcut(text) {
                         Ok(key) => site.make.push(run(ask("set_shortcut", vec![plus("__n", own, here), int(key, here)], here))),
@@ -1216,6 +1331,7 @@ impl Lower {
                     _ => self.error(here, "`shortcut` takes a text in the program, such as `\"cmd+shift+o\"`".to_string()),
                 }
             } else if property == KEY {
+                self.has_keys = true;
                 let reply = self.reply(value, place);
                 let asked = ask("asks_key", vec![plus("__n", own, here)], here);
                 let then_block = block(vec![run(ask("replies", vec![reply], here))], here);
@@ -1239,8 +1355,9 @@ impl Lower {
                 self.set("set_item_icon", own, value, here, site, out, place);
             } else if el.name == "image" && property == "src" {
                 // It is only looked at, whether it is a text or a picture.
-                if !matches!(value.kind, ExprKind::Str(_)) {
-                    self.said.sources.push(value.span);
+                match &value.kind {
+                    ExprKind::Str(path) => self.images.push(path.clone()),
+                    _ => self.said.sources.push(value.span),
                 }
                 self.said.properties.push((value.span, property.clone()));
                 if is_place(&value) {
@@ -1248,7 +1365,7 @@ impl Lower {
                 }
                 self.set("set_src", own, value, here, site, out, place);
             } else if property == "class" {
-                self.class_ids(&mut value);
+                self.class_ids(&mut value, Layer::Class);
                 self.set("set_class", own, value, here, site, out, place);
             } else if property == "style" {
                 self.expr(&mut value, place);
@@ -1285,7 +1402,7 @@ impl Lower {
             seen.insert(property);
         }
         if !own_look.is_empty() {
-            match self.looks.own(&own_look) {
+            match self.looks.own(&own_look, false) {
                 Ok(id) => site.make.push(run(ask("set_look", vec![plus("__n", own, span), int(id, span)], span))),
                 Err(e) => self.errors.push(e),
             }
@@ -1341,8 +1458,8 @@ impl Lower {
     }
 
     /// Puts numbers in place of texts with classes, also in an `if` or `match`.
-    fn class_ids(&mut self, e: &mut Expr) {
-        self.leaves(e, &mut |l, text, span| l.looks.classes(text, span), "`class` takes a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `class = if m.done { \"opacity-50\" } else { \"\" }`");
+    fn class_ids(&mut self, e: &mut Expr, layer: Layer) {
+        self.leaves(e, &mut |l, text, span| l.looks.classes(text, span, layer), "`class` takes a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `class = if m.done { \"opacity-50\" } else { \"\" }`");
     }
 
     fn leaves(&mut self, e: &mut Expr, id: &mut dyn FnMut(&mut Lower, &str, Span) -> Result<i64, Problem>, otherwise: &str) {
@@ -1419,7 +1536,7 @@ impl Lower {
         let computed = style::computed(&css);
         // Texts in an `if`: each is a look of its own.
         if matches!(value.kind, ExprKind::Value(_)) && first_leaf(&value).is_some_and(|l| matches!(l.kind, ExprKind::Str(_))) {
-            self.leaves(&mut value, &mut |l, text, span| l.looks.own(&[(name.clone(), text.to_string(), span)]), &format!("each value of `{}` has to be a text here", property));
+            self.leaves(&mut value, &mut |l, text, span| l.looks.own(&[(name.clone(), text.to_string(), span)], true), &format!("each value of `{}` has to be a text here", property));
             self.expr(&mut value, place);
             let first = computed.map_or(css.bytes().fold(1000, |n, b| (n * 31 + i64::from(b)) % 1_000_000 + 1000), |c| c.0[0]);
             out.push(run(ask("set_choice", vec![plus("__n", node, here), int(first, here), value], here)));
@@ -1586,6 +1703,12 @@ impl Lower {
         stmts.push(bind(&list, false, ask("rows", vec![slot], span)));
         place.scope.insert(name.clone(), Known::Other);
         let mut inner = Vec::new();
+        if crate::web::is_on() {
+            // An event is about one row. All others are as they were.
+            let next = Stmt { kind: StmtKind::Assign { target: var(&index, span), value: plus_expr(var(&index, span), int(1, span), span) }, span };
+            let then_block = block(vec![next, Stmt { kind: StmtKind::Continue, span }], span);
+            inner.push(Stmt { kind: StmtKind::If { cond: ask("skips", vec![var(&list, span)], span), then_block, else_block: None }, span });
+        }
         if is_range {
             inner.push(bind(&name, false, var(&index, span)));
         }

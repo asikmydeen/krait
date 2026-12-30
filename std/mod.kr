@@ -15,6 +15,7 @@ mod net;
 mod tls;
 mod ui;
 mod http;
+mod link;
 mod wire;
 mod py;
 mod node;

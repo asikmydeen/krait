@@ -5,7 +5,7 @@ the system picks.
 
 usage: python3 -B tests/net_test.py [--short] [--runs N] [--seed S] [--cc-flags FLAGS] [part ...]
 
-The parts are sockets, server, failing, limits, files, random, client, tls, websocket, workers,
+The parts are sockets, server, failing, limits, files, random, client, tls, websocket, meeting, workers,
 example, js and python; without one, all of them. --runs is the number of connections with random requests.
 --short leaves out most of these, and all versions of OpenSSL but one.
 `--cc-flags "-fsanitize=address,undefined"` builds the programs with these.
@@ -607,12 +607,61 @@ def part_files():
         with open(os.path.join(ROOT, "tests/net/app.kr"), "rb") as f:
             check("one file by its path", one(p, get("/file")).body == f.read())
         same("one that is not there", one(p, get("/nofile")).status, 404)
+        page_of_browser(folder, file)
         with connect(p) as s:
             s.sendall(get("/files/big.bin"))
             s.recv(10)
         same("a client that leaves in the middle of a file", one(p, HELLO).status, 200)
     why = why_not(f"folder={folder}/none")
     check("a folder that is not there", "cannot serve the folder" in why and "No such file" in why, why)
+
+
+def page_of_browser(folder, file):
+    """The files that `krait build --target web` makes: their types, what lies there compressed, and what caches may do."""
+    def put(name, data, age=0):
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(data)
+        t = time.time() - age
+        os.utime(os.path.join(folder, name), (t, t))
+
+    def said(r):
+        return r.status, r.body, r.headers.get("content-encoding"), r.headers["content-type"]
+
+    br, gz = ["Accept-Encoding: gzip, deflate, br, zstd"], ["Accept-Encoding: gzip"]
+    wasm, script = ["application/wasm"], ["text/javascript; charset=utf-8"]
+    put("app.wasm", b"\0asm" * 100, 50)
+    put("app.wasm.br", b"small br", 50)
+    put("app.wasm.gz", b"small gz", 50)
+    put("app.js", b"script", 50)
+    put("app.js.gz", b"old script", 60)
+    put("x.png", b"picture")
+    put("x.png.gz", b"smaller")
+    same("a module as it is", said(file("/app.wasm")), (200, b"\0asm" * 100, None, wasm))
+    same("compressed", [said(file("/app.wasm", *how)) for how in (br, gz)], [(200, b"small br", ["br"], wasm), (200, b"small gz", ["gzip"], wasm)])
+    for how, body in (("br;q=0, gzip;q=0.5", b"small gz"), ("br;q=0.000, gzip; q=0.0", b""), ("*", b"small br"), ("*;q=0", b""), ("identity", b""), ("GZIP", b"small gz"), ("gzip;q=1.0, *;q=0", b"small gz"), ("brr, xgzip", b""), ("", b"")):
+        same(f"asked with `{how}`", file("/app.wasm", "Accept-Encoding: " + how).body, body or b"\0asm" * 100)
+    same("one that is older is of another file", said(file("/app.js", *br)), (200, b"script", None, script))
+    same("nothing that is compressed already", said(file("/x.png", *br)), (200, b"picture", None, ["image/png"]))
+    same("a part is one of the file itself", said(file("/app.wasm", *br, "Range: bytes=1-3"))[:3], (206, b"asm", None))
+    r = file("/app.wasm", *br)
+    same("each way has a mark of its own", len({file("/app.wasm", *how).headers["etag"][0] for how in (br, gz, [])}), 3)
+    same("known by it", [file("/app.wasm", *how, "If-None-Match: " + r.headers["etag"][0]).status for how in (br, gz)], [304, 200])
+    r = file("/app.wasm", *br, "If-None-Match: " + r.headers["etag"][0])
+    same("what a cache has to know", (r.headers.get("vary"), r.headers.get("cache-control")), (["Accept-Encoding"], ["no-cache"]))
+    same("HEAD says the same", file("/app.wasm", *br, method="HEAD").headers["content-length"], ["8"])
+    # The same length and the same date, as a container or an archive makes them.
+    before = file("/app.js").headers
+    put("app.js", b"SCRIPT", 50)
+    t = os.stat(os.path.join(folder, "app.wasm"))
+    os.utime(os.path.join(folder, "app.js"), ns=(t.st_mtime_ns, t.st_mtime_ns))
+    one_mark = file("/app.js").headers["etag"]
+    put("app.js", b"Script", 50)
+    os.utime(os.path.join(folder, "app.js"), ns=(t.st_mtime_ns, t.st_mtime_ns))
+    r = file("/app.js", "If-None-Match: " + one_mark[0])
+    same("another file with the same date and length", (r.status, r.body), (200, b"Script"))
+    check("and another one before", before["etag"] != one_mark)
+    os.symlink("../secret.txt", os.path.join(folder, "sub/index.html.br"))
+    same("a compressed one that leads out of the folder", file("/sub/", *br).body, b"sub")
 
 
 # ---------------------------------------------------------------- random requests
@@ -1001,7 +1050,7 @@ def part_client():
         n = len(tiny.asked)
         said = client("ask", "GET", url, "header=X", "value=a\r\nY: b")
         check("a value with a line end stops the program", "<status 2>" in said and "line end" in said and len(tiny.asked) == n, said)
-    for url, why in (("ftp://x/", "it has to start with"), ("//x/", "it has to start with"), ("http://", "the host or the port is missing"), ("http://:80/", "the host or the port is missing"), ("http://x:/", "the host or the port is missing"), ("http://a b/", "it has a space"), ("http://x/\r\nX: y", "it has a space"), ("http://x/\u00e9", "it has a space"), ("http://me:secret@x/", "it has a password")):
+    for url, why in (("ftp://x/", "it has to start with"), ("/x", "only in a page of a browser an address can start with `/`"), ("//x/", "it has to start with"), ("http://", "the host or the port is missing"), ("http://:80/", "the host or the port is missing"), ("http://x:/", "the host or the port is missing"), ("http://a b/", "it has a space"), ("http://x/\r\nX: y", "it has a space"), ("http://x/\u00e9", "it has a space"), ("http://me:secret@x/", "it has a password")):
         said = client("ask", "GET", url)
         check(f"the URL {url!r}", "is no URL to ask" in said and why in said, said)
     said = client("ask", "GET", "http://x:99999/")
@@ -1502,6 +1551,90 @@ def part_websocket():
         app.process.send_signal(signal.SIGTERM)
         same("a server that stops says so", w.end(), 1001)
         same("and ends", app.process.wait(8), 0)
+
+
+class Meets:
+    """A server that takes one connection for a WebSocket, answers as `head` says, and sends `frames`. `heard` is what comes after
+    that, frame by frame, until the client ends the connection."""
+
+    def __init__(self, *frames, head=None, then=b""):
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        self.heard, self.asked, self.masks = [], "", []
+        self.thread = threading.Thread(target=self.run, args=(frames, head, then), daemon=True)
+        self.thread.start()
+
+    def run(self, frames, head, then):
+        s, _ = self.listener.accept()
+        with s, s.makefile("rb") as f:
+            s.settimeout(10)
+            while (line := f.readline()) not in (b"\r\n", b""):
+                self.asked += line.decode("latin1")
+            key = re.search("(?i)sec-websocket-key: (.*)\r", self.asked)[1]
+            proof = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+            head = head or "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: PROOF\r\n\r\n"
+            try:
+                s.sendall(head.replace("PROOF", proof).encode() + b"".join(frames))
+                if not head.endswith("\r\n\r\n"):
+                    return
+                while len(h := f.read(2)) == 2:
+                    size = h[1] & 127
+                    size = struct.unpack(">H", f.read(2))[0] if size == 126 else struct.unpack(">Q", f.read(8))[0] if size == 127 else size
+                    mask = f.read(4) if h[1] & 128 else None
+                    self.masks.append(mask)
+                    data = f.read(size)
+                    self.heard.append((h[0], bytes(b ^ mask[i % 4] for i, b in enumerate(data)) if mask else data))
+                    if h[0] == 0x88:
+                        break
+                    if h[0] == 0x81:
+                        s.sendall(then)
+            except OSError:
+                pass
+        self.listener.close()
+
+
+def part_meeting():
+    """The client of WebSockets, against a server that does all that is allowed, and more. `tests/web/net.kr` has the rest."""
+    def f(op, data=b"", last=True, mask=None):
+        return WebSocket.frame(op, data, last=last, mask=mask)
+
+    def meet(*frames, args=(), **more):
+        server = Meets(*frames, **more)
+        out = client("meet", f"ws://127.0.0.1:{server.port}/x?y=1", *args)
+        server.thread.join(10)
+        return server, out
+
+    code = lambda n, why=b"": struct.pack(">H", n) + why
+    server, out = meet(f(1, b"one ", last=False), f(9, b"alive?"), f(0, b"two"), f(10, b"x"), f(2, bytes(range(256)) * 300), f(1), f(8, code(4000, b"enough")))
+    same("messages of a server", out, "text one two\nbytes 76800\ntext \nend 4000 enough\n")
+    same("what it hears", server.heard, [(0x8a, b"alive?"), (0x88, code(4000))])
+    check("all of it with a mask, and none twice", None not in server.masks and len(set(server.masks)) == 2, server.masks)
+    check("what it is asked", server.asked.startswith("GET /x?y=1 HTTP/1.1\r\nHost: 127.0.0.1:") and "\r\nSec-WebSocket-Version: 13\r\n" in server.asked, server.asked)
+    server, out = meet(args=["say=" + "a" * 70000, "header=X-One", "value=1"], then=f(1, b"back") + f(8))
+    same("a long text", (out, server.heard), ("text back\nend 1005 \n", [(0x81, b"a" * 70000), (0x88, code(1000))]))
+    check("with a header", "\r\nX-One: 1\r\n" in server.asked, server.asked)
+    for name, number, frames in (
+        ("a mask", 1002, [f(1, b"x", mask=b"abcd")]),
+        ("a part of nothing", 1002, [f(0, b"x")]),
+        ("a text that is no UTF-8", 1007, [f(1, b"\xff")]),
+        ("a code that nobody may send", 1002, [f(8, code(1006))]),
+        ("a message that is too long", 1009, [f(1, b"x" * (1 << 20) + b"x")]),
+    ):
+        server, out = meet(*frames)
+        same(f"{name} ends it", (server.heard[-1][0], server.heard[-1][1][:2], out.split(" ")[:2]), (0x88, code(number), ["end", str(number)]))
+    server, out = meet(f(1, b"x"), args=["quiet=100"])
+    same("a server that says nothing is asked", (server.heard[0], out), ((0x89, b""), "text x\nend 1001 \n"))
+    at = lambda server: f"error no WebSocket at http://127.0.0.1:{server.port}/x?y=1: "
+    for name, head, why in (
+        ("a page", "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", "it answers with the status 200"),
+        ("a redirect", "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n", "it answers with the status 302"),
+        ("no proof", "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n", "it does not answer as one"),
+        ("a wrong proof", "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: xPROOF\r\n\r\n", "it does not answer as one"),
+        ("something else", "220 mail.example is ready\r\n\r\n", "it does not answer in HTTP/1.1"),
+        ("an end", "HTTP/1.1 101", "the connection ended"),
+    ):
+        server, out = meet(head=head, args=["say=x"])
+        same(f"{name} is no WebSocket", out, at(server) + why + "\n")
 
 
 # ---------------------------------------------------------------- workers and signals

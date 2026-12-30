@@ -43,6 +43,8 @@ pub struct COptions {
     pub wasm: bool,
     /// Selected scalar C declarations that must be imports from the WebAssembly host.
     pub wasm_imports: Vec<String>,
+    /// The functions that the program can get to, if the others are left out.
+    pub only: Option<HashSet<String>>,
     pub guard_ids: Option<HashMap<(usize, &'static str), String>>,
 }
 
@@ -61,6 +63,7 @@ impl Default for COptions {
             gpu: Vec::new(),
             wasm: false,
             wasm_imports: Vec::new(),
+            only: None,
             guard_ids: None,
         }
     }
@@ -642,7 +645,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
             }
             members.push_str("        char krait_none;\n");
             let code = format!(
-                "typedef enum {{\n{}}} krait_tag_{};\ntypedef struct {{\n    krait_tag_{} tag;\n    union {{\n{}    }} u;\n}} krait_s_{};",
+                "enum {{\n{}}};\ntypedef unsigned krait_tag_{};\ntypedef struct {{\n    krait_tag_{} tag;\n    union {{\n{}    }} u;\n}} krait_s_{};",
                 tags, ename, ename, members, ename
             );
             gen.reg.add(format!("krait_s_{}", ename), code, deps);
@@ -691,6 +694,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     }
     for item in &program.items {
         if let Item::Fn(f) = item {
+            if gen.opts.only.as_ref().is_some_and(|only| !only.contains(&f.name)) { continue; }
             gen.function(f)?;
             if let Some(family) = gen.forked.get(&f.name).cloned() {
                 let mut lone = HashSet::new();
@@ -769,6 +773,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     if tls || mentions("krait_net_") {
         out.push_str(NET);
         out.push('\n');
+        if gen.opts.wasm {
+            out.push_str(PAGE_NET);
+            out.push('\n');
+        }
     }
     if tls {
         out.push_str(TLS);
@@ -781,6 +789,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     }
     if has_window {
         out.push_str(WINDOW);
+        out.push('\n');
+    }
+    if mentions("krait_page_") {
+        out.push_str(PAGE);
         out.push('\n');
     }
     out.push_str(&gen.foreign_runtime());
@@ -1087,6 +1099,19 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
          \x20   clock_gettime(clock, &ts);\n\
          \x20   return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);\n\
          }\n\
+         #ifdef KRAIT_WEB\n\
+         /* A page has its turn meanwhile. Until something rings if `ms` is negative. */\n\
+         __attribute__((import_module(\"krait_web\"), import_name(\"wait\"))) void krait_web_wait(double ms);\n\
+         __attribute__((import_module(\"krait_web\"), import_name(\"now\"))) double krait_web_now(void);\n\
+         /* With 0 ms it has one if it had none for a while. */\n\
+         static void krait_sleep_ms(int64_t ms) {\n\
+         \x20   static double breath;\n\
+         \x20   if (ms <= 0 && krait_web_now() - breath < 8) return;\n\
+         \x20   fflush(stdout);\n\
+         \x20   krait_web_wait(ms > 0 ? (double)ms : 0);\n\
+         \x20   breath = krait_web_now();\n\
+         }\n\
+         #else\n\
          static void krait_sleep_ms(int64_t ms) {\n\
          \x20   KRAIT_WAITS();\n\
          \x20   while (ms > 0) {\n\
@@ -1095,6 +1120,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
          \x20       ms -= chunk;\n\
          \x20   }\n\
          }\n\
+         #endif\n\
          static int64_t krait_rand_i64(int64_t lo, int64_t hi) {\n\
          \x20   static KRAIT_PER_THREAD uint64_t state = 0;\n\
          \x20   if (state == 0) {\n\
@@ -1277,6 +1303,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
     );
     if opts.wasm {
         s.push_str("/* A size for a function of C: one that its 32 bits cannot say is more than there is memory. */\nstatic inline void krait_c_size(int64_t n) { if (n < INT32_MIN || n > (int64_t)SIZE_MAX) krait_no_memory(); }\n");
+        s.push_str(WEB_STACK);
     }
     s.push_str(STACK_GUARD);
     if opts.bounds_checks {
@@ -2370,10 +2397,67 @@ static void krait_stack_guard(size_t size) {
     krait_stack_size = (uintptr_t)size + 65536;
     krait_fault_stack();
 }
+#elif defined(KRAIT_WEB)
+static void krait_stack_guard(size_t size) { (void)size; krait_web_first(); }
 #else
 static void krait_stack_guard(size_t size) { (void)size; }
 #endif
 
+"#;
+
+/// The same in a page. Nothing there faults next to the end of a stack for C, and that of a task
+/// ends in the middle of the memory. So `src/wasi.rs` has every function that makes its part of
+/// the stack look at `krait_web_floor`, and call `krait_web_over` below that. What the C library
+/// needs is left under it. A page also calls that when its own stack is full.
+const WEB_STACK: &str = r#"
+/* What a pointer becomes that goes to a function of C. C++ wants to know. */
+#ifdef __cplusplus
+struct krait_any { const volatile void* p; template <class T> operator T*() const { return (T*)p; } };
+#define KRAIT_ANY (krait_any)(const volatile void*)
+namespace std { void terminate() noexcept { abort(); } }
+#else
+#define KRAIT_ANY (void*)
+#endif
+#ifdef KRAIT_WEB
+#define KRAIT_WEB_MARGIN ((size_t)1 << 14)
+extern char __stack_low, __stack_high;
+__asm__(".globaltype __stack_pointer, i32\n.globaltype krait_web_floor, i32\nkrait_web_floor:\n.globaltype krait_web_room, i32\nkrait_web_room:\n");
+#define KRAIT_WEB_TOP(p) __asm__ volatile("global.get __stack_pointer\nlocal.set %0" : "=r"(p))
+#define KRAIT_WEB_SET_TOP(p) __asm__ volatile("local.get %0\nglobal.set __stack_pointer" : : "r"(p))
+/* The stack in use may have `room` bytes from `floor` on. */
+__attribute__((always_inline)) static inline void krait_web_bounds(const char* floor, size_t room) {
+    __asm__ volatile("local.get %0\nglobal.set krait_web_floor\nlocal.get %1\nglobal.set krait_web_room" : : "r"(floor), "r"(room));
+}
+__attribute__((always_inline)) static inline void krait_web_first(void) { krait_web_bounds(&__stack_low + KRAIT_WEB_MARGIN, (size_t)(&__stack_high - &__stack_low) - KRAIT_WEB_MARGIN); }
+__attribute__((noinline, noreturn)) static void krait_web_say(void) {
+    krait_report("stack", NULL, "stack overflow: recursion is too deep or a local array is too large", 0);
+    _exit(KRAIT_ERROR_EXIT);
+}
+/* Where `malloc` has its memory from, in place of the one of the C library. A browser may look through all
+   that JavaScript has each time that the memory grows, so it grows by an eighth at least. What nobody has
+   asked for yet stays here. */
+void* sbrk(intptr_t more) {
+    static size_t given; /* all in pages, 65,536 of which are more bytes than a size can say */
+    size_t page = 65536, have = __builtin_wasm_memory_size(0), need = (size_t)more / page;
+    if (!given) given = have;
+    if (need > have - given) {
+        size_t least = need - (have - given), much = have / 8;
+        if ((much <= least || __builtin_wasm_memory_grow(0, much) == SIZE_MAX) && __builtin_wasm_memory_grow(0, least) == SIZE_MAX) {
+            errno = ENOMEM;
+            return (void*)-1;
+        }
+    }
+    given += need;
+    return (void*)((given - need) * page);
+}
+/* Nothing goes on after this, so it can have the end of the first stack. */
+void krait_web_over(void) __asm__("krait_web_over");
+__attribute__((export_name("krait_web_over"), noinline, noreturn)) void krait_web_over(void) {
+    krait_web_bounds(NULL, SIZE_MAX);
+    KRAIT_WEB_SET_TOP(&__stack_low + 4 * KRAIT_WEB_MARGIN);
+    krait_web_say();
+}
+#endif
 "#;
 
 /// Arithmetic on `u64`. An operation with a signed operand is computed in 128 bits.
@@ -2853,24 +2937,28 @@ const POSITIONS: &str = include_str!("../runtime/positions.c");
 const TASKS: &str = include_str!("../runtime/task.c");
 const NET: &str = include_str!("../runtime/net.c");
 const TLS: &str = include_str!("../runtime/tls.c");
+/// What `NET` does not have for a page. Its other half is `runtime/web_net.js`.
+const PAGE_NET: &str = include_str!("../runtime/web_net.c");
 const UI: &str = include_str!("../runtime/ui.c");
+/// The same for a page, whose other half is `runtime/web_ui.js`.
+const PAGE: &str = include_str!("../runtime/web_ui.c");
 /// Its other half is `runtime/window.m`, which `packages::native` compiles.
 pub const WINDOW: &str = include_str!("../runtime/window.c");
 
 /// `c` without the parts of the runtime of which `audit` knows what they do.
 pub fn without_runtimes(c: &str) -> String {
-    [TASKS, INPUT, NET, TLS, UI, WINDOW, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
+    [TASKS, INPUT, NET, PAGE_NET, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
 }
 
 /// Whether a C function comes with the runtime, in the file that calls it. Such a function
 /// can also take a `str` or a `&mut String`, and return a `String`.
 pub fn in_runtime(symbol: &str) -> bool {
-    ["krait_input_", "krait_ui_", "krait_win_"].iter().any(|p| symbol.starts_with(p)) || on_tasks(symbol)
+    ["krait_input_", "krait_ui_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p)) || on_tasks(symbol)
 }
 
 /// Whether it needs `task.c`, too.
 fn on_tasks(symbol: &str) -> bool {
-    ["krait_task_", "krait_net_", "krait_tls_", "krait_win_"].iter().any(|p| symbol.starts_with(p))
+    ["krait_task_", "krait_net_", "krait_tls_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p))
 }
 
 /// How C sees a type: an `extern type` is a pointer there.
@@ -5163,10 +5251,10 @@ impl<'a> CGen<'a> {
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 let v = self.owned_expr(&args[2], &elem)?;
                 if inside {
-                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("krait_buf_write_{}((void*)&{}, {}, {})", m, place, i, v)));
+                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("krait_buf_write_{}((krait_buf_{}*)&{}, {}, {})", m, m, place, i, v)));
                 }
                 let f = self.cur_fn.clone();
-                Ok(format!("krait_buf_set_{}((void*)&{}, {}, {}, \"{}\", {})", m, place, i, v, f, span.code()))
+                Ok(format!("krait_buf_set_{}((krait_buf_{}*)&{}, {}, {}, \"{}\", {})", m, m, place, i, v, f, span.code()))
             }
             "cstr_from" => {
                 let c = self.borrowed_str_expr(&args[0])?;
@@ -5611,7 +5699,7 @@ impl<'a> CGen<'a> {
         // them they move there. What the new places hold is only zeros, or copies of `x`.
         let _ = writeln!(code, "__attribute__((noinline)) static {bt} krait_buf_grown_{m}({bt} b, int64_t n) {{");
         let _ = writeln!(code, "    int64_t size = (int64_t)sizeof({sc});\n    if (n < b.len) n = b.len;\n    {bt} to = {{ NULL, n }};\n    if (n == 0) return to;");
-        code.push_str("    if (!b.data) { to.data = krait_hdr_zeros(n * size); return to; }\n    krait_hdr* h = (krait_hdr*)b.data - 1;\n    if (!KRAIT_RC_ALONE(h)) {\n        to.data = krait_hdr_alloc(n * size);\n");
+        let _ = writeln!(code, "    if (!b.data) {{ to.data = ({sc}*)krait_hdr_zeros(n * size); return to; }}\n    krait_hdr* h = (krait_hdr*)b.data - 1;\n    if (!KRAIT_RC_ALONE(h)) {{\n        to.data = ({sc}*)krait_hdr_alloc(n * size);");
         match &clone {
             Some(cl) => {
                 let _ = writeln!(code, "        for (int64_t i = 0; i < b.len; i++) to.data[i] = {cl}(b.data[i]);");
@@ -5620,7 +5708,7 @@ impl<'a> CGen<'a> {
         }
         let buffer_drop = self.drop_fn(&Type::App("Buffer".to_string(), vec![elem.clone()])).unwrap_or(None).unwrap_or_default();
         let _ = writeln!(code, "        {}(&({bt}){{ b.data, b.len }});", buffer_drop);
-        code.push_str("    } else {\n        h = (krait_hdr*)krait_grown(h, sizeof *h + (size_t)(b.len * size), krait_block_size(n * size));\n        if (!h) krait_no_memory();\n        to.data = (void*)(h + 1);\n    }\n");
+        let _ = writeln!(code, "    }} else {{\n        h = (krait_hdr*)krait_grown(h, sizeof *h + (size_t)(b.len * size), krait_block_size(n * size));\n        if (!h) krait_no_memory();\n        to.data = ({sc}*)(h + 1);\n    }}");
         code.push_str("    krait_zero((char*)(to.data + b.len), (size_t)((n - b.len) * size));\n    return to;\n}\n");
         let _ = writeln!(code, "static {bt} krait_buf_grown_with_{m}({bt} b, int64_t n, {ec} x) {{\n    {bt} to = krait_buf_grown_{m}(b, n);");
         match (&clone, &drop) {
@@ -6273,7 +6361,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                     let drop = self.drop_fn(t)?.unwrap();
                     let _ = writeln!(
                         body,
-                        "    if ({shared}) {{\n        {ct} n = {{ krait_hdr_alloc(v->len * (int64_t)sizeof *v->data), v->len }};\n        {copy}\n        {drop}(v);\n        *v = n;\n    }}"
+                        "    if ({shared}) {{\n        {ct} n = {{ (__typeof__(v->data))krait_hdr_alloc(v->len * (int64_t)sizeof *v->data), v->len }};\n        {copy}\n        {drop}(v);\n        *v = n;\n    }}"
                     );
                 } else {
                     let _ = writeln!(body, "    if ({}) return false;", shared);

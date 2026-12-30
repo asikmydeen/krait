@@ -12,6 +12,9 @@ use std::ui::space::Space;
 use std::ui::style::{Filter, Font, Gradient, Look, Shadow};
 use std::vec::Vec;
 
+/// Whether the elements are shown by a page, as in `web.kr`. `mod.kr` asks this.
+const IS_PAGE: bool = false;
+
 extern fn krait_win_open(title: str, w: i64, h: i64);
 extern fn krait_win_show();
 extern fn krait_win_window(number: i64);

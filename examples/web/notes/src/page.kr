@@ -1,0 +1,122 @@
+// The notes of `server.kr` in a browser. The same program is a window of its own on macOS and Linux, which has to
+// be told where the server is: `krait run src/page.kr -- http://127.0.0.1:8080`.
+mod std;
+mod note;
+use note::Note;
+use std::result::{Maybe, Result};
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+/// `server` is empty in a page, whose addresses can start with `/`.
+struct Model { server: String, notes: Vec<Note>, draft: String, trouble: String, waiting: i64 }
+enum Msg { Draft(String), Load, Loaded(Result<Vec<Note>, String>), Add, Added(Result<Note, String>), Remove(i64), Removed(i64, Result<(), String>) }
+
+/// The answer to a request, if the server did what was asked.
+fn ask(method: str, url: String, body: String) -> Result<String, String> {
+    let mut call = std::http::request(method, url).timeout(10_000);
+    if body.len() > 0 { call = call.with_header("Content-Type", "application/json").with_body(body); }
+    let reply = call.send()?;
+    if reply.is_ok() { Result::Ok(reply.body()) } else { Result::Err(format("the server says {}: {}", [int_to_str(reply.status()), reply.body()])) }
+}
+
+async fn load(url: String) -> Msg {
+    Msg::Loaded(match ask("GET", url, str_new()) { Result::Ok(text) => Result::Ok(note::read_lines(text)), Result::Err(why) => Result::Err(why) })
+}
+
+async fn add(url: String, text: String) -> Msg {
+    Msg::Added(match ask("POST", url, format("{\"text\":{}}", [std::json::quote(text)])) {
+        Result::Ok(json) => match note::read(json) { Maybe::Yes(new) => Result::Ok(new), Maybe::No => Result::Err(str_from("the server sent no note")) },
+        Result::Err(why) => Result::Err(why),
+    })
+}
+
+async fn remove(url: String, id: i64) -> Msg {
+    Msg::Removed(id, match ask("DELETE", format("{}/{}", [url, int_to_str(id)]), str_new()) { Result::Ok(_done) => Result::Ok(()), Result::Err(why) => Result::Err(why) })
+}
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    let url = format("{}{}", [m.server.clone(), str_from(note::PATH)]);
+    match msg {
+        Msg::Draft(text) => { m.draft = text; }
+        Msg::Load => { m.waiting += 1; inbox.send_later(load(url)); }
+        Msg::Loaded(notes) => { m.waiting -= 1; if let Result::Ok(all) = m.heard(notes) { m.notes = all; } }
+        Msg::Add => {
+            // The server looks at this, too, in the same way.
+            match note::checked(m.draft) {
+                Result::Ok(text) => { m.waiting += 1; m.draft = str_new(); inbox.send_later(add(url, text)); }
+                Result::Err(why) => { m.trouble = why; }
+            }
+        }
+        Msg::Added(note) => { m.waiting -= 1; if let Result::Ok(new) = m.heard(note) { m.notes.push(new); } }
+        Msg::Remove(id) => { m.waiting += 1; inbox.send_later(remove(url, id)); }
+        Msg::Removed(id, done) => {
+            m.waiting -= 1;
+            if let Result::Ok(_done) = m.heard(done) {
+                let i = m.place(id);
+                if i >= 0 { m.notes.remove(i); }
+            }
+        }
+    }
+}
+
+impl Model {
+    /// An answer, whose error stands in the page until the next one is good.
+    fn heard<T>(&mut self, answer: Result<T, String>) -> Result<T, String> {
+        match answer {
+            Result::Ok(x) => { self.trouble = str_new(); Result::Ok(x) }
+            Result::Err(why) => { self.trouble = why.clone(); Result::Err(why) }
+        }
+    }
+
+    fn place(&self, id: i64) -> i64 {
+        for i in 0..self.notes.len() { if self.notes[i].id == id { return i; } }
+        -1
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(class = "page") {
+            row(class = "head") {
+                text("Notes", class = "title")
+                text(if m.waiting > 0 { str_from("…") } else { format("{} kept", [int_to_str(m.notes.len())]) }, class = "quiet")
+            }
+            row(class = "new") {
+                input(label = "New note", placeholder = "What is worth keeping?", value = m.draft, on_input = Msg::Draft, on_submit = Msg::Add, class = "field")
+                button(on_click = Msg::Add, disabled = m.draft.trim() == "", class = "add") { text("Add") }
+            }
+            if m.trouble != "" {
+                row(class = "trouble") {
+                    text(m.trouble, class = "why")
+                    button(on_click = Msg::Load, class = "again") { text("Try again") }
+                }
+            }
+            for n in m.notes key n.id {
+                row(class = "note") {
+                    text(n.text, class = "text")
+                    button(label = format("Remove {}", [n.text.clone()]), on_click = Msg::Remove(n.id), class = "remove") { text("✕") }
+                }
+            }
+        }
+    }
+}
+
+fn start(server: str) -> Model { Model { server: str_from(server), notes: Vec::new(), draft: str_new(), trouble: str_new(), waiting: 0 } }
+
+fn main() {
+    let inbox: Inbox<Msg> = Inbox::new();
+    inbox.send(Msg::Load);
+    std::ui::run_with("Notes", start(if arg_count() > 1 { arg(1) } else { "" }), inbox, update, view);
+}
+
+fn test_a_server_that_is_not_there() {
+    let mut w = std::ui::test::open_with(start("http://127.0.0.1:1"), Inbox::new(), update, view);
+    w.type_into("New note", "  ");
+    w.submit("New note");
+    assert(w.has_text("a note needs a text"), "no request for that");
+    w.type_into("New note", "Buy tea");
+    w.click("Add");
+    assert(w.has_text("…") && w.value("New note") == "", "it is on the way");
+    w.wait();
+    assert(w.has_text("Try again") && w.has_text("0 kept"), "and did not arrive");
+}

@@ -1,0 +1,6 @@
+[package]
+name = "notes"
+description = "A server that keeps notes, and its page: one project with the same types"
+
+[ui]
+styles = ["src/notes.css"]

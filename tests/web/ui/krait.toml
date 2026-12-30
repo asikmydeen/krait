@@ -1,0 +1,5 @@
+[package]
+name = "ui"
+
+[ui]
+styles = ["src/app.css"]

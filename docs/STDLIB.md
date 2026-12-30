@@ -760,7 +760,7 @@ struct Model { url: String, page: String, is_loading: bool }
 enum Msg { Url(String), Load, Loaded(Result<String, String>) }
 
 async fn load(url: String) -> Result<String, String> {
-    sleep_ms(100);                          // or `Result::Ok(std::http::get(url)?.text())`
+    sleep_ms(100);                          // or `Result::Ok(std::http::get(url)?.body())`
     Result::Ok(format("what is at {}", [url]))
 }
 
@@ -953,7 +953,8 @@ fn main() {
 ## `std::http`, `std::tls` and `std::net`
 
 A web server and client, encrypted connections, and sockets. They need native code on macOS or
-Linux. [WEB.md](WEB.md) has examples, every method and the limits of a server.
+Linux. [WEB.md](WEB.md) has examples, every method and the limits of a server. The client also works in
+[a page of a browser](WEB.md#in-a-page-of-a-browser).
 
 | Item | Meaning |
 |---|---|
@@ -961,6 +962,7 @@ Linux. [WEB.md](WEB.md) has examples, every method and the limits of a server.
 | `std::http::Server`, `Router`, `Request`, `Response`, `Writer` | a server with options, routes and files, and what handlers work with |
 | `std::http::websocket(r: &Request, talk: fn(&WebSocket)) -> Response` | goes on as a WebSocket |
 | `std::http::get(url) -> Result<Reply, String>`, `post(url, body)`, `request(method, url) -> Call` | ask another server, with `http://` or `https://` |
+| `std::http::connect(url) -> Result<WebSocket, String>` | a WebSocket of another server, with `ws://` or `wss://` |
 | `std::http::Client` | the same, and keeps connections to use them again |
 | `std::http::encode(text: str) -> String`, `decode(text)` | text as a part of a URL, and back |
 | `std::tls::connect(address: str) -> Result<Stream, String>`, `Client`, `Server` | encrypted connections; a client checks the certificate |

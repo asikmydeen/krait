@@ -1,0 +1,213 @@
+// The same as `link.kr` for a page of a browser, which sends the requests itself, looks after the connections
+// and has a WebSocket of its own. `runtime/web_net.js` is on the other side. What a page may not do is
+// decided there, and is an error with the reason as far as a page gets to know it.
+
+use std::http::{Call, Message, Reply, Writer};
+use std::http::read_url;
+use std::net::Socket;
+use std::net::{krait_net_close, krait_net_deadline, krait_net_why};
+use std::result::Maybe;
+use std::result::Result;
+
+extern fn krait_net_put(bytes: Ptr, at: i64, text: str);
+extern fn krait_net_page_new(method: str, url: str, fields: str, follows: bool) -> Socket;
+extern fn krait_net_page_ask(s: &Socket, body: str) -> bool;
+extern fn krait_net_page_status(s: &Socket) -> i64;
+extern fn krait_net_page_text(s: &Socket, which: i64) -> String;
+extern fn krait_net_page_read(s: &Socket, to: &mut String) -> i64;
+extern fn krait_net_page_talk(url: str, fields: str) -> Socket;
+extern fn krait_net_page_open(s: &Socket) -> bool;
+extern fn krait_net_page_message(s: &Socket, to: &mut String, most: i64) -> i64;
+extern fn krait_net_page_say(s: &Socket, text: str, is_text: bool) -> bool;
+extern fn krait_net_page_end(s: &Socket, code: i64, why: str);
+extern fn krait_net_page_rest(s: &Socket);
+extern fn krait_net_page_code(s: &Socket) -> i64;
+
+/// Whether an address can start with `/`, for the server that the page is from.
+const IN_PAGE: bool = true;
+
+/// What `krait_net_page_text` can be asked for.
+const URL: i64 = 1;
+const FIELDS: i64 = 2;
+const REASON: i64 = 3;
+
+// ---------------------------------------------------------------- requests
+
+/// Which connections there are and whom to trust is up to the browser.
+struct Way {}
+
+fn way(most: i64) -> Way {
+    Way {}
+}
+
+/// What has not come yet of the body of an answer.
+struct Rest {
+    address: String,
+    socket: Socket,
+    ended: bool,
+}
+
+impl Rest {
+    /// Puts the next part behind `to`, and nothing at the end.
+    fn part(&mut self, to: &mut String) -> Result<(), String> {
+        if self.ended {
+            return Result::Ok(());
+        }
+        let n = krait_net_page_read(&self.socket, to);
+        if n > 0 {
+            return Result::Ok(());
+        }
+        self.ended = true;
+        if n < 0 {
+            let why = krait_net_why();
+            self.stop();
+            return Result::Err(format("no complete answer from {}: {}", [self.address, why]));
+        }
+        self.stop();
+        Result::Ok(())
+    }
+
+    /// Nobody wants the rest.
+    fn stop(&self) {
+        krait_net_close(&self.socket);
+    }
+}
+
+impl Way {
+    fn clone(&self) -> Way {
+        Way {}
+    }
+
+    fn trust(&mut self, config: std::tls::Client) {
+        config.protocol("http/1.1");
+    }
+
+    /// Sends a request and waits for the head of the answer.
+    fn open(&self, call: Call) -> Result<Reply, String> {
+        read_url(call.url)?;
+        let rest = Rest { address: call.url.clone(), socket: krait_net_page_new(call.method, call.url, call.fields, call.redirects > 0), ended: false };
+        krait_net_deadline(&rest.socket, call.timeout_ms);
+        let mut sent = true;
+        if let Maybe::Yes(write) = call.write {
+            let failed = buffer_filled(1, false);
+            let w = Writer { socket: rest.socket, chunked: false, failed: std::http::same(&failed) };
+            let send = write as fn(&Writer) -> ();
+            send(&w);
+            sent = !buffer_get(failed, 0);
+        }
+        if !sent || !krait_net_page_ask(&rest.socket, call.body) {
+            return Result::Err(format("no answer from {}: {}", [call.url, krait_net_why()]));
+        }
+        let head = krait_net_page_text(&rest.socket, FIELDS);
+        let size = str_len(head);
+        let data: Buffer<u8> = buffer_filled(size, 0);
+        krait_net_put(buffer_ptr(data), 0, head);
+        let code = krait_net_page_status(&rest.socket);
+        let address = krait_net_page_text(&rest.socket, URL);
+        Result::Ok(Reply { code: code, address: address, data: data, fields: 0, fields_end: size, text: str_new(), rest: rest })
+    }
+
+    /// Asks for a WebSocket.
+    fn meet(&self, c: &Call) -> Result<Talk, String> {
+        read_url(c.url)?;
+        let socket = krait_net_page_talk(c.url, c.fields);
+        krait_net_deadline(&socket, c.timeout_ms);
+        if !krait_net_page_open(&socket) {
+            return Result::Err(format("no WebSocket at {}: {}", [c.url, krait_net_why()]));
+        }
+        krait_net_deadline(&socket, -1);
+        Result::Ok(talk_on(socket, buffer_empty(), 0, 0, true))
+    }
+}
+
+// ---------------------------------------------------------------- WebSockets
+
+/// Places in `Talk.state`: the longest message, whether a task reads, and with which code it ended.
+const MOST: i64 = 0;
+const READS: i64 = 1;
+const CODE: i64 = 2;
+
+/// A WebSocket. Copies are the same one.
+struct Talk {
+    socket: Socket,
+    state: Buffer<i64>,
+    reason: Buffer<String>,
+}
+
+/// A connection of a server has a part of its input already, one of a page has not.
+fn talk_on(socket: Socket, input: Buffer<u8>, from: i64, to: i64, is_client: bool) -> Talk {
+    let state = buffer_filled(3, 0);
+    buffer_set(state, MOST, 1_048_576);
+    Talk { socket: socket, state: state, reason: buffer_filled(1, str_new()) }
+}
+
+impl Talk {
+    fn clone(&self) -> Talk {
+        Talk { socket: self.socket, state: self.state, reason: self.reason }
+    }
+
+    fn max_message(&self, bytes: i64) {
+        buffer_set(self.state, MOST, bytes);
+    }
+
+    /// The browser answers what the server asks, and a page cannot ask.
+    fn ping_every(&self, ms: i64) {}
+
+    fn code(&self) -> i64 {
+        buffer_get(self.state, CODE)
+    }
+
+    fn why(&self) -> String {
+        buffer_get(self.reason, 0)
+    }
+
+    /// How it ended: what is said first counts.
+    fn note(&self, code: i64, why: str) {
+        if buffer_get(self.state, CODE) == 0 {
+            buffer_set(self.state, CODE, code);
+            buffer_set(self.reason, 0, str_from(why));
+        }
+    }
+
+    fn receive(&self) -> Maybe<Message> {
+        assert(buffer_get(self.state, READS) == 0, "two tasks receive from one WebSocket");
+        buffer_set(self.state, READS, 1);
+        let mut text = str_new();
+        let kind = krait_net_page_message(&self.socket, &mut text, buffer_get(self.state, MOST));
+        buffer_set(self.state, READS, 0);
+        if kind < 0 {
+            self.end(1009, "the message is too long");
+        } else if kind == 0 {
+            self.note(krait_net_page_code(&self.socket), krait_net_page_text(&self.socket, REASON));
+        }
+        if kind <= 0 {
+            krait_net_close(&self.socket);
+        }
+        if kind == 1 { Maybe::Yes(Message::Text(text)) } else if kind == 2 { Maybe::Yes(Message::Binary(text)) } else { Maybe::No }
+    }
+
+    fn give(&self, op: i64, text: str) -> Result<(), String> {
+        if op > 2 {
+            return Result::Err(str_from("a page of a browser cannot ask for a sign of life"));
+        }
+        if !krait_net_page_say(&self.socket, text, op == 1) {
+            return Result::Err(str_from("the WebSocket has ended"));
+        }
+        Result::Ok(())
+    }
+
+    fn end(&self, code: i64, why: str) {
+        self.note(code, why);
+        krait_net_page_end(&self.socket, code, why);
+    }
+
+    /// Ends the connection, and waits a moment for the other side to agree.
+    fn close(&self, code: i64, why: str) {
+        assert(code == 1000 || code >= 3000, "a page of a browser ends a WebSocket with 1000 or a code from 3000 on");
+        self.end(code, why);
+        if buffer_get(self.state, READS) == 0 {
+            krait_net_page_rest(&self.socket);
+            krait_net_close(&self.socket);
+        }
+    }
+}

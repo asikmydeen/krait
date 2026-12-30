@@ -4,3 +4,5 @@ interop/npm/node_modules/
 research/
 __pycache__/
 examples/rustlib/Cargo.lock
+examples/web/notes/dist/
+examples/web/notes/notes.jsonl

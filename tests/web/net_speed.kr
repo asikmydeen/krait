@@ -1,0 +1,25 @@
+// What `net.py --measure` compares with plain JavaScript: how long requests take, one after the other and many at once.
+mod std;
+use std::result::Result;
+use std::vec::Vec;
+
+fn body(url: str) -> i64 { match std::http::get(url) { Result::Ok(r) => r.body().len(), Result::Err(e) => { println(e); 0 } } }
+
+fn main() {
+    let mut size = 0;
+    for i in 0..50 { size += body("/hello"); }
+    let mut start = monotonic_ms();
+    for i in 0..1000 { size += body("/hello"); }
+    println("small", monotonic_ms() - start);
+    start = monotonic_ms();
+    for round in 0..10 {
+        let mut all = Vec::new();
+        for i in 0..100 { all.push(async -> i64 { body("/hello") }); }
+        for one in all { size += one.await; }
+    }
+    println("together", monotonic_ms() - start);
+    start = monotonic_ms();
+    for i in 0..10 { size += body("/large/20000000"); }
+    println("large", monotonic_ms() - start);
+    println("done", size);
+}

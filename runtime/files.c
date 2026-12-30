@@ -40,6 +40,16 @@ static krait_open_file* krait_file_take(const char* path, int64_t next) {
     return NULL;
 }
 
+/* An error of the system, with the file and its name `p`, which may be gone. */
+__attribute__((noreturn, noinline, cold)) static void krait_file_failed(krait_open_file* f, char* p, krait_str path, const char* fn, int line) {
+    int why = errno;
+    if (p) krait_free(p);
+    if (f->fd >= 0) close(f->fd);
+    free(f);
+    errno = why;
+    krait_file_fail(path, fn, line);
+}
+
 /* From byte `from` on `size` bytes, and then on to the next `end`. If that is empty, to the end
    of the character. */
 static krait_string krait_file_part(krait_str path, int64_t from, int64_t size, krait_str end, const char* fn, int line) {
@@ -55,7 +65,7 @@ static krait_string krait_file_part(krait_str path, int64_t from, int64_t size, 
         if (!f) krait_no_memory();
         memcpy(f->path, p, (size_t)path.len + 1);
         f->fd = open(p, O_RDONLY | O_CLOEXEC);
-        if (f->fd < 0 || fstat(f->fd, &st) != 0) goto failed;
+        if (f->fd < 0 || fstat(f->fd, &st) != 0) krait_file_failed(f, p, path, fn, line);
         stays = S_ISREG(st.st_mode);
         f->size = stays ? (int64_t)st.st_size : 0;
         left = !stays ? 65536 : f->size > from ? f->size - from : 0;
@@ -69,7 +79,7 @@ static krait_string krait_file_part(krait_str path, int64_t from, int64_t size, 
         int64_t room = cap - s.len, stop = -1;
         ssize_t n = pread(f->fd, s.ptr + s.len, (size_t)(room < 1 << 30 ? room : 1 << 30), (off_t)(from + s.len));
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0) goto failed;
+        if (n < 0) krait_file_failed(f, p, path, fn, line);
         if (n == 0) { stays = false; break; }
         s.len += n;
         if (end.len) stop = krait_string_find(krait_text(&s), end, at);
@@ -89,13 +99,6 @@ static krait_string krait_file_part(krait_str path, int64_t from, int64_t size, 
     if (other) krait_file_end(other);
     krait_file_keep(f);
     return s;
-failed:;
-    int why = errno;
-    if (p) krait_free(p);
-    if (f->fd >= 0) close(f->fd);
-    free(f);
-    errno = why;
-    krait_file_fail(path, fn, line);
 }
 
 static bool krait_remove_file(krait_str path) {

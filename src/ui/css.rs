@@ -34,6 +34,42 @@ pub struct Spot {
     pub line: usize,
 }
 
+/// Tokens as CSS, without what it can do without.
+pub fn written(all: &[Token]) -> String {
+    let mut out = String::new();
+    let glues = |t: Option<&Token>| matches!(t, None | Some(Token::Delim(',' | '/' | '*')));
+    for (i, t) in all.iter().enumerate() {
+        let number = |n: f64| {
+            let s = n.to_string();
+            s.strip_prefix("0.").map(|r| format!(".{}", r)).or_else(|| s.strip_prefix("-0.").map(|r| format!("-.{}", r))).unwrap_or(s)
+        };
+        match t {
+            Token::Ident(n) => out.push_str(&name(n)),
+            Token::Function(n) => out.push_str(&(name(n) + "(")),
+            Token::At(n) => out.push_str(&format!("@{}", n)),
+            Token::Hash(n) => out.push_str(&format!("#{}", n)),
+            Token::Text(n) => out.push_str(&format!("\"{}\"", n.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\a "))),
+            Token::Number(n) => out.push_str(&number(*n)),
+            Token::Percent(n) => out.push_str(&(number(*n) + "%")),
+            Token::Length(n, u) => out.push_str(&(number(*n) + u)),
+            Token::Open(c) | Token::Close(c) | Token::Delim(c) => out.push(*c),
+            Token::Space => {
+                let before = i.checked_sub(1).and_then(|i| all.get(i));
+                let after = all.get(i + 1);
+                if !glues(before) && !glues(after) && !matches!(before, Some(Token::Open(_) | Token::Function(_))) && !matches!(after, Some(Token::Close(_))) {
+                    out.push(' ');
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A name as CSS has it, with a `\` before what is none by itself.
+fn name(n: &str) -> String {
+    n.chars().map(|c| if is_name(c) { c.to_string() } else { format!("\\{}", c) }).collect()
+}
+
 type Tokens = Vec<(Token, usize)>;
 
 fn is_name(c: char) -> bool {
@@ -189,6 +225,8 @@ pub const DARK: u32 = 256;
 pub const LESS_MOTION: u32 = 512;
 /// Only for what can be disabled.
 pub const ENABLED: u32 = 1024;
+/// Only for a page, which can be on a phone. A window has a mouse.
+pub const MOUSE: u32 = 2048;
 
 /// When a rule counts: with all of `is`, none of `is_not`, and a window at least `from` and
 /// less than `to` pixels wide.
@@ -209,6 +247,11 @@ impl Condition {
 
     pub fn holds(&self, states: u32, width: f64) -> bool {
         self.is & !states == 0 && self.is_not & states == 0 && self.from <= width && width < self.to
+    }
+
+    /// Whether it says nothing.
+    pub fn is_always(&self) -> bool {
+        self.is | self.is_not == 0 && self.from <= 0.0 && self.to == f64::INFINITY
     }
 
     pub fn is_possible(&self) -> bool {
@@ -848,11 +891,13 @@ fn feature(t: &[Token]) -> Result<Condition, String> {
             ("prefers-color-scheme", "light", _) => Ok(Condition { is_not: DARK, ..all }),
             ("prefers-reduced-motion", "reduce", _) => Ok(Condition { is: LESS_MOTION, ..all }),
             ("prefers-reduced-motion", "no-preference", _) => Ok(Condition { is_not: LESS_MOTION, ..all }),
+            ("hover" | "any-hover", "hover", _) if crate::web::is_on() => Ok(Condition { is: MOUSE, ..all }),
             // There is a mouse.
             ("hover" | "any-hover", "hover", _) | ("pointer" | "any-pointer", "fine", _) => Ok(all),
             // A system that has only a few colors is none that a window can be on.
             ("forced-colors", "active", _) => Ok(Condition { to: 0.0, ..all }),
             ("forced-colors", "none", _) => Ok(all),
+            ("hover" | "any-hover", "none", _) if crate::web::is_on() => Ok(Condition { is_not: MOUSE, ..all }),
             ("hover" | "any-hover", "none", _) | ("pointer" | "any-pointer", "coarse" | "none", _) => Ok(Condition { to: 0.0, ..all }),
             _ => Err(unknown()),
         };

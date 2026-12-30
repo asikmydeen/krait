@@ -1,6 +1,7 @@
 // The clients that `tests/net_test.py` starts: `client WHAT ARGUMENTS [name=value ...]`.
 mod std;
 use std::http::Client;
+use std::http::Message;
 use std::http::Reply;
 use std::http::Writer;
 use std::net::Stream;
@@ -111,6 +112,20 @@ fn download(url: str) -> Result<(), String> {
     Result::Ok(())
 }
 
+/// Shows what a WebSocket says, until it ends.
+fn meet(url: str) -> Result<(), String> {
+    let mut call = std::http::request("GET", url).timeout(5000);
+    if option("header").len() > 0 { call = call.with_header(option("header"), option("value")); }
+    let ws = match trusting()?.connect(call) { Result::Ok(ws) => ws, Result::Err(e) => { println("error", e); return Result::Ok(()); } };
+    if option("quiet").len() > 0 { ws.ping_every(option("quiet").to_int()); }
+    if option("say").len() > 0 { ws.send(option("say"))?; }
+    while let Maybe::Yes(m) = ws.receive() {
+        match m { Message::Text(t) => println("text", t), Message::Binary(b) => println("bytes", b.len()) }
+    }
+    println("end", ws.close_code(), ws.close_reason());
+    Result::Ok(())
+}
+
 /// Talks TLS without HTTP: sends a line and shows what comes back.
 fn secure(address: str) -> Result<(), String> {
     let c = std::tls::Client::new()?;
@@ -162,8 +177,9 @@ fn main() -> Result<(), String> {
         "together" => together(arg(2), arg(3).to_int()),
         "upload" => { upload(arg(2), arg(3).to_int()); Result::Ok(()) }
         "download" => download(arg(2)),
+        "meet" => meet(arg(2)),
         "secure" => secure(arg(2)),
         "secure-echo" => secure_echo(),
-        _ => Result::Err(str_from("ask, again, together, upload, download, secure or secure-echo")),
+        _ => Result::Err(str_from("ask, again, together, upload, download, meet, secure or secure-echo")),
     }
 }

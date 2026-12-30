@@ -375,6 +375,26 @@ fn changing(name: &str) -> Vec<i64> {
     firsts.iter().flat_map(|f| sides.iter().map(move |s| f + *s as i64)).collect()
 }
 
+/// The declarations of `rules`, those that win last. With `!important` the order of layers is the other way.
+fn by_weight<'s>(rules: Vec<&'s Rule>) -> Vec<(&'s Rule, &'s Declaration)> {
+    let mut all: Vec<(&Rule, &Declaration)> = rules.into_iter().flat_map(|r| r.declarations.iter().map(move |d| (r, d))).collect();
+    all.sort_by(|(a, x), (b, y)| {
+        let layers = if x.is_important { b.layer.cmp(&a.layer) } else { a.layer.cmp(&b.layer) };
+        x.is_important.cmp(&y.is_important).then(layers).then(a.specificity.cmp(&b.specificity)).then(a.order.cmp(&b.order))
+    });
+    all
+}
+
+/// The same for the classes in `text`, which `look` has found to be right, or for what is about no class.
+pub fn declarations<'s>(sheet: &'s Sheet, text: Option<&str>) -> Vec<(&'s Condition, &'s Declaration)> {
+    let is_meant = |r: &&Rule| match (&r.class, text) {
+        (Some(c), Some(text)) => text.split(' ').any(|w| w == c) && r.when.is_possible(),
+        (None, None) => r.problem.is_none() && r.when.is_possible(),
+        _ => false,
+    };
+    by_weight(sheet.rules.iter().filter(is_meant).collect()).into_iter().map(|(r, d)| (&r.when, d)).collect()
+}
+
 /// The rows for the classes in `text`.
 pub fn look(sheet: &Sheet, text: &str) -> Result<Look, Wrong> {
     let mut rules: Vec<&Rule> = Vec::new();
@@ -407,7 +427,7 @@ fn rows(sheet: &Sheet, rules: Vec<&Rule>, text: &str) -> Result<Look, Wrong> {
     let mut states = 0;
     let mut widths = BTreeSet::new();
     used(&mut |c| {
-        states |= c.is | c.is_not;
+        states |= (c.is | c.is_not) & !css::MOUSE;
         for x in [c.from, c.to] {
             if x > 0.0 && x.is_finite() {
                 widths.insert((x * 64.0).round() as i64);
@@ -497,18 +517,7 @@ type Value<T> = Result<T, String>;
 
 impl<'s> Row<'s> {
     fn cascade(&mut self, shared: Vec<&'s Rule>, own: Vec<&'s Rule>) -> Result<(), Wrong> {
-        // Those that win come last. With `!important` the order of layers is the other way.
-        let mut all: Vec<(&'s Rule, &'s Declaration)> = Vec::new();
-        for rules in [shared, own] {
-            let start = all.len();
-            for r in rules {
-                all.extend(r.declarations.iter().map(|d| (r, d)));
-            }
-            all[start..].sort_by(|(a, x), (b, y)| {
-                let layers = if x.is_important { b.layer.cmp(&a.layer) } else { a.layer.cmp(&b.layer) };
-                x.is_important.cmp(&y.is_important).then(layers).then(a.specificity.cmp(&b.specificity)).then(a.order.cmp(&b.order))
-            });
-        }
+        let all = [by_weight(shared), by_weight(own)].concat();
         for (_, d) in all.iter().filter(|(_, d)| d.name.starts_with("--")) {
             self.custom.insert(d.name.clone(), d);
         }
@@ -2052,7 +2061,7 @@ fn points(args: &[Vec<Token>]) -> Value<Vec<(f64, f64)>> {
 }
 
 /// The values that spaces divide.
-fn words(t: &[Token]) -> Vec<Vec<Token>> {
+pub fn words(t: &[Token]) -> Vec<Vec<Token>> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < t.len() {

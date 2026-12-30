@@ -1,0 +1,2 @@
+fn deep(n: i64) -> i64 { if n < 0 { return 0; } let k = deep(n + 1); k * 3 + n % 7 }
+fn main() { println("begin"); println(deep(0)); }

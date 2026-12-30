@@ -66,7 +66,7 @@ krait/
     registry/           packages: `krait install`, `remove`, `update`, `search`, `publish`
   std/                  the standard library, in Krait itself (mod.kr imports the rest)
     vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr io.kr json.kr task.kr py.kr node.kr
-    net.kr tls.kr http.kr, and wire.kr, which reads HTTP and is proved
+    net.kr tls.kr http.kr with link.kr (link_page.kr for pages), and wire.kr, which reads HTTP and is proved
   runtime/              C, Metal and CUDA sources that go into the programs built
     blocks.c            memory for small values, where all values stay on one thread
     floats.c            floats as text and text as floats
@@ -75,6 +75,8 @@ krait/
     input.c             `std::io::Reader`, `read_line` and `stdin_read_all`: one buffer for each input
     task.c              tasks: stacks, who is next, timers and descriptors
     net.c tls.c         sockets, files to send, signals; TLS with the OpenSSL of the system
+    web.js              what a page and Node.js give a program for the web: its start, clock, files and the stacks of tasks
+    web_net.c web_net.js   requests and WebSockets of a page, in place of the sockets in `net.c`
     foreign.c           what Python and JavaScript have in common
     python.c            CPython, opened when it is first used
     glue.rs rust.c      what Rust and Krait hand each other, on both sides
@@ -113,6 +115,10 @@ krait/
     proofs_must_trap.kr programs that must stop with an error
     fuzz.py *_fuzz.py *_model.py   random programs, see "What each harness checks"
     test_clock.h        time that passes only while every task waits, for task_fuzz.py
+    web/tasks.py        programs with tasks as a page runs them, in Node.js, against native code
+    web/ui.py           programs with `ui { }` as pages in Chrome, against `std::ui::test`
+    web/net.py          requests, WebSockets and caches of a page in Node.js and Chrome, against native code
+    web/ui_classes.py   random classes of Tailwind in such a page, against Tailwind's own CSS
     guide_check.py      compiles the code blocks in the runnable docs, and measures the guide
     guide/              the C library that the topic `ffi` calls
     lsp_test.py         scripted LSP session
@@ -859,6 +865,10 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   Python on 127.0.0.1: every limit and every rule for requests, workers and signals, broken
   requests against a second reader in Python, and the program in `examples/web`. `--short` is
   what `tests/run.sh` runs.
+- **`tests/web/net.py`**: `net.kr` asks `tests/net/app.kr` as a native program, in Node.js and in Chrome, and prints the same: methods,
+  bytes, streams, timeouts, 100 requests at once, a task that is stopped, and WebSockets with how they end. What only a page does in
+  another way is a list in the script. Then what is refused with its place, a page that was built twice behind a server that says nothing
+  about caches, and `examples/web/notes` with clicks. `--measure` compares it with plain JavaScript.
 - **`tests/stream_test.py`**: random texts, read by random calls of `Reader`, `read_line` and
   `stdin_read_all` from a file, from stdin and from a slow pipe, against a model in Python. Half of them are
   not all UTF-8. Then what goes on while a program waits for input, who gets which line when several tasks or
@@ -890,7 +900,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   shared storage, against the interpreter and under ThreadSanitizer.
 - **`tests/task_fuzz.py`**: random programs whose tasks start others, wait for them, for
   channels and for timers, use variables of others, give tasks to each other, fail and clean
-  up. Both backends have to print the same and end with the same error.
+  up. Both backends have to print the same and end with the same error. With `--web` the same
+  programs also run in Node.js as in a page, which needs `WASI_SDK_PATH`.
 - **`tests/prove_fuzz.py`**: generates random functions with contracts, reads
 which clauses the compiler reports as `proved`, then runs the compiled program
 on random inputs and fails if any proved clause is violated.

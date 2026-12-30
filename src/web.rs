@@ -1,0 +1,203 @@
+//! `krait build --target web`: a folder that any web server can hand out, with the page, the program as WebAssembly, what
+//! joins them and the CSS. The elements of `ui { }` are those of HTML: `std/ui/web.kr` says what is new, and `runtime/web_ui.js`
+//! does it. Nothing in there is made for one program but `app.wasm`, the CSS and the tables of [`Looks`].
+
+use std::cell::{Cell, RefCell};
+use std::path::{Component, Path};
+
+use crate::flags::Line;
+
+/// What the compiler knows of `ui { }` in a program and only the page needs.
+#[derive(Default)]
+pub struct Looks {
+    pub css: String,
+    /// The classes that make an element `absolute`.
+    pub absolute: Vec<String>,
+    /// Those that say its `position`, if that is not clear without them.
+    pub placed: Vec<String>,
+    /// By number, properties with a value that the program chooses.
+    pub choices: Vec<(i64, Vec<(String, String)>)>,
+    /// The `viewBox` of each icon, and what is in it.
+    pub icons: Vec<(String, String)>,
+    /// The files of images that are named in the program.
+    pub images: Vec<String>,
+    /// Whether anything in it wants to know about keys.
+    pub has_keys: bool,
+}
+
+thread_local! {
+    static IS_ON: Cell<bool> = const { Cell::new(false) };
+    static LOOKS: RefCell<Looks> = RefCell::default();
+}
+
+/// From now on programs are for a page.
+pub fn enable() {
+    IS_ON.set(true);
+}
+
+pub fn is_on() -> bool {
+    IS_ON.get()
+}
+
+/// `ui.rs` has read them.
+pub fn keep(looks: Looks) {
+    LOOKS.set(looks);
+}
+
+const HOST: &str = include_str!("../runtime/web.js");
+const UI: &str = include_str!("../runtime/web_ui.js");
+const NET: &str = include_str!("../runtime/web_net.js");
+const CSS: &str = include_str!("../runtime/web.css");
+
+/// Writes the folder `out` for the program with this C.
+pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Result<(), String> {
+    let folder = Path::new(out);
+    std::fs::create_dir_all(folder).map_err(|e| format!("cannot make the folder {}: {}", out, e))?;
+    let made = folder.join(".app.wasm");
+    crate::wasi::build(line, source, &made.display().to_string(), c)?;
+    let module = std::fs::read(&made).map_err(|e| format!("cannot read {}: {}", made.display(), e));
+    let _ = std::fs::remove_file(&made);
+    let (module, wasm) = marked(module?);
+    let looks = LOOKS.take();
+    put(&folder.join("app.wasm"), &module)?;
+    let mut images = Vec::new();
+    for path in &looks.images {
+        if let Some(mark) = copy_image(path, source, folder)? {
+            images.push((path.as_str(), mark));
+        }
+    }
+    let script = script(&looks, &images, &wasm, c.contains("\nstatic void krait_page_open("), c.contains("\nstatic krait_net* krait_net_page(void)"));
+    let css = small_css(CSS) + &looks.css;
+    put(&folder.join("app.js"), script.as_bytes())?;
+    put(&folder.join("app.css"), css.as_bytes())?;
+    // The last one, because it names the others.
+    put(&folder.join("index.html"), page(title, &mark(css.as_bytes()), &wasm, &mark(script.as_bytes())).as_bytes())
+}
+
+/// Files are asked for with a mark of what is in them, `app.js?v=...`. So no cache gives a file of another build,
+/// whatever the server says about caching, and no old files stay behind.
+fn mark(data: &[u8]) -> String {
+    crate::lock::sha256(data)[..16].to_string()
+}
+
+/// The module says its own mark in a section at its end. With that `runtime/web.js` notices when the files were
+/// replaced while the page was loading.
+fn marked(mut module: Vec<u8>) -> (Vec<u8>, String) {
+    let mark = mark(&module);
+    let name = b"krait_mark";
+    module.extend([0, (1 + name.len() + mark.len()) as u8, name.len() as u8]);
+    module.extend(name);
+    module.extend(mark.as_bytes());
+    (module, mark)
+}
+
+/// Writes a file of the folder in one step, for a server that hands it out meanwhile. One that is the same stays, and
+/// keeps its date. What somebody compressed goes with the old one.
+fn put(to: &Path, data: &[u8]) -> Result<(), String> {
+    if std::fs::read(to).is_ok_and(|old| old == data) {
+        return Ok(());
+    }
+    let beside = |end: &str| to.with_file_name(format!("{}{}", to.file_name().unwrap_or_default().to_string_lossy(), end));
+    let fresh = beside(".new");
+    std::fs::write(&fresh, data).and_then(|_| {
+        [".br", ".gz"].iter().for_each(|end| drop(std::fs::remove_file(beside(end))));
+        std::fs::rename(&fresh, to)
+    }).map_err(|e| format!("cannot write {}: {}", to.display(), e))
+}
+
+fn page(title: &str, css: &str, wasm: &str, script: &str) -> String {
+    let title = title.replace('&', "&amp;").replace('<', "&lt;");
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width\">\n<title>{title}</title>\n<link rel=\"stylesheet\" href=\"app.css?v={css}\">\n\
+         <link rel=\"preload\" href=\"app.wasm?v={wasm}\" as=\"fetch\" type=\"application/wasm\" crossorigin>\n<script type=\"module\" src=\"app.js?v={script}\"></script>\n<div id=\"app\"></div>\n"
+    )
+}
+
+fn script(looks: &Looks, images: &[(&str, String)], wasm: &str, has_ui: bool, has_net: bool) -> String {
+    let mut out = small_js(HOST);
+    let net = if has_net { out += &small_js(NET); ",net" } else { "" };
+    if !has_ui {
+        return out + &format!("start(fetch(new URL(\"app.wasm?v={}\",import.meta.url)){})\n", wasm, net);
+    }
+    let text = crate::json_str;
+    let list = |all: Vec<String>| format!("[{}]", all.join(","));
+    let pair = |a: &str, b: &str| format!("[{},{}]", text(a), text(b));
+    let choices = looks.choices.iter().map(|(id, pairs)| format!("{}:{}", id, list(pairs.iter().map(|(n, v)| pair(n, v)).collect()))).collect::<Vec<_>>();
+    out += &small_js(UI);
+    out + &format!(
+        "start(fetch(new URL(\"app.wasm?v={}\",import.meta.url)),page({{absolute:{},placed:{},choices:{{{}}},icons:{},images:{{{}}},keys:{}}}){})\n",
+        wasm, list(looks.absolute.iter().map(|c| text(c)).collect()), list(looks.placed.iter().map(|c| text(c)).collect()), choices.join(","), list(looks.icons.iter().map(|(size, inside)| pair(size, inside)).collect()),
+        images.iter().map(|(path, mark)| format!("{}:{}", text(path), text(mark))).collect::<Vec<_>>().join(","), looks.has_keys, net
+    )
+}
+
+/// Without the lines that are only comments, and without what indents the others. The files are written so that this
+/// is enough: a comment has lines of its own, and no text goes over several lines.
+fn small_js(text: &str) -> String {
+    let mut out = String::new();
+    let mut is_comment = false;
+    for line in text.lines().map(str::trim) {
+        is_comment |= line.starts_with("/*");
+        if !is_comment && !line.is_empty() && !line.starts_with("//") {
+            out.push_str(line.strip_prefix("export ").unwrap_or(line));
+            out.push('\n');
+        }
+        is_comment &= !line.ends_with("*/");
+    }
+    out
+}
+
+fn small_css(text: &str) -> String {
+    let mut out = String::new();
+    for (i, part) in text.split("/*").enumerate() {
+        // What is in quotes there has no space that could go.
+        for (j, c) in if i == 0 { part } else { part.split_once("*/").map_or("", |p| p.1) }.split('"').enumerate() {
+            if j > 0 { out.push('"'); }
+            if j % 2 == 1 { out.push_str(c); continue; }
+            let mut words = String::new();
+            for w in c.split_inclusive(char::is_whitespace) {
+                let is_first = words.is_empty();
+                let w = if w.trim().is_empty() && (is_first || words.ends_with(' ')) { "" } else { w };
+                words.push_str(w.trim_end());
+                if w.ends_with(char::is_whitespace) { words.push(' '); }
+            }
+            for sign in ["{", "}", ";", ":", ",", ">"] {
+                // `a :where(b)` is not `a:where(b)`, and only a `:` has a space that means something before it.
+                if sign != ":" { words = words.replace(&format!(" {}", sign), sign); }
+                words = words.replace(&format!("{} ", sign), sign);
+            }
+            out.push_str(&words);
+        }
+    }
+    out.trim().to_string()
+}
+
+/// An image that the program names by its path is found by the page under the same path. Returns its mark.
+fn copy_image(path: &str, source: &str, folder: &Path) -> Result<Option<String>, String> {
+    let relative = Path::new(path);
+    if path.contains("://") || !relative.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
+        return Ok(None);
+    }
+    let project = crate::packages::root(Path::new(source)).unwrap_or_default();
+    // Whoever hands out the page may add it.
+    let Some(from) = [relative.to_path_buf(), project.join(relative)].into_iter().find(|p| p.is_file()) else {
+        eprintln!("note: there is no file {} to copy into {}", path, folder.display());
+        return Ok(None);
+    };
+    let to = folder.join(relative);
+    let data = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::read(&from));
+    let data = data.map_err(|e| format!("cannot copy {} to {}: {}", from.display(), to.display(), e))?;
+    put(&to, &data)?;
+    Ok(Some(mark(&data)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_get_smaller() {
+        assert_eq!(small_js("// one\n/** two\n  three */\nexport function f() {\n  return 1 // all\n}\n"), "function f() {\nreturn 1 // all\n}\n");
+        assert_eq!(small_css("/* a */\n.x, .y > p { color: red; background: url(\"a b , c\") }\n:where(.z) :where(p) { gap: 1px }\n"), ".x,.y>p{color:red;background:url(\"a b , c\")}:where(.z) :where(p){gap:1px}");
+    }
+}

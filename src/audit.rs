@@ -190,7 +190,7 @@ pub fn effect_of(name: &str) -> Option<&'static str> {
         "krait_input_open" => "files",
         n if n.starts_with("krait_input_") => return None,
         n if n.starts_with("krait_ui_") => return None,
-        n if n.starts_with("krait_win_") => "window",
+        n if n.starts_with("krait_win_") || n.starts_with("krait_page_") => "window",
         "krait_task_sleep" | "krait_task_join_for" => "time",
         "krait_task_errand" => "threads",
         n if n.starts_with("krait_py_") => "python",
@@ -202,11 +202,11 @@ pub fn effect_of(name: &str) -> Option<&'static str> {
         "krait_net_date" | "krait_net_date_line" => "time",
         "krait_net_append" | "krait_net_can_fork" | "krait_net_clear" | "krait_net_copy" | "krait_net_cores" | "krait_net_count" | "krait_net_crowd_new" | "krait_net_crowd_share"
         | "krait_net_crowd_free" | "krait_net_date_read" | "krait_net_deals" | "krait_net_decoded" | "krait_net_decoded_text" | "krait_net_encoded"
-        | "krait_net_failed" | "krait_net_file_changed" | "krait_net_file_free" | "krait_net_file_missing" | "krait_net_file_share" | "krait_net_file_size"
+        | "krait_net_failed" | "krait_net_file_changed" | "krait_net_file_free" | "krait_net_file_mark" | "krait_net_file_missing" | "krait_net_file_share" | "krait_net_file_size"
         | "krait_net_files" | "krait_net_free" | "krait_net_function_free" | "krait_net_function_get" | "krait_net_function_new" | "krait_net_function_share"
         | "krait_net_is_utf8" | "krait_net_is_utf8_text" | "krait_net_log" | "krait_net_move" | "krait_net_room" | "krait_net_share" | "krait_net_text"
         | "krait_net_unmask" | "krait_net_view" | "krait_net_went_well" | "krait_net_why" | "krait_net_ws_accept" | "krait_net_ws_code"
-        | "krait_net_ws_head" | "krait_tls_context_free" | "krait_tls_context_share" | "krait_tls_missing" => return None,
+        | "krait_net_ws_head" | "krait_net_ws_key" | "krait_net_ws_masked" | "krait_tls_context_free" | "krait_tls_context_share" | "krait_tls_missing" => return None,
         n if n.starts_with("krait_net_") || n.starts_with("krait_tls_") => "network",
         n if n.starts_with("__builtin_") || n.starts_with("__atomic_") || n.starts_with("KRAIT_") || n == "__attribute__" => return None,
         _ => "extern",
@@ -231,7 +231,7 @@ fn fails_as(symbol: &str) -> &'static [&'static str] {
         "krait_read_line" | "krait_stdin_read_all" => &["unsupported"],
         // Two tasks that wait for the same thing at one connection.
         "krait_net_accept" | "krait_net_crowd_accept" | "krait_net_crowd_idle" | "krait_net_read" | "krait_net_take" | "krait_net_write" | "krait_net_send_file"
-        | "krait_tls_start" => &["unsupported"],
+        | "krait_tls_start" | "krait_net_ws_key" | "krait_net_ws_masked" | "krait_net_page_ask" | "krait_net_page_read" | "krait_net_page_open" | "krait_net_page_message" => &["unsupported"],
         // `krait_rust_0_name`, not what the runtime has.
         s if s.strip_prefix("krait_rust_").is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit())) => &["rust"],
         _ => &[],

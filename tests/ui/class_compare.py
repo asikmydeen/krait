@@ -237,14 +237,19 @@ d.fonts.load("16px T").then(()=>{
 </script>"""
 
 
-def in_browser(trees, css, size, dark, args, tmp, number):
+def write_page(trees, css, size, dark, page):
+    """Writes the page that finds out how these look. It has the answer as its text, between `PLACES` and `END`."""
     css = re.sub(r"(?<!\\):(hover|active|focus-visible|focus-within|focus|disabled|enabled)\b(?=[^;{}]*\{)", r".is-\1", css)
     # The browser would go by the system it runs on.
     css = css.replace("prefers-color-scheme: dark", "min-width: %dpx" % (0 if dark else 1000000))
-    page = os.path.join(tmp, "c%d.html" % number)
     with open(page, "w", encoding="utf-8") as f:
         script = lambda x: json.dumps(x).replace("</", "<\\/")
         f.write(PAGE % (script(css), script([t.html() for t in trees]), "true" if dark else "false", size[0], size[1], base64.b64encode(test_font()).decode(), "#e2e8f0" if dark else "#0f172a"))
+
+
+def in_browser(trees, css, size, dark, args, tmp, number):
+    page = os.path.join(tmp, "c%d.html" % number)
+    write_page(trees, css, size, dark, page)
     cmd = [args.browser, "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--user-data-dir=" + os.path.join(tmp, "v%d" % number), "--virtual-time-budget=100000", "--dump-dom", "file://" + page]
     for _ in range(5):
         out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300).stdout.decode()

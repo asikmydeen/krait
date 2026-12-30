@@ -85,6 +85,23 @@ const SEPARATOR: i64 = 19;
 /// a run of the view.
 const ROWS_AT_ONCE: i64 = 8;
 
+// What can be new about a node. Only a page wants to know it (`std/ui/web.kr`): there each is a call of
+// something slow, and the window looks at all of a node anyway.
+const NEW_NODE: i64 = 1;
+const NEW_TEXT: i64 = 2;
+const NEW_LABEL: i64 = 4;
+const NEW_HINT: i64 = 8;
+const NEW_LOOK: i64 = 16;
+/// Computed properties.
+const NEW_OWN: i64 = 32;
+/// `gap`, `padding`, and what is in `columns`.
+const NEW_ROOM: i64 = 64;
+/// Whether it is checked, disabled or hidden.
+const NEW_STATE: i64 = 128;
+const NEW_ICON: i64 = 256;
+/// Which rows of a `list` are there, and how many there would be.
+const NEW_ROWS: i64 = 512;
+
 // Events.
 const CLICK: i64 = 1;
 const INPUT_TEXT: i64 = 2;
@@ -271,6 +288,8 @@ struct Rows {
     place: i64,
     /// A slot for the row that is being made.
     slot: i64,
+    /// In a page: the block of the row that an event is about, or -1.
+    asked: i64,
 }
 
 /// The elements of all windows. A node is an element, and a column holds one property of all.
@@ -301,7 +320,8 @@ struct Frame<M> {
     row_to: Vec<i64>,
     /// How far what is in a `scroll` or a `list` is moved up, in 1/64 of a pixel.
     top: Vec<i64>,
-    /// And how far to the left.
+    /// And how far to the left. In a page, `top` of a `list` is where the part begins that one can see, in pixels, and `left`
+    /// how much that is and 1, or 0 as long as the page has not said it.
     left: Vec<i64>,
     // Numbers of looks in the table: of `class`, of `style`, and of constant properties.
     class: Vec<i64>,
@@ -345,6 +365,8 @@ struct Frame<M> {
     /// The nodes that were made or got another property, and the places with other elements
     /// than before. One can be in there more than once.
     changed: Vec<i64>,
+    /// In a page: by node, what is new about each of these, such as `NEW_TEXT`. Then it is in `changed` only once.
+    news: Vec<i64>,
     made: i64,
     was_made: bool,
 
@@ -455,7 +477,7 @@ fn frame<M>() -> Frame<M> {
         site: Vec::new(), base: Vec::new(), count: Vec::new(), slots: Vec::new(), home: Vec::new(), born: Vec::new(), births: 1, tail: Vec::new(),
         spare: Vec::new(),
         held: held, holder: holder, lists: Vec::new(), spare_lists: Vec::new(),
-        changed: Vec::new(), made: -1, was_made: false, panes: panes, pane: 0, window: -1,
+        changed: Vec::new(), news: Vec::new(), made: -1, was_made: false, panes: panes, pane: 0, window: -1,
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false, has_blends: false,
@@ -534,6 +556,7 @@ impl<M> Frame<M> {
             self.is_hidden.push(false);
             self.drawing.push(0);
             self.natural.push([0, 0]);
+            if std::ui::window::IS_PAGE { self.news.push(0); }
         }
         for s in 0..slots { self.new_slot(); }
         b
@@ -561,7 +584,7 @@ impl<M> Frame<M> {
         if kind == SELECT || std::ui::menu::is_part(kind) { self.has_menus = true; }
         if kind == AREA { self.columns[n] = 3; self.areas.push(n); self.papers.push(std::ui::edit::paper()); }
         if kind == IMAGE { self.has_images = true; }
-        self.changed.push(n);
+        self.mark_new(n, NEW_NODE);
         self.relinked.push(n);
         let before = if parent < 0 { self.tail[self.made] } else { self.last[parent] };
         if before >= 0 { self.next[before] = n; } else if parent >= 0 { self.first[parent] = n; }
@@ -658,7 +681,7 @@ impl<M> Frame<M> {
             } else {
                 self.held[slot] = self.lists.len();
                 let own = self.new_slot();
-                self.lists.push(Rows { keys: Vec::new(), blocks: Vec::new(), at: 0, old: Map::new(), has_moved: false, place: slot, slot: own });
+                self.lists.push(Rows { keys: Vec::new(), blocks: Vec::new(), at: 0, old: Map::new(), has_moved: false, place: slot, slot: own, asked: -1 });
             }
         }
         let l = self.held[slot];
@@ -671,9 +694,10 @@ impl<M> Frame<M> {
     /// Which rows of `list` `n`, which would have `total`, are there: this is the first. The
     /// next function says where they end.
     fn rows_from(&mut self, n: i64, total: i64) -> i64 {
+        let has_new_total = self.total[n] != max(total, 0);
         self.total[n] = max(total, 0);
         let (from, to) = self.rows_in_sight(n);
-        if from != self.row_from[n] || to != self.row_to[n] || !self.has_boxes || n + 1 >= self.boxes.total.len() || self.boxes.total[n + 1] != self.total[n] { self.changed.push(n); }
+        if from != self.row_from[n] || to != self.row_to[n] || (if std::ui::window::IS_PAGE { has_new_total } else { !self.has_boxes || n + 1 >= self.boxes.total.len() || self.boxes.total[n + 1] != self.total[n] }) { self.mark_new(n, NEW_ROWS); }
         self.row_from[n] = from;
         self.row_to[n] = to;
         from
@@ -782,7 +806,9 @@ impl<M> Frame<M> {
         let window = self.height_of(n) * std::ui::layout::PIXEL;
         let mut from = 0;
         let mut to = window;
-        if self.has_boxes && n + 1 < self.boxes.first.len() && self.boxes.placed[n + 1].is_known {
+        if std::ui::window::IS_PAGE {
+            if self.left[n] > 0 { from = self.top[n] * std::ui::layout::PIXEL; to = from + (self.left[n] - 1) * std::ui::layout::PIXEL; }
+        } else if self.has_boxes && n + 1 < self.boxes.first.len() && self.boxes.placed[n + 1].is_known {
             let e = self.edges(n);
             from = 0;
             to = e[3] - e[1];
@@ -917,6 +943,28 @@ impl<M> Frame<M> {
         slot
     }
 
+    /// Whether the view can leave out the next row, since it only runs to say what an event of another one means. The
+    /// model has to be the one of the last time then.
+    fn skips(&mut self, l: i64) -> bool {
+        let i = self.lists[l].at;
+        if self.asked < 0 || self.lists[l].has_moved || i >= self.lists[l].blocks.len() || self.lists[l].blocks[i] == self.lists[l].asked { return false; }
+        self.keep_row(l);
+        self.lists[l].at = i + 1;
+        self.held[self.lists[l].slot] = self.lists[l].blocks[i];
+        true
+    }
+
+    /// The rows that `n` is in are those that an event of it is about, or with `false` no more.
+    fn ask_rows(&mut self, n: i64, on: bool) {
+        let mut at = n;
+        let mut b = -1;
+        while at >= 0 {
+            if self.kind[at] == LIST { self.lists[self.held[self.hole_slot[at]]].asked = if on { b } else { -1 }; }
+            b = self.block_of[at];
+            at = if self.parent[at] >= 0 { self.parent[at] } else { self.holder[self.home[b]] };
+        }
+    }
+
     /// Puts the row that was just made into its list.
     fn keep_row(&mut self, l: i64) {
         let i = self.lists[l].at - 1;
@@ -959,8 +1007,17 @@ impl<M> Frame<M> {
 
     // Properties: each compares, and notes what is new.
 
+    fn mark_new(&mut self, n: i64, what: i64) {
+        if std::ui::window::IS_PAGE {
+            if self.news[n] == 0 { self.changed.push(n); }
+            self.news[n] = self.news[n] | what;
+        } else {
+            self.changed.push(n);
+        }
+    }
+
     fn set_text(&mut self, n: i64, text: str) {
-        if self.text[n] != text { self.text[n] = str_from(text); self.changed.push(n); }
+        if self.text[n] != text { self.text[n] = str_from(text); self.mark_new(n, NEW_TEXT); }
     }
 
     /// What is in an `input`.
@@ -988,10 +1045,10 @@ impl<M> Frame<M> {
     fn can_close(&mut self, n: i64) { let i = self.pane_of(n); self.panes[i].can_close = true; }
 
     fn set_label(&mut self, n: i64, text: str) {
-        if self.label[n] != text { self.label[n] = str_from(text); self.changed.push(n); }
+        if self.label[n] != text { self.label[n] = str_from(text); self.mark_new(n, NEW_LABEL); }
     }
 
-    fn set_icon(&mut self, n: i64, icon: i64) { if self.drawing[n] != icon { self.drawing[n] = icon; self.changed.push(n); } }
+    fn set_icon(&mut self, n: i64, icon: i64) { if self.drawing[n] != icon { self.drawing[n] = icon; self.mark_new(n, NEW_ICON); } }
 
     /// The icon of an `item`: one more than its number, or 0 for none.
     fn set_item_icon(&mut self, n: i64, icon: i64) { self.set_icon(n, icon); }
@@ -1002,35 +1059,35 @@ impl<M> Frame<M> {
         if self.drawing[n] == id && (id != 0 || source.is_path(self.text[n])) { return; }
         self.drawing[n] = id;
         self.text[n] = source.content();
-        self.changed.push(n);
+        self.mark_new(n, NEW_TEXT);
     }
 
     fn set_placeholder(&mut self, n: i64, text: str) {
-        if self.placeholder[n] != text { self.placeholder[n] = str_from(text); self.changed.push(n); }
+        if self.placeholder[n] != text { self.placeholder[n] = str_from(text); self.mark_new(n, NEW_HINT); }
     }
 
     fn set_gap(&mut self, n: i64, pixels: i64) {
-        if self.gap[n] != pixels { self.gap[n] = pixels; self.changed.push(n); }
+        if self.gap[n] != pixels { self.gap[n] = pixels; self.mark_new(n, NEW_ROOM); }
     }
 
     fn set_padding(&mut self, n: i64, pixels: i64) {
-        if self.padding[n] != pixels { self.padding[n] = pixels; self.changed.push(n); }
+        if self.padding[n] != pixels { self.padding[n] = pixels; self.mark_new(n, NEW_ROOM); }
     }
 
     fn set_row_height(&mut self, n: i64, pixels: i64) {
         assert(pixels > 0, format("`row_height` of a `list` is {}, and has to be more than 0", [int_to_str(pixels)]));
-        if self.row_height[n] != pixels { self.row_height[n] = pixels; self.changed.push(n); }
+        if self.row_height[n] != pixels { self.row_height[n] = pixels; self.mark_new(n, NEW_ROWS); }
     }
 
-    fn set_class(&mut self, n: i64, id: i64) { if self.class[n] != id { self.class[n] = id; self.changed.push(n); } }
+    fn set_class(&mut self, n: i64, id: i64) { if self.class[n] != id { self.class[n] = id; self.mark_new(n, NEW_LOOK); } }
 
-    fn set_style(&mut self, n: i64, id: i64) { if self.style[n] != id { self.style[n] = id; self.changed.push(n); } }
+    fn set_style(&mut self, n: i64, id: i64) { if self.style[n] != id { self.style[n] = id; self.mark_new(n, NEW_LOOK); } }
 
     fn set_style_of(&mut self, n: i64, style: &Style) { self.set_style(n, style.id); }
 
     fn take_style(&mut self, n: i64, style: Style) { self.set_style(n, style.id); }
 
-    fn set_look(&mut self, n: i64, id: i64) { if self.look[n] != id { self.look[n] = id; self.changed.push(n); } }
+    fn set_look(&mut self, n: i64, id: i64) { if self.look[n] != id { self.look[n] = id; self.mark_new(n, NEW_LOOK); } }
 
     // Computed properties: up to four at once, such as the padding on all sides.
 
@@ -1070,7 +1127,7 @@ impl<M> Frame<M> {
             self.own[n][at + 2] = a;
             self.own[n][at + 3] = b;
         }
-        self.changed.push(n);
+        self.mark_new(n, NEW_OWN);
     }
 
     /// How many lines a `textarea` is high.
@@ -1080,22 +1137,22 @@ impl<M> Frame<M> {
     fn set_horizontal(&mut self, n: i64, on: bool) { self.set_columns(n, if on { 2 } else { 1 }); }
 
     fn set_columns(&mut self, n: i64, count: i64) {
-        if self.columns[n] != count { self.columns[n] = count; self.changed.push(n); }
+        if self.columns[n] != count { self.columns[n] = count; self.mark_new(n, NEW_ROOM); }
     }
 
     /// The key of an `item`, as `std/ui/menu.kr` has it.
     fn set_shortcut(&mut self, n: i64, key: i64) { self.set_columns(n, key); }
 
     fn set_checked(&mut self, n: i64, on: bool) {
-        if self.is_checked[n] != on { self.is_checked[n] = on; self.changed.push(n); }
+        if self.is_checked[n] != on { self.is_checked[n] = on; self.mark_new(n, NEW_STATE); }
     }
 
     fn set_disabled(&mut self, n: i64, on: bool) {
-        if self.is_disabled[n] != on { self.is_disabled[n] = on; self.changed.push(n); }
+        if self.is_disabled[n] != on { self.is_disabled[n] = on; self.mark_new(n, NEW_STATE); }
     }
 
     fn set_hidden(&mut self, n: i64, on: bool) {
-        if self.is_hidden[n] != on { self.is_hidden[n] = on; self.changed.push(n); }
+        if self.is_hidden[n] != on { self.is_hidden[n] = on; self.mark_new(n, NEW_STATE); }
     }
 
     // Events: the view runs once more and says what message this one is.

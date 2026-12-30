@@ -185,7 +185,7 @@ pub fn wrapper(f: &FnDecl, symbol: &str, name: &str, ret: &str, params: &str, wa
     let args: Vec<String> = f
         .params
         .iter()
-        .map(|(n, t)| if is_pointer(t) { format!("(void*)v_{}", n) } else { format!("v_{}", n) })
+        .map(|(n, t)| if is_pointer(t) { format!("{}v_{}", if wasm { "KRAIT_ANY " } else { "(void*)" }, n) } else { format!("v_{}", n) })
         .collect();
     // A macro may take a pointer apart, and `(f)(x)` is never one. What only takes
     // numbers can be nothing but a macro, like `htons`.

@@ -4,30 +4,54 @@
    threads but `krait_task_call`. */
 #include <fcntl.h>
 #include <pthread.h>
+#if defined(__wasi__) && !defined(KRAIT_UNWINDS)
+/* Nothing catches an error in these programs, so none has to stop in the middle of a stack. */
+typedef int jmp_buf[1];
+#define _setjmp(b) ((void)(b), 0)
+#define _longjmp(b, n) ((void)(b), abort())
+typedef int sig_atomic_t;
+#elif defined(__wasi__)
+/* There a jump is an exception of WebAssembly. What a `KRAIT_OWNER` has is given back where it comes past. */
+#include <setjmp.h>
+typedef int sig_atomic_t;
+#else
 #include <setjmp.h>
 #include <signal.h>
 #include <sys/mman.h>
-#ifdef __linux__
+#endif
+#ifdef __wasi__
+#elif defined(__linux__)
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #else
 #include <sys/event.h>
 #endif
-#if defined(KRAIT_NO_STACK_GUARD)
+#if defined(KRAIT_NO_STACK_GUARD) && !defined(__wasi__)
+#define KRAIT_FIBERS 1              /* a sanitizer has to be told of each stack */
 #include <sanitizer/asan_interface.h>
 #endif
-#ifdef KRAIT_UNWINDS
+#if defined(KRAIT_UNWINDS) && !defined(__wasi__)
+#define KRAIT_WALKS 1               /* the system leaves one function after the other */
 #include <unwind.h>
 #endif
 
 #undef KRAIT_THREAD_END
 #define KRAIT_THREAD_END() krait_loop_end()
 
+#ifdef __wasi__
+/* Only what has an address is on it: the page keeps the rest. It is part of the memory of the program, but
+   what no task ever used of that takes none. Functions look where it ends, but those of the C library do not:
+   these have the guard, see `krait_web_floor`. */
+#define KRAIT_TASK_STACK (((size_t)1 << 18) - KRAIT_WEB_MARGIN)
+#define KRAIT_TASK_GUARD KRAIT_WEB_MARGIN
+#endif
 #ifndef KRAIT_TASK_STACK
 #define KRAIT_TASK_STACK ((size_t)1 << 20)
 #endif
 /* Wide, because a large local array can step over a single page. Only pages in use take memory. */
+#ifndef KRAIT_TASK_GUARD
 #define KRAIT_TASK_GUARD ((size_t)1 << 20)
+#endif
 #define KRAIT_TASK_SPARE 256
 
 typedef struct { struct krait_task *first, *last; } krait_queue;
@@ -70,7 +94,7 @@ typedef struct krait_task {
     bool away;                      /* something else works for it, and knows its stack */
     unsigned char* bell;            /* the future of Rust that it waits for: see `krait_rust_rest` */
     size_t size;                    /* of the stack, after its guard */
-#ifdef KRAIT_NO_STACK_GUARD
+#ifdef KRAIT_FIBERS
     void* fake;
     const void* bottom;
 #endif
@@ -111,7 +135,12 @@ typedef struct krait_loop {
     bool hosted;                    /* the thread's own stack belongs to another event loop */
     pthread_mutex_t lock;
     krait_task* called;             /* by other threads, linked through `next`, the last one first */
-#ifndef __linux__
+#ifdef __wasi__
+    double breath;                  /* when the page had its last turn, in ms */
+    double looked;                  /* when somebody asked for the time, */
+    int turned, unseen;             /* so many turns before the next time, and how many are left */
+#endif
+#if !defined(__linux__) && !defined(__wasi__)
     struct kevent changes[64];      /* told to the system with the next question */
     int change_count;
 #endif
@@ -146,7 +175,33 @@ static int64_t krait_task_after(int64_t ms) {
 #else
 #define KRAIT_SWITCH_HEAD ".text\n.p2align 4\n.globl " KRAIT_SWITCH "\n.hidden " KRAIT_SWITCH "\n.type " KRAIT_SWITCH ", %function\n" KRAIT_SWITCH ":\n"
 #endif
-#if defined(__aarch64__)
+#if defined(__wasi__)
+/* The page keeps the stacks: one that calls `krait_web_switch` goes on when another one names it. Only
+   where C has its variables with an address is up to us. The name is twice a number, that of the thread's own
+   stack is 0, and one more for a stack that has yet to begin. The page has a table of them, so they are used again. */
+__attribute__((import_module("krait_web"), import_name("switch"))) void krait_web_switch(uintptr_t from, uintptr_t to);
+static uintptr_t krait_web_next;    /* who goes on after a stack that has ended */
+static uintptr_t *krait_web_names;  /* that nobody has, */
+static int krait_web_unused, krait_web_named; /* so many, of so many */
+/* A stack from `malloc` has its name where it ends. */
+static char* krait_web_stack(size_t size) {
+    char* stack = (char*)malloc(size);
+    if (!stack) return NULL;
+    if (krait_web_unused) *(uintptr_t*)stack = krait_web_names[--krait_web_unused];
+    else {
+        /* With room for all of them, giving one back cannot fail. */
+        if ((krait_web_named & (krait_web_named + 1)) == 0) {
+            krait_web_names = (uintptr_t*)realloc(krait_web_names, (size_t)(2 * krait_web_named + 1) * sizeof *krait_web_names);
+            if (!krait_web_names) krait_no_memory();
+        }
+        *(uintptr_t*)stack = 2 * (uintptr_t)++krait_web_named;
+    }
+    return stack;
+}
+static void krait_task_entry(void);
+/* A new stack, until it ends. */
+__attribute__((noinline)) static void krait_web_run(void) { krait_task_entry(); }
+#elif defined(__aarch64__)
 __asm__(KRAIT_SWITCH_HEAD
     "sub sp, sp, #160\n"
     "stp x19, x20, [sp]\n stp x21, x22, [sp, #16]\n stp x23, x24, [sp, #32]\n"
@@ -178,7 +233,41 @@ static void* krait_task_fresh(char* top, void (*entry)(void)) {
 #else
 #error "tasks need an arm64 or x86-64 processor"
 #endif
+#ifdef __wasi__
+/* Not a call: that would take its variables from the other stack, but look where this one ends. */
+__attribute__((always_inline)) static inline void krait_web_begin(void) {
+    const krait_task* t = krait_here->now;
+    if (t->stack) krait_web_bounds(t->stack + KRAIT_TASK_GUARD, t->size);
+    else krait_web_first();
+}
+static void krait_task_switch(void** from, void* to) {
+    void* top;
+    uintptr_t me = (uintptr_t)*from & ~(uintptr_t)1;
+    KRAIT_WEB_TOP(top);
+    *from = (void*)me;
+    krait_web_switch(me, (uintptr_t)to);
+    krait_web_begin();
+    KRAIT_WEB_SET_TOP(top);
+}
+__attribute__((export_name("krait_web_enter"))) uintptr_t krait_web_enter(void) {
+    const krait_task* t = krait_here->now;
+    krait_web_begin();
+    KRAIT_WEB_SET_TOP(t->stack + KRAIT_TASK_GUARD + t->size);
+    krait_web_run();
+    return krait_web_next;
+}
+#else
 void krait_task_switch(void** from, void* to) __attribute__((visibility("hidden")));
+#endif
+static void krait_stack_back(void* stack, size_t size) {
+#ifdef __wasi__
+    (void)size;
+    krait_web_names[krait_web_unused++] = *(uintptr_t*)stack;
+    free(stack);
+#else
+    munmap(stack, size);
+#endif
+}
 
 /* ---- The loop of a thread. */
 #ifndef KRAIT_NO_STACK_GUARD
@@ -192,7 +281,9 @@ static bool (*krait_fault_in_task)(uintptr_t at) = krait_task_fault;
 #endif
 
 static void krait_task_fail(const char* kind, const char* fn, const char* msg, int at);
+#ifndef __cplusplus
 static void (*krait_fail_in_task)(const char* kind, const char* fn, const char* msg, int at) = krait_task_fail;
+#endif
 static krait_loop* krait_loop_get(void) {
     krait_loop* l = krait_here;
     if (l) return l;
@@ -201,6 +292,12 @@ static krait_loop* krait_loop_get(void) {
     l->host = l->now = &l->main;
     l->main.timer = -1;
     l->poll = l->bell = -1;
+#ifdef __cplusplus
+    krait_fail_in_task = krait_task_fail;
+#endif
+#ifdef __wasi__
+    l->breath = l->looked = krait_web_now();
+#endif
     pthread_mutex_init(&l->lock, NULL);
 #ifndef KRAIT_NO_STACK_GUARD
     krait_fault_stack();
@@ -228,7 +325,7 @@ static void krait_loop_end(void) {
     while (l->spare) {
         char* stack = l->spare;
         l->spare = *(char**)(stack + KRAIT_TASK_GUARD + KRAIT_TASK_STACK - sizeof(char*));
-        munmap(stack, KRAIT_TASK_GUARD + KRAIT_TASK_STACK);
+        krait_stack_back(stack, KRAIT_TASK_GUARD + KRAIT_TASK_STACK);
     }
     if (l->poll >= 0) close(l->poll);
     if (l->bell >= 0) close(l->bell);
@@ -302,7 +399,9 @@ static void krait_task_wake_all(krait_loop* l, krait_queue* q) { while (q->first
 /* ---- What the system says about descriptors. */
 static void krait_poll_open(krait_loop* l) {
     if (l->poll >= 0) return;
-#ifdef __linux__
+#ifdef __wasi__
+    if (false)
+#elif defined(__linux__)
     l->poll = epoll_create1(EPOLL_CLOEXEC);
     l->bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     struct epoll_event e = { .events = EPOLLIN, .data = { .ptr = NULL } };
@@ -325,7 +424,13 @@ static void krait_watch_event(krait_loop* l, krait_watch* w, int bits, bool ende
 
 /* Asks for at most `wait` ns what is ready; -1 waits as long as it takes. */
 static void krait_poll_ask(krait_loop* l, int64_t wait) {
-#ifdef __linux__
+#ifdef __wasi__
+    fflush(stdout); /* a page may never end */
+    krait_web_wait(wait < 0 ? -1 : (double)wait / 1e6);
+    l->breath = l->looked = krait_web_now();
+    l->turned = l->unseen = 0;
+    bool rang = l->called != NULL;
+#elif defined(__linux__)
     struct epoll_event e[128];
     int ms = wait < 0 ? -1 : wait > (int64_t)86400000 * 1000000 ? 86400000 : (int)((wait + 999999) / 1000000);
     int n = epoll_wait(l->poll, e, 128, ms);
@@ -396,7 +501,12 @@ static void krait_poll(krait_loop* l, bool block) {
             return;
         }
     }
-    if (l->poll >= 0) {
+#if defined(__wasi__) && !defined(nanosleep) /* which `tests/test_clock.h` has one of its own for */
+    bool asks = wait != 0;
+#else
+    bool asks = l->poll >= 0;
+#endif
+    if (asks) {
         krait_poll_ask(l, wait);
     } else if (wait > 0) {
         struct timespec ts = { wait / 1000000000, wait % 1000000000 };
@@ -428,7 +538,7 @@ static void krait_task_tidy(krait_loop* l) {
     krait_task* t = l->ended;
     if (!t) return;
     l->ended = NULL;
-#ifdef KRAIT_NO_STACK_GUARD
+#ifdef KRAIT_FIBERS
     /* The last functions on it have not returned, so their marks are still there. */
     __asan_unpoison_memory_region(t->stack + KRAIT_TASK_GUARD, t->size);
 #endif
@@ -437,7 +547,7 @@ static void krait_task_tidy(krait_loop* l) {
         l->spare = t->stack;
         l->spare_count++;
     } else {
-        munmap(t->stack, KRAIT_TASK_GUARD + t->size);
+        krait_stack_back(t->stack, KRAIT_TASK_GUARD + t->size);
     }
     t->stack = NULL;
     krait_task_free(t);
@@ -445,13 +555,21 @@ static void krait_task_tidy(krait_loop* l) {
 
 static void krait_task_go(krait_loop* l, krait_task* to) {
     krait_task* from = l->now;
+#ifdef __wasi__
+    /* An ended stack is left through its functions: the page forgets it when the first one returns. */
+    if (from == l->ended) {
+        l->now = to;
+        krait_web_next = (uintptr_t)to->sp;
+        return;
+    }
+#endif
     for (;;) {
         l->now = to;
-#ifdef KRAIT_NO_STACK_GUARD
+#ifdef KRAIT_FIBERS
         __sanitizer_start_switch_fiber(from == l->ended ? NULL : &from->fake, to->bottom, to->size);
 #endif
         krait_task_switch(&from->sp, to->sp);
-#ifdef KRAIT_NO_STACK_GUARD
+#ifdef KRAIT_FIBERS
         /* The first time that a thread leaves its own stack, this says where that is. */
         __sanitizer_finish_switch_fiber(from->fake, NULL, NULL);
 #endif
@@ -459,7 +577,7 @@ static void krait_task_go(krait_loop* l, krait_task* to) {
         if (from->stack || !l->job) return;
         void (*job)(void*) = l->job;
         krait_task here = { .timer = -1, .size = l->main.size, .guarded = l->for_task->guarded };
-#ifdef KRAIT_NO_STACK_GUARD
+#ifdef KRAIT_FIBERS
         here.bottom = l->main.bottom;
 #endif
         l->job = NULL;
@@ -488,6 +606,16 @@ static krait_task* krait_task_first(krait_loop* l) {
 /* The next one. Now and then the others are asked for as well, so that tasks which never
    wait do not keep them out. */
 static krait_task* krait_task_next(krait_loop* l) {
+#ifdef __wasi__
+    /* Nor may they keep out the page, which shows nothing and hears of no event meanwhile. This changes nobody's
+       turn. A look at the clock takes a quarter of a switch, so there are turns without one while they are short. */
+    if (--l->unseen < 0) {
+        double now = krait_web_now();
+        l->unseen = l->turned = now - l->looked >= 1 ? 0 : l->turned < 15 ? 2 * l->turned + 1 : 15;
+        l->looked = now;
+        if (l->ready.first && now - l->breath > 8) krait_poll_ask(l, 0);
+    }
+#endif
     if (++l->turns >= 61) {
         l->turns = 0;
         if (l->hosted) return NULL;
@@ -570,14 +698,51 @@ static void krait_task_work(void* of, void* frame) {
     t->run(t->env);
 }
 
+struct krait_leaving {
+#ifdef KRAIT_WALKS
+    struct _Unwind_Exception exception;
+#endif
+    krait_task* task;
+    krait_leaving* outer;           /* one that waits until what caught this one goes on */
+    const char *kind, *fn, *floor;
+    char* error;
+    int at;
+    bool ending;                    /* what that was before */
+};
+
+/* The last error of `t` that has left all it had to is what the task fails with. Gives what `ending` was
+   before. */
+static bool krait_task_take_error(krait_task* t) {
+    krait_leaving* e = t->leaving;
+    bool ending = e->ending;
+    free(t->error);
+    t->kind = e->kind;
+    t->fn = e->fn;
+    t->error = e->error;
+    t->at = e->at;
+    t->leaving = e->outer;
+    free(e);
+    return ending;
+}
+
 static void krait_task_entry(void) {
     krait_loop* l = krait_here;
     krait_task* t = l->now;
-#ifdef KRAIT_NO_STACK_GUARD
+#ifdef KRAIT_FIBERS
     __sanitizer_finish_switch_fiber(NULL, l->main.bottom ? NULL : &l->main.bottom, l->main.bottom ? NULL : &l->main.size);
 #endif
     krait_task_tidy(l);
+#if defined(__wasi__) && defined(KRAIT_UNWINDS)
+    jmp_buf here;
+    t->rescue = &here;
+    if (_setjmp(here) == 0) krait_task_below(t, krait_task_work, t, NULL);
+    else {
+        krait_task_take_error(t);
+        if (t->failed) t->failed(t);
+    }
+#else
     krait_task_below(t, krait_task_work, t, NULL);
+#endif
     krait_task_leave(t);
     krait_task_end(l, t);
 }
@@ -618,29 +783,10 @@ static void krait_task_thread_back(pthread_t thread) {
     }
 }
 
-struct krait_leaving {
-#ifdef KRAIT_UNWINDS
-    struct _Unwind_Exception exception;
-#endif
-    krait_task* task;
-    krait_leaving* outer;           /* one that waits until what caught this one goes on */
-    const char *kind, *fn, *floor;
-    char* error;
-    int at;
-    bool ending;                    /* what that was before */
-};
-
 /* The error has left everything that it had to leave. */
-__attribute__((noreturn)) static void krait_task_left(krait_leaving* e) {
-    krait_task* t = e->task;
-    bool ending = e->ending;
-    free(t->error);
-    t->kind = e->kind;
-    t->fn = e->fn;
-    t->error = e->error;
-    t->at = e->at;
-    t->leaving = e->outer;
-    free(e);
+__attribute__((noreturn)) static void krait_task_left(krait_task* t) {
+#ifndef __wasi__
+    bool ending = krait_task_take_error(t);
     if (t->rescue) {
         t->ending = ending;
         _longjmp(*t->rescue, 1);
@@ -649,14 +795,18 @@ __attribute__((noreturn)) static void krait_task_left(krait_leaving* e) {
     krait_task_leave(t);
     krait_task_end(krait_here, t);
     __builtin_unreachable();
+#else
+    /* It leaves on the way there. */
+    _longjmp(*t->rescue, 1);
+#endif
 }
-#ifdef KRAIT_UNWINDS
+#ifdef KRAIT_WALKS
 /* Asked before each function whose variables are given back. */
 static _Unwind_Reason_Code krait_task_leaves(int version, _Unwind_Action what, _Unwind_Exception_Class kind, struct _Unwind_Exception* exception, struct _Unwind_Context* where, void* of) {
     krait_leaving* e = (krait_leaving*)of;
     (void)version; (void)kind; (void)exception;
     if (!(what & _UA_END_OF_STACK) && (uintptr_t)_Unwind_GetCFA(where) <= (uintptr_t)e->floor) return _URC_NO_REASON;
-    krait_task_left(e);
+    krait_task_left(e->task);
 }
 #endif
 
@@ -708,16 +858,16 @@ static void krait_task_stop(krait_loop* l, const char* kind, const char* fn, con
         pthread_join(x->thread, NULL);
         free(x);
     }
-#ifdef KRAIT_UNWINDS
+#ifdef KRAIT_WALKS
     memset(&e->exception, 0, sizeof e->exception);
-#ifdef KRAIT_NO_STACK_GUARD
+#ifdef KRAIT_FIBERS
     /* What is left does not return, so nothing else would take back its marks. */
     __asan_handle_no_return();
 #endif
     _Unwind_ForcedUnwind(&e->exception, krait_task_leaves, e);
 #endif
     /* Only here if the system does not find its way up. Then the rest stays as it is. */
-    krait_task_left(e);
+    krait_task_left(t);
 }
 
 /* Runs `run(of, frame)` in a function that another language calls. A run-time error must not
@@ -738,6 +888,9 @@ static bool krait_task_visit(krait_task* t, void (*run)(void*, void*), void* of,
     t->rescue = rescue;
     t->floor = floor;
     t->kept = kept;
+#ifdef __wasi__
+    t->ending = krait_task_take_error(t);
+#endif
     return false;
 }
 
@@ -781,6 +934,14 @@ static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void
         l->spare = *(char**)(stack + KRAIT_TASK_GUARD + KRAIT_TASK_STACK - sizeof(char*));
         l->spare_count--;
     } else {
+#ifdef __wasi__
+        stack = krait_web_stack(KRAIT_TASK_GUARD + size);
+        if (!stack) {
+            free(t);
+            if (env && KRAIT_RC_DEC((krait_hdr*)env)) drop(env);
+            krait_fail("unsupported", "async", "the system gives no more memory for the stacks of tasks", 0);
+        }
+#else
         int flags = MAP_PRIVATE | MAP_ANON | MAP_NORESERVE;
 #ifdef MAP_STACK
         flags |= MAP_STACK;
@@ -792,6 +953,7 @@ static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void
             if (env && KRAIT_RC_DEC((krait_hdr*)env)) drop(env);
             krait_fail("unsupported", "async", "the system gives no more memory for the stacks of tasks", 0);
         }
+#endif
     }
     t->owners = 2;
     t->stack = stack;
@@ -802,8 +964,12 @@ static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void
     t->guarded = guard || l->now->guarded;
     t->timer = -1;
     t->size = size;
+#ifdef __wasi__
+    t->sp = (void*)(*(uintptr_t*)stack + 1);
+#else
     t->sp = krait_task_fresh(stack + KRAIT_TASK_GUARD + size, krait_task_entry);
-#ifdef KRAIT_NO_STACK_GUARD
+#endif
+#ifdef KRAIT_FIBERS
     t->bottom = stack + KRAIT_TASK_GUARD;
 #endif
     if (lends) krait_task_lent(t, l->now);
@@ -892,6 +1058,10 @@ static void krait_task_nap(int64_t ms) {
     krait_task_park(l);
 }
 static void krait_task_sleep(int64_t ms) {
+#ifdef __wasi__
+    /* Heavy work says with 0 ms that the page can have its turn, also without another task. */
+    krait_loop_get()->unseen = 0;
+#endif
     if (ms <= 0) { if (krait_here) krait_task_pause(); return; }
     krait_task_nap(ms);
     krait_task_mind(krait_here);
@@ -945,7 +1115,11 @@ static bool krait_watch_wait(krait_watch* w, bool write, int64_t until) {
     int bit = write ? 2 : 1;
     if (!(w->known & bit)) {
         krait_poll_open(l);
-#ifdef __linux__
+#ifdef __wasi__
+        /* Nothing there tells of a descriptor, and to use one does not wait. */
+        w->known = w->ready = 3;
+        return true;
+#elif defined(__linux__)
         struct epoll_event e = { .events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, .data = { .ptr = w } };
         w->known = 3;
         if (epoll_ctl(l->poll, EPOLL_CTL_ADD, w->fd, &e) != 0) { w->ready |= 3; w->ended = true; return true; }
@@ -976,7 +1150,8 @@ static bool krait_watch_wait(krait_watch* w, bool write, int64_t until) {
 static void krait_watch_close(krait_watch* w) {
     krait_loop* l = krait_here;
     if (!l || !w->known) return;
-#ifdef __linux__
+#ifdef __wasi__
+#elif defined(__linux__)
     epoll_ctl(l->poll, EPOLL_CTL_DEL, w->fd, NULL);
 #else
     int kept = 0;
@@ -1010,7 +1185,8 @@ static void krait_task_call(krait_loop* l, krait_task* t) {
     pthread_mutex_lock(&l->lock);
     t->next = l->called;
     l->called = t;
-#ifdef __linux__
+#ifdef __wasi__
+#elif defined(__linux__)
     uint64_t one = 1;
     if (write(l->bell, &one, sizeof one) < 0) {}
 #else
@@ -1036,6 +1212,7 @@ static void* krait_errand_run(void* p) {
 }
 /* Does something that blocks, while the other tasks go on. */
 static void krait_task_errand(void (*job)(void*), void* arg) {
+#ifndef __wasi__
     krait_loop* l = krait_loop_get();
     bool alone = l->now == &l->main && !l->hosted && !l->ready.first && !l->timer_count && !l->watching && !l->calling;
     if (!alone) {
@@ -1048,5 +1225,6 @@ static void krait_task_errand(void (*job)(void*), void* arg) {
             return;
         }
     }
+#endif
     job(arg);
 }

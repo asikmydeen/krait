@@ -6,8 +6,10 @@
 //! function each method call runs. A function that is handed on as a value counts as called: `mono.rs`
 //! has made it a closure that calls it. So a variable is never a function, whatever its name is.
 //! What a function out of a field of the model does is not known, and is not looked at.
+//!
+//! In the same way it finds what a page of a browser cannot do in a program for one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::ast::*;
 use crate::check::Checked;
@@ -31,8 +33,7 @@ struct Found {
 
 /// What is wrong with functions and closures that give a `Ui`, and where.
 pub fn of_views(program: &Program, checked: &Checked) -> Vec<(Span, String)> {
-    let fns = program.items.iter().filter_map(|i| if let Item::Fn(f) = i { Some((f.name.as_str(), f)) } else { None }).collect();
-    let mut walk = Walk { fns, checked, found: HashMap::new() };
+    let mut walk = Walk::new(program, checked);
     let mut errors = Vec::new();
     for item in &program.items {
         let Item::Fn(f) = item else { continue };
@@ -67,6 +68,47 @@ pub fn of_views(program: &Program, checked: &Checked) -> Vec<(Span, String)> {
     errors
 }
 
+/// The functions that `main` leads to. A page gets no others: a file that it shares with its server can have what no
+/// page can do.
+pub fn reached(program: &Program, checked: &Checked) -> HashSet<String> {
+    let walk = Walk::new(program, checked);
+    let mut names = HashSet::from(["main".to_string()]);
+    walk.from_main(&mut |_, _, g| names.insert(g.name.clone()));
+    names
+}
+
+/// What a program for a page uses of the network that a page does not have, and where.
+pub fn of_pages(program: &Program, checked: &Checked) -> Vec<(Span, String)> {
+    let std = crate::loader::std_files();
+    let is_std = |f: &FnDecl| std.get(f.span.file as usize).copied().unwrap_or(false);
+    let walk = Walk::new(program, checked);
+    let mut errors: Vec<(Span, String)> = Vec::new();
+    let mut seen = HashSet::from(["main".to_string()]);
+    walk.from_main(&mut |f, at, g| {
+        if is_std(g) && !is_std(f) {
+            if let Some(instead) = walk.beyond_a_page(g) {
+                let name = g.name.split('<').next().unwrap_or(&g.name);
+                let error = (at, format!("a page of a browser cannot do what `{}` does: {}", name, instead));
+                if !errors.contains(&error) { errors.push(error); }
+            }
+        }
+        seen.insert(g.name.clone())
+    });
+    errors.sort_by_key(|(at, _)| (at.file, at.line, at.col));
+    errors
+}
+
+/// What to do in place of a function of `net.c` or `tls.c` that no page has.
+fn instead(symbol: &str) -> Option<&'static str> {
+    Some(match symbol {
+        "krait_net_connect" => "it has no plain sockets; use `std::http::get`, or `std::http::connect` for messages in both directions",
+        "krait_net_listen" | "krait_net_accept" | "krait_net_folder" => "it is no server; put that into a program of its own, and ask it from here with `std::http`",
+        n if n.starts_with("krait_net_crowd_") => "it is no server; put that into a program of its own, and ask it from here with `std::http`",
+        n if n.starts_with("krait_tls_") => "the browser encrypts by itself and decides whom to trust; use an address that starts with `https://` or `wss://`",
+        _ => return None,
+    })
+}
+
 /// `ui.rs` has given it a frame.
 fn gives_ui(params: &[(String, Type)]) -> bool {
     params.iter().take(2).any(|(n, _)| n == "__ui")
@@ -78,6 +120,28 @@ enum Called<'p> {
 }
 
 impl<'p> Walk<'p> {
+    fn new(program: &'p Program, checked: &'p Checked) -> Self {
+        let fns = program.items.iter().filter_map(|i| if let Item::Fn(f) = i { Some((f.name.as_str(), f)) } else { None }).collect();
+        Walk { fns, checked, found: HashMap::new() }
+    }
+
+    /// Tells `visit` which function has which other one in it, and where, beginning with `main`. It says
+    /// whether that one is to be looked at as well.
+    fn from_main(&self, visit: &mut dyn FnMut(&'p FnDecl, Span, &'p FnDecl) -> bool) {
+        let Some(main) = self.fns.get("main").copied() else { return };
+        let mut todo = vec![main];
+        while let Some(f) = todo.pop() {
+            let mut calls = Vec::new();
+            each_expr(&f.body, &mut |e| calls.extend(self.called(e).into_iter().map(|c| (e.span, c))));
+            for c in f.requires.iter().chain(&f.ensures) {
+                parts(c, &mut |e| calls.extend(self.called(e).into_iter().map(|c| (e.span, c))));
+            }
+            for (at, c) in calls {
+                if let Called::Fn(g) = c { if visit(f, at, g) { todo.push(g); } }
+            }
+        }
+    }
+
     /// The functions that `e` itself runs or hands on.
     fn called(&self, e: &Expr) -> Vec<Called<'p>> {
         let by_name = |n: &str| self.fns.get(n).map(|f| Called::Fn(f));
@@ -95,6 +159,22 @@ impl<'p> Walk<'p> {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// What to do in place of a function of `std` that leads to one that no page has.
+    fn beyond_a_page(&self, f: &'p FnDecl) -> Option<&'static str> {
+        let mut seen = HashSet::from([f.name.as_str()]);
+        let mut todo = VecDeque::from([f]);
+        while let Some(f) = todo.pop_front() {
+            if f.is_extern {
+                match instead(f.c_symbol.as_deref().unwrap_or(&f.name)) {
+                    None => continue,
+                    found => return found,
+                }
+            }
+            each_expr(&f.body, &mut |e| todo.extend(self.called(e).into_iter().filter_map(|c| if let Called::Fn(g) = c { seen.insert(&g.name).then_some(g) } else { None })));
+        }
+        None
     }
 
     fn does(&mut self, called: Called<'p>) -> Option<Found> {

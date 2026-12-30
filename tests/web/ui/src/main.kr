@@ -1,0 +1,177 @@
+// Every element of `ui { }` and what it can do, for `tests/web/ui.py`.
+mod std;
+use std::result::Maybe;
+use std::ui::{Inbox, Key, KeyCode, Ui};
+use std::vec::Vec;
+
+struct Row { id: i64, name: String }
+struct Model { rows: Vec<Row>, text: String, code: String, note: String, is_on: bool, is_stuck: bool, size: i64, said: String, is_asking: bool, count: i64, wide: i64, next: i64, is_big: bool, tab: i64 }
+enum Msg {
+    Text(String), Code(String), Note(String), On(bool), Stuck(bool), Size(i64), Said(String), Ask, Close, Delete, Open, Keep, Answer(bool), File(Maybe<String>), Save(Maybe<String>),
+    Reverse, Swap, Insert, Drop(i64), Many(i64), Wide, Later, Big, Tab(i64), Stop,
+}
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Text(t) => { m.text = t; }
+        Msg::Code(t) => { m.code = t.replace("-", "").to_upper(); }
+        Msg::Note(t) => { m.note = t; }
+        Msg::On(is) => { m.is_on = is; }
+        Msg::Stuck(is) => { m.said = str_from("it stays"); }
+        Msg::Size(n) => { m.size = n; }
+        Msg::Said(t) => { m.said = t; }
+        Msg::Ask => { m.is_asking = true; }
+        Msg::Close => { m.is_asking = false; m.said = str_from("closed"); }
+        Msg::Delete => inbox.confirm("Delete it?", "It does not come back.", "Delete", "Cancel", |is: bool| -> Msg { Msg::Answer(is) }),
+        Msg::Answer(is) => { m.said = str_from(if is { "deleted" } else { "kept" }); }
+        Msg::Open => inbox.open_file("A text", "txt, md", |path: Maybe<String>| -> Msg { Msg::File(path) }),
+        Msg::Keep => inbox.save_file("Where to?", "kept.txt", |path: Maybe<String>| -> Msg { Msg::Save(path) }),
+        Msg::File(path) => {
+            m.said = match path { Maybe::Yes(p) => format("{}: {}", [p.clone(), file_read(p)]), Maybe::No => str_from("no file") };
+        }
+        Msg::Save(path) => { if let Maybe::Yes(p) = path { m.said = str_from(if file_write(p, "saved\n") { "saved" } else { "not saved" }); } }
+        Msg::Reverse => { let old = m.rows.clone(); m.rows = Vec::new(); for i in 0..old.len() { m.rows.push(old[old.len() - 1 - i].clone()); } }
+        Msg::Swap => { let a = m.rows[1].clone(); m.rows[1] = m.rows[m.rows.len() - 2].clone(); let last = m.rows.len() - 2; m.rows[last] = a; }
+        Msg::Insert => { let old = m.rows.clone(); m.rows = Vec::new(); m.rows.push(new_row(m.next)); m.next += 1; m.rows.extend(&old); }
+        Msg::Drop(id) => { let i = place(&m.rows, id); m.rows.remove(i); }
+        Msg::Many(n) => { m.count = n; }
+        Msg::Wide => { m.wide += 40; }
+        Msg::Later => inbox.send_later(async { sleep_ms(30); Msg::Said(str_from("later")) }),
+        Msg::Big => { m.is_big = !m.is_big; }
+        Msg::Tab(n) => { m.tab = n; }
+        Msg::Stop => { let i = m.rows.len(); println(m.rows[i].id); }
+    }
+}
+
+fn new_row(i: i64) -> Row { Row { id: i, name: format("row {}", [int_to_str(i)]) } }
+
+fn place(rows: &Vec<Row>, id: i64) -> i64 {
+    for i in 0..rows.len() { if rows[i].id == id { return i; } }
+    -1
+}
+
+fn key(k: Key) -> Maybe<Msg> {
+    match k.code {
+        KeyCode::Down => Maybe::Yes(Msg::Said(str_from("down"))),
+        KeyCode::Function(n) => Maybe::Yes(Msg::Said(format("F{}", [int_to_str(n)]))),
+        KeyCode::Text(t) => if t == "?" { Maybe::Yes(Msg::Said(str_from("help"))) } else { Maybe::No },
+        _ => Maybe::No,
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(class = "page", on_key = key) {
+            row(gap = 4) {
+                button(on_click = Msg::Tab(0)) { text("Inputs") }
+                button(on_click = Msg::Tab(1)) { text("Rows") }
+                button(on_click = Msg::Tab(2)) { text("Looks") }
+                button(on_click = Msg::Tab(3)) { text("List") }
+                text(m.said, label = "said")
+            }
+            match m.tab {
+                0 => { inputs(m) }
+                1 => { rows(m) }
+                2 => { looks(m) }
+                _ => {
+                    text(format("{} rows", [int_to_str(m.count)]))
+                    list(label = "Many", row_height = 20, class = "box", flex_grow = 1, height = 300) {
+                        for i in 0..m.count { row(gap = 4) { text(format("#{}", [int_to_str(i)])) if i % 2 == 0 { text("even") } } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn inputs(m: &Model) -> Ui<Msg> {
+    ui {
+        input(label = "Text", value = m.text, placeholder = "write", on_input = Msg::Text, on_submit = Msg::Said(m.text.clone()))
+        input(label = "Code", value = m.code, on_input = Msg::Code, class = "box wide")
+        textarea(label = "Note", value = m.note, rows = 2, on_input = Msg::Note, on_submit = Msg::Said(str_from("sent")))
+        row(gap = 8, align_items = "center") {
+            checkbox(label = "On", checked = m.is_on, on_change = Msg::On)
+            checkbox(label = "Stuck", checked = m.is_stuck, on_change = Msg::Stuck)
+            checkbox(label = "Off", checked = true, disabled = true, on_change = Msg::Stuck)
+            select(label = "Size", width = 110) {
+                item("Small", checked = m.size == 0, on_click = Msg::Size(0))
+                item("Large", checked = m.size == 1, on_click = Msg::Size(1))
+                separator()
+                menu("More") { item("Huge", checked = m.size == 2, on_click = Msg::Size(2)) item("None", disabled = true, on_click = Msg::Size(3)) }
+            }
+            select(label = "Kind", class = "box") { item("One", checked = true, on_click = Msg::Size(0)) item("Another", on_click = Msg::Size(1)) }
+            button(on_click = Msg::Later) { text("Later") }
+            button(on_click = Msg::Text(str_from("")), disabled = m.text == "") { text("Clear") }
+        }
+        row(gap = 8, label = "With a menu") {
+            text("Right here")
+            menu("Edit") {
+                item("Copy", icon = "copy", shortcut = "cmd+shift+k", on_click = Msg::Said(str_from("copied")))
+                separator()
+                menu("Turn") { item("Left", on_click = Msg::Said(str_from("left"))) item("Right", disabled = true, on_click = Msg::Ask) }
+                item("Marked", checked = true, on_click = Msg::Said(str_from("marked")))
+            }
+        }
+        row(gap = 8) {
+            button(on_click = Msg::Ask) { text("Ask") }
+            button(on_click = Msg::Delete) { text("Delete") }
+            button(on_click = Msg::Open) { text("Open") }
+            button(on_click = Msg::Keep) { text("Keep") }
+            button(on_click = Msg::Stop) { text("Stop") }
+        }
+        if m.is_asking {
+            dialog(label = "Sure?", on_close = Msg::Close) {
+                column(gap = 8, padding = 16, background = "white", width = 200) {
+                    input(label = "Name", value = m.text, on_input = Msg::Text)
+                    button(on_click = Msg::Close) { text("Done") }
+                }
+            }
+        }
+    }
+}
+
+fn rows(m: &Model) -> Ui<Msg> {
+    ui {
+        row(gap = 4) {
+            button(on_click = Msg::Reverse) { text("Reverse") }
+            button(on_click = Msg::Swap) { text("Swap") }
+            button(on_click = Msg::Insert) { text("Insert") }
+        }
+        scroll(label = "All", flex_grow = 1, height = 100, gap = 2) {
+            for r in m.rows key r.id {
+                row(gap = 4) {
+                    text(r.name)
+                    if r.id % 3 == 0 { icon("check", label = "third") }
+                    button(label = format("Drop {}", [int_to_str(r.id)]), on_click = Msg::Drop(r.id)) { icon("x") }
+                }
+            }
+        }
+        scroll(horizontal = true, label = "Aside", width = 100, gap = 4) { for i in 0..9 { text(int_to_str(i), width = 40) } }
+    }
+}
+
+fn looks(m: &Model) -> Ui<Msg> {
+    ui {
+        button(on_click = Msg::Wide) { text("Wide") }
+        button(on_click = Msg::Big) { text("Big") }
+        column(label = "bar", width = m.wide, height = 10, background = rgb(0x2563eb), opacity = 0.5) {}
+        text("grows", class = if m.is_big { "big" } else { "" }, padding_left = m.wide / 10)
+        column(class = "grid box") { text("a") text("b") text("c") text("d", class = if m.is_big { "gone" } else { "fade" }) }
+        column(class = "side box") { text("left") text("right") }
+        column(height = 40, class = "box") { text("under") button(class = "pin", on_click = Msg::Big) { text("pinned") } }
+        stack(width = 60, height = 40) { column(background = "red") {} text("over", align_self = "end") }
+        grid(columns = 3, gap = 4) { text("1") text("2") text("3") text("4") }
+        text("hidden", hidden = !m.is_big)
+        image("dot.png", label = "a dot", width = 16, height = 16)
+        icon("trash", class = "turn", width = 24, height = 24)
+        text(if m.is_big { "one\ntwo" } else { "one" }, white_space = "pre-wrap", font_weight = if m.is_big { 700 } else { 400 }, transform = if m.is_big { "translateX(5px)" } else { "none" })
+    }
+}
+
+fn start() -> Model {
+    let mut rows: Vec<Row> = Vec::new();
+    for i in 0..12 { rows.push(new_row(i)); }
+    Model { rows: rows, text: str_from(""), code: str_from(""), note: str_from("one\ntwo"), is_on: false, is_stuck: true, size: 1, said: str_from(""), is_asking: false, count: 1000000, wide: 100, next: 100, is_big: false, tab: 0 }
+}
+
+fn main() { std::ui::run_with("All of it", start(), Inbox::new<Msg>(), update, view); }

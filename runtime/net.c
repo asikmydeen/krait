@@ -1,6 +1,8 @@
 /* Connections over TCP and Unix sockets, and what else `std::net` and `std::http` need from
    the system: files to send, signals and processes. A descriptor here never blocks: what
-   would have to wait goes through its `krait_watch`, so that other tasks go on. */
+   would have to wait goes through its `krait_watch`, so that other tasks go on. In a page only what is
+   about bytes is from here, and the rest from `web_net.c`. */
+#ifndef __wasi__
 #include <arpa/inet.h>
 #include <limits.h>
 #include <netdb.h>
@@ -10,10 +12,13 @@
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/un.h>
-#ifdef __linux__
+#ifndef __linux__
+#include <sys/random.h>
+#else
 #include <sys/sendfile.h>
 /* Only declared with _GNU_SOURCE. */
 extern int accept4(int fd, struct sockaddr* from, socklen_t* size, int flags);
+extern int getentropy(void* to, size_t n);
 #endif
 #ifdef MSG_NOSIGNAL
 #define KRAIT_NET_QUIET MSG_NOSIGNAL
@@ -62,6 +67,8 @@ struct krait_net {
     union { struct sockaddr any; struct sockaddr_in v4; struct sockaddr_in6 v6; } other;
 };
 
+#endif
+
 /* ---- A function of Krait, kept where its type does not show. */
 typedef struct { int64_t owners; void (*f)(void); void* env; void (*drop)(void*); } krait_net_function;
 static void* krait_net_function_new(void (*f)(void), void* env, void (*drop)(void*)) {
@@ -94,6 +101,7 @@ static void krait_net_say(const char* doing, const char* what, const char* why) 
 }
 static krait_string krait_net_why(void) { return krait_string_from(krait_net_said, (int64_t)strlen(krait_net_said)); }
 
+#ifndef __wasi__
 /* An address as text, such as `127.0.0.1:80` or `[::1]:80`. */
 static void krait_net_name(const struct sockaddr* a, char* out, size_t room) {
     char host[INET6_ADDRSTRLEN] = "";
@@ -583,6 +591,8 @@ static bool krait_net_is_quiet(void* socket) {
     return recv(s->watch.fd, &c, 1, MSG_PEEK | MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
 }
 
+#endif
+
 /* ---- Bytes and text. */
 static krait_string krait_net_text(void* bytes, int64_t from, int64_t to) { return krait_string_from((const char*)bytes + from, to - from); }
 /* Without a copy: for as long as the buffer stays as it is. */
@@ -674,6 +684,7 @@ static void krait_net_unmask(void* bytes, int64_t from, int64_t n, int64_t key) 
     for (; i < n; i++) p[i] ^= k[i & 7];
 }
 
+#ifndef __wasi__
 /* What comes before `n` bytes of a WebSocket: `op` with the bit for the last part. */
 static krait_string krait_net_ws_head(int64_t op, int64_t n) {
     char head[10] = { (char)op };
@@ -686,6 +697,14 @@ static krait_string krait_net_ws_head(int64_t op, int64_t n) {
 static krait_string krait_net_ws_code(int64_t code) {
     char two[2] = { (char)(code >> 8), (char)code };
     return krait_string_from(two, 2);
+}
+
+/* `n` bytes, of which each three make four signs. */
+static void krait_net_base64(const unsigned char* bytes, int n, char* out) {
+    for (int i = 0; i < n; i += 3) {
+        uint32_t x = (uint32_t)bytes[i] << 16 | (uint32_t)bytes[i + 1] << 8 | bytes[i + 2];
+        for (int j = 0; j < 4; j++) *out++ = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[x >> (18 - 6 * j) & 63];
+    }
 }
 
 /* What a server answers to the key of a WebSocket: SHA-1 in Base64. */
@@ -723,12 +742,40 @@ static krait_string krait_net_ws_accept(krait_str key) {
     unsigned char sum[21] = { 0 };
     for (int i = 0; i < 20; i++) sum[i] = (unsigned char)(h[i / 4] >> (24 - i % 4 * 8));
     char out[28];
-    for (int i = 0; i < 7; i++) {
-        uint32_t x = (uint32_t)sum[i * 3] << 16 | (uint32_t)sum[i * 3 + 1] << 8 | (i < 6 ? sum[i * 3 + 2] : 0);
-        for (int j = 0; j < 4; j++) out[i * 4 + j] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[x >> (18 - 6 * j) & 63];
-    }
+    krait_net_base64(sum, 21, out);
     out[27] = '=';
     return krait_string_from(out, 28);
+}
+
+/* Numbers that nobody can guess. */
+static void krait_net_random(void* to, size_t n) {
+    if (getentropy(to, n) != 0) krait_fail("unsupported", "std::http", "the system gives no random numbers", 0);
+}
+/* What a client asks for a WebSocket with. */
+static krait_string krait_net_ws_key(void) {
+    unsigned char bytes[18] = { 0 };
+    char out[24];
+    krait_net_random(bytes, 16);
+    krait_net_base64(bytes, 18, out);
+    out[22] = out[23] = '=';
+    return krait_string_from(out, 24);
+}
+/* A whole frame of a client, which has to change what it sends by four bytes that are new each time. */
+static krait_string krait_net_ws_masked(int64_t op, krait_str text) {
+    static KRAIT_PER_THREAD unsigned char keys[256];
+    static KRAIT_PER_THREAD size_t left;
+    if (!left) krait_net_random(keys, left = sizeof keys);
+    left -= 4;
+    krait_string head = krait_net_ws_head(op, text.len);
+    krait_string out = krait_string_alloc(head.len + 4 + text.len);
+    krait_copy(out.ptr, head.ptr, (size_t)head.len);
+    out.ptr[1] = (char)(out.ptr[1] | 0x80);
+    memcpy(out.ptr + head.len, keys + left, 4);
+    out.len = head.len + 4 + text.len;
+    krait_copy(out.ptr + head.len + 4, text.ptr, (size_t)text.len);
+    krait_net_unmask(out.ptr, head.len + 4, text.len, head.len);
+    krait_drop_string(&head);
+    return out;
 }
 
 /* ---- Dates, as HTTP has them. */
@@ -777,7 +824,8 @@ static int64_t krait_net_date_read(krait_str text) {
 }
 
 /* ---- Files to send. */
-typedef struct { int64_t owners; int fd; int64_t size, changed, part; } krait_net_file;
+/* `mark` is when anything about the file changed last, which nobody can set back. */
+typedef struct { int64_t owners; int fd; int64_t size, changed, mark; } krait_net_file;
 static void krait_net_file_share(void* file) { ((krait_net_file*)file)->owners++; }
 static void krait_net_file_free(void* file) {
     krait_net_file* f = (krait_net_file*)file;
@@ -832,14 +880,17 @@ static void* krait_net_file_open(krait_str path, krait_str folder) {
     f->size = (int64_t)st.st_size;
 #ifdef __APPLE__
     f->changed = (int64_t)st.st_mtimespec.tv_sec * 1000000000 + (int64_t)st.st_mtimespec.tv_nsec;
+    f->mark = (int64_t)st.st_ctimespec.tv_sec * 1000000000 + (int64_t)st.st_ctimespec.tv_nsec;
 #else
     f->changed = (int64_t)st.st_mtim.tv_sec * 1000000000 + (int64_t)st.st_mtim.tv_nsec;
+    f->mark = (int64_t)st.st_ctim.tv_sec * 1000000000 + (int64_t)st.st_ctim.tv_nsec;
 #endif
     return f;
 }
 static bool krait_net_file_missing(void* file) { return file == NULL; }
 static int64_t krait_net_file_size(void* file) { return ((krait_net_file*)file)->size; }
 static int64_t krait_net_file_changed(void* file) { return ((krait_net_file*)file)->changed; }
+static int64_t krait_net_file_mark(void* file) { return krait_max_i(((krait_net_file*)file)->mark, 0); }
 
 /* `n` bytes of the file, without a way through this process where the system can do that. */
 static int64_t krait_net_send_turn(krait_net* s, krait_net_file* f, int64_t from, int64_t n) {
@@ -1157,3 +1208,4 @@ static void krait_net_files(int64_t n) {
     setrlimit(RLIMIT_NOFILE, &lim);
 }
 static void krait_net_log(krait_str text) { fprintf(stderr, "%.*s\n", (int)krait_min_i(text.len, 100000), text.ptr ? text.ptr : ""); }
+#endif

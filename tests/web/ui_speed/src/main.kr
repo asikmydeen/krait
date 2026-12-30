@@ -1,0 +1,48 @@
+// A table with many rows, for `tests/web/ui.py --measure`, as in js-framework-benchmark.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Row { id: i64, name: String }
+struct Model { rows: Vec<Row>, picked: i64, next: i64 }
+enum Msg { Make(i64), Add, Change(i64), Swap, Clear, Pick(i64), Remove(i64) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Make(n) => { m.rows = Vec::new(); add(m, n); }
+        Msg::Add => add(m, 1000),
+        Msg::Change(i) => { m.rows[i].name = format("{} !", [m.rows[i].name.clone()]); }
+        Msg::Swap => { let a = m.rows[1].clone(); m.rows[1] = m.rows[998].clone(); m.rows[998] = a; }
+        Msg::Clear => { m.rows = Vec::new(); }
+        Msg::Pick(id) => { m.picked = id; }
+        Msg::Remove(id) => { for i in 0..m.rows.len() { if m.rows[i].id == id { m.rows.remove(i); return; } } }
+    }
+}
+
+fn add(m: &mut Model, n: i64) {
+    for i in 0..n { m.rows.push(Row { id: m.next, name: format("a thing with the number {}", [int_to_str(m.next)]) }); m.next += 1; }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        row(gap = 4) {
+            button(on_click = Msg::Make(1000)) { text("make") }
+            button(on_click = Msg::Make(10000)) { text("many") }
+            button(on_click = Msg::Add) { text("add") }
+            button(on_click = Msg::Change(500)) { text("change") }
+            button(on_click = Msg::Swap) { text("swap") }
+            button(on_click = Msg::Clear) { text("clear") }
+        }
+        scroll(label = "All", flex_grow = 1, height = 100) {
+            for r in m.rows key r.id {
+                row(class = if r.id == m.picked { "row on" } else { "row" }) {
+                    text(int_to_str(r.id), class = "id")
+                    button(class = "name", on_click = Msg::Pick(r.id)) { text(r.name) }
+                    button(label = "Remove", class = "x", on_click = Msg::Remove(r.id)) { text("x") }
+                }
+            }
+        }
+    }
+}
+
+fn main() { std::ui::run("Speed", Model { rows: Vec::new(), picked: 0, next: 1 }, update, view); }

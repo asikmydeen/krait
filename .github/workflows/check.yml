@@ -87,6 +87,31 @@ jobs:
       - run: cargo build --release --locked
       - run: ${{ matrix.test }}
 
+  # Pages of `krait build --target web`, in Node.js and in the Chrome of the runner. Tasks need WebAssembly whose
+  # stack can be put away, which Node.js has from 24 on.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: cargo build --release --locked
+      - name: Set up the compiler for WebAssembly
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          curl -fsSL --retry 3 -o sdk.tgz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz
+          echo '92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  sdk.tgz' | sha256sum -c -
+          tar xf sdk.tgz
+          echo "WASI_SDK_PATH=$PWD/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"
+      - run: python3 -B tests/web/tasks.py target/release/krait
+      - run: python3 -B tests/task_fuzz.py --runs 300 --web --seed ${{ github.run_number }}000
+      - run: python3 -B tests/web/ui.py target/release/krait
+      - run: python3 -B tests/web/ui_classes.py target/release/krait --runs 300
+      - run: python3 -B tests/web/net.py target/release/krait
+
   macos:
     runs-on: macos-latest
     timeout-minutes: 50

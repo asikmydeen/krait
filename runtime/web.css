@@ -1,0 +1,68 @@
+/* How the elements of `ui { }` start in a page. The numbers are those of `start_style` and `base_look` in
+   `std/ui/mod.kr`. No rule here counts more than one class, so what a program says wins.
+   Classes: `r` row, `g` grid, `n` one with columns of its own, `k` stack, `v` and `h` what scrolls down or aside, `l` list,
+   `b` all its rows, `i` one of them, `a` what has something `absolute` in it, `f` one with a `position`, `d` a look of the system. Then `m` menu, `q` question, `e` error. */
+*, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; outline: 0 solid }
+:root { color-scheme: light dark; background: #fff; color: #0f172a; font: 16px/1.5 system-ui, sans-serif; overflow-wrap: break-word; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent }
+#app { height: 100dvh; overflow: clip; position: relative }
+div, dialog { display: flex; flex-direction: column; --ai: flex-start }
+button { display: flex; flex-direction: column; align-items: center; justify-content: center; --ai: center; cursor: default }
+button, input, textarea, select { appearance: none; border-radius: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: inherit }
+input, textarea { text-align: start }
+textarea { display: block; resize: none }
+::placeholder { color: inherit; opacity: .5 }
+svg { display: block; flex-shrink: 0; width: 1em; height: 1em }
+img { display: block; align-self: var(--ai) }
+select { --pr: 0px; padding-right: calc(var(--pr) + 1em) !important; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4-4 4 4M4 10l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.6'/%3E%3C/svg%3E") right .6em center/.9em no-repeat; text-overflow: ellipsis }
+:root { --cw: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E"); --cd: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%230f172a' stroke-width='2'/%3E%3C/svg%3E") }
+:where([type=checkbox]) { flex-shrink: 0; width: 16px; height: 16px; --ck: var(--cd) }
+[type=checkbox]:checked { background-image: var(--ck) !important; background-position: center !important; background-size: 100% !important; background-repeat: no-repeat !important }
+dialog { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; overflow: visible; background: none; color: inherit; align-items: center; justify-content: center }
+dialog::backdrop { background: none }
+dialog:not([open]), [hidden] { display: none !important }
+.r { flex-direction: row }
+.g, .k { display: grid }
+.n { grid-template-columns: repeat(var(--n), minmax(0, 1fr)) }
+:where(.k, .i) > :where(*) { grid-area: 1/1 }
+.v { overflow: hidden auto }
+.h { overflow: auto hidden; flex-direction: row }
+.v > *, .h > * { flex-shrink: 0 !important }
+.l { display: block; overflow: hidden auto; overflow-anchor: none }
+.b { position: relative }
+.i { position: absolute; left: 0; right: 0; display: grid; grid-template: 100%/100%; contain: layout style }
+:where(.a), :where(.a) > :where(*) { position: relative }
+.d { color: #0f172a }
+:where(button, select).d { padding: 4px 12px; border-radius: 6px; background-color: #f1f5f9 }
+:where(select).d { --pr: 12px }
+:where(button, select):where(:hover).d { background-color: #e2e8f0 }
+:where(button, select):where(:active).d { background-color: #cbd5e1 }
+:where(input, textarea).d { padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background-color: #fff }
+:where([type=checkbox]).d { padding: 0; border-radius: 4px; --ck: var(--cw) }
+:where([type=checkbox]:checked).d { background-color: #2563eb; border-color: #2563eb }
+.d:where(:focus) { outline: 2px solid #3b82f6 }
+.d:where(:disabled) { opacity: .5 }
+:where(dialog).d { background-color: #0006; color: inherit }
+.m { position: fixed; inset: auto; min-width: 160px; padding: 4px; border: 1px solid #94a3b84d; border-radius: 8px; background: #fff; color: #0f172a; box-shadow: 0 8px 24px #0003; font-size: 14px }
+.m button { flex-direction: row; justify-content: flex-start; gap: 8px; padding: 4px 8px; border-radius: 5px; width: 100% }
+.m button:focus { background: #2563eb; color: #fff }
+.m button:disabled { opacity: .4 }
+.m i { width: 1em; font-style: normal }
+.m span { flex: 1; text-align: start }
+.m kbd { font: inherit; opacity: .6 }
+.m hr { height: 1px; margin: 4px 8px; background: #94a3b84d }
+.q { background: #0006 }
+.q > div { width: 320px; max-width: 90%; gap: 12px; padding: 20px; border-radius: 12px; background: #fff; color: #0f172a; box-shadow: 0 8px 24px #0003 }
+.q p { white-space: pre-wrap }
+.q p:first-child { font-weight: 600 }
+.q .r { justify-content: flex-end; gap: 8px }
+.e { position: fixed; inset: auto 0 0; max-height: 50%; overflow: auto; padding: 12px 16px; background: #7f1d1d; color: #fff; font: 14px/1.5 ui-monospace, monospace; white-space: pre-wrap }
+@media (prefers-color-scheme: dark) {
+  :root { background: #0f172a; color: #e2e8f0; --cd: var(--cw) }
+  .d { color: #e2e8f0 }
+  :where(button, select).d { background-color: #334155 }
+  :where(button, select):where(:hover).d { background-color: #475569 }
+  :where(button, select):where(:active).d { background-color: #64748b }
+  :where(input, textarea).d { border-color: #475569; background-color: #0f172a }
+  :where([type=checkbox]:checked).d { background-color: #2563eb; border-color: #2563eb }
+  .m, .q > div { background: #1e293b; color: #e2e8f0 }
+}

@@ -35,6 +35,8 @@ const STD: &[(&str, &str)] = &[
     ("http", include_str!("../std/http.kr")),
     ("io", include_str!("../std/io.kr")),
     ("json", include_str!("../std/json.kr")),
+    ("link", include_str!("../std/link.kr")),
+    ("link_page", include_str!("../std/link_page.kr")),
     ("map", include_str!("../std/map.kr")),
     ("model", include_str!("../std/model.kr")),
     ("net", include_str!("../std/net.kr")),
@@ -62,6 +64,7 @@ const STD: &[(&str, &str)] = &[
     ("ui/reader", include_str!("../std/ui/reader.kr")),
     ("ui/select", include_str!("../std/ui/select.kr")),
     ("ui/window", include_str!("../std/ui/window.kr")),
+    ("ui/web", include_str!("../std/ui/web.kr")),
     ("vec", include_str!("../std/vec.kr")),
     ("wire", include_str!("../std/wire.kr")),
 ];
@@ -623,6 +626,12 @@ impl<'a> Tops<'a> {
     /// working directory, where the program that uses it is.
     fn find(&mut self, name: &str, file: &Path, is_root: bool, package: usize) -> Result<Found, String> {
         let dir = file.parent().unwrap_or(Path::new("."));
+        // What shows the elements of `std::ui` is another file for a page, and what sends requests.
+        let name = match name {
+            "window" if crate::web::is_on() && file.ends_with("std/ui/mod.kr") => "web",
+            "link" if crate::web::is_on() && file.ends_with("std/mod.kr") => "link_page",
+            _ => name,
+        };
         let own = |path| Ok(Found { path, own: true, package });
         if dir.starts_with(BUNDLED) {
             let folder = dir.join(name).join("mod.kr");

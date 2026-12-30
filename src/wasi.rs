@@ -39,8 +39,10 @@ pub fn build(line: &Line, source: &str, output: &str, c: &str) -> Result<(), Str
     // whole lines, or beginnings of them, which no text of the program can have in C.
     let parts = [("\nstatic const char krait_py_help[]", "Python"), ("\nstatic void* krait_js_help(", "JavaScript"), ("\nvoid* krait_rust_alloc(", "Rust"),
         ("\nstatic krait_string krait_exec(", "`exec`"), ("\nstatic krait_loop* krait_loop_get(void)", "a task or a connection"), ("\n#define KRAIT_ATOMIC_RC 1\n", "a thread")];
-    if let Some((_, what)) = parts.iter().find(|(part, _)| c.contains(part)) {
-        return Err(format!("the program uses {what}, which is not available on wasm32-wasip1"));
+    // A page keeps the stacks of tasks. No other host does.
+    let web = line.value("--target") == Some("web");
+    if let Some((_, what)) = parts.iter().find(|(part, what)| c.contains(part) && !(web && what.starts_with("a task"))) {
+        return Err(format!("the program uses {what}, which is not available on {}", if web { "the web" } else { "wasm32-wasip1" }));
     }
     let out = Path::new(output);
     let scratch = crate::Scratch::beside(out, "wasi")?;
@@ -66,19 +68,75 @@ pub fn build(line: &Line, source: &str, output: &str, c: &str) -> Result<(), Str
     let sdk = std::env::var_os("WASI_SDK_PATH").map(PathBuf::from);
     let cc = sdk.map(|s| s.join("bin").join(format!("clang{}", std::env::consts::EXE_SUFFIX)))
         .unwrap_or_else(|| PathBuf::from("wasm32-wasi-clang"));
-    let mut cmd = Command::new(&cc);
-    cmd.args(["--target=wasm32-wasip1", "-std=c11", "-Wno-deprecated-declarations", "-Wno-parentheses-equality"])
-        .arg(format!("-O{}", line.value("--opt-level").unwrap_or("2")));
-    if line.has("--lto") { cmd.arg("-flto"); }
-    if line.has("--no-check") { cmd.arg("-fwrapv"); }
-    cmd.arg(&input).args(["-D_WASI_EMULATED_GETPID", "-lwasi-emulated-getpid", "-lm"]);
+    let command = || {
+        let mut cmd = Command::new(&cc);
+        cmd.args(["--target=wasm32-wasip1", "-Wno-deprecated-declarations", "-Wno-parentheses-equality"])
+            .arg(format!("-O{}", line.value("--opt-level").unwrap_or("2")));
+        cmd
+    };
+    let run = |cmd: &mut Command| -> Result<(), String> {
+        let result = cmd.output().map_err(|e| format!("cannot run {}: {e}; set WASI_SDK_PATH to a WASI SDK installation", cc.display()))?;
+        if result.status.success() { return Ok(()); }
+        Err(format!("WASI compiler failed: {}", String::from_utf8_lossy(&result.stderr).trim_end()))
+    };
+    let more: Vec<&str> = line.value("--cc-flags").unwrap_or("").split_whitespace().collect();
+    let mut cmd = command();
+    let unwinds = web && c.contains(crate::cc::UNWINDS);
+    if web {
+        let assembly = scratch.0.join("app.s");
+        let mut first = command();
+        first.args(if unwinds { crate::cc::WEB_UNWINDING } else { &["-std=c11"] });
+        if line.has("--no-check") { first.arg("-fwrapv"); }
+        // Other files that somebody links are not for this step.
+        first.args(more.iter().filter(|f| f.starts_with('-') || !Path::new(f).extension().is_some_and(|x| ["c", "o", "a", "s"].iter().any(|k| x == *k))));
+        run(first.args(["-S", "-DKRAIT_WEB", "-D_WASI_EMULATED_GETPID", "-Wno-unused-command-line-argument"]).arg(&input).arg("-o").arg(&assembly))?;
+        let text = fs::read_to_string(&assembly).map_err(|e| e.to_string())?;
+        fs::write(&assembly, guarded(&text)).map_err(|e| e.to_string())?;
+        // Nobody needs the names of functions, which take a third of the module.
+        cmd.args(["-Wno-unused-command-line-argument", "-Wl,--strip-all,--compress-relocations"]).arg(&assembly);
+        if unwinds { cmd.args(["-mexception-handling", "-mreference-types", "-mmultivalue", "-lsetjmp"]); }
+    } else {
+        cmd.arg("-std=c11");
+        if line.has("--lto") { cmd.arg("-flto"); }
+        if line.has("--no-check") { cmd.arg("-fwrapv"); }
+        cmd.arg(&input);
+    }
+    cmd.args(["-D_WASI_EMULATED_GETPID", "-lwasi-emulated-getpid", "-lm"]);
     // As much as the first thread has elsewhere, instead of 64 KB. It comes before the data, so
     // that a program that needs more stops and does not write into them.
-    cmd.args(["-Wl,-z,stack-size=8388608", "-Wl,--stack-first"]);
-    cmd.args(line.value("--cc-flags").unwrap_or("").split_whitespace());
-    let result = cmd.arg("-o").arg(&module).output().map_err(|e| format!("cannot run {}: {e}; set WASI_SDK_PATH to a WASI SDK installation", cc.display()))?;
-    if !result.status.success() {
-        return Err(format!("WASI compiler failed: {}", String::from_utf8_lossy(&result.stderr).trim_end()));
-    }
+    cmd.args(["-Wl,-z,stack-size=8388608", "-Wl,--stack-first"]).args(&more);
+    run(cmd.arg("-o").arg(&module))?;
     fs::rename(&module, out).map_err(|e| format!("cannot write {}: {e}", out.display()))
+}
+
+/// The assembly of a program for a page, whose functions look whether what they take of the stack for C
+/// is still there: see `WEB_STACK` in `codegen_c.rs`. LLVM has no option for that. A function that
+/// calls no other one takes up to 128 bytes without a word, and those are left under the floor.
+fn guarded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 8);
+    let mut before: Vec<&str> = Vec::new(); // the instructions of this function so far
+    for line in text.lines() {
+        out.push_str(line);
+        out.push('\n');
+        let code = line.split('#').next().unwrap_or("").trim();
+        if code.starts_with(".functype") { before.clear(); }
+        if code.is_empty() || code.starts_with('.') || code.ends_with(':') { continue; }
+        before.push(code);
+        if !(code.starts_with("global.set") && code.ends_with("__stack_pointer")) { continue; }
+        // How the new end of the stack was computed.
+        let mut made = before.iter().rev().skip(1).filter(|c| !c.starts_with("local."));
+        let small = match made.next().copied() {
+            Some("i32.add") => continue, // gives back
+            Some("i32.sub") => made.next().and_then(|c| c.strip_prefix("i32.const")).and_then(|n| n.trim().parse().ok()).is_some_and(|n: i64| (0..1 << 14).contains(&n)),
+            _ => false,
+        };
+        // Less than the margin cannot have gone past the beginning of the memory. More can.
+        out.push_str(if small {
+            "\tglobal.get\t__stack_pointer\n\tglobal.get\tkrait_web_floor\n\ti32.lt_u\n"
+        } else {
+            "\tglobal.get\t__stack_pointer\n\tglobal.get\tkrait_web_floor\n\ti32.sub\n\tglobal.get\tkrait_web_room\n\ti32.gt_u\n"
+        });
+        out.push_str("\tif\n\tcall\tkrait_web_over\n\tunreachable\n\tend_if\n");
+    }
+    out
 }

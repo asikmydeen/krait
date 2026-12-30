@@ -5,10 +5,11 @@
 with the tasks of `std::task`: while one connection waits, the others go on.
 
 They need native code, which `krait run`, `krait build` and `krait test` give. The
-interpreter (`krait run --interp`) has no sockets. They work on macOS and Linux.
+interpreter (`krait run --interp`) has no sockets. They work on macOS and Linux. The client also works in
+[a page of a browser](#in-a-page-of-a-browser).
 
 A larger program is in [examples/web](../examples/web/main.kr): a page, a JSON interface and
-live updates.
+live updates. [examples/web/notes](../examples/web/notes/src/server.kr) is a server and its page, both in Krait.
 
 ## A first server
 
@@ -172,6 +173,13 @@ with its `index.html`.
   file already gets a 304. Requests for one part of a file (`Range`) get a 206.
 - Nobody leaves the folder: `..`, names that start with a dot and links that lead out of it are
   a 404.
+- A browser asks each time whether its copy is still good (`Cache-Control: no-cache`), so it never shows an old
+  file next to a new one. A handler around it that sets `Cache-Control` itself wins. The mark in `ETag` is made of the length and
+  the time of the last change to the file, which no program can set back.
+- When `app.js.br` or `app.js.gz` lies next to `app.js`, a browser that can read it gets that, with the
+  type of `app.js`. One whose date is older than that of `app.js` is left alone. This is for text, WebAssembly and
+  fonts without compression. Make them when the files are ready, with `gzip -k -9` or `brotli -k`. The server
+  compresses nothing itself.
 - Files are sent by the system without a copy through the program, except over TLS.
 
 `Response::file(path)` sends one file. Use it for paths that the program makes, never for one
@@ -254,7 +262,10 @@ puts messages in parts together, and ends the connection when the other side bre
 - `ws.max_message(bytes)`: a longer message ends the connection. The default is 1 MiB.
 - `ws.ping_every(ms)`: a client that is quiet for that long is asked for a sign of life, and given
   up when none comes for as long again. The default is 30 seconds.
-- `ws.close()` ends the connection, and so does the end of the function.
+- `ws.close()` ends the connection, and so does the end of the function. `ws.close_with(4001, "why")` says why; the codes from 4000 to
+  4999 are for programs.
+- `ws.close_code()` and `ws.close_reason()` tell how it ended: 1000 if all was well, 1005 without a code, 1006 if the connection broke off,
+  and 0 if it has not ended.
 
 A browser says which site its page is from, and sends the cookies of yours. `websocket` therefore
 refuses a page from another host with a 403. `websocket_from_anywhere` takes all, so do not go by
@@ -465,6 +476,90 @@ fn main() -> Result<(), String> {
 }
 ```
 
+### WebSockets of a client
+
+```krait
+mod std;
+use std::http::Message;
+use std::result::Maybe;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let ws = std::http::connect("ws://127.0.0.1:8080/echo")?;
+    ws.send("hello")?;
+    if let Maybe::Yes(message) = ws.receive() {
+        match message { Message::Text(text) => println(text), Message::Binary(bytes) => println(bytes.len(), "bytes") }
+    }
+    ws.close();
+    Result::Ok(())
+}
+```
+
+`std::http::connect(url)` takes `ws://` and `wss://`, and gives the same `WebSocket` that a [server](#websockets) has. `request("GET", url)`
+with header fields and a `timeout` ends with `.connect()` in place of `.send()`, and a `Client` with a `config` of its own has
+`client.connect(request)`. Protocols are the header `Sec-WebSocket-Protocol`. A redirect is an error. Call `close` when you are done: a
+WebSocket whose last copy goes breaks off.
+
+## In a page of a browser
+
+With [`krait build --target web`](CLI.md#pages) the client is the same: `get`, `post`, `request`, `Client`, `Reply` and `connect`. The browser
+sends the requests, and other tasks go on meanwhile. A timeout, a task that is stopped and a `Reply` that nobody has any more
+end the request.
+
+An address that starts with `/` means the server that the page is from: `std::http::get("/api/notes")`, `std::http::connect("/live")`. A native
+program has no such server, and there this is an `Err` that says so. A program for both takes the address of the server as a text, which is
+empty in the page:
+
+```krait
+mod std;
+
+fn main() {
+    // `krait run` gets it as an argument, and a page gets none.
+    let server = if arg_count() > 1 { str_from(arg(1)) } else { str_new() };
+    match std::http::get(format("{}/api/notes", [server])) {
+        std::result::Result::Ok(reply) => println(reply.status()),
+        std::result::Result::Err(why) => println(why),
+    }
+}
+```
+
+What a page may not do is an `Err` with the reason, as far as the browser tells:
+
+| | In a page |
+|---|---|
+| Another server | has to allow it with `Access-Control-Allow-Origin` (CORS). Else it looks the same to a page as a server that is not there, so the error names both. Only the console of the browser says which it was |
+| `with_header` | not for what the browser writes itself, such as `Cookie`, `Origin`, `Referer`, `User-Agent` in some, and all that start with `Sec-`. For another server it has to be allowed there |
+| `reply.header(name)` | not `Set-Cookie`, and from another server only what `Access-Control-Expose-Headers` names. The names are in small letters, and in order of the alphabet |
+| A body with `GET` or `HEAD`, the method `TRACE` | errors |
+| `with_stream(write)` | goes out when `write` has returned. The parts are in memory until then |
+| `follow(n)` | the browser follows up to 20 redirects, whatever `n` is. With `follow(0)` a redirect is an error: a page does not get to see where it leads |
+| Cookies | go along to the server of the page, and to no other |
+| Compressed answers, caches | are what the browser does with them |
+| Many requests at once | wait for each other: over HTTP/1.1 a browser has 6 connections to a server. The timeout counts that |
+| WebSockets | no header but `Sec-WebSocket-Protocol`, no `ping`, and `ping_every` does nothing: the server asks for signs of life. `close_with` takes 1000 and the codes from 3000 on. Messages that nobody receives stay in memory, however many come |
+| `client.tls(config)` | is refused, see below |
+
+A page is no server and has no plain sockets. `std::http::serve`, `Server`, `Router.files`, `std::net` and `std::tls` are refused when the
+program is built, with the place and what to do instead. That is only about what `main` leads to: a file with the types that a
+server and its page share may have functions for one of them in it.
+
+[examples/web/notes](../examples/web/notes/src/page.kr) is one project with `src/server.kr`, `src/page.kr` and `src/note.kr`. The last
+one has the type `Note`, how it travels and which notes are allowed, and both use it:
+
+```sh
+krait build src/page.kr --target web -o dist
+krait run src/server.kr
+```
+
+`app.files("/", "dist")?` is all that a server needs for the page. For less to load, compress the files after the build, with
+`gzip -k -9 dist/*.*` or, for browsers that come over HTTPS, `brotli -k dist/*.*`. The next build removes what belongs to files that it
+replaces.
+
+On an M5 Pro, in Chrome 159 without a window and from a server of Krait on the same machine (`python3 tests/web/net.py K --measure`, medians
+of 7 rounds, with other programs running), a small request takes 0.74 to 0.80 ms, and 0.78 with `fetch` in plain JavaScript. Of 100
+at once each takes 0.28 to 0.31 ms, against 0.27 to 0.29, and 20 MB take 29 ms, against 31 to 33. The client adds 6.7 KB to a page that has
+tasks, compressed with Brotli, and WebSockets another 1.5 KB.
+
 ## Sockets
 
 ```krait
@@ -613,12 +708,11 @@ server with cargo. All numbers are in [results.json](../benchmarks/web/results.j
 ## What is not covered
 
 - HTTP/2 and HTTP/3. A server says so by offering only `http/1.1`.
-- Compression of answers (`Content-Encoding`) and of WebSocket messages.
+- Compression of answers (`Content-Encoding`), but for files that lie there compressed, and of WebSocket messages.
 - Bodies of requests that a handler reads piece by piece. The whole body is in memory, up to `max_body`.
 - Forms with files (`multipart/form-data`), sessions, templates and logs of all requests.
 - Several parts of a file in one answer. A request for that gets the whole file.
-- WebSocket clients, a store for cookies in the client, and proxies from the environment
-  (`HTTPS_PROXY`).
+- A store for cookies in the client, and proxies from the environment (`HTTPS_PROXY`).
 - Certificates for clients, several certificates on one server, and lists of revoked certificates.
 - UDP, and Windows.
 - HTTPS in a program that uses JavaScript on a Linux without glibc, such as Alpine. Node.js brings an

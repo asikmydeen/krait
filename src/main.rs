@@ -16,6 +16,7 @@ mod bind;
 mod cache;
 mod cc;
 mod wasi;
+mod web;
 mod ui;
 mod effects;
 mod check;
@@ -399,6 +400,8 @@ fn main() -> ExitCode {
         return if check_once(&file, json, need_main, &policies, &mut timings) { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
 
+    let for_page = line.value("--target") == Some("web");
+    if for_page { web::enable(); }
     #[allow(unused_mut)]
     let Compiled { program, mut checked } = match compile_as(&file, json, need_main, &mut timings) {
         Ok(c) => c,
@@ -620,7 +623,7 @@ fn main() -> ExitCode {
         "build" => {
             let no_check = line.has("--no-check");
             let library = line.has("--lib");
-            let wasi = line.value("--target") == Some("wasm32-wasip1");
+            let wasi = matches!(line.value("--target"), Some("wasm32-wasip1" | "web"));
             if !wasi && line.has("--wasm-imports") {
                 return refuse(json, "`--wasm-imports` needs `--target wasm32-wasip1`");
             }
@@ -638,7 +641,7 @@ fn main() -> ExitCode {
             let stem = || std::path::Path::new(&file).file_stem().map(|s| s.to_string_lossy().to_string());
             let mut out_path =
                 line.value("-o").map(str::to_string).or_else(own_name).or_else(stem).unwrap_or_else(|| "a.out".to_string());
-            if wasi && !line.has("-o") { out_path.push_str(".wasm"); }
+            if for_page && !line.has("-o") { out_path = "dist".to_string(); } else if wasi && !line.has("-o") { out_path.push_str(".wasm"); }
             let mut side_files: Vec<(std::path::PathBuf, String)> = Vec::new();
             let mut exports_c = None;
             let mut roots = vec!["krait_main".to_string()];
@@ -694,6 +697,7 @@ fn main() -> ExitCode {
                 test_records: Vec::new(),
                 wasm: wasi,
                 wasm_imports,
+                only: for_page.then(|| effects::reached(&program, &checked)),
                 guard_ids: (emit_c_path.is_some() && !no_check).then(|| evidence::lowering_ids(&program, &checked)),
                 gpu: line.value("--gpu").map_or(Vec::new(), |v| v.split(',').map(|n| n.trim().to_string()).collect()),
             };
@@ -705,6 +709,13 @@ fn main() -> ExitCode {
                     return ExitCode::from(1);
                 }
             };
+            if for_page {
+                let title = own_name().or_else(stem).unwrap_or_default();
+                return match web::build(&line, &file, &out_path, &title, &c_src) {
+                    Ok(()) => { println!("built {out_path}"); ExitCode::SUCCESS }
+                    Err(msg) => refuse(json, &msg),
+                };
+            }
             if wasi {
                 return match wasi::build(&line, &file, &out_path, &c_src) {
                     Ok(()) => { println!("built {out_path}"); ExitCode::SUCCESS }
@@ -1705,6 +1716,11 @@ fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Resul
             if has_ui {
                 for (span, msg) in effects::of_views(&program, &checked) {
                     push(&mut diags, span, "ui", msg);
+                }
+            }
+            if web::is_on() {
+                for (span, msg) in effects::of_pages(&program, &checked) {
+                    push(&mut diags, span, "check", msg);
                 }
             }
             if diags.is_empty() { Ok(Compiled { program, checked }) } else { Err(diags) }

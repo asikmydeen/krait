@@ -1,0 +1,5 @@
+[package]
+name = "speed"
+
+[ui]
+styles = ["src/app.css"]

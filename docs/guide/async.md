@@ -7,7 +7,7 @@ use std::task::{attempt, Channel};
 use std::vec::Vec;
 
 async fn load(name: String, ms: i64) -> Result<String, String> {
-    sleep_ms(ms);                              // or `std::http::get(url)?.text()`
+    sleep_ms(ms);                              // or `std::http::get(url)?.body()`
     if name == "" { return Result::Err(str_from("no name")); }
     Result::Ok(format("{} loaded", [name]))
 }

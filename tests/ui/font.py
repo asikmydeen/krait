@@ -6,7 +6,7 @@ def test_font():
     # an empty font would be refused, so .notdef has a small square
     glyph=be('hhhhh',1,0,0,10,10)+be('H',3)+be('H',0)+bytes([1,1,1,1])+be('hhhh',0,10,0,-10)+be('hhhh',0,0,10,0)
     loca=be('IIIII',0,len(glyph),len(glyph),len(glyph),len(glyph))
-    groups=[(0x20, 0x2ff, 1), (0x300, 0x36f, 3), (0x4f00, 0x4fff, 2)]
+    groups=[(0x20, 0x2ff, 1), (0x300, 0x36f, 3), (0x2000, 0x27ff, 1), (0x4f00, 0x4fff, 2)]
     # format 13 maps ranges to one glyph; browsers want 12, so each code point has a group
     g=[(c,c,gl) for a,b,gl in groups for c in range(a,b+1)]
     c12=be('HHIII',12,0,16+12*len(g),0,len(g))+b''.join(be('III',*x) for x in g)

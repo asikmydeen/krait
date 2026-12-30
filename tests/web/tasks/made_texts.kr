@@ -1,0 +1,14 @@
+// A text that is made for one comparison is there until that is done, also where C++ would end it before.
+mod std;
+use std::result::{Maybe, Result};
+use std::testing::{replay, check_tape, Tape};
+/// Fails for the draws of the token.
+fn wrong(t: &mut Tape) -> bool { let a = t.pick(0, 100); let b = t.pick(0, 100); a + b < 12 }
+fn main() {
+    let s = str_from("3");
+    match s.try_to_int() { Maybe::Yes(x) => println("yes", x), Maybe::No => println("no") }
+    let parts = "kt1,3,9".split(",");
+    println(parts.len(), parts[0], parts[1], parts[2], parts[0] != "kt1");
+    match parts[1].try_to_int() { Maybe::Yes(x) => println("yes", x, int_to_str(x) != parts[1]), Maybe::No => println("no") }
+    match replay("kt1,3,9", wrong) { Result::Ok(m) => println("ok"), Result::Err(e) => println(e) }
+}

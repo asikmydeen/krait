@@ -1,0 +1,42 @@
+// What the server and its page have in common: a note, how it travels, and which ones are allowed.
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+struct Note { id: i64, text: String }
+
+const LONGEST: i64 = 1000;
+
+/// Where the server has them. A note in it is `/api/notes/7`.
+const PATH: str = "/api/notes";
+
+/// The text as it is kept, or what is wrong with it.
+fn checked(text: str) -> Result<String, String> {
+    let text = str_trim(text);
+    if text.len() == 0 { return Result::Err(str_from("a note needs a text")); }
+    if text.len() > LONGEST { return Result::Err(format("a note has at most {} bytes", [int_to_str(LONGEST)])); }
+    Result::Ok(text)
+}
+
+impl Note {
+    fn json(&self) -> String { format("{\"id\":{},\"text\":{}}", [int_to_str(self.id), std::json::quote(self.text)]) }
+}
+
+/// One note, or nothing if this is none.
+fn read(json: str) -> Maybe<Note> {
+    let o = std::json::parse(json);
+    if !o.contains("text") { return Maybe::No; }
+    match o.get("id").try_to_int() { Maybe::Yes(id) => Maybe::Yes(Note { id: id, text: o.get("text") }), Maybe::No => Maybe::No }
+}
+
+/// Several of them, each on a line of its own, in a file and on the way.
+fn lines(notes: &Vec<Note>) -> String {
+    let mut out = str_new();
+    for i in 0..notes.len() { str_push(out, notes[i].json()); str_push(out, "\n"); }
+    out
+}
+
+fn read_lines(text: str) -> Vec<Note> {
+    let mut all: Vec<Note> = Vec::new();
+    for line in text.split("\n") { if let Maybe::Yes(note) = read(line) { all.push(note); } }
+    all
+}

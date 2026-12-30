@@ -1,0 +1,5 @@
+.row { gap: 8px; padding: 4px 8px; border-bottom: 1px solid #e2e8f0 }
+.on { background-color: #dbeafe }
+.id { width: 60px; color: #64748b }
+.name { flex-grow: 1; align-items: start }
+.x { width: 24px }

@@ -1,0 +1,255 @@
+// The client that `net.py` runs three times: as a native program, in Node.js and in a page of Chrome. What it prints has to be
+// the same, but for lines that start with `own`, where a page may do less. Only a native program gets the server
+// as an argument.
+mod std;
+use std::http::{Client, Message, Reply, WebSocket, Writer};
+use std::result::{Maybe, Result};
+use std::task::Shared;
+use std::vec::Vec;
+
+fn server() -> String { if arg_count() > 1 { str_from(arg(1)) } else { str_new() } }
+fn at(path: str) -> String { str_concat(server(), str_from(path)) }
+fn talk_at(path: str) -> String { at(path).replace("http://", "ws://") }
+
+/// All 256 bytes, so many times.
+fn bytes(times: i64) -> String {
+    let mut line = str_new();
+    for i in 0..256 { let one = buffer_filled(1, i as u8); str_push(line, std::net::krait_net_view(buffer_ptr(one), 0, 1)); }
+    line.repeat(times)
+}
+
+/// The first line of a text.
+fn first(text: str) -> String { let end = str_find(text, "\n"); if end < 0 { str_from(text) } else { str_slice(text, 0, end) } }
+
+fn line_with(text: str, start: str) -> String {
+    for line in text.split("\n") { if str_lower(line).starts_with(start) { return str_from(line); } }
+    str_from("nothing")
+}
+
+/// Without what says where the server is, or why exactly it did not work.
+fn told(r: Result<Reply, String>) -> String {
+    match r {
+        Result::Ok(x) => format("{} {}", [int_to_str(x.status()), first(x.body())]),
+        Result::Err(e) => format("error: {}", [short(e)]),
+    }
+}
+
+fn short(e: str) -> String {
+    let e = if server() == "" { str_from(e) } else { e.replace(server(), "") };
+    let end = str_find(e, ": ");
+    if end < 0 { e } else { str_slice(e, 0, end) }
+}
+
+fn methods() -> Result<(), String> {
+    for m in ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "PURGE"] {
+        let r = std::http::request(m, at("/tell?a=b%20c")).send()?;
+        println(m, r.status(), r.is_ok(), first(r.body()));
+    }
+    for m in ["POST", "PUT", "PATCH", "DELETE"] {
+        let r = std::http::request(m, at("/tell")).with_body("a body\nof two lines").with_header("Content-Type", "text/x").send()?;
+        println(m, r.status(), first(r.body()), line_with(r.body(), "content-type"), r.body().ends_with("a body\nof two lines"));
+    }
+    println("no type of its own", line_with(std::http::post(at("/tell"), "x")?.body(), "content-type"));
+    Result::Ok(())
+}
+
+fn headers() -> Result<(), String> {
+    let r = std::http::request("GET", at("/tell")).with_header("X-One", "a  b").with_header("X-Two", "ä€").with_header("Accept", "text/csv").send()?;
+    println(line_with(r.body(), "x-one"), line_with(r.body(), "x-two"), line_with(r.body(), "accept:"));
+    let one = std::http::get(at("/inject?v=%C3%A4%E2%82%AC"))?;
+    for name in ["X-Name", "x-name", "content-type", "content-length", "none"] {
+        println(name, match one.header(name) { Maybe::Yes(v) => v, Maybe::No => str_from("nothing") });
+    }
+    let mut n = 0;
+    for h in one.headers() { if str_lower(h.0) == "x-name" { n += 1; println(h.1); } }
+    println("once", n == 1, one.url() == at("/inject?v=%C3%A4%E2%82%AC") || one.url().ends_with("/inject?v=%C3%A4%E2%82%AC"));
+    Result::Ok(())
+}
+
+fn bodies() -> Result<(), String> {
+    let all = bytes(40);
+    let back = std::http::post(at("/back"), all)?;
+    println("bytes", back.body().len(), back.body() == all);
+    println("none", std::http::post(at("/back"), "")?.body().len());
+    let large = bytes(80_000);
+    let more = std::http::request("PUT", at("/back")).with_body(large).send()?;
+    println("large", more.body().len(), more.body() == large);
+    let r = std::http::get(at("/large/70000000"));
+    println("too much", match r { Result::Ok(x) => str_from("no"), Result::Err(e) => format("{}", [str_from(if e.contains("is longer than 67108864 bytes; `max_body` allows more") { "error" } else { "another error" })]) });
+    println("allowed", std::http::request("GET", at("/large/70000000")).max_body(100_000_000).send()?.body().len());
+    let sent = std::http::request("POST", at("/back")).with_stream(|w: &Writer| {
+        for i in 0..1000 { if let Result::Err(_gone) = w.write(format("piece {}\n", [int_to_str(i)])) { return; } }
+        w.write("");
+        w.write(bytes(1));
+    }).send()?;
+    println("in pieces", sent.body().len(), sent.body().ends_with(bytes(1)), first(sent.body()));
+    Result::Ok(())
+}
+
+fn errors() -> Result<(), String> {
+    for path in ["/none", "/hello", "/fail", "/half", "/put"] { println(path, told(std::http::get(at(path)))); }
+    for url in ["ftp://x/", "//x/", "x", "http://", "http://a b/", "http://ä/", "http://me:secret@x/", "http://x:/"] {
+        if let Result::Err(e) = std::http::get(url) { println(e); } else { println("no error", url); }
+    }
+    let start = monotonic_ms();
+    println("late", told(std::http::request("GET", at("/sleep/3000")).timeout(100).send()), monotonic_ms() - start < 1500);
+    let mut r = std::http::request("GET", at("/drip/50")).timeout(300).open()?;
+    let mut e = str_new();
+    let mut parts = 0;
+    while str_len(e) == 0 { match r.read() { Result::Ok(t) => { parts += 1; assert(t.len() > 0, "it does not end so early"); } Result::Err(why) => { e = why; } } }
+    println("late in the middle", short(e), e.ends_with("it took too long"), parts > 1, monotonic_ms() - start < 3000);
+    // The server learns of it, too.
+    let mut waited = 0;
+    while waited < 100 && std::http::get(at("/left"))?.body() == "0" { sleep_ms(20); waited += 1; }
+    println("the server noticed", waited < 100);
+    println("late while it is written", told(std::http::request("POST", at("/back")).timeout(100).with_stream(|w: &Writer| {
+        for i in 0..40 { sleep_ms(10); if let Result::Err(_late) = w.write("x") { return; } }
+    }).send()));
+    println("a redirect", told(std::http::get(at("/old"))), std::http::get(at("/old"))?.url().ends_with("/hello"));
+    Result::Ok(())
+}
+
+fn pieces() -> Result<(), String> {
+    let mut r = std::http::request("GET", at("/parts/2000")).open()?;
+    println("before the body", r.status(), r.body().len());
+    let mut all = str_new();
+    loop { let t = r.read()?; if t.len() == 0 { break; } str_push(all, t); }
+    println("all of it", all.len(), all.ends_with("part 1999\n"), r.read()?.len());
+    // What has come is there before the rest is.
+    let start = monotonic_ms();
+    let mut slow = std::http::request("GET", at("/drip/20")).open()?;
+    let one = slow.read()?;
+    let early = monotonic_ms() - start < 700;
+    let mut n = 1;
+    loop { let t = slow.read()?; if t.len() == 0 { break; } n += 1; }
+    println("while it comes", early, n > 5, monotonic_ms() - start >= 900);
+    // One that nobody reads to its end, and one of which nobody wants anything.
+    let mut left = std::http::request("GET", at("/large/30000000")).open()?;
+    println("a part", left.read()?.len() > 0);
+    std::http::request("GET", at("/large/30000000")).open()?;
+    println("and another", told(std::http::get(at("/hello"))));
+    Result::Ok(())
+}
+
+fn together() -> Result<(), String> {
+    let client = Client::new();
+    let ticks = Shared::new(0);
+    let count = ticks.clone();
+    let done = Shared::new(false);
+    let over = done.clone();
+    let clock = async { while !over.get() { sleep_ms(5); count.set(count.get() + 1); } };
+    let mut all = Vec::new();
+    for i in 0..100 {
+        let mine = client.clone();
+        all.push(async -> String { match mine.post(at(format("/slow/{}", [int_to_str(i % 7)])), int_to_str(i)) { Result::Ok(r) => r.body(), Result::Err(e) => e } });
+    }
+    let mut good = 0;
+    for i in 0..100 { if all.remove(0).await == int_to_str(i) { good += 1; } }
+    done.set(true);
+    clock.await;
+    println("together", good, ticks.get() > 3);
+    // The request ends with the task that wants it.
+    let start = monotonic_ms();
+    let failed = std::task::attempt(|| {
+        let own = at("/sleep/5000");
+        let lent = &own;
+        let t = async { let r = std::http::get(lent.clone()); println("never", lent.len()); };
+        sleep_ms(50);
+        assert(own.len() == 0, "it stops");
+    });
+    println("stopped", match failed { Result::Ok(_no) => "no", Result::Err(e) => if e.contains("it stops") { "yes" } else { "another error" } }, monotonic_ms() - start < 2000);
+    Result::Ok(())
+}
+
+fn shown(m: Maybe<Message>) -> String {
+    match m {
+        Maybe::Yes(m) => match m { Message::Text(t) => format("text {} {}", [int_to_str(t.len()), if t.len() < 40 { t } else { str_from("...") }]), Message::Binary(b) => format("bytes {}", [int_to_str(b.len())]) },
+        Maybe::No => str_from("nothing"),
+    }
+}
+
+fn sockets() -> Result<(), String> {
+    let ws = std::http::connect(talk_at("/ws"))?;
+    println("open", ws.close_code());
+    for t in [str_from("hello"), str_new(), std::http::decode("%EF%BB%BFé%F0%9F%98%80"), str_from("a\0b")] { ws.send(t)?; println(shown(ws.receive())); }
+    for n in [125, 126, 65535, 65536, 1_000_000] { ws.send(str_from("x").repeat(n))?; println(shown(ws.receive())); }
+    ws.send_bytes(bytes(1))?;
+    match ws.receive() { Maybe::Yes(m) => match m { Message::Binary(b) => println("the same bytes", b == bytes(1)), Message::Text(_t) => println("a text") }, Maybe::No => println("nothing") }
+    println("no text", match ws.send(bytes(1)) { Result::Ok(_u) => str_from("sent"), Result::Err(e) => e });
+    // Both ways at once.
+    let up = ws.clone();
+    let sender = async { for i in 0..5000 { if let Result::Err(e) = up.send(int_to_str(i)) { println(e); return; } } };
+    let mut right = 0;
+    for i in 0..5000 { if shown(ws.receive()) == format("text {} {}", [int_to_str(int_to_str(i).len()), int_to_str(i)]) { right += 1; } }
+    sender.await;
+    println("5000 there and back", right);
+    ws.close();
+    println("closed", ws.close_code(), ws.close_reason(), shown(ws.receive()), match ws.send("x") { Result::Ok(_u) => str_from("sent"), Result::Err(e) => e });
+
+    for pair in [("close", "the function returns"), ("end 4321 änough", "a code"), ("end 1000 ", "no reason"), ("fail", "an error")] {
+        let (what, name) = pair;
+        let ws = std::http::connect(talk_at("/ws"))?;
+        ws.send("first")?;
+        ws.send(what)?;
+        println(name, shown(ws.receive()), shown(ws.receive()), ws.close_code(), ws.close_reason());
+    }
+    let ours = std::http::connect(talk_at("/ws"))?;
+    ours.close_with(4001, "güte");
+    println("our code", ours.close_code(), ours.close_reason());
+    sleep_ms(50);
+    println("the server heard", std::http::get(at("/heard"))?.body());
+    let long = std::http::connect(talk_at("/ws"))?;
+    long.max_message(100);
+    long.send(str_from("x").repeat(101))?;
+    println("too long", shown(long.receive()), long.close_code());
+    // A task that waits hears of the end.
+    let quiet = std::http::connect(talk_at("/ws"))?;
+    let ear = quiet.clone();
+    let hears = async { shown(ear.receive()) };
+    sleep_ms(20);
+    quiet.close();
+    println("whoever waits", hears.await);
+    let broken = std::http::connect(talk_at("/ws-break"))?;
+    broken.send("x")?;
+    println("broken off", shown(broken.receive()), broken.close_code());
+    let chat = std::http::request("GET", talk_at("/ws-chat")).with_header("Sec-WebSocket-Protocol", "chat, other").connect()?;
+    chat.close();
+    println("no WebSocket", match std::http::connect(talk_at("/hello")) { Result::Ok(_ws) => str_from("one"), Result::Err(e) => short(e.replace("ws://", "http://")) });
+    let start = monotonic_ms();
+    println("late", match std::http::request("GET", talk_at("/sleep/3000")).timeout(100).connect() { Result::Ok(_ws) => str_from("one"), Result::Err(e) => format("{} {}", [short(e.replace("ws://", "http://")), str_from(if e.ends_with("it took too long") { "in time" } else { "" })]) }, monotonic_ms() - start < 1500);
+    Result::Ok(())
+}
+
+/// What a page does not get, or not like this.
+fn own() -> Result<(), String> {
+    let other = std::http::get(at("/other"))?.body();
+    let show = |what: str, r: Result<Reply, String>| { println("own", what, match r { Result::Ok(x) => format("{} {}", [int_to_str(x.status()), first(x.body())]), Result::Err(e) => e }); };
+    show("other", std::http::get(format("{}/hello", [other.clone()])));
+    show("other, open", std::http::get(format("{}/open", [other.clone()])));
+    show("other, header", std::http::request("GET", format("{}/open", [other.clone()])).with_header("X-One", "1").send());
+    show("nobody", std::http::get("http://127.0.0.1:1/"));
+    for name in ["Cookie", "Origin", "Sec-Fetch-Mode", "Referer", "Date"] { show(name, std::http::request("GET", at("/hello")).with_header(name, "a").send()); }
+    show("GET with a body", std::http::request("GET", at("/tell")).with_body("x").send());
+    show("TRACE", std::http::request("TRACE", at("/tell")).send());
+    show("the redirect", std::http::request("GET", at("/old")).follow(0).send());
+    show("the page", std::http::get("/hello"));
+    let ws = std::http::connect(talk_at("/ws"))?;
+    println("own ping", match ws.ping() { Result::Ok(_u) => str_from("sent"), Result::Err(e) => e });
+    ws.close();
+    println("own header", match std::http::request("GET", talk_at("/ws")).with_header("X-One", "1").connect() { Result::Ok(_ws) => str_from("sent"), Result::Err(e) => e });
+    println("own nobody there", match std::http::connect("ws://127.0.0.1:1/") { Result::Ok(_ws) => str_from("one"), Result::Err(e) => e });
+    Result::Ok(())
+}
+
+fn main() -> Result<(), String> {
+    methods()?;
+    headers()?;
+    bodies()?;
+    errors()?;
+    pieces()?;
+    together()?;
+    sockets()?;
+    own()?;
+    println("the end");
+    Result::Ok(())
+}

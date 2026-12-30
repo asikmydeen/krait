@@ -1,0 +1,24 @@
+// What `host.mjs` looks at from outside.
+mod std;
+use std::task::pause;
+
+fn work(n: i64) -> i64 {
+    let mut s = n;
+    for i in 0..n { s = (s * 31 + i) % 1000003; }
+    s
+}
+
+fn main() {
+    // Two tasks that never wait for anything.
+    let t = async { let mut s = 0; for i in 0..200 { s += work(100000); pause(); } s };
+    let mut turns = 0;
+    while !t.is_done() { pause(); turns += 1; }
+    println("busy", turns > 100);
+    print("no end of a line");
+    sleep_ms(5);
+    file_write("notes/a.txt", "one\n");
+    file_append("notes/a.txt", "two ä\n");
+    println("file", str_len(file_read("notes/a.txt")), file_exists("notes/b.txt"), file_read("given.txt"));
+    let v = [1, 2, 3];
+    println(v[turns + 3]);
+}

@@ -6,11 +6,15 @@ inside and outside of `attempt`, and clean up. Which one goes on is decided twic
 `runtime/task.c` and in `src/interp/tasks.rs`, so what the program prints, how it ends and with
 which error have to be the same. Both have a clock that passes only while every task waits.
 
-usage: python3 tests/task_fuzz.py [--runs N] [--seed S] [--keep DIR]
+With --web the same programs also run as those of a page do, in Node.js, where that is possible.
+
+usage: python3 tests/task_fuzz.py [--runs N] [--seed S] [--keep DIR] [--web]
 """
 import argparse
 import os
 import random
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +23,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "target/release/krait"
+sys.path.append(str(ROOT / "tests/web"))
+import node
 
 HEAD = """mod std;
 use std::result::{Maybe, Result};
@@ -426,19 +432,29 @@ def run(src, how, tmp):
 
 
 NATIVE = ["--cc-flags", f"-O0 -include {ROOT / 'tests/test_clock.h'}"]
+# The C of a program for the web is compiled as C++ there, which can go wrong only with -O.
+WEB = ["--opt-level", "1", "--cc-flags", f"-include {ROOT / 'tests/test_clock.h'}"]
 
 
-def one(seed, tmp):
+def one(seed, tmp, web):
     text = Maker(random.Random(seed)).program()
     src = Path(tmp) / f"p{seed}.kr"
     src.write_text(text)
     want = run(src, ["--interp"], tmp)
     if want[0] == 1:
         return "rejected", want[2][:400] + "\n" + text
-    got = run(src, NATIVE, tmp)
-    if got != want:
-        shown = lambda x: f"status {x[0]}\n{x[1]}{x[2][:1500]}"
-        return "FAIL", f"the interpreter:\n{shown(want)}\nnative code:\n{shown(got)}\n{text}"
+    got = {"native code": run(src, NATIVE, tmp)}
+    if web:
+        module, why = node.build(BIN, src, Path(tmp) / f"web{seed}", WEB)
+        got["the web"] = node.run(module) if module else (1, "", why)
+        # What is built says where an error is. `run` shows the line as well.
+        if got["the web"] == (want[0], want[1], re.sub(r"(?s)\n +\|\n.*", "\n", want[2])):
+            del got["the web"]
+        shutil.rmtree(Path(tmp) / f"web{seed}", ignore_errors=True)
+    for where, what in got.items():
+        if what != want:
+            shown = lambda x: f"status {x[0]}\n{x[1]}{x[2][:1500]}"
+            return "FAIL", f"the interpreter:\n{shown(want)}\n{where}:\n{shown(what)}\n{text}"
     src.unlink()
     if want[0] == 0:
         return "ends", ""
@@ -450,11 +466,17 @@ def main():
     ap.add_argument("--runs", type=int, default=100)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--keep", help="where to put the programs that fail")
+    ap.add_argument("--web", action="store_true")
+    ap.add_argument("--krait", type=Path, default=BIN, help="the compiler to test")
     args = ap.parse_args()
+    globals()["BIN"] = args.krait
+    if args.web and node.missing():
+        print(f"task fuzz: not for the web, which needs {node.missing()}")
+        args.web = False
     seen, bad, first = {}, 0, ""
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         seeds = range(args.seed, args.seed + args.runs)
-        for seed, (what, text) in zip(seeds, pool.map(lambda s: one(s, tmp), seeds)):
+        for seed, (what, text) in zip(seeds, pool.map(lambda s: one(s, tmp, args.web), seeds)):
             seen[what] = seen.get(what, 0) + 1
             if what == "FAIL":
                 bad += 1

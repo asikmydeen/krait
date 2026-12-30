@@ -667,6 +667,43 @@ the dialogs for files of a real desktop, blur behind the window, and touch.
 Missing are: files dropped on the window, an icon of the window on X11, color profiles in pictures, and headings and links for
 screen readers. The keys of Orca itself were only tried on sway.
 
+## In a page
+
+`krait build --target web` makes a page of a program with `ui { }`. `std/ui/web.kr` takes the place of `window.kr`: the names of its functions are
+the same, so `std::ui::run` needs to know nothing. Layout, drawing and the editing of texts are left to the browser, and not in the program.
+
+- **An element is an element of HTML** that means the same: `button`, `input`, `textarea`, `select` with `option`, `dialog`, `img`, `svg`, `p` for a text, and
+  `div` for the others. So the browser does focus, selection, input methods, screen readers and printing.
+- **Only what is new goes over.** `Frame` notes for each node what is new about it (`NEW_TEXT` and so on), and in which elements others are than before.
+  `show` in `web.kr` writes that as numbers into one buffer, which `step` in `runtime/web_ui.js` reads in one call. A text is where it is in memory and how long.
+  Nothing is compared but the order of the children of an element that has others, of which only those move that have to.
+- **An event is about one row.** The view runs to say what an event means, as in a window. Rows that it is not about are left out then (`Frame::skips`).
+- **Styles are classes.** `src/ui/page.rs` writes each look as one class, with the declarations in the order in which they count, and without layers. A `var()` is
+  put in, unless it depends on a state. `runtime/web.css` has what `start_style` and `base_look` say for a window. Computed properties are set at the element.
+- **An answer to a key is in time.** The program goes on as soon as the listener returns, and the browser asks after that whether it does something itself.
+- **`list`** has the rows that one sees, and eight more on each side. Browsers have a limit for heights, so one that is higher than 8,000,000 pixels
+  scrolls by pixels near both ends, and in the middle a pixel of its bar is more than one.
+
+What is different from a window:
+
+- Several `window`s, a menu bar and `open_folder` are errors of the compiler. `glass`, the size and the title bar of `Options` say nothing.
+- An `<input>`, a `select` and the look of what is selected are those of the browser. A `select` shows no icons, and items in a `menu` in it are indented.
+  On a text that is typed in, the context menu is that of the browser.
+- `-krait-refraction` does nothing.
+- `open_file` gives a path of a copy in memory. What the program writes to the path of `save_file` goes to where the user wants it when it is closed.
+
+`tests/web/ui.py` plays the examples and a program with all elements in Chrome, next to `std::ui::test`: the same elements have to be there, and at the
+same places within a pixel. `tests/web/ui_classes.py` compares random classes with the file that Tailwind wrote. With `--measure`, the first one says
+(Apple M5 Pro, Chrome 159, middle of 15):
+
+| | |
+|---|---|
+| all files with gzip: a counter, `examples/ui/tasks`, `examples/ui/covers` | 63 kB, 90 kB, 94 kB |
+| first paint, from a server on the same machine (middle of 9) | 36 ms, 40 ms, 44 ms |
+| 1,000 rows made: until the elements are there, and with their layout | 1.3 ms, 13.4 ms |
+| the same with plain JavaScript | 1.7 ms, 10.9 ms |
+| a click that changes one text of 10,000 rows, and with layout | 0.7 ms, 10.6 ms |
+
 ## Several windows
 
 A `window` is an element, so the model says which windows there are, as it does for a `dialog`. The other ways were a call such as `inbox.open_window(view)`, which would make a second state beside the

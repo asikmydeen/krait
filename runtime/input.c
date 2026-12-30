@@ -127,7 +127,10 @@ static void krait_input_left(krait_reading* r) {
 /* Whether `read` has to wait. Of some descriptors the system does not say when that is over. */
 enum { KRAIT_INPUT_READY, KRAIT_INPUT_WAITS, KRAIT_INPUT_SILENT };
 static int krait_input_look(int fd) {
-#ifdef __wasi__
+#if defined(__wasi__) && defined(KRAIT_TASKS)
+    (void)fd;
+    return KRAIT_INPUT_READY; /* a page has all of it at once */
+#elif defined(__wasi__)
     (void)fd;
     return KRAIT_INPUT_WAITS;
 #else

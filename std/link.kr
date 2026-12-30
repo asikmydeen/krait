@@ -1,0 +1,824 @@
+// How the requests and WebSockets of `std::http` travel: over the sockets of `std::net`. In a page of
+// a browser `link_page.kr` takes the place of this file. Programs use neither.
+
+use std::http::{Call, Caller, Message, Reply, Url, Writer};
+use std::http::{ENDED, LATE, SMALL};
+use std::http::{has_field, or_nothing, put_field, read_url, same};
+use std::http::{krait_net_append, krait_net_copy, krait_net_crowd_idle, krait_net_is_quiet, krait_net_is_utf8, krait_net_move, krait_net_room, krait_net_text};
+use std::http::{krait_net_unmask, krait_net_ws_accept, krait_net_ws_code, krait_net_ws_head};
+use std::net::Socket;
+use std::net::Stream;
+use std::net::{krait_net_close, krait_net_deadline, krait_net_read, krait_net_shutdown, krait_net_why, krait_net_write};
+use std::result::Maybe;
+use std::result::Result;
+use std::vec::Vec;
+use std::wire::Limits;
+
+extern fn krait_net_ws_key() -> String;
+extern fn krait_net_ws_masked(op: i64, text: str) -> String;
+
+/// Whether an address can start with `/`, for the server that the page is from.
+const IN_PAGE: bool = false;
+
+// ---------------------------------------------------------------- requests
+
+struct Idle { key: String, stream: Stream }
+
+/// Connections that wait for the next request, and whom to trust.
+struct Way {
+    idle: Buffer<Vec<Idle>>,    // one place
+    most: i64,                  // how many of them
+    config: Maybe<std::tls::Client>,
+}
+
+fn way(most: i64) -> Way {
+    Way { idle: buffer_filled(1, std::vec::empty<Idle>()), most: most, config: Maybe::No }
+}
+
+/// What has not come yet of the body of an answer.
+struct Rest {
+    address: String,
+    line: Caller,
+    left: i64,                  // of the body, or of the chunk
+    chunked: bool,
+    open_end: bool,             // the body ends with the connection
+    ended: bool,
+    way: Way,
+    key: String,
+}
+
+impl Rest {
+    /// Puts the next part behind `to`, and nothing at the end.
+    fn part(&mut self, to: &mut String) -> Result<(), String> {
+        while !self.ended {
+            if self.chunked && self.left == 0 {
+                self.next_chunk()?;
+                continue;
+            }
+            if !self.open_end && self.left == 0 {
+                self.finish();
+                break;
+            }
+            if self.line.from == self.line.to {
+                self.line.from = 0;
+                self.line.to = 0;
+                let n = self.line.more();
+                if n == ENDED && self.open_end {
+                    self.ended = true;
+                    break;
+                }
+                if n < 0 {
+                    return self.cut_short(n);
+                }
+            }
+            let here = self.line.to - self.line.from;
+            let n = if self.open_end { here } else { min(here, self.left) };
+            krait_net_append(to, buffer_ptr(self.line.input), self.line.from, self.line.from + n);
+            self.line.from += n;
+            if !self.open_end {
+                self.left -= n;
+                if self.chunked && self.left == 0 {
+                    self.chunk_end()?;
+                }
+            }
+            return Result::Ok(());
+        }
+        Result::Ok(())
+    }
+
+    fn cut_short(&mut self, why: i64) -> Result<(), String> {
+        self.ended = true;
+        let reason = if why == ENDED { str_from("the connection ended before the answer did") } else { krait_net_why() };
+        krait_net_close(&self.line.socket);
+        Result::Err(format("no complete answer from {}: {}", [self.address, reason]))
+    }
+
+    fn broken(&mut self) -> Result<(), String> {
+        self.ended = true;
+        krait_net_close(&self.line.socket);
+        Result::Err(format("no complete answer from {}: a chunk of the body is not valid", [self.address]))
+    }
+
+    /// The line before a chunk. After the last one the body is over.
+    fn next_chunk(&mut self) -> Result<(), String> {
+        loop {
+            let k = std::wire::read_chunk(&self.line.input, self.line.from, self.line.to);
+            if k.status > 1 {
+                return self.broken();
+            }
+            if k.status == 0 && k.size > 0 {
+                self.left = k.size;
+                self.line.from = k.data;
+                return Result::Ok(());
+            }
+            if k.status == 0 {
+                let f = std::wire::read_fields(&self.line.input, k.data, self.line.to, 100, 65536);
+                if f.status > 1 {
+                    return self.broken();
+                }
+                if f.status == 0 {
+                    self.line.from = f.end + 2;
+                    self.finish();
+                    return Result::Ok(());
+                }
+            }
+            self.line.settle();
+            let n = self.line.more();
+            if n < 0 {
+                return self.cut_short(n);
+            }
+        }
+    }
+
+    /// The line end after a chunk.
+    fn chunk_end(&mut self) -> Result<(), String> {
+        while self.line.to - self.line.from < 2 {
+            self.line.settle();
+            let n = self.line.more();
+            if n < 0 {
+                return self.cut_short(n);
+            }
+        }
+        if buffer_get(self.line.input, self.line.from) != 13 || buffer_get(self.line.input, self.line.from + 1) != 10 {
+            return self.broken();
+        }
+        self.line.from += 2;
+        Result::Ok(())
+    }
+
+    /// The whole answer is there, so the connection is free for the next request.
+    fn finish(&mut self) {
+        self.ended = true;
+        // More than was asked for is a reason not to trust it.
+        if self.line.keep && self.line.from == self.line.to {
+            self.way.keep(self.key, Stream { socket: self.line.socket });
+        } else {
+            krait_net_close(&self.line.socket);
+        }
+    }
+
+    /// Nobody wants the rest.
+    fn stop(&self) {
+        krait_net_close(&self.line.socket);
+    }
+}
+
+/// The URL that `to` means on the page `from`.
+fn resolve(from: &Url, to: str) -> String {
+    let scheme = str_from(if from.secure { "https:" } else { "http:" });
+    let mut end = 0;
+    while end < str_len(to) && str_byte(to, end) != b'/' && str_byte(to, end) != b'?' && str_byte(to, end) != b'#' && str_byte(to, end) != b':' {
+        end += 1;
+    }
+    // A colon before all of these ends the name of a scheme.
+    if end < str_len(to) && str_byte(to, end) == b':' {
+        return str_from(to);
+    }
+    if str_len(to) > 1 && str_byte(to, 0) == b'/' && str_byte(to, 1) == b'/' {
+        return str_concat(scheme, str_from(to));
+    }
+    let base = format("{}//{}", [scheme, from.host]);
+    if str_len(to) > 0 && str_byte(to, 0) == b'#' {
+        return str_concat(base, from.target);
+    }
+    if str_len(to) > 0 && str_byte(to, 0) == b'/' {
+        return str_concat(base, without_dots(to));
+    }
+    let mut path = from.target.clone();
+    let query = str_find(path, "?");
+    if query >= 0 {
+        path = path.slice(0, query);
+    }
+    if str_len(to) == 0 || str_byte(to, 0) != b'?' {
+        let mut last = str_len(path);
+        while last > 0 && str_byte(path, last - 1) != b'/' {
+            last -= 1;
+        }
+        path = path.slice(0, last);
+    }
+    str_push(path, to);
+    str_concat(base, without_dots(path))
+}
+
+/// A path without its `.` and `..`, and what follows it as it is.
+fn without_dots(target: str) -> String {
+    let mut end = 0;
+    while end < str_len(target) && str_byte(target, end) != b'?' && str_byte(target, end) != b'#' {
+        end += 1;
+    }
+    let parts = str_slice(target, 0, end).split("/");
+    let mut kept: Vec<String> = Vec::new();
+    for i in 1..parts.len() {
+        let part = parts[i];
+        let last = i == parts.len() - 1;
+        if part == ".." {
+            if kept.len() > 0 { kept.pop(); }
+        }
+        if part == "." || part == ".." {
+            if last { kept.push(str_new()); }
+        } else {
+            kept.push(part);
+        }
+    }
+    format("/{}{}", [kept.join("/"), str_slice(target, end, str_len(target))])
+}
+
+/// The first line of a request and its fields, but for what says how the body comes.
+fn put_head(to: &mut String, c: &Call, url: &Url) {
+    str_push(to, c.method);
+    str_push(to, " ");
+    str_push(to, url.target);
+    str_push(to, " HTTP/1.1\r\n");
+    put_field(to, "Host", url.host);
+    let low = str_lower(c.fields);
+    if !has_field(low, "user-agent") {
+        str_push(to, "User-Agent: krait\r\n");
+    }
+    if !has_field(low, "accept") {
+        str_push(to, "Accept: */*\r\n");
+    }
+    str_push(to, c.fields);
+}
+
+impl Way {
+    /// The same connections.
+    fn clone(&self) -> Way {
+        Way { idle: self.idle, most: self.most, config: self.config }
+    }
+
+    fn trust(&mut self, config: std::tls::Client) {
+        config.protocol("http/1.1");
+        self.config = Maybe::Yes(config);
+    }
+
+    /// Sends a request and waits for the head of the answer.
+    fn open(&self, call: Call) -> Result<Reply, String> {
+        let mut c = call;
+        let end = monotonic_ms() + c.timeout_ms;
+        let mut left = c.redirects;
+        loop {
+            let url = read_url(c.url)?;
+            let reply = self.ask(&c, &url, end)?;
+            let moved = reply.code == 301 || reply.code == 302 || reply.code == 303 || reply.code == 307 || reply.code == 308;
+            if !moved || c.redirects == 0 {
+                return Result::Ok(reply);
+            }
+            let to = or_nothing(reply.header("location"));
+            if str_len(to) == 0 {
+                return Result::Ok(reply);
+            }
+            if left == 0 {
+                return Result::Err(format("{} leads to more than {} redirects", [c.url, int_to_str(c.redirects)]));
+            }
+            left -= 1;
+            let next = resolve(&url, to);
+            let there = read_url(next)?;
+            if url.secure && !there.secure {
+                return Result::Err(format("{} leads to {}, which is not encrypted", [c.url, next]));
+            }
+            // What is only for one server is not for another.
+            if there.address != url.address || there.secure != url.secure {
+                c.fields = without_secrets(c.fields);
+            }
+            let is_head = c.method == "HEAD";
+            if reply.code == 303 && !is_head || (reply.code == 301 || reply.code == 302) && c.method == "POST" {
+                c.method = str_from("GET");
+                c.body = str_new();
+                c.write = Maybe::No;
+                c.fields = without(c.fields, "content-type");
+            } else if std::result::is_yes(&c.write) {
+                return Result::Err(format("{} leads to {}, but the body cannot be sent again", [c.url, next]));
+            }
+            c.url = next;
+        }
+    }
+
+    /// One request and the head of its answer.
+    fn ask(&self, c: &Call, url: &Url, end: i64) -> Result<Reply, String> {
+        let key = format("{} {}", [str_from(if url.secure { "https" } else { "http" }), str_lower(url.address)]);
+        let again = c.method == "GET" || c.method == "HEAD" || c.method == "PUT" || c.method == "DELETE" || c.method == "OPTIONS";
+        let used = self.take(key);
+        if let Maybe::Yes(stream) = used {
+            // The other side may end it at the same moment, which is nobody's fault.
+            match self.talk(c, url, key, stream, end) {
+                Result::Ok(reply) => return Result::Ok(reply),
+                Result::Err(e) => {
+                    if !e.starts_with(" ") || !again || std::result::is_yes(&c.write) {
+                        return Result::Err(str_trim(e));
+                    }
+                }
+            }
+        }
+        let stream = self.connect(url, end)?;
+        std::result::map_err(self.talk(c, url, key, stream, end), |e: String| -> String { str_trim(e) })
+    }
+
+    fn connect(&self, url: &Url, end: i64) -> Result<Stream, String> {
+        let stream = std::net::connect_within(url.address, max(end - monotonic_ms(), 1))?;
+        if !url.secure {
+            return Result::Ok(stream);
+        }
+        stream.set_deadline(max(end - monotonic_ms(), 1));
+        let config = match self.config {
+            Maybe::Yes(own) => own,
+            Maybe::No => {
+                let context = std::tls::krait_tls_usual(true);
+                if std::tls::krait_tls_missing(&context) {
+                    return Result::Err(krait_net_why());
+                }
+                std::tls::Client { context: context }
+            }
+        };
+        let safe = config.start(stream, std::tls::host_of(url.address));
+        std::result::map_err(safe, |e: String| -> String { e })
+    }
+
+    /// Sends the request on a connection, and reads the head of the answer. An error that
+    /// starts with a space came before the first byte of an answer.
+    fn talk(&self, c: &Call, url: &Url, key: str, stream: Stream, end: i64) -> Result<Reply, String> {
+        let mut line = Caller { socket: stream.socket, input: buffer_empty(), from: 0, to: 0, output: krait_net_room(512), keep: true };
+        stream.set_deadline(max(end - monotonic_ms(), 1));
+        let has_stream = std::result::is_yes(&c.write);
+        put_head(&mut line.output, c, url);
+        if has_stream {
+            str_push(line.output, "Transfer-Encoding: chunked\r\n");
+        } else if str_len(c.body) > 0 || c.method == "POST" || c.method == "PUT" || c.method == "PATCH" {
+            put_field(&mut line.output, "Content-Length", int_to_str(str_len(c.body)));
+        }
+        str_push(line.output, "\r\n");
+        let mut sent = false;
+        if str_len(c.body) <= SMALL {
+            str_push(line.output, c.body);
+            sent = line.flush();
+        } else {
+            sent = krait_net_write(&line.socket, line.output, c.body);
+        }
+        if let Maybe::Yes(write) = c.write {
+            let failed = buffer_filled(1, false);
+            let w = Writer { socket: line.socket, chunked: true, failed: same(&failed) };
+            let send = write as fn(&Writer) -> ();
+            send(&w);
+            sent = !buffer_get(failed, 0) && krait_net_write(&line.socket, "0\r\n\r\n", "");
+        }
+        // A server that does not want the body may answer before it has read all of it, so an
+        // error in sending counts only when there is no answer.
+        let trouble = if sent { str_new() } else { krait_net_why() };
+        let limits = Limits { line: 65536, head: 65536, fields: 200, body: 0 };
+        loop {
+            let a = std::wire::read_answer(&line.input, line.from, line.to, &limits);
+            if a.status > 1 {
+                stream.close();
+                return Result::Err(format("{} does not answer in HTTP/1.1", [c.url]));
+            }
+            if a.status == 1 {
+                line.settle();
+                let n = line.more();
+                if n < 0 {
+                    stream.close();
+                    let why = if str_len(trouble) > 0 { trouble } else if n == ENDED { str_from("the connection ended") } else { krait_net_why() };
+                    return Result::Err(format("{}no answer from {}: {}", [str_from(if line.to == 0 && n != LATE { " " } else { "" }), c.url, why]));
+                }
+                continue;
+            }
+            // Something that comes before the answer.
+            if a.code < 200 && a.code != 101 {
+                line.from = a.body;
+                continue;
+            }
+            if a.code == 101 {
+                stream.close();
+                return Result::Err(format("{} wants to talk something else than HTTP", [c.url]));
+            }
+            let empty = c.method == "HEAD" || a.code == 204 || a.code == 304;
+            let size = a.body - line.from;
+            let head: Buffer<u8> = buffer_filled(size, 0);
+            krait_net_copy(buffer_ptr(head), 0, buffer_ptr(line.input), line.from, size);
+            let start = line.from;
+            line.from = a.body;
+            line.keep = sent && (a.keep || empty && !has_close(&head, a.fields - start, a.fields_end - start));
+            return Result::Ok(Reply {
+                code: a.code, address: c.url.clone(), data: head, fields: a.fields - start, fields_end: a.fields_end - start, text: str_new(),
+                rest: Rest {
+                    address: c.url.clone(), line: line, left: if empty { 0 } else { max(a.length, 0) }, chunked: a.length == -1 && !empty,
+                    open_end: a.length == -2 && !empty, ended: false, way: self.clone(), key: str_from(key),
+                },
+            });
+        }
+    }
+
+    /// A connection that nobody uses and that still works.
+    fn take(&self, key: str) -> Maybe<Stream> {
+        let mut all = buffer_get(self.idle, 0);
+        let mut i = all.len() - 1;
+        while i >= 0 {
+            if all[i].key == key {
+                let stream = all[i].stream.clone();
+                all.remove(i);
+                buffer_set(self.idle, 0, all.clone());
+                if krait_net_is_quiet(&stream.socket) {
+                    return Maybe::Yes(stream);
+                }
+                stream.close();
+            }
+            i -= 1;
+        }
+        Maybe::No
+    }
+
+    fn keep(&self, key: str, stream: Stream) {
+        let mut all = buffer_get(self.idle, 0);
+        if self.most == 0 {
+            stream.close();
+            return;
+        }
+        if all.len() >= self.most {
+            all.remove(0);
+        }
+        all.push(Idle { key: str_from(key), stream: stream });
+        buffer_set(self.idle, 0, all);
+    }
+
+    /// Asks for a WebSocket.
+    fn meet(&self, c: &Call) -> Result<Talk, String> {
+        let end = monotonic_ms() + c.timeout_ms;
+        let url = read_url(c.url)?;
+        let stream = self.connect(&url, end)?;
+        let mut line = Caller { socket: stream.socket, input: buffer_empty(), from: 0, to: 0, output: krait_net_room(512), keep: true };
+        stream.set_deadline(max(end - monotonic_ms(), 1));
+        let key = krait_net_ws_key();
+        put_head(&mut line.output, c, &url);
+        str_push(line.output, "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n");
+        put_field(&mut line.output, "Sec-WebSocket-Key", key);
+        str_push(line.output, "\r\n");
+        line.flush();
+        let limits = Limits { line: 65536, head: 65536, fields: 200, body: 0 };
+        let mut a = std::wire::read_answer(&line.input, 0, 0, &limits);
+        while a.status == 1 {
+            let n = line.more();
+            if n < 0 {
+                return Result::Err(format("no WebSocket at {}: {}", [c.url, if n == ENDED { str_from("the connection ended") } else { krait_net_why() }]));
+            }
+            a = std::wire::read_answer(&line.input, 0, line.to, &limits);
+        }
+        if a.status > 1 {
+            return Result::Err(format("no WebSocket at {}: it does not answer in HTTP/1.1", [c.url]));
+        }
+        if a.code != 101 {
+            return Result::Err(format("no WebSocket at {}: it answers with the status {}", [c.url, int_to_str(a.code)]));
+        }
+        let proof = std::wire::find_field(&line.input, a.fields, a.fields_end, "sec-websocket-accept");
+        if proof.from < 0 || !std::wire::is_text(&line.input, proof.from, proof.to, krait_net_ws_accept(key)) {
+            return Result::Err(format("no WebSocket at {}: it does not answer as one", [c.url]));
+        }
+        stream.set_deadline(-1);
+        Result::Ok(talk_on(line.socket, line.input, a.body, line.to, true))
+    }
+}
+
+fn has_close(b: &Buffer<u8>, from: i64, to: i64) -> bool {
+    let p = std::wire::find_field(b, from, to, "connection");
+    p.from >= 0 && std::wire::has_word(b, p.from, p.to, "close")
+}
+
+/// The lines of `fields` but those for `name`.
+fn without(fields: str, name: str) -> String {
+    let mut out = str_new();
+    let start = str_concat(str_from(name), str_from(":"));
+    for line in fields.split("\r\n") {
+        if str_len(line) > 0 && !str_lower(line).starts_with(start) {
+            str_push(out, line);
+            str_push(out, "\r\n");
+        }
+    }
+    out
+}
+
+fn without_secrets(fields: str) -> String {
+    let rest = without(without(fields, "authorization"), "cookie");
+    without(rest, "proxy-authorization")
+}
+
+// ---------------------------------------------------------------- WebSockets
+
+/// Places in `Talk.state`: what of the input is not used yet, the longest message, the time between
+/// two pings, whether a task reads, how the end came about, whether this side is the client, and
+/// with which code it ended.
+const FROM: i64 = 0;
+const TO: i64 = 1;
+const MOST: i64 = 2;
+const PING_MS: i64 = 3;
+const READS: i64 = 4;
+const SAID_END: i64 = 5;
+const HEARD_END: i64 = 6;
+const IS_CLIENT: i64 = 7;
+const CODE: i64 = 8;
+
+/// A WebSocket. Copies are the same one.
+struct Talk {
+    socket: Socket,
+    input: Buffer<Buffer<u8>>,
+    state: Buffer<i64>,
+    reason: Buffer<String>,     // why the other side ended it
+}
+
+/// One on a connection, of which `from..to` of `input` has come already.
+fn talk_on(socket: Socket, input: Buffer<u8>, from: i64, to: i64, is_client: bool) -> Talk {
+    let state = buffer_filled(9, 0);
+    buffer_set(state, FROM, from);
+    buffer_set(state, TO, to);
+    buffer_set(state, MOST, 1_048_576);
+    buffer_set(state, PING_MS, 30_000);
+    buffer_set(state, IS_CLIENT, if is_client { 1 } else { 0 });
+    Talk { socket: socket, input: buffer_filled(1, input), state: state, reason: buffer_filled(1, str_new()) }
+}
+
+/// One frame of the input: the kind of it, whether it is the last one of its message, and
+/// where its data is. The kind is -1 when there is none any more.
+struct Frame { op: i64, last: bool, from: i64, to: i64 }
+
+impl Talk {
+    fn clone(&self) -> Talk {
+        Talk { socket: self.socket, input: self.input, state: self.state, reason: self.reason }
+    }
+
+    fn max_message(&self, bytes: i64) {
+        buffer_set(self.state, MOST, bytes);
+    }
+
+    fn ping_every(&self, ms: i64) {
+        buffer_set(self.state, PING_MS, ms);
+    }
+
+    fn code(&self) -> i64 {
+        buffer_get(self.state, CODE)
+    }
+
+    fn why(&self) -> String {
+        buffer_get(self.reason, 0)
+    }
+
+    fn is_client(&self) -> bool {
+        buffer_get(self.state, IS_CLIENT) == 1
+    }
+
+    /// How it ended: what is said first counts.
+    fn note(&self, code: i64, why: str) {
+        if buffer_get(self.state, CODE) == 0 {
+            buffer_set(self.state, CODE, code);
+            buffer_set(self.reason, 0, str_from(why));
+        }
+    }
+
+    fn receive(&self) -> Maybe<Message> {
+        assert(buffer_get(self.state, READS) == 0, "two tasks receive from one WebSocket");
+        buffer_set(self.state, READS, 1);
+        let message = self.next_message();
+        buffer_set(self.state, READS, 0);
+        message
+    }
+
+    fn next_message(&self) -> Maybe<Message> {
+        let mut parts = str_new();
+        let mut kind = 0;
+        while !self.is_over() {
+            let f = self.frame();
+            if f.op < 0 {
+                break;
+            }
+            let input = buffer_get(self.input, 0);
+            let bytes = buffer_ptr(input);
+            let size = f.to - f.from;
+            if f.op == 9 {
+                self.put(10, krait_net_text(bytes, f.from, f.to));
+            } else if f.op == 8 {
+                self.hear_end(&input, f.from, f.to);
+            } else if f.op < 8 {
+                if (f.op == 0) == (kind == 0) {
+                    self.end(1002, "a part of no message, or a message in another one");
+                    break;
+                }
+                if f.op > 0 {
+                    kind = f.op;
+                }
+                if str_len(parts) + size > buffer_get(self.state, MOST) {
+                    self.end(1009, "the message is too long");
+                    break;
+                }
+                krait_net_append(&mut parts, bytes, f.from, f.to);
+                if f.last {
+                    if kind == 2 {
+                        return Maybe::Yes(Message::Binary(parts));
+                    }
+                    if !std::http::is_utf8(parts) {
+                        self.end(1007, "the text is not UTF-8");
+                        break;
+                    }
+                    return Maybe::Yes(Message::Text(parts));
+                }
+            }
+        }
+        Maybe::No
+    }
+
+    /// The other side ends the connection. It wants to hear the same.
+    fn hear_end(&self, input: &Buffer<u8>, from: i64, to: i64) {
+        buffer_set(self.state, HEARD_END, 1);
+        let size = to - from;
+        let mut code = 1000;
+        if size >= 2 {
+            code = buffer_get(input, from) as i64 * 256 + buffer_get(input, from + 1) as i64;
+        }
+        if size == 1 || !std::http::is_code(code) || size > 2 && !krait_net_is_utf8(buffer_ptr(input), from + 2, to) {
+            code = 1002;
+        } else {
+            self.note(if size == 0 { 1005 } else { code }, krait_net_text(buffer_ptr(input), min(from + 2, to), to));
+        }
+        self.say_end(code, "");
+        self.hang_up();
+    }
+
+    /// Nothing more comes. A server ends the connection when its function returns.
+    fn hang_up(&self) {
+        if self.is_client() {
+            krait_net_close(&self.socket);
+        }
+    }
+
+    /// Reads until `n` bytes are there. False when they do not come.
+    fn need(&self, n: i64) -> bool {
+        let mut asked = false;
+        while buffer_get(self.state, TO) - buffer_get(self.state, FROM) < n {
+            let from = buffer_get(self.state, FROM);
+            let have = buffer_get(self.state, TO) - from;
+            let mut input = buffer_get(self.input, 0);
+            if have == 0 {
+                // Who waits needs no memory for it.
+                input = buffer_empty();
+                buffer_set(self.input, 0, buffer_empty());
+            }
+            let sign = krait_net_crowd_idle(&self.socket, buffer_get(self.state, PING_MS));
+            if sign < 0 {
+                // The server stops, or the other side is gone.
+                if self.is_client() { self.note(1006, ""); }
+                self.end(1001, "");
+                return false;
+            }
+            if sign == 0 {
+                if asked || have > 0 {
+                    self.end(1001, "");
+                    return false;
+                }
+                asked = true;
+                if !self.put(9, "") {
+                    return false;
+                }
+                continue;
+            }
+            asked = false;
+            // As much as is needed, but only twice as much as has come so far: what a client says
+            // about the length is easily said.
+            let room = max(min(n, 2 * have), 2048);
+            if buffer_len(input) < room {
+                let larger: Buffer<u8> = buffer_filled(room, 0);
+                krait_net_copy(buffer_ptr(larger), 0, buffer_ptr(input), from, have);
+                input = larger;
+            } else {
+                krait_net_move(buffer_ptr(input), 0, from, have);
+            }
+            buffer_set(self.input, 0, same(&input));
+            buffer_set(self.state, FROM, 0);
+            buffer_set(self.state, TO, have);
+            let got = krait_net_read(&self.socket, ptr_offset(buffer_ptr(input), have), buffer_len(input) - have);
+            if got <= 0 {
+                self.note(1006, "");
+                buffer_set(self.state, HEARD_END, 1);
+                buffer_set(self.state, SAID_END, 1);
+                self.hang_up();
+                return false;
+            }
+            buffer_set(self.state, TO, have + got);
+        }
+        true
+    }
+
+    /// The next frame, with the mask taken off its data.
+    fn frame(&self) -> Frame {
+        let none = Frame { op: -1, last: false, from: 0, to: 0 };
+        if !self.need(2) {
+            return none;
+        }
+        let mut from = buffer_get(self.state, FROM);
+        let first = buffer_get(buffer_get(self.input, 0), from) as i64;
+        let second = buffer_get(buffer_get(self.input, 0), from + 1) as i64;
+        let op = first & 15;
+        let last = first & 128 != 0;
+        let short = second & 127;
+        // A client has to mask what it sends, and a server must not. The bits after the first one are
+        // for extensions, and the kinds from 8 on for frames that come alone and are short.
+        let mask = if self.is_client() { 0 } else { 4 };
+        if first & 112 != 0 || (second & 128 == 0) == (mask == 4) || op > 10 || op > 2 && op < 8 || op >= 8 && (!last || short > 125) {
+            self.end(1002, "a frame that breaks the rules");
+            return none;
+        }
+        let more = if short == 126 { 2 } else if short == 127 { 8 } else { 0 };
+        if !self.need(2 + more + mask) {
+            return none;
+        }
+        from = buffer_get(self.state, FROM);
+        let mut size = if more == 0 { short } else { 0 };
+        for i in 0..more {
+            if size > 1_000_000_000_000 {
+                self.end(1009, "the message is too long");
+                return none;
+            }
+            size = size * 256 + buffer_get(buffer_get(self.input, 0), from + 2 + i) as i64;
+        }
+        if op < 8 && size > buffer_get(self.state, MOST) {
+            self.end(1009, "the message is too long");
+            return none;
+        }
+        if !self.need(2 + more + mask + size) {
+            return none;
+        }
+        from = buffer_get(self.state, FROM);
+        let start = from + 2 + more + mask;
+        if mask > 0 {
+            krait_net_unmask(buffer_ptr(buffer_get(self.input, 0)), start, size, from + 2 + more);
+        }
+        buffer_set(self.state, FROM, start + size);
+        Frame { op: op, last: last, from: start, to: start + size }
+    }
+
+    fn put(&self, op: i64, text: str) -> bool {
+        if self.is_client() {
+            return krait_net_write(&self.socket, krait_net_ws_masked(128 + op, text), "");
+        }
+        krait_net_write(&self.socket, krait_net_ws_head(128 + op, str_len(text)), text)
+    }
+
+    fn give(&self, op: i64, text: str) -> Result<(), String> {
+        if buffer_get(self.state, SAID_END) == 1 {
+            return Result::Err(str_from("the WebSocket has ended"));
+        }
+        if !self.put(op, text) {
+            return Result::Err(krait_net_why());
+        }
+        Result::Ok(())
+    }
+
+    fn is_over(&self) -> bool {
+        buffer_get(self.state, SAID_END) == 1 && buffer_get(self.state, HEARD_END) == 1
+    }
+
+    fn say_end(&self, code: i64, why: str) {
+        if buffer_get(self.state, SAID_END) == 1 {
+            return;
+        }
+        buffer_set(self.state, SAID_END, 1);
+        self.note(code, why);
+        let mut text = krait_net_ws_code(code);
+        str_push(text, why);
+        if !self.put(8, text) {
+            buffer_set(self.state, HEARD_END, 1);
+        }
+    }
+
+    /// Says why the connection ends, and listens to nothing more.
+    fn end(&self, code: i64, why: str) {
+        self.say_end(code, why);
+        buffer_set(self.state, HEARD_END, 1);
+        if self.is_client() {
+            // To end the connection while something still comes could take back what was said.
+            let socket = self.socket;
+            async { drain(&socket); };
+        }
+    }
+
+    /// Ends the connection, and waits a moment for the other side to agree.
+    fn close(&self, code: i64, why: str) {
+        self.say_end(code, why);
+        if buffer_get(self.state, READS) == 1 {
+            // The task that receives hears of it.
+            return;
+        }
+        let end = monotonic_ms() + 2000;
+        buffer_set(self.state, PING_MS, 2000);
+        while !self.is_over() && monotonic_ms() < end {
+            let f = self.frame();
+            if f.op == 8 {
+                buffer_set(self.state, HEARD_END, 1);
+            }
+        }
+        buffer_set(self.state, HEARD_END, 1);
+        self.hang_up();
+    }
+}
+
+/// Reads for a while what the other side still sends, and ends the connection.
+fn drain(s: &Socket) {
+    krait_net_shutdown(s);
+    krait_net_deadline(s, 2000);
+    let part: Buffer<u8> = buffer_filled(8192, 0);
+    while krait_net_read(s, buffer_ptr(part), 8192) > 0 {}
+    krait_net_close(s);
+}

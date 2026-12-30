@@ -9,6 +9,7 @@ use std::http::WebSocket;
 use std::http::Writer;
 use std::result::Maybe;
 use std::result::Result;
+use std::task::Shared;
 
 /// The value of an option, or nothing.
 fn option(name: str) -> String {
@@ -41,7 +42,8 @@ fn tell(r: &Request) -> Response {
     Response::bytes(out)
 }
 
-fn echo(ws: &WebSocket) {
+/// Sends everything back, and keeps in `heard` how the client ended it.
+fn echo(ws: &WebSocket, heard: &Shared<String>) {
     ws.max_message(number("ws_most", 1_000_000));
     ws.ping_every(number("ws_ping", 30_000));
     while let Maybe::Yes(m) = ws.receive() {
@@ -49,12 +51,14 @@ fn echo(ws: &WebSocket) {
             Message::Text(t) => {
                 if t == "close" { return; }
                 if t == "fail" { assert(false, "asked to fail"); }
+                if t.starts_with("end ") { ws.close_with(t.slice(4, 8).to_int(), t.slice(9, t.len())); return; }
                 ws.send(t)
             }
             Message::Binary(b) => ws.send_bytes(b),
         };
         if let Result::Err(why) = done { return; }
     }
+    heard.set(format("{} {}", [int_to_str(ws.close_code()), ws.close_reason()]));
 }
 
 fn routes() -> Router {
@@ -110,8 +114,26 @@ fn routes() -> Router {
     });
     app.get("/file", |r: &Request| -> Response { Response::file("tests/net/app.kr") });
     app.get("/nofile", |r: &Request| -> Response { Response::file("tests/net/nothing") });
-    app.get("/ws", |r: &Request| -> Response { std::http::websocket(r, echo) });
-    app.get("/ws-open", |r: &Request| -> Response { std::http::websocket_from_anywhere(r, echo) });
+    let heard = Shared::new(str_new());
+    let (from_all, from_chat, last) = (heard.clone(), heard.clone(), heard.clone());
+    app.get("/ws", |r: &Request| -> Response { std::http::websocket(r, |ws: &WebSocket| { echo(ws, &heard); }) });
+    app.get("/ws-open", |r: &Request| -> Response { std::http::websocket_from_anywhere(r, |ws: &WebSocket| { echo(ws, &from_all); }) });
+    app.get("/ws-chat", |r: &Request| -> Response { std::http::websocket(r, |ws: &WebSocket| { echo(ws, &from_chat); }).with_header("Sec-WebSocket-Protocol", "chat") });
+    app.get("/ws-break", |r: &Request| -> Response { std::http::websocket(r, |ws: &WebSocket| { ws.receive(); std::http::krait_net_break(&ws.talk.socket); }) });
+    app.get("/heard", |r: &Request| -> Response { Response::text(last.get()) });
+    // For `tests/web/net.py`. `left` counts those who did not wait for the end.
+    let left = Shared::new(0);
+    let had_left = left.clone();
+    app.any("/back", |r: &Request| -> Response { Response::bytes(r.body()) });
+    app.post("/slow/:ms", |r: &Request| -> Response { sleep_ms(r.param("ms").to_int()); Response::text(r.body()) });
+    app.get("/drip/:n", |r: &Request| -> Response {
+        let n = r.param("n").to_int();
+        let count = left.clone();
+        Response::stream("text/plain", |w: &Writer| { for i in 0..n { if let Result::Err(e) = w.write("drop\n") { count.set(count.get() + 1); return; } sleep_ms(50); } })
+    });
+    app.get("/left", |r: &Request| -> Response { Response::text(int_to_str(had_left.get())) });
+    app.get("/other", |r: &Request| -> Response { Response::text(option("other")) });
+    app.get("/open", |r: &Request| -> Response { Response::text("open").with_header("Access-Control-Allow-Origin", "*") });
     app
 }
 

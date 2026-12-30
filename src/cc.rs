@@ -32,6 +32,18 @@ pub fn unwinding(c: &str) -> &'static [&'static str] {
     if c.contains(UNWINDS) { &["-fexceptions"] } else { &[] }
 }
 
+/// The same for a page. Clang only makes exceptions of WebAssembly of a cleanup in C++, so there the C of a
+/// program is valid C++ too. A loop without an end is one in both, and
+/// what `(T){ ... }` makes lives as long as in C, where C++ ends it with the expression. A page that keeps the stacks of tasks
+/// knows the exceptions of the standard, not only those that came before them.
+///
+/// The other way is to note each owner in a list while it lives, and to have the page forget the stack.
+/// Against the same program without either (M5 Pro, Node.js 24, best of 35 rounds), exceptions made it 5%
+/// larger, and work with many short texts 14% and with a `Vec` of structs 5% slower. The list made it 7%
+/// larger, and these 17% and 37% slower. An `attempt` that fails takes 1.4 us with exceptions.
+pub const WEB_UNWINDING: &[&str] = &["-x", "c++", "-std=gnu++20", "-nostdinc++", "-fno-rtti", "-fno-finite-loops", "-Xclang", "-disable-lifetime-markers", "-fwasm-exceptions",
+    "-mllvm", "-wasm-enable-sjlj", "-mllvm", "-wasm-use-legacy-eh=false", "-w", "-Wno-address-of-temporary", "-Wno-c++11-narrowing"];
+
 /// The libraries of the system that the C in `c` needs. They come after everything that
 /// may need them: on Linux the order counts.
 pub fn system_libraries(linux: bool, c: &str) -> &'static [&'static str] {

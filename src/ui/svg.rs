@@ -899,6 +899,60 @@ pub fn text(icons: &[Vec<i64>]) -> String {
     out
 }
 
+/// A number as SVG and CSS have it, without the 0 before its point.
+fn short(x: f64) -> String {
+    let s = ((x * 1000.0).round() / 1000.0).to_string();
+    s.strip_prefix("0.").map(|r| format!(".{}", r)).or_else(|| s.strip_prefix("-0.").map(|r| format!("-.{}", r))).unwrap_or(s)
+}
+
+/// The numbers of an icon as SVG again, for a page: its `viewBox`, and what is in it. All shapes are paths there.
+pub fn page(icon: &[i64]) -> (String, String) {
+    let at = |i: usize| icon.get(i).copied().unwrap_or(0);
+    // To hundredths, on a side of 24.
+    let unit = |x: f64| (x / 10.0).round() / 100.0;
+    let share = |name: &str, x: i64| if x >= 255 { String::new() } else { format!(" {}=\"{}\"", name, short(x as f64 / 255.0)) };
+    let color = |i: usize| if at(i) == 0 { (format!("#{:06x}", at(i + 1) >> 8 & 0xffffff), at(i + 1) & 255) } else { ("currentColor".to_string(), at(i + 1)) };
+    let mut path: Vec<(char, Vec<[f64; 2]>)> = Vec::new();
+    let data = |path: &[(char, Vec<[f64; 2]>)], to: &dyn Fn([f64; 2]) -> [f64; 2]| -> String {
+        path.iter().map(|(c, all)| format!("{}{}", c, all.iter().map(|p| { let [x, y] = to(*p); format!("{} {}", short(unit(x)), short(unit(y))) }).collect::<Vec<_>>().join(" "))).collect()
+    };
+    let mut out = String::new();
+    let mut i = 3;
+    while i < icon.len() {
+        let points = |count: usize| (0..count).map(|k| [at(i + 1 + 2 * k) as f64, at(i + 2 + 2 * k) as f64]).collect::<Vec<_>>();
+        i += match at(i) {
+            kind @ 1..=4 => {
+                let count = [1, 1, 3, 0][kind as usize - 1];
+                path.push((['M', 'L', 'C', 'Z'][kind as usize - 1], points(count)));
+                1 + 2 * count
+            }
+            5 => {
+                let (c, alpha) = color(i + 2);
+                let rule = if at(i + 1) == 1 { " fill-rule=\"evenodd\"" } else { "" };
+                out += &format!("<path d=\"{}\" fill=\"{}\"{}{}/>", data(&path, &|p| p), c, share("fill-opacity", alpha), rule);
+                4
+            }
+            6 => {
+                let (paint, alpha) = color(i + 9);
+                let [a, b, c, d]: [f64; 4] = std::array::from_fn(|k| at(i + 5 + k) as f64 / PARTS);
+                let whole = a * d - b * c;
+                // What bends the pen would bend the line as well, so that goes the other way first.
+                let is_bent = [a, b, c, d] != [1.0, 0.0, 0.0, 1.0] && whole != 0.0;
+                let line = if is_bent { data(&path, &|[x, y]| [(d * x - c * y) / whole, (a * y - b * x) / whole]) } else { data(&path, &|p| p) };
+                let bend = if is_bent { format!(" transform=\"matrix({} {} {} {} 0 0)\"", short(a), short(b), short(c), short(d)) } else { String::new() };
+                let cap = ["", " stroke-linecap=\"round\"", " stroke-linecap=\"square\""][at(i + 2).clamp(0, 2) as usize];
+                let join = match at(i + 3) { 0 => format!(" stroke-miterlimit=\"{}\"", short(at(i + 4) as f64 / PARTS)), 1 => " stroke-linejoin=\"round\"".to_string(), _ => " stroke-linejoin=\"bevel\"".to_string() };
+                out += &format!("<path d=\"{}\" fill=\"none\" stroke=\"{}\"{} stroke-width=\"{}\"{}{}{}/>", line, paint, share("stroke-opacity", alpha), short(unit(at(i + 1) as f64)), cap, join, bend);
+                11
+            }
+            7 => { path.clear(); 1 }
+            8 => { out += &format!("<g opacity=\"{}\">", short(at(i + 1) as f64 / 255.0)); 2 }
+            _ => { out += "</g>"; 1 }
+        };
+    }
+    (format!("0 0 {} {}", short(unit(at(0) as f64)), short(unit(at(1) as f64))), out)
+}
+
 /// One that the compiler has.
 pub fn built_in(name: &str) -> Option<Vec<i64>> {
     let (_, d) = super::icons::ICONS.iter().find(|(n, _)| *n == name)?;
@@ -930,6 +984,21 @@ mod tests {
         assert_eq!(of("<path d=\"M1e1 1\"/>")[..4], [0, 1, 10000, 1000]);
         // Behind a `z` it goes on from where that part began.
         assert_eq!(of("<path d=\"M1 1h2v2zl1 1\"/>")[1..], [1, 1000, 1000, 2, 3000, 1000, 2, 3000, 3000, 4, 2, 2000, 2000, 5, 0, 1, 255, 7]);
+    }
+
+    #[test]
+    fn a_page_gets_svg_again() {
+        let (size, inside) = page(&drawn("M4.5 12.5l5 5L19.5 7z").unwrap());
+        assert_eq!(size, "0 0 24 24");
+        assert_eq!(inside, "<path d=\"M4.5 12.5L9.5 17.5L19.5 7Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>");
+        // The same numbers come out of it, also with a pen that is bent, and with colors.
+        for inside in ["<g transform=\"scale(1 2)\"><path d=\"M2 2L6 4\" stroke=\"#ff000080\" fill=\"none\"/></g>", "<g opacity=\"0.4\"><circle cx=\"5\" cy=\"5\" r=\"2\"/><rect width=\"4\" height=\"4\" fill-rule=\"evenodd\" fill=\"blue\"/></g>"] {
+            let icon = read(&format!("<svg viewBox=\"0 0 24 24\">{}</svg>", inside)).unwrap();
+            let (size, inside) = page(&icon);
+            let again = read(&format!("<svg viewBox=\"{}\">{}</svg>", size, inside)).unwrap();
+            assert_eq!(icon.len(), again.len(), "{}", inside);
+            assert!(icon.iter().zip(&again).all(|(a, b)| (a - b).abs() <= 12), "{}: {:?} {:?}", inside, icon, again);
+        }
     }
 
     #[test]

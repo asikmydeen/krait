@@ -1,0 +1,15 @@
+:root { --edge: 3px; --back: #ffffff }
+@media (prefers-color-scheme: dark) { :root { --back: #111827 } }
+.page { background: var(--back); padding: 8px; gap: 8px; height: 100% }
+.box { --line: 1px; border: var(--line) solid #64748b; padding: var(--edge) }
+.box:hover { --line: 2px }
+.wide { width: 50% }
+.pin { position: absolute; left: 10px; right: 20px; top: 0 }
+.grid { display: grid; grid-template-columns: 1fr 2fr }
+.gone { display: none }
+.big { font-size: 20px; line-height: 30px }
+.fade { transition: opacity 0.2s; opacity: 1 }
+.off { opacity: 0.25 }
+.turn { animation: turn 2s linear infinite }
+@keyframes turn { to { transform: rotate(360deg) } }
+@media (min-width: 700px) { .side { flex-direction: row } }

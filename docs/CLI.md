@@ -71,8 +71,8 @@ then `KRAIT_PATH`, then the standard library built into `krait`. The files of a
 dependency skip the working directory and have dependencies of their own.
 
 `krait guide` prints the language on one page ([AGENT.md](AGENT.md)), and
-`krait guide TOPIC...` the pages in [guide](guide): `vec`, `string`, `map`, `set`, `io`, `async`, `ffi`
-(calling C), `lib` (a library for C and Python), `registry` (`json`, `csv` and other packages), `packages`
+`krait guide TOPIC...` the pages in [guide](guide): `vec`, `string`, `map`, `set`, `io`, `async`, `ui` (windows and
+pages), `ffi` (calling C), `lib` (a library for C and Python), `registry` (`json`, `csv` and other packages), `packages`
 (of Python, npm and Rust), `contracts`, `gpu` and `compute`. It lists them when there is no such topic.
 
 ### Installing foreign packages
@@ -567,6 +567,19 @@ milliseconds for each: a rename that concerns hundreds of them takes seconds.
 | `KRAIT_THREADS` | `build --parallel` | number of worker threads (clamped to 1..=64) |
 | `KRAIT_OPENSSL` | programs that use `std::tls` or `https://` | folder with `libssl` and `libcrypto` to use instead of those that are found, see [WEB.md](WEB.md#https) |
 | `KRAIT_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked`. It is asked about claims that are open without it, for up to 3 seconds each |
+
+## Pages
+
+`krait build src/main.kr --target web -o dist` makes a folder that any web server can hand out: `index.html`, `app.js`, `app.css` and
+`app.wasm`. Without `-o` it is `dist`. The program is the one of a window, with `std::ui::run` or its relatives: what is the same and what is
+not is in [UI_DESIGN](UI_DESIGN.md#in-a-page). It needs the same WASI SDK as below. Images that the program names by a path are copied. Requests and
+WebSockets go to the browser: see [WEB.md](WEB.md#in-a-page-of-a-browser), also for a server in Krait that hands out the folder. A page has to
+come from a server, since browsers open no `file://` with modules in it. They have to be Chrome or Edge 137, Firefox 153, Safari 27, or later.
+
+Files are asked for with a mark of what is in them, such as `app.js?v=3f0c...`, so a browser never takes one of them from an older build out of its
+cache. Only `index.html` has no mark: a server should send it with `Cache-Control: no-cache`, as `Router.files` does, or a browser may show the
+older page for a while. When the files are replaced while a page loads, it loads once more. A build leaves files alone that would be the same, and removes the
+`.br` and `.gz` of those that it replaces.
 
 ## WASI applications
 

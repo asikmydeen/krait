@@ -114,8 +114,8 @@ Program + Checked
 | Kind of expression or statement | Rust finds only the exhaustive matches. These end in `_ =>` and need a look: `always_returns`, `may_leave`, `breaks` (`check.rs`), `collect_writes_expr` (`range.rs`), `written`, `aliased_in` (`proof.rs`), `stmt` (`share.rs`), `acts`, `expr_mentions`, `uses_root_outside_len` (`codegen_c.rs`), `expr` (`Walk` in `interp/tasks.rs`, which needs all that has parts). `Expr::children` gives nothing for `Closure` and `Value` |
 | Function of the C library | Its header and types in `libc.rs`, where a `long` and a size have letters of their own for WebAssembly; `tests/libc_check.py` compares them with the headers, on macOS and on Linux |
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
-| Property of CSS | `set`, `computed` and the numbers in `mod p` of `src/ui/style.rs`, with the same numbers in `std/ui/style.kr`; what `class_compare.py` reads; UI_DESIGN "Which CSS" |
-| Element or property of `ui { }` | `ELEMENTS` in `ui.rs`, `set_NAME` in `std/ui/mod.kr`, `shown` in `std/ui/test.kr`; SPEC "Elements of a window", STDLIB |
+| Property of CSS | `set`, `computed` and the numbers in `mod p` of `src/ui/style.rs`, with the same numbers in `std/ui/style.kr`; `PROPERTIES` in `runtime/web_ui.js` if it can be computed, and `pairs` in `src/ui/page.rs` if browsers have it in another way; what `class_compare.py` reads; UI_DESIGN "Which CSS" |
+| Element or property of `ui { }` | `ELEMENTS` in `ui.rs`, `set_NAME` in `std/ui/mod.kr` with a `NEW_...` for pages, `tell` in `std/ui/web.kr` and `node` in `runtime/web_ui.js`, `shown` in `std/ui/test.kr`; SPEC "Elements of a window", STDLIB |
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
 | Advice on names and syntax of other languages | `ELSEWHERE` and `syntax` in `suggest.rs`, with an example in `tests/names_test.py` |
@@ -124,6 +124,7 @@ Program + Checked
 | What waits | `runtime/task.c` and `interp/tasks.rs`, or a `krait_watch_wait` in `runtime/net.c`, which the interpreter refuses; STDLIB |
 | How input is read | `runtime/input.c` and `interp/input.rs`, which do the same; `std/io.kr`; STDLIB, and the first example of AGENT and of its topic `io` |
 | Effect | `EFFECTS` and `effect_of` in `audit.rs`, by the start of the name in C (`krait_net_`, `krait_tls_`, `krait_py_`, `krait_js_`, `krait_rust_`); CLI |
+| How requests and WebSockets travel | `std/link.kr` over sockets, and for a page `std/link_page.kr` with `runtime/web_net.c` and `web_net.js`: the same types and functions in both, since `std/http.kr` uses either. A C function that no page has goes into `instead` in `effects.rs`; WEB "In a page of a browser", and `tests/web/net.py` |
 | Kind of run-time error | The table with `E_RUNTIME_` in `codegen_c.rs`, `audit.rs`; SPEC section 22, `errors.md` |
 | Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`, and `ON_DEMAND` there if no other module uses it, or every command gets slower; STDLIB |
 | Function or method of `std` | STDLIB, and its topic in `docs/guide/` if agents will look for it |
@@ -340,7 +341,8 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
-| `runtime/task.c`, `interp/tasks.rs`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/runtime_fail/{deadlock,task,thread}_*.kr`; `tests/task_fuzz.py --runs 1000` (1 min); `tests/fault_test.py $K`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after |
+| `runtime/task.c`, `interp/tasks.rs`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/runtime_fail/{deadlock,task,thread}_*.kr`; `tests/task_fuzz.py --runs 1000` (1 min); `tests/fault_test.py $K`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after; what is for `__wasi__` as in the next row |
+| `runtime/web.js`, `src/wasi.rs`, `WEB_STACK` in `codegen_c.rs`, `WEB_UNWINDING` in `cc.rs` | with `WASI_SDK_PATH` and Node.js 24: `tests/web/tasks.py $K`; `tests/task_fuzz.py --runs 300 --web`. The C of a program with `attempt` is compiled as C++ for the web, so all that is generated and all in `runtime/` that a page can have is valid as both |
 | `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/fault_test.py $K` with them; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |
 | `std/ui/layout.kr` | `tests/ui/css_compare.py --runs 10000` (3 min, needs Chrome), then with `--runs 400 --save` if places changed on purpose; `tests/ui_fuzz.py`; `benchmarks/ui/layout.kr` before and after |
 | `src/ui/svg.rs`, `src/ui/icons.rs`, `std/ui/pictures.kr` | `cargo test --release svg`; `tests/pass/ui_icon.kr`, `ui_image.kr`; `tests/ui/css_compare.py --pictures`; on a Mac `tests/ui/window/pictures/`, and look at the picture |
@@ -352,6 +354,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `std/ui/edit.kr` | `tests/pass/ui_edit.kr`, `ui_menu_icon.kr`; on a Mac `tests/ui/window/edit.kr`, and `select.kr` with `select_linux.txt` |
 | `std/ui/select.kr` | `tests/pass/ui_select.kr`; on a Mac `tests/ui/window/select.kr`, and look at its pictures |
 | `runtime/window/{draw,planes,film}.c`, `metal.m`, `vulkan.c`, `shaders/` | `tests/ui/picture_compare.py` and `film_compare.py` (need Chrome); `tests/ui/window/graphics.kr` on macOS and Linux, whose pictures are the same; `KRAIT_UI_TIMES=1` before and after. The shaders are in `metal.m` and in `shaders/`, which `make.py` compiles |
+| `std/ui/web.kr`, `runtime/web_ui.{js,c}`, `runtime/web.css`, `src/web.rs`, `src/ui/page.rs` | with `WASI_SDK_PATH` and Chrome: `tests/web/ui.py $K`, and with `--measure` before and after; for CSS `tests/web/ui_classes.py $K --runs 600`. What a `window` of `window.kr` offers to `mod.kr` is in `web.kr` too |
 | `runtime/window.{m,c}`, `std/ui/window.kr` | on a Mac the programs of `tests/ui/window/` as `tests/run.sh` plays them, and look at the picture; `examples/ui/tasks`; `KRAIT_UI_TIMES=1` before and after. A new function is in `window.m`, `desktop.c` or `pango.c`, `window.c` and `window.kr` |
 | `runtime/window/{desktop,input,wayland,x11,pango,atspi}.c` | the same programs on Linux: they run without a screen where there is none, and `KRAIT_UI_SYSTEM` with a desktop such as `sway` or `openbox`. gcc and clang give no warnings. `runtime/window/check_vulkan.py` |
 | `std/ui/mod.kr`, `src/ui.rs` | `tests/pass/ui_*.kr`; `tests/ui_fuzz.py`; `benchmarks/ui/bench.kr`, whose counts are in `bench.out`, and with `time` before and after |
