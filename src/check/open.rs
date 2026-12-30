@@ -122,7 +122,7 @@ impl FnCtx<'_> {
         if targs.iter().any(|t| mentions(t, &|t| matches!(t, Type::Open(_)))) {
             self.holes.uses.push((span, targs));
         } else {
-            self.registry.found.borrow_mut().insert((self.fn_name.clone(), span), targs);
+            self.infers.found.insert((self.fn_name.clone(), span), targs);
         }
     }
 
@@ -306,7 +306,8 @@ impl FnCtx<'_> {
         let reg = self.registry;
         let uses = std::mem::take(&mut self.holes.uses);
         let open = |t: &Type| matches!(t, Type::Open(_));
-        let hand_over = |this: &Self, rest: Vec<(Span, Vec<Type>)>, to: &std::cell::RefCell<crate::mono::Inferred>| {
+        let mut infers = std::mem::take(&mut self.infers);
+        let hand_over = |this: &Self, rest: Vec<(Span, Vec<Type>)>, to: &mut crate::mono::Inferred, decided: &mut HashMap<(String, Span), Span>| {
             let mut left = Vec::new();
             for (span, targs) in rest {
                 let known: Vec<Type> = targs.iter().map(|t| unnamed(&this.known(t), reg)).collect();
@@ -316,25 +317,26 @@ impl FnCtx<'_> {
                 }
                 let key = (this.fn_name.clone(), span);
                 if let Some(at) = targs.iter().find_map(|t| this.decided_at(t)) {
-                    reg.decided.borrow_mut().insert(key.clone(), at);
+                    decided.insert(key.clone(), at);
                 }
-                to.borrow_mut().entry(key).or_insert(known);
+                to.entry(key).or_insert(known);
             }
             left
         };
-        let left = hand_over(self, uses, &reg.found);
+        let left = hand_over(self, uses, &mut infers.found, &mut infers.decided);
         // An integer literal is an `i64` when nothing asks for another number.
         self.holes.list.iter_mut().filter(|h| h.is == Some(Type::IntLit)).for_each(|h| h.is = Some(Type::I64));
         self.holes.list.iter_mut().filter(|h| h.is.is_none() && !h.failed).for_each(|h| h.is = h.default.take());
-        let left = hand_over(self, left, &reg.literals);
+        let left = hand_over(self, left, &mut infers.literals, &mut infers.decided);
+        self.infers = infers;
         // The type of `v.push(x)` with an unknown `x` is not what is wrong there.
         let failed = |t: &Type| matches!(self.known(t), Type::Open(n) if self.holes.list[n].failed);
         let lost: Vec<Span> = left.iter().filter(|(_, ts)| ts.iter().any(failed)).map(|(span, _)| *span).collect();
-        let infers = |e: &CheckError| e.msg.starts_with("cannot infer type parameter");
-        if self.errors.iter().any(|e| !infers(e)) {
-            self.errors.retain(|e| !infers(e) || !lost.contains(&e.span));
+        let about_types = |e: &CheckError| e.msg.starts_with("cannot infer type parameter");
+        if self.errors.iter().any(|e| !about_types(e)) {
+            self.errors.retain(|e| !about_types(e) || !lost.contains(&e.span));
         }
-        let again = !reg.found.borrow().is_empty() || !reg.literals.borrow().is_empty();
+        let again = self.infers.finds();
         if let (Some((span, _)), true, false) = (left.first(), self.errors.is_empty(), again) {
             self.err(*span, "cannot infer the type arguments of this; write them".to_string());
         }
@@ -350,7 +352,7 @@ impl FnCtx<'_> {
                 return v.decided;
             }
         }
-        let decided = self.registry.decided.borrow();
+        let decided = &self.registry.decided;
         if decided.is_empty() {
             return None;
         }

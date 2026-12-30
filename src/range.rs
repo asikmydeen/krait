@@ -17,11 +17,12 @@
 
 use crate::ast::*;
 use crate::proof::{Guess, RESULT};
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Bound {
@@ -2913,21 +2914,24 @@ struct Solver {
     answers: HashMap<String, bool>,
 }
 
-thread_local!(static SOLVER: RefCell<Solver> = RefCell::new(Solver::default()));
+static SOLVER: LazyLock<Mutex<Solver>> = LazyLock::new(Mutex::default);
+
+/// What is known about the solver, for all threads. It is not held while one waits for an answer.
+fn solver() -> MutexGuard<'static, Solver> {
+    SOLVER.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Editors and watchers check many times in one process, and meanwhile a solver can come, go or
 /// change. As long as it is the same its answers stay, also that it has none: to find that out
 /// takes seconds, which nobody wants to wait for after each key.
 pub fn reset_solver() {
-    SOLVER.with(|s| {
-        let mut s = s.borrow_mut();
-        s.asked = false;
-        let Some(before) = s.command.take() else { return };
-        // Nobody knows whether it is the same without a file to look at.
-        if s.command() != before.as_ref() || before.is_some_and(|b| b.stamp.is_none()) {
-            s.answers.clear();
-        }
-    });
+    let mut s = solver();
+    s.asked = false;
+    let Some(before) = s.command.take() else { return };
+    // Nobody knows whether it is the same without a file to look at.
+    if s.command() != before.as_ref() || before.is_some_and(|b| b.stamp.is_none()) {
+        s.answers.clear();
+    }
 }
 
 impl Solver {
@@ -2956,7 +2960,7 @@ impl Executable {
 
 /// Whether an answer may come from an external solver, which gives no evidence.
 pub fn has_solver() -> bool {
-    SOLVER.with(|s| s.borrow().command().is_some())
+    solver().command().is_some()
 }
 
 fn smt_term(e: &Expr, st: &State, vars: &mut BTreeSet<String>) -> Option<String> {
@@ -3098,14 +3102,18 @@ fn smt_script(st: &State, goal: &Expr) -> Option<String> {
     Some(script)
 }
 
-pub fn used_solver() -> bool { SOLVER.with(|s| s.borrow().asked) }
+pub fn used_solver() -> bool { solver().asked }
 
 fn run_solver(script: &str) -> Option<bool> {
-    SOLVER.with(|s| s.borrow_mut().asked = true);
-    if let Some(answer) = SOLVER.with(|s| s.borrow().answers.get(script).copied()) {
-        return Some(answer);
+    let known = {
+        let mut s = solver();
+        s.asked = true;
+        s.answers.get(script).copied()
+    };
+    if known.is_some() {
+        return known;
     }
-    let Executable { path, args, .. } = SOLVER.with(|s| s.borrow().command().cloned())?;
+    let Executable { path, args, .. } = solver().command().cloned()?;
     let mut child = Command::new(&path)
         .args(args)
         .stdin(Stdio::piped())
@@ -3122,7 +3130,7 @@ fn run_solver(script: &str) -> Option<bool> {
     // Anything but these two, such as `timeout`, is no proof either.
     let answer = stdout.lines().map(str::trim).find(|l| matches!(*l, "sat" | "unsat"));
     let proved = answer == Some("unsat");
-    SOLVER.with(|s| s.borrow_mut().answers.insert(script.to_string(), proved));
+    solver().answers.insert(script.to_string(), proved);
     Some(proved)
 }
 

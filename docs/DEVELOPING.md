@@ -47,6 +47,7 @@ krait/
     split.rs            one closed form of recursion, for native and compute code
     export.rs           shared library, C header and Python module (`--lib`)
     cache.rs            compiled programs kept for `krait run`
+    cores.rs            questions about many functions, answered on all cores
     cc.rs               finds the C compiler, or says what to install
     packages/           npm, pip and Cargo installation, which Python and Node.js to use;
                         rust.rs: building with Cargo; crates.rs: modules for crates;

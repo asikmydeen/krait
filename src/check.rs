@@ -109,7 +109,8 @@ impl Checked {
             || self.traits.values().flatten().any(|m| m.name == method && m.self_mut == Some(true))
     }
 
-    /// Variables evaluating `e` can write.
+    /// Variables evaluating `e` can write, or give away in a block: nothing is in them then,
+    /// and the block comes before the rest of its statement in C.
     pub fn writes(&self, e: &Expr, out: &mut Vec<String>) {
         self.writes_in(e, &self.steady, &mut Vec::new(), out);
     }
@@ -286,6 +287,9 @@ struct FnCtx<'a> {
     vec_reads: std::collections::HashSet<usize>,
     fn_name: String,
     registry: &'a crate::mono::TraitRegistry,
+    infers: Infers,
+    /// Whether what was found depends on the bodies of other functions.
+    looked_around: std::cell::Cell<bool>,
     /// The type the context wants of an expression, for inference.
     wanted: HashMap<usize, Type>,
     /// What the last builtin called takes and gives, for `fn_value`.
@@ -1152,7 +1156,10 @@ impl<'a> FnCtx<'a> {
         let hidden = hides(ret) || params.iter().filter_map(out_param).any(|t| hides(&t));
         for (i, a) in args.iter().enumerate() {
             let (Some(p), Some(t)) = (params.get(i), types.get(i)) else { continue };
-            let kept = || shows_text || f.is_none_or(|f| keeps::keeps_text(f, i, self.decls, self.checked));
+            let kept = || shows_text || f.is_none_or(|f| {
+                self.looked_around.set(true);
+                keeps::keeps_text(f, i, self.decls, self.checked)
+            });
             if leaks_view && *p == Type::Str && *t == Type::String && kept() {
                 self.err(
                     a.span,
@@ -2192,7 +2199,8 @@ impl<'a> FnCtx<'a> {
                 }
                 let t0 = self.place_expr(&args[0]);
                 self.unify_arg(&t0, &Type::Str, args[0].span, "format template");
-                if let (true, ExprKind::ArrayLit(items)) = (self.foreign, &args[1].kind) {
+                // As with `println`, what is written in the brackets is only read.
+                if let ExprKind::ArrayLit(items) = &args[1].kind {
                     let mut types: Vec<Type> = items.iter().map(|x| self.place_expr(x)).collect();
                     self.show_objects(items, &mut types);
                     if types.iter().all(|t| *t == Type::String) {
@@ -2640,7 +2648,7 @@ impl<'a> FnCtx<'a> {
             }
             // Reading anything but a variable gives a copy as it is.
             let moves = matches!(&base.kind, ExprKind::Var(n) if self.lookup(n).is_some_and(|v| !matches!(v.ty, Type::Ref(..))));
-            self.registry.string_methods.borrow_mut().insert(base as *const Expr as usize, if moves { COPY_VAR } else { COPY });
+            self.infers.string_methods.insert(base as *const Expr as usize, if moves { COPY_VAR } else { COPY });
             return bt;
         }
         let type_name = match &bt {
@@ -2682,7 +2690,7 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                     if args.len() == params.len() {
-                        self.registry.string_methods.borrow_mut().insert(base as *const Expr as usize, name);
+                        self.infers.string_methods.insert(base as *const Expr as usize, name);
                     } else {
                         // It stays a method, so that the error is the same when others have changed.
                         self.err(span, self.wrong_count_of(&bt, method, method, params.len(), args.len()));
@@ -2747,7 +2755,7 @@ impl<'a> FnCtx<'a> {
         // An element of a `Vec` cannot be lent for that long: another handle may lead to it.
         if fn_name == "String::lines" && self.looped == e as *const Expr as usize && (base.path().is_some() || !is_place_expr(base)) {
             let lent = bt == Type::String && base.path().is_some();
-            self.registry.string_methods.borrow_mut().insert(base as *const Expr as usize, if lent { LINES_LENT } else { LINES });
+            self.infers.string_methods.insert(base as *const Expr as usize, if lent { LINES_LENT } else { LINES });
         }
         let mut types = vec![bt];
         let by_mut = matches!(sig.params.first(), Some(Type::Ref(_, true)));
@@ -4212,10 +4220,230 @@ fn check_sizes(program: &Program, registry: &crate::mono::TraitRegistry, errors:
     }
 }
 
-pub fn check(
-    program: &Program,
-    registry: &crate::mono::TraitRegistry,
-) -> Result<(Checked, Vec<CheckError>), Vec<CheckError>> {
+/// What the types of one function ask of the next round.
+#[derive(Default)]
+struct Infers {
+    /// Type arguments that were left out.
+    found: crate::mono::Inferred,
+    /// The same, from integer literals alone. Anything else that is found may still
+    /// ask for another number type, so these wait for a round without it.
+    literals: crate::mono::Inferred,
+    /// For type arguments a later use decided, that use.
+    decided: HashMap<(String, Span), Span>,
+    /// Method calls (by address) that are calls of a string builtin.
+    string_methods: HashMap<usize, &'static str>,
+}
+
+impl Infers {
+    fn finds(&self) -> bool {
+        !self.found.is_empty() || !self.literals.is_empty()
+    }
+}
+
+/// What the types of one function say, before anything is proved.
+struct Typed {
+    errors: Vec<CheckError>,
+    infers: Infers,
+    /// The round is repeated with the types found, or has failed: there is nothing to prove.
+    unfinished: bool,
+    looked_around: bool,
+    closures: Vec<(Type, Vec<Type>)>,
+    thread_values: Vec<ThreadValue>,
+    thread_reads: Vec<(usize, String)>,
+    rewrites: HashMap<usize, Rewrite>,
+    ops: HashMap<usize, String>,
+    vec_reads: HashSet<usize>,
+    steady: HashSet<usize>,
+    methods: HashMap<usize, String>,
+    moves: HashSet<usize>,
+    vacant: HashMap<usize, Type>,
+    locals: LocalTypes,
+    refined_calls: Vec<(String, usize, Span)>,
+    /// What to report about each `requires`.
+    requires: Vec<ContractReport>,
+}
+
+/// What the proofs of one function say.
+#[derive(Default)]
+struct Judged {
+    errors: Vec<CheckError>,
+    reports: Vec<ContractReport>,
+    proved_bounds: Vec<usize>,
+    proved_arith: Vec<usize>,
+    guesses: crate::evidence::Guesses,
+}
+
+/// What a function sees of the rest of the program. Nothing in it changes while the functions
+/// are checked, each for itself.
+struct Whole<'a> {
+    registry: &'a crate::mono::TraitRegistry,
+    checked: &'a Checked,
+    decls: HashMap<String, &'a FnDecl>,
+    refinements: HashMap<String, usize>,
+    foreign: bool,
+}
+
+/// What its proofs need on top of that.
+struct Grounds {
+    logic: crate::logic::Logic,
+    /// Which files are of the library.
+    library: Vec<bool>,
+    has_solver: bool,
+}
+
+fn functions(program: &Program) -> impl Iterator<Item = &FnDecl> {
+    program.items.iter().filter_map(|i| if let Item::Fn(f) = i { Some(f) } else { None })
+}
+
+impl<'a> Whole<'a> {
+    fn new(program: &'a Program, registry: &'a crate::mono::TraitRegistry, checked: &'a Checked) -> Whole<'a> {
+        Whole {
+            registry,
+            checked,
+            // Every function, so call-site precondition checks can look up callees.
+            decls: functions(program).map(|f| (f.name.clone(), f)).collect(),
+            refinements: functions(program).filter(|f| !f.refined_params.is_empty()).map(|f| (f.name.clone(), f.refined_params.len())).collect(),
+            foreign: program.foreign,
+        }
+    }
+}
+
+/// What the rounds that look for type arguments know so far, by function. One whose types are
+/// all there stays as it is in the next round, with its tree at the same addresses.
+#[derive(Default)]
+pub struct Drafts(HashMap<String, Typed>);
+
+/// What one of these rounds found.
+#[derive(Default)]
+pub struct Draft {
+    pub found: crate::mono::Inferred,
+    pub decided: HashMap<(String, Span), Span>,
+    /// Without `found`: the method calls that are calls of a string builtin.
+    pub string_methods: HashMap<usize, &'static str>,
+    /// Without `found`: whether there are no errors.
+    pub is_right: bool,
+}
+
+impl Drafts {
+    /// Checks the types of the functions that are new or have changed. In the `last` round
+    /// nothing is looked for any more.
+    pub fn round(&mut self, program: &Program, registry: &crate::mono::TraitRegistry, last: bool) -> Draft {
+        let (mut checked, mut errors) = tables(program, registry);
+        let whole = Whole::new(program, registry, &checked);
+        // A function that is gone would leave what is known about its addresses.
+        self.0.retain(|name, _| whole.decls.contains_key(name));
+        let todo: Vec<&FnDecl> = functions(program).filter(|f| !self.0.contains_key(&f.name)).collect();
+        let mut new = crate::cores::each(&todo, |f| typed(f, &whole));
+        let mut draft = Draft::default();
+        let mut literals = crate::mono::Inferred::new();
+        for t in &mut new {
+            draft.found.extend(t.infers.found.drain());
+            literals.extend(t.infers.literals.drain());
+            draft.decided.extend(t.infers.decided.drain());
+        }
+        if draft.found.is_empty() {
+            draft.found = literals;
+        }
+        let again = !draft.found.is_empty() && !last;
+        for (f, t) in todo.into_iter().zip(new) {
+            if !again || (t.errors.is_empty() && (f.is_extern || !t.unfinished) && !t.looked_around) {
+                self.0.insert(f.name.clone(), t);
+            }
+        }
+        if again {
+            return draft;
+        }
+        let all: Vec<&Typed> = functions(program).filter_map(|f| self.0.get(&f.name)).collect();
+        draft.string_methods = all.iter().flat_map(|t| &t.infers.string_methods).map(|(k, m)| (*k, *m)).collect();
+        functions(program).for_each(|f| of_program(f, registry, &mut checked, &mut errors));
+        between_threads(all.iter().copied(), &checked, &mut errors);
+        draft.is_right = errors.is_empty() && functions(program).any(|f| f.name == "main") && all.iter().all(|t| t.errors.is_empty());
+        draft
+    }
+
+    /// Forgets the functions that will be different in the next round.
+    pub fn forget<'n>(&mut self, names: impl Iterator<Item = &'n String>) {
+        names.for_each(|n| {
+            self.0.remove(n);
+        });
+    }
+
+    /// Forgets those that `apply_string_methods` changes, and those that depend on them.
+    pub fn forget_string_methods(&mut self) {
+        self.0.retain(|_, t| t.infers.string_methods.is_empty() && !t.looked_around);
+    }
+
+    /// What `apply_rewrites` has to change after the last round.
+    pub fn changes(self) -> Changes {
+        let mut changes = Changes { ops: HashMap::new(), rewrites: HashMap::new() };
+        for t in self.0.into_values().filter(|t| !t.unfinished) {
+            changes.ops.extend(t.ops);
+            changes.rewrites.extend(t.rewrites);
+        }
+        changes
+    }
+}
+
+/// Checks a program whose types are all there, and proves what it claims.
+pub fn check(program: &Program, registry: &crate::mono::TraitRegistry) -> Result<Checked, Vec<CheckError>> {
+    let (mut checked, mut errors) = tables(program, registry);
+    let whole = Whole::new(program, registry, &checked);
+    let grounds = Grounds {
+        logic: crate::logic::logic(&whole.decls, &checked.structs, &checked.enums),
+        library: crate::loader::std_files(),
+        has_solver: crate::range::has_solver(),
+    };
+    let fns: Vec<&FnDecl> = functions(program).collect();
+    let mut found = crate::cores::each(&fns, |f| {
+        let types = typed(f, &whole);
+        let proofs = if types.unfinished { Some(Judged::default()) } else { judged(f, &whole, &grounds, &types, false) };
+        (types, proofs)
+    });
+    let open: Vec<usize> = (0..fns.len()).filter(|i| found[*i].1.is_none()).collect();
+    let asked = crate::cores::each_waiting(&open, |i| judged(fns[*i], &whole, &grounds, &found[*i].0, true));
+    open.into_iter().zip(asked).for_each(|(i, proofs)| found[i].1 = proofs);
+    let mut threads = Vec::new();
+    between_threads(found.iter().map(|(t, _)| t), &checked, &mut threads);
+    for (f, (types, proofs)) in fns.iter().zip(found) {
+        of_program(f, registry, &mut checked, &mut errors);
+        errors.extend(types.errors);
+        if types.unfinished {
+            continue;
+        }
+        let proofs = proofs.unwrap_or_default();
+        errors.extend(proofs.errors);
+        checked.values.extend(types.locals.values.iter().map(|(k, t)| (*k, t.clone())));
+        checked.rewrites.extend(types.rewrites);
+        checked.ops.extend(types.ops);
+        checked.proved_bounds.extend(proofs.proved_bounds);
+        checked.proved_arith.extend(proofs.proved_arith);
+        checked.vec_reads.extend(types.vec_reads);
+        checked.steady.extend(types.steady);
+        checked.methods.extend(types.methods);
+        checked.moves.extend(types.moves);
+        checked.vacant.extend(types.vacant);
+        checked.thread_reads.extend(types.thread_reads);
+        checked.reports.extend(proofs.reports);
+        checked.analysis.insert(f.name.clone(), std::sync::Arc::new((types.locals, proofs.guesses)));
+    }
+    errors.extend(threads);
+    if !fns.iter().any(|f| f.name == "main") {
+        errors.push(CheckError { span: Span::default(), msg: "no `main` function; add `fn main() { }`, or `--lib` to check a file without one".to_string() });
+    }
+
+    if errors.is_empty() {
+        Ok(checked)
+    } else {
+        // Some parts are looked at more than once, such as what a method is called on.
+        let mut seen = std::collections::BTreeSet::new();
+        errors.retain(|e| seen.insert((e.span, e.msg.clone())));
+        Err(errors)
+    }
+}
+
+/// What the types of a program say about themselves, and the signatures of its functions. The
+/// functions add the rest to the `Checked`.
+fn tables(program: &Program, registry: &crate::mono::TraitRegistry) -> (Checked, Vec<CheckError>) {
     let mut structs: HashMap<String, Vec<(String, Type)>> = HashMap::new();
     let mut fns: HashMap<String, FnSig> = HashMap::new();
     let mut errors: Vec<CheckError> = Vec::new();
@@ -4468,11 +4696,11 @@ pub fn check(
         }
     }
 
-    let mut checked = Checked {
+    let checked = Checked {
         ops: HashMap::new(),
         specialized: registry.specialized.clone(),
         values: HashMap::new(),
-        consts: consts.clone(),
+        consts,
         proved_bounds: std::collections::HashSet::new(),
         vec_reads: std::collections::HashSet::new(),
         steady: HashSet::new(),
@@ -4482,10 +4710,10 @@ pub fn check(
         analysis: HashMap::new(),
         type_traits: registry.type_traits.clone(),
         traits: registry.traits.clone(),
-        structs: structs.clone(),
+        structs,
         opaque,
-        enums: enums.clone(),
-        fns: fns.clone(),
+        enums,
+        fns,
         main_ret: Type::Unit,
         main_fails: false,
         reports: Vec::new(),
@@ -4493,343 +4721,314 @@ pub fn check(
         thread_reads: std::collections::HashSet::new(),
         vacant: HashMap::new(),
     };
-    let mut closures: Vec<(Type, Vec<Type>)> = Vec::new();
-    let mut thread_values: Vec<ThreadValue> = Vec::new();
-    let library = crate::loader::std_files();
+    (checked, errors)
+}
 
-    let mut has_main = false;
-
-    // Every function, so call-site precondition checks can look up callees.
-    let fn_decls: HashMap<String, &FnDecl> = program
-        .items
-        .iter()
-        .filter_map(|i| match i {
-            Item::Fn(f) => Some((f.name.clone(), f)),
-            _ => None,
-        })
-        .collect();
-
-    let refinements: HashMap<String, usize> = fn_decls.values()
-        .filter(|f| !f.refined_params.is_empty())
-        .map(|f| (f.name.clone(), f.refined_params.len())).collect();
-    let logic = crate::logic::logic(&fn_decls, &checked.structs, &checked.enums);
-
-    for item in &program.items {
-        if let Item::Fn(f) = item {
-            if f.is_rust() {
-                if let Err(msg) = checked.fits_rust(f) {
-                    errors.push(CheckError { span: f.span, msg });
-                }
-            }
-            if f.name == "main" {
-                has_main = true;
-                checked.main_ret = f.ret.clone();
-                if let Type::App(base, targs) = unnamed(&f.ret, registry) {
-                    checked.main_fails = is_std_enum(&base, "Result");
-                    let err = match &f.ret {
-                        Type::Named(n) => checked.enums.get(n).and_then(|vs| vs.iter().find(|(v, _)| v == "Err")).map(|(_, p)| p[0].clone()),
-                        _ => None,
-                    };
-                    let hidden = |t: &Type| {
-                        matches!(t, Type::Fn(..) | Type::Thread) || matches!(t, Type::App(b, _) if b == "Buffer") || matches!(t, Type::Named(n) if checked.opaque.contains_key(n))
-                    };
-                    if checked.main_fails && err.is_some_and(|t| type_contains(&t, &checked.structs, &checked.enums, &hidden)) {
-                        errors.push(CheckError { span: f.span, msg: format!("`main` cannot fail with a `{}`, which cannot be printed", targs[1]) });
-                    }
-                    if is_std_enum(&base, "Maybe") {
-                        errors.push(CheckError {
-                            span: f.span,
-                            msg: "`main` cannot return a `Maybe`: a `No` would not say what failed; return a `Result`".to_string(),
-                        });
-                    }
-                }
-            }
-            let mut pending_reports: Vec<ContractReport> = Vec::new();
-            let mut ctx = FnCtx {
-                decls: &fn_decls,
-                refinements: &refinements,
-                refined_calls: Vec::new(),
-                checked: &checked,
-                scopes: vec![Rc::default()],
-                borrows: Vec::new(),
-                literal_at: HashMap::new(),
-                ret: f.ret.clone(),
-                errors: Vec::new(),
-                in_loop: 0,
-                spawn_joined: false,
-                closures: Vec::new(),
-                around: Vec::new(),
-                writes: HashMap::new(),
-                tasks: std::collections::HashSet::new(),
-                thread_values: Vec::new(),
-                thread_reads: Vec::new(),
-                loop_exits: Vec::new(),
-                locals: LocalTypes::default(),
-                literal_as: HashMap::new(),
-                rewrites: HashMap::new(),
-                foreign: program.foreign,
-                ops: HashMap::new(),
-                asked: HashMap::new(),
-                moves: std::collections::HashSet::new(),
-                vec_reads: std::collections::HashSet::new(),
-                steady: HashSet::new(),
-                methods: HashMap::new(),
-                fn_name: f.name.clone(),
-                view_site: 0,
-                registry,
-                wanted: HashMap::new(),
-                builtin: None,
-                gives: Vec::new(),
-                holes: Default::default(),
-                vacant: HashMap::new(),
-                looped: 0,
-            };
-            for (pname, pty) in &f.params {
-                let mutable = matches!(pty, Type::Ref(_, true));
-                ctx.declare(pname, pty.clone(), mutable, f.span);
-                if matches!(pty, Type::Ref(_, false)) {
-                    ctx.lookup_mut(pname).unwrap().origin = Some(origin::Origin {
-                        root: pname.clone(), parameter: origin::signature(f),
-                    });
-                }
-            }
-
-            // `ensures` is checked at every `return`, where a local of the same
-            // name would stand in for the parameter.
-            let hidden = crate::range::declared_names(&f.body);
-            for c in &f.ensures {
-                for n in crate::range::clause_names(c) {
-                    if n != "result" && hidden.contains(&n) {
-                        ctx.err(c.span, format!("`{}` is used in `ensures`, so the body cannot declare another `{}`; rename the local", n, n));
-                    }
-                }
-            }
-
-            for (clause, &slot) in f.requires.iter().zip(&f.refined_params) {
-                let names = crate::range::clause_names(clause);
-                if !names.contains(&f.params[slot].0) || f.params[slot+1..].iter().any(|(n,_)| names.contains(n)) {
-                    ctx.err(clause.span, "a parameter refinement must mention its own parameter and cannot use later parameters");
-                }
-            }
-            if f.refined_result && (f.ret == Type::Unit || !crate::range::clause_names(&f.ensures[0]).contains("result")) {
-                ctx.err(f.ensures[0].span, "a return refinement needs a non-unit result and must mention `result`");
-            }
-
-            // Contracts: requires sees parameters; ensures also sees `result`.
-            for c in &f.requires {
-                ctx.plain(c, "`requires`");
-                let t = ctx.expr(c);
-                if t != Type::Bool && t != Type::Never {
-                    ctx.err(c.span, format!("`requires` must be bool, found `{}`", t));
-                }
-                let req_proved = const_eval(c) == Some(true);
-                pending_reports.push(ContractReport {
-                    span: c.span,
-                    fn_name: f.name.clone(),
-                    kind: "requires",
-                    text: expr_source(c),
-                    status: if req_proved { ContractStatus::Proved } else { ContractStatus::Runtime },
-                    rule: if req_proved { "constant" } else { "runtime" },
-                    id: String::new(),
-                });
-                // Re-declare params: checking a contract may have "moved" them.
-                for (pname, pty) in &f.params {
-                    if let Some(v) = ctx.lookup_mut(pname) {
-                        v.moved = None;
-                        let _ = pty;
-                    }
-                }
-            }
-            for c in &f.ensures {
-                ctx.push_scope();
-                ctx.declare("result", f.ret.clone(), false, f.span);
-                ctx.plain(c, "`ensures`");
-                let t = ctx.expr(c);
-                if t != Type::Bool && t != Type::Never {
-                    ctx.err(c.span, format!("`ensures` must be bool, found `{}`", t));
-                }
-                ctx.pop_scope();
-                for (pname, pty) in &f.params {
-                    if let Some(v) = ctx.lookup_mut(pname) {
-                        v.moved = None;
-                        let _ = pty;
-                    }
-                }
-            }
-
-            if f.is_extern {
-                errors.extend(ctx.errors);
-                continue;
-            }
-            ctx.block(&f.body);
-            if f.ret != Type::Unit && !always_returns(&f.body) {
-                ctx.err(f.body.span, format!("function `{}` must return a value of type `{}`", f.name, f.ret));
-            }
-            // The round is repeated with the types found, or has failed: there is
-            // nothing to prove about it.
-            let unfinished = ctx.close();
-            errors.extend(ctx.errors);
-            if unfinished {
-                continue;
-            }
-            let rewrites = ctx.rewrites;
-            let ops = ctx.ops;
-            let vec_reads = ctx.vec_reads;
-            let steady = ctx.steady;
-            let methods = ctx.methods;
-            let moves = ctx.moves;
-            let vacant = ctx.vacant;
-            closures.extend(ctx.closures);
-            thread_values.extend(ctx.thread_values);
-            let thread_reads = ctx.thread_reads;
-            let locals = ctx.locals;
-            let refined_calls = ctx.refined_calls;
-            checked.values.extend(locals.values.iter().map(|(k, t)| (*k, t.clone())));
-            checked.rewrites.extend(rewrites);
-            checked.ops.extend(ops);
-            if registry.draft {
-                continue;
-            }
-            let requires_reports = std::mem::take(&mut pending_reports);
-            use crate::proof::Kind;
-            let known = crate::proof::Program { fns: &fn_decls, consts: &consts, structs: &checked.structs, enums: &checked.enums, logic: &logic };
-            // The analysis finds proofs, the checker decides.
-            let prove = |ask| {
-                let mut facts = crate::range::analyze(f, &fn_decls, &consts, &locals, ask);
-                let guesses = std::mem::take(&mut facts.guesses);
-                let mut finder = crate::evidence::Finder { guesses: guesses.clone() };
-                let believed = |span| ask && !facts.invariant_errors.iter().any(|(s, _)| *s == span);
-                let (obligations, _) = crate::proof::check(f, known, &locals, &mut finder, &believed, false);
-                (facts, guesses, obligations)
-            };
-            let mut found = prove(false);
-            // An external solver gives no evidence: what only it proved is trusted. It is
-            // slow to start, so it is asked where a claim stays open without it, and not about
-            // the library: a web server would start it 54 times.
-            let trusts = !library.get(f.span.file as usize).copied().unwrap_or(false) && crate::range::has_solver();
-            if trusts && is_open(f, &found.0, &found.2) {
-                found = prove(true);
-            }
-            let (mut range_facts, guesses, obligations) = found;
-            let mut confirmed: HashMap<(Kind, (usize, usize)), (bool, String)> = HashMap::new();
-            let (contracts, checks): (Vec<_>, Vec<_>) =
-                obligations.into_iter().partition(|o| matches!(o.kind, Kind::Call | Kind::Assert | Kind::Ensures | Kind::Invariant));
-            let ids = crate::evidence::ids(&f.name, &contracts);
-            for (o, id) in contracts.iter().zip(ids).chain(checks.iter().map(|o| (o, String::new()))) {
-                match o.kind {
-                    Kind::Bounds if o.proved => {
-                        checked.proved_bounds.insert(o.place.0);
-                    }
-                    Kind::Arithmetic if o.proved => {
-                        checked.proved_arith.insert(o.place.0);
-                    }
-                    Kind::Invariant => {
-                        // Nothing checks it while the program runs, so it must be proved.
-                        if o.given {
-                            range_facts.invariant_errors.retain(|(span, _)| *span != o.span);
-                        } else if !trusts && !range_facts.invariant_errors.iter().any(|(span, _)| *span == o.span) {
-                            let text = expr_source(o.at);
-                            range_facts.invariant_errors.push((o.span, format!("loop invariant `{}` could not be proved", text)));
-                        }
-                    }
-                    _ => {}
-                }
-                confirmed.insert((o.kind, o.place), (o.proved, id));
-            }
-            // Require kernel evidence even when an optional solver is installed.
-            // Missing obligations (e.g. an opaque closure body) fail closed.
-            for (name, address, span) in refined_calls {
-                for i in 0..refinements[&name] {
-                    if !matches!(confirmed.get(&(Kind::Call, (address, i))), Some((true, _))) {
-                        let clause = expr_source(&fn_decls[&name].requires[i]);
-                        errors.push(CheckError { span, msg: format!("cannot prove argument refinement of `{name}`: `{clause}`") });
-                    }
-                }
-            }
-            if f.refined_result {
-                let clause = &f.ensures[0];
-                if !matches!(confirmed.get(&(Kind::Ensures, (clause as *const Expr as usize, 0))), Some((true, _))) {
-                    errors.push(CheckError { span: clause.span, msg: format!("cannot prove result refinement of `{}`: `{}`", f.name, expr_source(clause)) });
-                }
-            }
-            let verdict = |kind, place, rule: &'static str| {
-                let (proved, id) = confirmed.get(&(kind, place)).cloned().unwrap_or_default();
-                let rule = match rule {
-                    "smt" if !proved && trusts => "smt",
-                    "interval" | "constant" if proved => rule,
-                    _ if proved => "linear",
-                    _ => "runtime",
-                };
-                (if rule == "runtime" { ContractStatus::Runtime } else { ContractStatus::Proved }, rule, id)
-            };
-            for (span, msg) in &range_facts.invariant_errors {
-                errors.push(CheckError { span: *span, msg: msg.clone() });
-            }
-            for ob in &range_facts.call_obligations {
-                if ob.violated {
-                    errors.push(CheckError {
-                        span: ob.span,
-                        msg: format!("precondition of `{}` cannot hold here: `{}` is false", ob.callee, ob.clause),
-                    });
-                }
-                let (status, rule, id) = verdict(Kind::Call, ob.place, ob.rule);
-                pending_reports.push(ContractReport {
-                    span: ob.span,
-                    fn_name: format!("{} -> {}", f.name, ob.callee),
-                    kind: "call",
-                    text: ob.clause.clone(),
-                    status,
-                    rule,
-                    id,
-                });
-            }
-            for (place, span, text, rule) in &range_facts.asserts {
-                let (status, rule, id) = verdict(Kind::Assert, (*place, 0), rule);
-                pending_reports.push(ContractReport { span: *span, fn_name: f.name.clone(), kind: "assert", text: text.clone(), status, rule, id });
-            }
-            pending_reports.extend(requires_reports);
-            for (ci, c) in f.ensures.iter().enumerate() {
-                let found = if const_eval(c) == Some(true) { "constant" } else { range_facts.ensures_rules[ci] };
-                let (status, rule, id) = verdict(Kind::Ensures, (c as *const Expr as usize, ci), found);
-                pending_reports.push(ContractReport {
-                    span: c.span,
-                    fn_name: f.name.clone(),
-                    kind: "ensures",
-                    text: expr_source(c),
-                    status,
-                    rule,
-                    id,
-                });
-            }
-            checked.analysis.insert(f.name.clone(), std::sync::Arc::new((locals, guesses)));
-            checked.vec_reads.extend(vec_reads);
-            checked.steady.extend(steady);
-            checked.methods.extend(methods);
-            checked.moves.extend(moves);
-            checked.vacant.extend(vacant);
-            checked.thread_reads.extend(thread_reads);
-            checked.reports.extend(pending_reports);
+/// What only the whole program can say about `f`: whether Rust can have what crosses to it,
+/// and how `main` ends.
+fn of_program(f: &FnDecl, registry: &crate::mono::TraitRegistry, checked: &mut Checked, errors: &mut Vec<CheckError>) {
+    if f.is_rust() {
+        if let Err(msg) = checked.fits_rust(f) {
+            errors.push(CheckError { span: f.span, msg });
         }
     }
+    if f.name != "main" {
+        return;
+    }
+    checked.main_ret = f.ret.clone();
+    if let Type::App(base, targs) = unnamed(&f.ret, registry) {
+        checked.main_fails = is_std_enum(&base, "Result");
+        let err = match &f.ret {
+            Type::Named(n) => checked.enums.get(n).and_then(|vs| vs.iter().find(|(v, _)| v == "Err")).map(|(_, p)| p[0].clone()),
+            _ => None,
+        };
+        let hidden = |t: &Type| {
+            matches!(t, Type::Fn(..) | Type::Thread) || matches!(t, Type::App(b, _) if b == "Buffer") || matches!(t, Type::Named(n) if checked.opaque.contains_key(n))
+        };
+        if checked.main_fails && err.is_some_and(|t| type_contains(&t, &checked.structs, &checked.enums, &hidden)) {
+            errors.push(CheckError { span: f.span, msg: format!("`main` cannot fail with a `{}`, which cannot be printed", targs[1]) });
+        }
+        if is_std_enum(&base, "Maybe") {
+            errors.push(CheckError {
+                span: f.span,
+                msg: "`main` cannot return a `Maybe`: a `No` would not say what failed; return a `Result`".to_string(),
+            });
+        }
+    }
+}
 
-    for v in &thread_values {
-        if let Some(problem) = hidden_from_threads(&v.ty, &checked, &closures, &mut Vec::new()) {
+/// What the functions give to threads, now that every closure of the program is known.
+fn between_threads<'t>(all: impl Iterator<Item = &'t Typed> + Clone, checked: &Checked, errors: &mut Vec<CheckError>) {
+    let all = all.filter(|t| !t.unfinished);
+    if all.clone().all(|t| t.thread_values.is_empty()) {
+        return;
+    }
+    let closures: Vec<(Type, Vec<Type>)> = all.clone().flat_map(|t| t.closures.iter().cloned()).collect();
+    for v in all.flat_map(|t| &t.thread_values) {
+        if let Some(problem) = hidden_from_threads(&v.ty, checked, &closures, &mut Vec::new()) {
             errors.push(CheckError { span: v.span, msg: format!("cannot give {} to a thread: {}", v.what, problem) });
         }
     }
+}
 
-    if !has_main {
-        errors.push(CheckError { span: Span::default(), msg: "no `main` function; add `fn main() { }`, or `--lib` to check a file without one".to_string() });
+/// The types in one function.
+fn typed(f: &FnDecl, whole: &Whole) -> Typed {
+    let Whole { registry, checked, .. } = *whole;
+    let mut pending_reports: Vec<ContractReport> = Vec::new();
+    let mut ctx = FnCtx {
+        decls: &whole.decls,
+        refinements: &whole.refinements,
+        refined_calls: Vec::new(),
+        infers: Infers::default(),
+        looked_around: Default::default(),
+        checked,
+        scopes: vec![Rc::default()],
+        borrows: Vec::new(),
+        literal_at: HashMap::new(),
+        ret: f.ret.clone(),
+        errors: Vec::new(),
+        in_loop: 0,
+        spawn_joined: false,
+        closures: Vec::new(),
+        around: Vec::new(),
+        writes: HashMap::new(),
+        tasks: std::collections::HashSet::new(),
+        thread_values: Vec::new(),
+        thread_reads: Vec::new(),
+        loop_exits: Vec::new(),
+        locals: LocalTypes::default(),
+        literal_as: HashMap::new(),
+        rewrites: HashMap::new(),
+        foreign: whole.foreign,
+        ops: HashMap::new(),
+        asked: HashMap::new(),
+        moves: std::collections::HashSet::new(),
+        vec_reads: std::collections::HashSet::new(),
+        steady: HashSet::new(),
+        methods: HashMap::new(),
+        fn_name: f.name.clone(),
+        view_site: 0,
+        registry,
+        wanted: HashMap::new(),
+        builtin: None,
+        gives: Vec::new(),
+        holes: Default::default(),
+        vacant: HashMap::new(),
+        looped: 0,
+    };
+    for (pname, pty) in &f.params {
+        let mutable = matches!(pty, Type::Ref(_, true));
+        ctx.declare(pname, pty.clone(), mutable, f.span);
+        if matches!(pty, Type::Ref(_, false)) {
+            ctx.lookup_mut(pname).unwrap().origin = Some(origin::Origin {
+                root: pname.clone(), parameter: origin::signature(f),
+            });
+        }
     }
 
-    if errors.is_empty() {
-        Ok((checked, errors))
-    } else {
-        // Some parts are looked at more than once, such as what a method is called on.
-        let mut seen = std::collections::BTreeSet::new();
-        errors.retain(|e| seen.insert((e.span, e.msg.clone())));
-        Err(errors)
+    // `ensures` is checked at every `return`, where a local of the same
+    // name would stand in for the parameter.
+    let hidden = crate::range::declared_names(&f.body);
+    for c in &f.ensures {
+        for n in crate::range::clause_names(c) {
+            if n != "result" && hidden.contains(&n) {
+                ctx.err(c.span, format!("`{}` is used in `ensures`, so the body cannot declare another `{}`; rename the local", n, n));
+            }
+        }
     }
+
+    for (clause, &slot) in f.requires.iter().zip(&f.refined_params) {
+        let names = crate::range::clause_names(clause);
+        if !names.contains(&f.params[slot].0) || f.params[slot+1..].iter().any(|(n,_)| names.contains(n)) {
+            ctx.err(clause.span, "a parameter refinement must mention its own parameter and cannot use later parameters");
+        }
+    }
+    if f.refined_result && (f.ret == Type::Unit || !crate::range::clause_names(&f.ensures[0]).contains("result")) {
+        ctx.err(f.ensures[0].span, "a return refinement needs a non-unit result and must mention `result`");
+    }
+
+    // Contracts: requires sees parameters; ensures also sees `result`.
+    for c in &f.requires {
+        ctx.plain(c, "`requires`");
+        let t = ctx.expr(c);
+        if t != Type::Bool && t != Type::Never {
+            ctx.err(c.span, format!("`requires` must be bool, found `{}`", t));
+        }
+        let req_proved = const_eval(c) == Some(true);
+        pending_reports.push(ContractReport {
+            span: c.span,
+            fn_name: f.name.clone(),
+            kind: "requires",
+            text: expr_source(c),
+            status: if req_proved { ContractStatus::Proved } else { ContractStatus::Runtime },
+            rule: if req_proved { "constant" } else { "runtime" },
+            id: String::new(),
+        });
+        // Re-declare params: checking a contract may have "moved" them.
+        for (pname, pty) in &f.params {
+            if let Some(v) = ctx.lookup_mut(pname) {
+                v.moved = None;
+                let _ = pty;
+            }
+        }
+    }
+    for c in &f.ensures {
+        ctx.push_scope();
+        ctx.declare("result", f.ret.clone(), false, f.span);
+        ctx.plain(c, "`ensures`");
+        let t = ctx.expr(c);
+        if t != Type::Bool && t != Type::Never {
+            ctx.err(c.span, format!("`ensures` must be bool, found `{}`", t));
+        }
+        ctx.pop_scope();
+        for (pname, pty) in &f.params {
+            if let Some(v) = ctx.lookup_mut(pname) {
+                v.moved = None;
+                let _ = pty;
+            }
+        }
+    }
+
+    let mut unfinished = true;
+    if !f.is_extern {
+        ctx.block(&f.body);
+        if f.ret != Type::Unit && !always_returns(&f.body) {
+            ctx.err(f.body.span, format!("function `{}` must return a value of type `{}`", f.name, f.ret));
+        }
+        unfinished = ctx.close();
+    }
+    Typed {
+        errors: ctx.errors,
+        infers: ctx.infers,
+        unfinished,
+        looked_around: ctx.looked_around.get(),
+        closures: ctx.closures,
+        thread_values: ctx.thread_values,
+        thread_reads: ctx.thread_reads,
+        rewrites: ctx.rewrites,
+        ops: ctx.ops,
+        vec_reads: ctx.vec_reads,
+        steady: ctx.steady,
+        methods: ctx.methods,
+        moves: ctx.moves,
+        vacant: ctx.vacant,
+        locals: ctx.locals,
+        refined_calls: ctx.refined_calls,
+        requires: pending_reports,
+    }
+}
+
+/// The proofs of one function whose types are right. `None` if a claim stays open that a
+/// solver could be asked about, unless `ask`: then it is.
+fn judged(f: &FnDecl, whole: &Whole, grounds: &Grounds, types: &Typed, ask: bool) -> Option<Judged> {
+    let Whole { checked, decls: fn_decls, refinements, .. } = whole;
+    let Typed { locals, refined_calls, requires, .. } = types;
+    let mut done = Judged::default();
+    let errors = &mut done.errors;
+    let pending_reports = &mut done.reports;
+    use crate::proof::Kind;
+    let known = crate::proof::Program { fns: fn_decls, consts: &checked.consts, structs: &checked.structs, enums: &checked.enums, logic: &grounds.logic };
+    // The analysis finds proofs, the checker decides.
+    let mut range_facts = crate::range::analyze(f, fn_decls, &checked.consts, locals, ask);
+    let guesses = std::mem::take(&mut range_facts.guesses);
+    let mut finder = crate::evidence::Finder { guesses: guesses.clone() };
+    let believed = |span| ask && !range_facts.invariant_errors.iter().any(|(s, _)| *s == span);
+    let (obligations, _) = crate::proof::check(f, known, locals, &mut finder, &believed, false);
+    // An external solver gives no evidence: what only it proved is trusted. It is
+    // slow to start, so it is asked where a claim stays open without it, and not about
+    // the library: a web server would start it 54 times.
+    let trusts = grounds.has_solver && !grounds.library.get(f.span.file as usize).copied().unwrap_or(false);
+    if trusts && !ask && is_open(f, &range_facts, &obligations) {
+        return None;
+    }
+    let mut confirmed: HashMap<(Kind, (usize, usize)), (bool, String)> = HashMap::new();
+    let (contracts, checks): (Vec<_>, Vec<_>) =
+        obligations.into_iter().partition(|o| matches!(o.kind, Kind::Call | Kind::Assert | Kind::Ensures | Kind::Invariant));
+    let ids = crate::evidence::ids(&f.name, &contracts);
+    for (o, id) in contracts.iter().zip(ids).chain(checks.iter().map(|o| (o, String::new()))) {
+        match o.kind {
+            Kind::Bounds if o.proved => done.proved_bounds.push(o.place.0),
+            Kind::Arithmetic if o.proved => done.proved_arith.push(o.place.0),
+            Kind::Invariant => {
+                // Nothing checks it while the program runs, so it must be proved.
+                if o.given {
+                    range_facts.invariant_errors.retain(|(span, _)| *span != o.span);
+                } else if !trusts && !range_facts.invariant_errors.iter().any(|(span, _)| *span == o.span) {
+                    let text = expr_source(o.at);
+                    range_facts.invariant_errors.push((o.span, format!("loop invariant `{}` could not be proved", text)));
+                }
+            }
+            _ => {}
+        }
+        confirmed.insert((o.kind, o.place), (o.proved, id));
+    }
+    // Require kernel evidence even when an optional solver is installed.
+    // Missing obligations (e.g. an opaque closure body) fail closed.
+    for (name, address, span) in refined_calls {
+        for i in 0..refinements[name] {
+            if !matches!(confirmed.get(&(Kind::Call, (*address, i))), Some((true, _))) {
+                let clause = expr_source(&fn_decls[name].requires[i]);
+                errors.push(CheckError { span: *span, msg: format!("cannot prove argument refinement of `{name}`: `{clause}`") });
+            }
+        }
+    }
+    if f.refined_result {
+        let clause = &f.ensures[0];
+        if !matches!(confirmed.get(&(Kind::Ensures, (clause as *const Expr as usize, 0))), Some((true, _))) {
+            errors.push(CheckError { span: clause.span, msg: format!("cannot prove result refinement of `{}`: `{}`", f.name, expr_source(clause)) });
+        }
+    }
+    let verdict = |kind, place, rule: &'static str| {
+        let (proved, id) = confirmed.get(&(kind, place)).cloned().unwrap_or_default();
+        let rule = match rule {
+            "smt" if !proved && trusts => "smt",
+            "interval" | "constant" if proved => rule,
+            _ if proved => "linear",
+            _ => "runtime",
+        };
+        (if rule == "runtime" { ContractStatus::Runtime } else { ContractStatus::Proved }, rule, id)
+    };
+    for (span, msg) in &range_facts.invariant_errors {
+        errors.push(CheckError { span: *span, msg: msg.clone() });
+    }
+    for ob in &range_facts.call_obligations {
+        if ob.violated {
+            errors.push(CheckError {
+                span: ob.span,
+                msg: format!("precondition of `{}` cannot hold here: `{}` is false", ob.callee, ob.clause),
+            });
+        }
+        let (status, rule, id) = verdict(Kind::Call, ob.place, ob.rule);
+        pending_reports.push(ContractReport {
+            span: ob.span,
+            fn_name: format!("{} -> {}", f.name, ob.callee),
+            kind: "call",
+            text: ob.clause.clone(),
+            status,
+            rule,
+            id,
+        });
+    }
+    for (place, span, text, rule) in &range_facts.asserts {
+        let (status, rule, id) = verdict(Kind::Assert, (*place, 0), rule);
+        pending_reports.push(ContractReport { span: *span, fn_name: f.name.clone(), kind: "assert", text: text.clone(), status, rule, id });
+    }
+    pending_reports.extend(requires.iter().cloned());
+    for (ci, c) in f.ensures.iter().enumerate() {
+        let found = if const_eval(c) == Some(true) { "constant" } else { range_facts.ensures_rules[ci] };
+        let (status, rule, id) = verdict(Kind::Ensures, (c as *const Expr as usize, ci), found);
+        pending_reports.push(ContractReport {
+            span: c.span,
+            fn_name: f.name.clone(),
+            kind: "ensures",
+            text: expr_source(c),
+            status,
+            rule,
+            id,
+        });
+    }
+    done.guesses = guesses;
+    Some(done)
 }
 
 /// Something that `spawn` gives to a thread, to be checked once every closure

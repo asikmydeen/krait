@@ -4,9 +4,10 @@
 //!
 //! Type arguments may be written (`id<i64>(x)`) or left out (`id(x)`). Finding
 //! the latter needs types, so the checker does it: it records what it inferred
-//! in `TraitRegistry::found`, and the program is expanded again with that,
-//! until nothing new turns up. A generic function that is never called is dropped and its body is
-//! never checked - the same trade-off C++ templates make.
+//! for each function, and the program is expanded again with that, until nothing new turns up.
+//! A function for which nothing was found stays as it is, at the same addresses, so what the
+//! checker knows about it stays true: see `Expanded`. A generic function that is never called
+//! is dropped and its body is never checked - the same trade-off C++ templates make.
 
 use crate::ast::*;
 use std::collections::{HashMap, HashSet};
@@ -43,15 +44,8 @@ pub struct TraitRegistry {
     pub specialized: HashMap<String, (String, Vec<Type>)>,
     /// Inferred so far; monomorphization uses these.
     pub inferred: Inferred,
-    /// Newly inferred by the last check.
-    pub found: std::cell::RefCell<Inferred>,
-    /// The same, from integer literals alone. Anything else that is found may still
-    /// ask for another number type, so these wait for a round without it.
-    pub literals: std::cell::RefCell<Inferred>,
     /// For type arguments a later use decided, that use.
-    pub decided: std::cell::RefCell<HashMap<(String, Span), Span>>,
-    /// Method calls (by address) that are calls of a string builtin.
-    pub string_methods: std::cell::RefCell<HashMap<usize, &'static str>>,
+    pub decided: HashMap<(String, Span), Span>,
     /// Another check follows, so this one proves nothing.
     pub draft: bool,
 }
@@ -75,8 +69,32 @@ pub struct TraitMethodSig {
     pub self_mut: Option<bool>,
 }
 
+/// What a function needs a copy of, which another one may have asked for already.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Ask {
+    Type(String, Vec<Type>),
+    Function(String, Vec<Type>),
+    /// The full name, the generic one and the types.
+    Method(String, String, Vec<Type>),
+}
+
+/// The functions that `monomorphize` gave in the last round. What one becomes depends on the
+/// source and on the type arguments inferred in it, so the others are taken as they are. What
+/// they ask for is asked for again, in the same order: the result is that of a new start.
+pub struct Expanded {
+    /// The implementations of traits before generic types add theirs.
+    type_traits: HashSet<(String, String)>,
+    /// Methods with type parameters of their own, as generic functions.
+    methods: Vec<FnDecl>,
+    fns: HashMap<String, (Option<FnDecl>, Vec<Ask>)>,
+}
+
 struct Mono<'a> {
     traits: &'a TraitRegistry,
+    kept: &'a mut HashMap<String, (Option<FnDecl>, Vec<Ask>)>,
+    /// What the function being expanded asks for, each once.
+    asks: Vec<Ask>,
+    asked: HashSet<Ask>,
     /// Trait implementations, including ones created for generic impls.
     type_traits: HashSet<(String, String)>,
     generic: HashMap<String, &'a FnDecl>,
@@ -102,18 +120,47 @@ struct Mono<'a> {
     enum_specs: Vec<EnumDecl>,
 }
 
-pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Program, Vec<MonoError>> {
-    let mut generic = HashMap::new();
-    // In `impl<T> Type<T>`, a method with parameters of its own has those of the type too.
-    let mut methods = Vec::new();
-    for t in traits.templates.iter().filter(|t| t.trait_name.is_none()) {
-        for m in t.methods.iter().filter(|m| !m.type_params.is_empty()) {
-            let mut m = m.clone();
-            m.name = format!("{}::{}", t.base, m.name);
-            m.type_params.splice(0..0, t.params.iter().map(|p| (p.clone(), Vec::new())));
-            methods.push(m);
+impl Expanded {
+    pub fn new(traits: &TraitRegistry) -> Expanded {
+        // In `impl<T> Type<T>`, a method with parameters of its own has those of the type too.
+        let mut methods = Vec::new();
+        for t in traits.templates.iter().filter(|t| t.trait_name.is_none()) {
+            for m in t.methods.iter().filter(|m| !m.type_params.is_empty()) {
+                let mut m = m.clone();
+                m.name = format!("{}::{}", t.base, m.name);
+                m.type_params.splice(0..0, t.params.iter().map(|p| (p.clone(), Vec::new())));
+                methods.push(m);
+            }
+        }
+        Expanded { type_traits: traits.type_traits.clone(), methods, fns: HashMap::new() }
+    }
+
+    /// Takes the functions of a round back, but for those that the next one makes anew.
+    pub fn keep(&mut self, program: Program, found: &Inferred) {
+        // Two of one name are an error, and each has a tree of its own.
+        let mut twice = Vec::new();
+        for item in program.items {
+            let Item::Fn(f) = item else { continue };
+            if let Some((place, _)) = self.fns.get_mut(&f.name) {
+                if let Some(other) = place.replace(f) {
+                    twice.push(other.name);
+                }
+            }
+        }
+        for name in twice.iter().chain(found.keys().map(|(name, _)| name)) {
+            self.fns.remove(name);
         }
     }
+
+    /// `program` with a copy of each generic function, type and method for the types it is used with.
+    pub fn monomorphize(&mut self, program: &Program, traits: &mut TraitRegistry) -> Result<Program, Vec<MonoError>> {
+        traits.type_traits = self.type_traits.clone();
+        monomorphize(program, traits, &self.methods, &mut self.fns)
+    }
+}
+
+fn monomorphize(program: &Program, traits: &mut TraitRegistry, methods: &[FnDecl], kept: &mut HashMap<String, (Option<FnDecl>, Vec<Ask>)>) -> Result<Program, Vec<MonoError>> {
+    let mut generic: HashMap<String, &FnDecl> = HashMap::new();
     generic.extend(methods.iter().map(|m: &FnDecl| (m.name.clone(), m)));
     let mut generic_structs = HashMap::new();
     let mut generic_enums = HashMap::new();
@@ -132,22 +179,28 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
         }
     }
 
-    for (name, f) in &generic {
-        let params = f.type_params.iter().map(|(n, _)| n.clone()).collect();
-        let shape = Generic::Fn(f.params.clone(), f.ret.clone());
-        traits.generics.insert(name.clone(), (params, shape));
-    }
-    for (name, s) in &generic_structs {
-        traits.generics.insert(name.clone(), (s.type_params.clone(), Generic::Struct(s.fields.clone())));
-        traits.defaults.insert(name.clone(), s.defaults.clone());
-    }
-    for (name, e) in &generic_enums {
-        traits.generics.insert(name.clone(), (e.type_params.clone(), Generic::Enum(e.variants.clone())));
-        traits.defaults.insert(name.clone(), e.defaults.clone());
+    // These are the same in each round.
+    if traits.generics.is_empty() {
+        for (name, f) in &generic {
+            let params = f.type_params.iter().map(|(n, _)| n.clone()).collect();
+            let shape = Generic::Fn(f.params.clone(), f.ret.clone());
+            traits.generics.insert(name.clone(), (params, shape));
+        }
+        for (name, s) in &generic_structs {
+            traits.generics.insert(name.clone(), (s.type_params.clone(), Generic::Struct(s.fields.clone())));
+            traits.defaults.insert(name.clone(), s.defaults.clone());
+        }
+        for (name, e) in &generic_enums {
+            traits.generics.insert(name.clone(), (e.type_params.clone(), Generic::Enum(e.variants.clone())));
+            traits.defaults.insert(name.clone(), e.defaults.clone());
+        }
     }
     let type_traits_snapshot = traits.type_traits.clone();
     let mut mono = Mono {
         traits,
+        kept,
+        asks: Vec::new(),
+        asked: HashSet::new(),
         type_traits: type_traits_snapshot,
         generic,
         cur_fn: String::new(),
@@ -173,8 +226,7 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
     for item in &program.items {
         match item {
             Item::Fn(f) if f.type_params.is_empty() => {
-                let mut f = f.clone();
-                mono.expand_fn(&mut f);
+                let f = mono.expanded(&f.name, |_| f.clone());
                 out.items.push(Item::Fn(f));
             }
             Item::Fn(_) => {}
@@ -230,13 +282,15 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
                     if !mono.generated_methods.insert(name.clone()) {
                         continue;
                     }
-                    let subst: HashMap<String, Type> =
-                        tpl.params.iter().cloned().zip(targs.iter().cloned()).collect();
-                    let mut inst = m.clone();
-                    inst.name = name;
-                    subst_fn(&mut inst, &subst);
-                    check_fn_types(&inst, &mut mono.errors);
-                    mono.expand_fn(&mut inst);
+                    let inst = mono.expanded(&name, |mono| {
+                        let subst: HashMap<String, Type> =
+                            tpl.params.iter().cloned().zip(targs.iter().cloned()).collect();
+                        let mut inst = m.clone();
+                        inst.name = name.clone();
+                        subst_fn(&mut inst, &subst);
+                        check_fn_types(&inst, &mut mono.errors);
+                        inst
+                    });
                     mono.specializations.push(inst);
                     progressed = true;
                 }
@@ -528,28 +582,88 @@ impl<'a> Mono<'a> {
                 }
             }
         }
-        let subst: HashMap<String, Type> = decl
-            .type_params
-            .iter()
-            .map(|(n, _)| n.clone())
-            .zip(targs.iter().cloned())
-            .collect();
+        let inst = self.expanded(&name, |mono| {
+            let subst: HashMap<String, Type> = decl
+                .type_params
+                .iter()
+                .map(|(n, _)| n.clone())
+                .zip(targs.iter().cloned())
+                .collect();
 
-        let mut inst = decl.clone();
-        inst.name = name;
-        inst.type_params.clear();
-        subst_fn(&mut inst, &subst);
-        check_fn_types(&inst, &mut self.errors);
-        // rustc makes a function of its own for each copy.
-        if let (true, Some(symbol)) = (inst.is_rust(), &inst.c_symbol) {
-            let types: Vec<String> = targs.iter().map(|t| crate::codegen_c::mangle(&t.to_string())).collect();
-            inst.c_symbol = Some(format!("{symbol}_of_{}", types.join("_")));
-        }
-        if let Some(f) = &mut inst.foreign {
-            f.types = decl.type_params.iter().map(|(n, _)| n.clone()).zip(targs.iter().cloned()).collect();
-        }
-        self.expand_fn(&mut inst);
+            let mut inst = decl.clone();
+            inst.name = name.clone();
+            inst.type_params.clear();
+            subst_fn(&mut inst, &subst);
+            check_fn_types(&inst, &mut mono.errors);
+            // rustc makes a function of its own for each copy.
+            if let (true, Some(symbol)) = (inst.is_rust(), &inst.c_symbol) {
+                let types: Vec<String> = targs.iter().map(|t| crate::codegen_c::mangle(&t.to_string())).collect();
+                inst.c_symbol = Some(format!("{symbol}_of_{}", types.join("_")));
+            }
+            if let Some(f) = &mut inst.foreign {
+                f.types = decl.type_params.iter().map(|(n, _)| n.clone()).zip(targs.iter().cloned()).collect();
+            }
+            inst
+        });
         self.specializations.push(inst);
+    }
+
+    /// The function `name` of the last round if that has not changed, or `make` with its
+    /// generic parts replaced.
+    fn expanded(&mut self, name: &str, make: impl FnOnce(&mut Self) -> FnDecl) -> FnDecl {
+        if let Some((place, asks)) = self.kept.get_mut(name) {
+            if let Some(f) = place.take() {
+                let asks = std::mem::take(asks);
+                asks.iter().for_each(|a| self.grant(a));
+                self.kept.insert(name.to_string(), (None, asks));
+                return f;
+            }
+        }
+        let mut f = make(self);
+        self.expand_fn(&mut f);
+        self.asked.clear();
+        let asks = std::mem::take(&mut self.asks);
+        self.kept.insert(name.to_string(), (None, asks));
+        f
+    }
+
+    /// Notes what the function being expanded needs, and sees to it that the program gets it.
+    fn ask(&mut self, a: Ask) {
+        if self.asked.insert(a.clone()) {
+            self.grant(&a);
+            self.asks.push(a);
+        }
+    }
+
+    fn grant(&mut self, a: &Ask) {
+        match a {
+            Ask::Type(base, ts) => {
+                if self.struct_generated.insert(spec_name(base, ts)) {
+                    if self.generic_enums.contains_key(base) {
+                        self.enum_worklist.push((base.clone(), ts.clone()));
+                    } else {
+                        self.struct_worklist.push((base.clone(), ts.clone()));
+                    }
+                }
+                if self.struct_generated.len() > 512 {
+                    self.errors.push(MonoError {
+                        span: Span::default(),
+                        msg: "generic struct specialization does not terminate (recursive type?)".to_string(),
+                    });
+                    self.struct_worklist.clear();
+                }
+            }
+            Ask::Function(base, ts) => {
+                if self.generated.insert(spec_name(base, ts)) {
+                    self.worklist.push((base.clone(), ts.clone()));
+                }
+            }
+            Ask::Method(full, generic, ts) => {
+                if self.generated.insert(full.clone()) {
+                    self.methods.push((full.clone(), generic.clone(), ts.clone()));
+                }
+            }
+        }
     }
 
     /// Replaces every `Type::App` with the name of its specialization,
@@ -568,23 +682,9 @@ impl<'a> Mono<'a> {
                 for a in args.iter_mut() {
                     self.mono_type(a);
                 }
-                let base = base.clone();
-                let ts = args.clone();
-                let spec = spec_name(&base, &ts);
-                if self.struct_generated.insert(spec.clone()) {
-                    if self.generic_enums.contains_key(&base) {
-                        self.enum_worklist.push((base, ts));
-                    } else {
-                        self.struct_worklist.push((base, ts));
-                    }
-                }
-                if self.struct_generated.len() > 512 {
-                    self.errors.push(MonoError {
-                        span: Span::default(),
-                        msg: "generic struct specialization does not terminate (recursive type?)".to_string(),
-                    });
-                    self.struct_worklist.clear();
-                }
+                let spec = spec_name(base, args);
+                let ask = Ask::Type(std::mem::take(base), std::mem::take(args));
+                self.ask(ask);
                 *t = Type::Named(spec);
             }
             Type::Array(el, _) => self.mono_type(el),
@@ -982,8 +1082,8 @@ impl<'a> Mono<'a> {
         let copy = spec_name(name, &targs[own.len()..]);
         let base = if own.is_empty() { of } else { of.split('<').next().unwrap_or(of) };
         let (full, generic) = (format!("{}::{}", of, copy), format!("{}::{}", base, name));
-        if self.generic.contains_key(&generic) && self.generated.insert(full.clone()) {
-            self.methods.push((full, generic, targs));
+        if self.generic.contains_key(&generic) {
+            self.ask(Ask::Method(full, generic, targs));
         }
         let (ExprKind::MethodCall(base, _, args) | ExprKind::GenericMethod(base, _, _, args)) = std::mem::replace(&mut e.kind, ExprKind::Bool(false)) else { return };
         e.kind = ExprKind::MethodCall(base, copy, args);
@@ -1005,10 +1105,8 @@ impl<'a> Mono<'a> {
                 // A variant of a generic enum: Maybe::Yes<i64>(x)
                 if let Some((enum_base, variant)) = base.rsplit_once("::") {
                     if self.generic_enums.contains_key(enum_base) && !self.generic.contains_key(&base) {
-                        let spec = format!("{}<{}>::{}", enum_base, ts.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", "), variant);
-                        if self.struct_generated.insert(format!("{}<{}>", enum_base, ts.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", "))) {
-                            self.enum_worklist.push((enum_base.to_string(), ts.clone()));
-                        }
+                        let spec = format!("{}::{}", spec_name(enum_base, &ts), variant);
+                        self.ask(Ask::Type(enum_base.to_string(), ts));
                         e.kind = ExprKind::Call(spec, args);
                         return self.expand_expr(e);
                     }
@@ -1030,8 +1128,8 @@ impl<'a> Mono<'a> {
                     }
                 }
                 let spec = spec_name(&base, &ts);
-                if ok && self.generated.insert(spec.clone()) {
-                    self.worklist.push((base, ts));
+                if ok {
+                    self.ask(Ask::Function(base, ts));
                 }
                 e.kind = ExprKind::Call(spec, args);
             }
@@ -1045,14 +1143,9 @@ impl<'a> Mono<'a> {
             }
             ExprKind::StructLit(name, targs, fields) => {
                 if !targs.is_empty() {
-                    let base = name.clone();
-                    let ts = targs.clone();
-                    let spec = spec_name(&base, &ts);
-                    if self.struct_generated.insert(spec.clone()) {
-                        self.struct_worklist.push((base, ts));
-                    }
-                    *name = spec;
-                    targs.clear();
+                    let spec = spec_name(name, targs);
+                    let ask = Ask::Type(std::mem::replace(name, spec), std::mem::take(targs));
+                    self.ask(ask);
                 }
                 for (_, v) in fields {
                     self.expand_expr(v);

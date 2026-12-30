@@ -1000,7 +1000,8 @@ For a byte stream that another program can parse, the registry JSON package's
 
 `print` and `println` take values, not a template. A literal with `{}` in it that
 comes first, with more values after it, is an error, since the braces would be
-printed: write `println(format("{} is {}", [a, b]))`. A value with a `Vec`, a `Buffer`
+printed: write `println(format("{} is {}", [a, b]))`. `format` only reads what is in
+the brackets, as `println` does: `a` and `b` can be used again. A value with a `Vec`, a `Buffer`
 or a function in it cannot be printed; print the elements in a loop.
 
 ### Python and JavaScript

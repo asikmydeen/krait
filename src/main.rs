@@ -14,6 +14,7 @@ mod audit;
 mod bind;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod cache;
+mod cores;
 mod check_cache;
 mod cc;
 mod wasi;
@@ -1681,14 +1682,16 @@ fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Resul
         }
     };
     // Checking may infer type arguments that were left out; the program is then
-    // expanded again with them, until a round finds nothing new.
+    // expanded again with them, until a round finds nothing new. A round only looks at
+    // functions that are new or for which the last one found something.
     let source = program;
     let mut rounds = 0;
+    let mut expanded = mono::Expanded::new(&registry);
+    let mut drafts = check::Drafts::default();
     registry.draft = true;
-    let (mut program, outcome) = loop {
+    let (mut program, is_right) = loop {
         timings.stage(Some(Stage::DesugarMono));
-        let mut reg = registry.clone();
-        let program = match mono::monomorphize(&source, &mut reg) {
+        let mut program = match expanded.monomorphize(&source, &mut registry) {
             Ok(p) => p,
             Err(errs) => {
                 for e in errs {
@@ -1697,45 +1700,42 @@ fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Resul
                 return Err(diags);
             }
         };
-        let mut program = program;
         timings.stage(Some(Stage::CheckDraft));
-        let mut outcome = check::check(&program, &reg);
-        let mut found = reg.found.take();
-        if found.is_empty() {
-            found = reg.literals.take();
-        }
-        if found.is_empty() {
+        let mut draft = drafts.round(&program, &registry, false);
+        if draft.found.is_empty() {
             // `s.len()` on a string is `str_len(s)`.
-            let methods = reg.string_methods.take();
-            if !methods.is_empty() {
-                check::apply_string_methods(&mut program, &methods);
-                outcome = check::check(&program, &reg);
+            if !draft.string_methods.is_empty() {
+                check::apply_string_methods(&mut program, &draft.string_methods);
+                drafts.forget_string_methods();
+                draft = drafts.round(&program, &registry, true);
             }
-            registry = reg;
-            break (program, outcome);
+            break (program, draft.is_right);
         }
         rounds += 1;
         if rounds > 100 {
-            let ((name, span), _) = found.into_iter().next().unwrap();
+            let ((name, span), _) = draft.found.into_iter().next().unwrap();
             push(&mut diags, span, "mono", format!("type arguments keep growing in `{}`; write them out", name));
             return Err(diags);
         }
-        registry.inferred.extend(found);
-        registry.decided = reg.decided;
+        drafts.forget(draft.found.keys().map(|(name, _)| name));
+        expanded.keep(program, &draft.found);
+        registry.inferred.extend(draft.found);
+        registry.decided.extend(draft.decided);
     };
-    if let Ok((checked, _)) = &outcome {
-        if !checked.rewrites.is_empty() || !checked.ops.is_empty() {
+    if is_right {
+        let changes = drafts.changes();
+        if !changes.rewrites.is_empty() || !changes.ops.is_empty() {
             // Narrow arithmetic gets its overflow checks, then the proofs
             // (keyed by AST address) are made for the final tree.
-            let changes = check::Changes { ops: checked.ops.clone(), rewrites: checked.rewrites.clone() };
             check::apply_rewrites(&mut program, &changes);
         }
     }
+    drop(expanded);
     // To prove takes longer than all the rest, so only the last round does.
     timings.stage(Some(Stage::CheckProve));
     registry.draft = false;
     match check::check(&program, &registry) {
-        Ok((checked, _)) => {
+        Ok(checked) => {
             if has_ui {
                 for (span, msg) in effects::of_views(&program, &checked) {
                     push(&mut diags, span, "ui", msg);

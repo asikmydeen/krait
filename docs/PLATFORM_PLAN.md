@@ -148,6 +148,18 @@ Done when:
 - the check of 2,082 functions in `benchmarks/comparison` is not slower than before;
 - `prove_fuzz`, `assign_fuzz`, `assert_fuzz`, `proof_fuzz` and `data_fuzz` pass with new seeds.
 
+**Built.** Steps 1 and 2; step 3 was not needed. A third cause turned up: every program with a window was checked twice.
+`std::ui::test` used a text again after `format("{}", [place])`, an error only in the first of two ways to check that call,
+so the whole program was checked once more with all of the library. `format` now only reads its values, in every program.
+
+| `krait check`, M5 Pro with a load average above 100 | before | after |
+|---|---|---|
+| `examples/ui/tasks`, best of 3 | 3.93 s, 3.7 s of CPU | 0.36 s, 1.7 s of CPU |
+| Afterglow, 1 run | 11.16 s, 9.9 s of CPU | 0.89 s, 3.6 s of CPU |
+
+`check --json`, `contracts --json`, `proofs` and the generated C of 678 programs were compared with the compiler before it, with one
+thread and with all: the same bytes, but for one program that native code had run wrong. Its case is `tests/pass/given_later.kr`.
+
 ### P2. Link flags in one place, and a cached `krait run`
 
 ```toml

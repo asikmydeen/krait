@@ -261,6 +261,24 @@ def plain_check_cache():
         expect("relative search root edit is seen", 1, krait("check", str(entry), env=custom)[0])
 
 
+def on_any_number_of_threads():
+    """Functions are checked on all cores. What is said about them, and in which order, does not show it."""
+    files = ["examples/ui/tasks/src/main.kr", "examples/web/main.kr", "tests/pass/features.kr", "tests/pass/generic_infer.kr"]
+    for file in map(str, map(ROOT.joinpath, files)):
+        for command in (["check", "--json"], ["contracts", "--json"], ["proofs"]):
+            one, *more = [krait(*command, file, env={"KRAIT_THREADS": str(n)}) for n in (1, 2, 7, 64)]
+            for said in more:
+                expect(f"{command[0]} of {file} with more threads", one, said)
+    # Enough functions for several threads, with errors in many of them.
+    wrong = "".join(f"fn f{i}(x: i64) -> i64 {{ {'true' if i % 7 == 3 else 'y' if i % 7 == 5 else 'x + 1'} }}\n" for i in range(400))
+    Path("wrong.kr").write_text(wrong + "fn main() { println(f1(2)); }\n")
+    one, many = (krait("check", "--json", "wrong.kr", env={"KRAIT_THREADS": n}) for n in ("1", "16"))
+    expect("errors in many functions with more threads", one, many)
+    lines = [json.loads(e)["line"] for e in one[1].splitlines() if "line" in e]
+    expect("errors in the order of the functions", sorted(lines), lines)
+    expect("all of the errors", 114, len(lines))
+
+
 def selective_check():
     if os.name != "posix":
         return
@@ -772,6 +790,7 @@ def main():
     check_timings()
     test_selection()
     plain_check_cache()
+    on_any_number_of_threads()
     selective_check()
     native_cache_inputs()
     test_reuse()

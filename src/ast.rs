@@ -130,7 +130,7 @@ impl Lang {
 /// `f(a, k = v)` has its last argument in a `StructLit` of this name, with the field `k`.
 pub const NAMED: &str = "=";
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
     I8,
     I16,

@@ -1,0 +1,32 @@
+mod std;
+use std::vec::Vec;
+
+struct Person { name: String, age: i64 }
+
+impl Person {
+    fn said(self, place: String) -> String {
+        // Each text in the brackets is used again: in the next line, and in what is returned.
+        assert(self.age > 0, format("{} in {} is {}", [self.name, place, int_to_str(self.age)]));
+        let twice = format("{} in {}, {} in {}", [self.name, place, self.name, place]);
+        println(twice);
+        str_push(place, self.name)
+    }
+}
+
+fn all(names: &Vec<String>, end: String) -> String {
+    let mut out = str_from("");
+    for name in names { out = format("{}{}{}", [out, name.clone(), end]); }
+    out
+}
+
+fn main() {
+    let p = Person { name: str_from("Ada"), age: 36 };
+    println(p.said(str_from("London")));
+    let mut names: Vec<String> = Vec::new();
+    names.push(str_from("a"));
+    names.push(str_from("b"));
+    println(all(&names, str_from(";")));
+    let word = str_from("one");
+    let shown = if len(word) > 2 { format("{} {}", [word, if len(word) == 3 { word } else { str_from("no") }]) } else { str_from("short") };
+    println(shown);
+}

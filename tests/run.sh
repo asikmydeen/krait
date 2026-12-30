@@ -796,8 +796,8 @@ fi
 
 # What the program does not use of the library is left out, and the rest is complete.
 total=$((total + 1))
-for f in examples/closures.kr examples/web/main.kr tests/net/client.kr tests/net/js.kr tests/net/python.kr; do
-    KRAIT_DEBUG=1 "$BIN" check "$f" 2>&1 | grep 'again with all of the library' | sed "s|^|    $f: |"
+for f in examples/closures.kr examples/web/main.kr examples/ui/*/src/main.kr tests/net/client.kr tests/net/js.kr tests/net/python.kr; do
+    KRAIT_DEBUG=1 "$ABS_BIN" check "$f" 2>&1 | grep 'again with all of the library' | sed "s|^|    $f: |"
 done > "$TMP/note"
 if [ -s "$TMP/note" ]; then
     echo "FAIL (the library is checked twice)"

@@ -40,8 +40,13 @@ Program + Checked
 ```
 
 - `mono.rs` and `check.rs` take turns until no type argument is left to infer; `check/open.rs`
-  finds those that a later use decides. The checker may then ask for rewrites
-  (`apply_rewrites`) and checks the new tree again.
+  finds those that a later use decides. A round looks only at functions that are new or that the last
+  one found something for: `mono::Expanded` keeps the others at their addresses, and `check::Drafts`
+  what is known about them. The checker may then ask for rewrites (`apply_rewrites`) and checks the
+  whole new tree, with proofs.
+- Functions are checked each for itself, on all cores (`cores.rs`): `typed` and `judged` in `check.rs`
+  see the rest of the program in `Whole`, which does not change meanwhile, and give all they find
+  back. So nothing there may write to a table of the program or to a `thread_local!`.
 - The tree has no node IDs. `Checked` holds side tables, most of them keyed by the address of an
   expression (`e as *const Expr as usize`), such as `proved_bounds` and `proved_arith`.
 - `krait run` is **native** code, cached. Without a C compiler it interprets, and says so on stderr.
@@ -265,7 +270,8 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 | `KRAIT_SMT` | the solver to use |
 | `KRAIT_UI_PLAY`, `KRAIT_UI_KEYS=linux`, `KRAIT_UI_TIMES=1` | in programs with a window: events to play, as in `tests/ui/window/events.txt`, and these with the keys of Linux; how long frames took |
 | `KRAIT_UI_SYSTEM`, `KRAIT_UI_FONT`, `KRAIT_VULKAN_DEVICE` | in the same on Linux: `wayland` or `x11`; the font; a part of the name of the device |
-| `KRAIT_THREADS`, `KRAIT_GPU` | in built programs: number of threads; `off`, `host` or `metal` |
+|`KRAIT_THREADS`|in built programs and in the compiler: number of threads|
+|`KRAIT_GPU`|in built programs: `off`, `host` or `metal`|
 | `KRAIT_PYTHON`, `KRAIT_NODE` | the `python3` and `node` to build with; `KRAIT_NODE` also in built programs |
 | `KRAIT_LIBPYTHON` | in built programs: the library of Python to open |
 | `KRAIT_OPENSSL` | in built programs: the folder with `libssl` and `libcrypto` for `std::tls` |
