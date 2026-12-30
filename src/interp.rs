@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::io::Write;
 
 mod input;
-mod tasks;
+pub mod tasks;
 
 use input::{Ask, Input};
 

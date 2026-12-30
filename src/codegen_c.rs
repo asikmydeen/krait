@@ -328,6 +328,8 @@ pub struct CGen<'a> {
     sharing: crate::share::Sharing<'a>,
     /// The statements after the one being generated, in its block.
     following: &'a [Stmt],
+    /// Where other tasks may go on, in a program that has tasks and threads.
+    waits: Option<crate::interp::tasks::Waits>,
     emitted_own: HashSet<String>,
     /// Krait extern name -> C symbol.
     externs: HashMap<String, String>,
@@ -508,6 +510,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         impure: compute_impure(program),
         sharing: crate::share::Sharing::new(program, checked),
         following: &[],
+        waits: None,
         emitted_own: HashSet::new(),
         externs: program
             .items
@@ -583,6 +586,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     // The type alone is enough: what is done with it is in the same runtime.
     let js = program.foreign && (called.contains("js.module") || called.contains("js.own") || format!("{:?}", program.items).contains("Foreign(Js)"));
     gen.has_tasks |= js;
+    if gen.has_tasks && called.contains("spawn") {
+        gen.waits = Some(crate::interp::tasks::Waits::natively(program, checked));
+    }
     if js && gen.opts.library.is_some() {
         // The first function of the program that leads there.
         let mut users: HashSet<String> = ["js.module", "js.own"].map(str::to_string).into();
@@ -6296,7 +6302,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
     }
 
     /// Whether the thread that `cl` starts, and this one until it joins that,
-    /// only read what the shared reference `name` leads to.
+    /// only read what the shared reference `name` leads to. Another task of this one could
+    /// make a second handle to it and write, so none may have a turn meanwhile.
     fn only_read_meanwhile(&self, cl: &ClosureExpr, name: &str, t: &Type) -> bool {
         if !self.sharing.only_reads(&cl.body.stmts, name, t) {
             return false;
@@ -6311,6 +6318,9 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             _ => false,
         };
         self.following.iter().take_while(|s| !threads(s, "join")).all(|s| {
+            if self.waits.as_ref().is_some_and(|w| w.at(s)) {
+                return false;
+            }
             let alone = Block { stmts: vec![s.clone()], span: s.span };
             threads(s, "spawn")
                 || crate::ast::free_vars(&alone, &[]).iter().all(|n| match self.local_ty(n) {

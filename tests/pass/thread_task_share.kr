@@ -1,0 +1,73 @@
+// A thread reads what it is lent, and meanwhile a task of the other thread writes into a copy that shares its elements. What the
+// thread sees is from the moment it started.
+mod std;
+use std::vec::Vec;
+
+fn ones(n: i64) -> Vec<i64> {
+    let mut v: Vec<i64> = Vec::new();
+    for i in 0..n { v.push(1); }
+    v
+}
+
+fn sum(v: &Vec<i64>) -> i64 {
+    let mut s = 0;
+    for i in 0..v.len() { s += v[i]; }
+    s
+}
+
+fn nap(ms: i64) { sleep_ms(ms); }
+
+/// `nap` lets the writer go on while the thread is there.
+fn by_a_call() {
+    let v = ones(100);
+    let mut seen = 0;
+    {
+        let shown = &v;
+        let writer = async { sleep_ms(5); let mut w = shown.clone(); for i in 0..100 { w[i] = 2; } };
+        {
+            let s = &mut seen;
+            let t = spawn(|| { sleep_ms(60); s = sum(shown); });
+            nap(20);
+            join(t);
+        }
+        writer.await;
+    }
+    println(seen, sum(&v));
+}
+
+/// The end of a block waits for a task in it.
+fn by_a_block() {
+    let v = ones(100);
+    let mut seen = 0;
+    {
+        let shown = &v;
+        let s = &mut seen;
+        let t = spawn(|| { sleep_ms(40); s = sum(shown); });
+        {
+            let writer = async { sleep_ms(5); let mut w = shown.clone(); w[0] = 50; };
+        }
+        join(t);
+    }
+    println(seen, v[0]);
+}
+
+/// Nobody else has a turn, so this needs no copy.
+fn alone() {
+    let v = ones(1000);
+    let mut a = 0;
+    let mut b = 0;
+    {
+        let shown = &v;
+        let x = &mut a;
+        let t = spawn(|| { x = sum(shown); });
+        b = sum(shown);
+        join(t);
+    }
+    println(a, b);
+}
+
+fn main() {
+    by_a_call();
+    by_a_block();
+    alone();
+}

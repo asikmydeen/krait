@@ -164,7 +164,17 @@ impl Waits {
         !self.parts.is_empty() && self.parts.contains(&address(s))
     }
 
+    /// The same for native code, where more than the interpreter has can wait. Of what the runtime does, and C, only calls are
+    /// known, so each of them counts.
+    pub fn natively(program: &Program, checked: &Checked) -> Waits {
+        Waits::find(program, checked, true)
+    }
+
     pub fn of(program: &Program, checked: &Checked) -> Waits {
+        Waits::find(program, checked, false)
+    }
+
+    fn find(program: &Program, checked: &Checked, native: bool) -> Waits {
         let fns = || program.items.iter().filter_map(|item| if let Item::Fn(f) = item { Some(f) } else { None });
         let is = |f: &FnDecl, what: &dyn Fn(&str) -> bool| f.is_extern && f.c_symbol.as_deref().is_some_and(what);
         let of_tasks = |f: &FnDecl| is(f, &|s| s.starts_with("krait_task_"));
@@ -178,9 +188,10 @@ impl Waits {
         if !tasks {
             return waits;
         }
-        let switches = |f: &FnDecl| of_tasks(f) || is(f, &|s| matches!(s, "krait_input_line" | "krait_input_chunk"));
+        let switches = |f: &FnDecl| of_tasks(f) || is(f, &|s| matches!(s, "krait_input_line" | "krait_input_chunk")) || native && f.is_extern;
         let mut finder = Finder {
             checked,
+            native,
             fns: fns().map(|f| f.name.as_str()).collect(),
             waiting: HashSet::new(),
             methods: HashSet::new(),
@@ -314,6 +325,8 @@ impl<'a> Takes<'a> {
 /// and so does all code that may give up the last handle of a task.
 struct Finder<'a> {
     checked: &'a Checked,
+    /// See `Waits::natively`.
+    native: bool,
     /// All functions, those that may wait, and the names of the methods among them.
     fns: HashSet<&'a str>,
     waiting: HashSet<&'a str>,
@@ -427,7 +440,7 @@ impl<'a> Finder<'a> {
                 n if self.fns.contains(n) => self.waiting.contains(n),
                 "sleep_ms" | "task_start" | "read_line" | "stdin_read_all" => true,
                 "task_attempt" | "task_finally" => self.closures,
-                _ => false,
+                n => self.native && Lang::of(n).is_some(),
             },
             ExprKind::MethodCall(_, name, _) => self.methods.contains(name.as_str()),
             ExprKind::CallValue(..) => self.closures,
