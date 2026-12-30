@@ -767,6 +767,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push_str(DIRECTORY);
         out.push('\n');
     }
+    if mentions("krait_app_folder") {
+        out.push_str(include_str!("../runtime/app.c"));
+        out.push('\n');
+    }
     if mentions("krait_file_part(") || mentions("krait_remove_file(") {
         out.push_str(FILES);
         out.push('\n');
@@ -2937,7 +2941,7 @@ pub fn without_runtimes(c: &str) -> String {
 /// Whether a C function comes with the runtime, in the file that calls it. Such a function
 /// can also take a `str` or a `&mut String`, and return a `String`.
 pub fn in_runtime(symbol: &str) -> bool {
-    ["krait_input_", "krait_ui_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p)) || symbol == "krait_dir_entries" || on_tasks(symbol)
+    ["krait_input_", "krait_ui_", "krait_win_", "krait_page_", "krait_app_"].iter().any(|p| symbol.starts_with(p)) || symbol == "krait_dir_entries" || on_tasks(symbol)
 }
 
 /// Whether it needs `task.c`, too.

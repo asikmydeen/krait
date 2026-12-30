@@ -586,7 +586,7 @@ fn render_format(tmpl: &[u8], args: &[&[u8]]) -> Result<Vec<u8>, &'static str> {
 #[cfg(unix)]
 /// Whether `call_extern` or `Interp::input` has an implementation of this C function.
 pub fn knows_extern(symbol: &str) -> bool {
-    symbol.starts_with("krait_input_") || symbol == "krait_dir_entries"
+    symbol.starts_with("krait_input_") || matches!(symbol, "krait_dir_entries" | "krait_app_folder")
         || matches!(
             symbol,
             "atan2" | "hypot" | "cbrt" | "exp" | "log" | "log10" | "ceil" | "round" | "trunc" | "fmod" | "copysign" | "fmin" | "fmax" | "atoi"
@@ -613,6 +613,10 @@ fn directory_names(path: &[u8], packed: bool) -> Value {
 fn call_extern(symbol: &str, args: &[Value]) -> Option<Value> {
     if let ("krait_dir_entries", [path]) = (symbol, args) {
         return Some(directory_names(str_of(path)?, true));
+    }
+    // A program that is interpreted is in no bundle.
+    if symbol == "krait_app_folder" {
+        return Some(text(Vec::new()));
     }
     let num = |i: usize| -> Option<f64> {
         match args.get(i) {

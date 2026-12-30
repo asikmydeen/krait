@@ -1,0 +1,7 @@
+// A program without `[app]` has no name and no files of its own.
+mod std;
+
+fn main() {
+    println("id", std::ui::app::id().len());
+    println(std::ui::app::known().len());
+}

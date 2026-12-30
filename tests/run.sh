@@ -598,6 +598,15 @@ if SLOW=1 on "command line"; then
     fi
 fi
 
+# What users install of a program: where its files and libraries are, and what the system is told.
+if SLOW=1 on "bundles"; then
+    if ! python3 -B tests/bundle_test.py "$BIN" >"$TMP/w.log" 2>&1; then
+        echo "FAIL (bundles)"
+        sed 's/^/    /' "$TMP/w.log"
+        fail=$((fail + 1))
+    fi
+fi
+
 # Workspace member operations, toolchain constraints and package effect ceilings.
 if SLOW=1 on "workspace packages and effects"; then
     if ! python3 -B tests/workspace_test.py "$BIN" >"$TMP/w.log" 2>&1; then

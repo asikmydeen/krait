@@ -1,0 +1,720 @@
+//! `krait bundle`: makes what users install of a program with a window. On macOS that is a signed `Name.app`, on
+//! Linux a `.tar.gz` with an `install.sh`. What is in it comes from `[app]` in krait.toml. The program itself is
+//! what `krait build` makes, and the tools of the system do the rest: `codesign`, `iconutil`, `tar`.
+
+use crate::manifest::{string, Error, Manifest};
+use crate::toml::{Table, Value};
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+/// `[app]` of krait.toml.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct App {
+    pub id: String,
+    /// What users see. Without it the name of the package.
+    pub name: Option<String>,
+    pub icon: Option<String>,
+    pub category: Option<&'static Category>,
+    /// Endings of the files it opens, without the dot, and what comes before `:` in links.
+    pub opens: Vec<String>,
+    pub schemes: Vec<String>,
+    /// Files and folders that come with it, relative to the manifest.
+    pub resources: Vec<String>,
+    /// `[app.macos]`: the oldest system, and files with more keys for Info.plist and with entitlements.
+    pub minimum: Option<String>,
+    pub info: Option<String>,
+    pub entitlements: Option<String>,
+}
+
+/// One word for what both systems call it.
+#[derive(Debug, PartialEq)]
+pub struct Category {
+    word: &'static str,
+    apple: &'static str,
+    linux: &'static str,
+}
+
+const fn category(word: &'static str, apple: &'static str, linux: &'static str) -> Category {
+    Category { word, apple, linux }
+}
+
+const CATEGORIES: [Category; 19] = [
+    category("business", "business", "Office;"),
+    category("development", "developer-tools", "Development;"),
+    category("education", "education", "Education;"),
+    category("entertainment", "entertainment", "AudioVideo;"),
+    category("finance", "finance", "Office;Finance;"),
+    category("game", "games", "Game;"),
+    category("graphics", "graphics-design", "Graphics;"),
+    category("health", "healthcare-fitness", "Utility;"),
+    category("lifestyle", "lifestyle", "Utility;"),
+    category("medical", "medical", "Science;"),
+    category("music", "music", "AudioVideo;Audio;Player;"),
+    category("news", "news", "Network;News;"),
+    category("photography", "photography", "Graphics;Photography;"),
+    category("productivity", "productivity", "Office;"),
+    category("reference", "reference", "Education;"),
+    category("social", "social-networking", "Network;Chat;"),
+    category("travel", "travel", "Utility;"),
+    category("utility", "utilities", "Utility;"),
+    category("video", "video", "AudioVideo;Video;"),
+];
+
+/// Kinds of files that both systems know. Others get a kind of their own on Linux.
+const KINDS: [(&str, &str); 32] = [
+    ("aac", "audio/aac"), ("aiff", "audio/x-aiff"), ("csv", "text/csv"), ("epub", "application/epub+zip"), ("flac", "audio/flac"), ("gif", "image/gif"),
+    ("html", "text/html"), ("jpeg", "image/jpeg"), ("jpg", "image/jpeg"), ("json", "application/json"), ("m3u", "audio/x-mpegurl"), ("m4a", "audio/mp4"),
+    ("md", "text/markdown"), ("mkv", "video/x-matroska"), ("mov", "video/quicktime"), ("mp3", "audio/mpeg"), ("mp4", "video/mp4"), ("ogg", "audio/ogg"),
+    ("opus", "audio/ogg"), ("pdf", "application/pdf"), ("png", "image/png"), ("sql", "application/sql"), ("svg", "image/svg+xml"), ("tiff", "image/tiff"),
+    ("toml", "application/toml"), ("txt", "text/plain"), ("wav", "audio/x-wav"), ("webm", "video/webm"), ("webp", "image/webp"), ("xml", "application/xml"),
+    ("yaml", "application/yaml"), ("zip", "application/zip"),
+];
+
+/// The first system whose windows can draw in step with the screen, see `runtime/window.m`.
+const OLDEST_MAC: &str = "14.0";
+
+/// Set for the compiler that `krait bundle` starts: the program then has no paths of this machine in it.
+const BUNDLING: &str = "KRAIT_BUNDLING";
+
+/// Reads `[app]`. A key that is not known is an error: a typing mistake would only show on the
+/// machine of a user.
+pub fn app(table: &Table, line: usize) -> Result<App, Error> {
+    let known = ["id", "name", "icon", "category", "opens", "schemes", "resources", "macos"];
+    only(table, &known, "app")?;
+    let at = |key: &str| table.get(key).map_or(line, |e| e.line);
+    let wrong = |key: &str, msg: String| Error { line: at(key), msg };
+    let words = |key: &str, example: &str, fits: &dyn Fn(&str) -> bool| -> Result<Vec<String>, Error> {
+        let Some(e) = table.get(key) else { return Ok(Vec::new()) };
+        let invalid = || wrong(key, format!("`{key}` takes an array, as in `{key} = {example}`"));
+        let Value::List(all) = &e.value else { return Err(invalid()) };
+        all.iter().map(|v| v.text().filter(|t| fits(t)).map(str::to_string).ok_or_else(invalid)).collect()
+    };
+    let inside = |p: &str| !p.is_empty() && Path::new(p).components().all(|c| matches!(c, Component::Normal(_)));
+    let part = |p: &str| !p.is_empty() && !p.starts_with('-') && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let id = string(table, "id")?.filter(|id| id.contains('.') && id.split('.').all(part));
+    let id = id.ok_or_else(|| wrong("id", "`[app]` needs an `id` that no other program has: the name of your site backwards, as in `id = \"com.example.player\"`".into()))?;
+    let name = string(table, "name")?;
+    if name.as_deref().is_some_and(|n| !can_be_a_file(n)) {
+        return Err(wrong("name", "`name` becomes the name of a file, so it cannot be empty, begin with a dot, or have `/` or `:` in it".into()));
+    }
+    let category = match string(table, "category")? {
+        None => None,
+        Some(word) => Some(CATEGORIES.iter().find(|c| c.word == word).ok_or_else(|| {
+            let all: Vec<&str> = CATEGORIES.iter().map(|c| c.word).collect();
+            wrong("category", format!("there is no category `{word}`; take one of {}", all.join(", ")))
+        })?),
+    };
+    let icon = string(table, "icon")?;
+    if icon.as_deref().is_some_and(|i| !inside(i)) {
+        return Err(wrong("icon", "`icon` takes a file in this folder, as in `icon = \"assets/icon.png\"`".into()));
+    }
+    let resources = words("resources", "[\"assets/covers\"]", &inside)?;
+    for (i, r) in resources.iter().enumerate() {
+        if let Some(other) = resources[..i].iter().find(|o| last(o) == last(r)) {
+            return Err(wrong("resources", format!("`{other}` and `{r}` would both be `{}` in the program; rename one", last(r))));
+        }
+    }
+    let ending = |e: &str| !e.is_empty() && e.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    let scheme = |s: &str| s.starts_with(|c: char| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+.-".contains(c));
+    let mut found = App {
+        id,
+        name,
+        icon,
+        category,
+        opens: words("opens", "[\"mp3\", \"flac\"]", &ending)?,
+        schemes: words("schemes", "[\"player\"]", &scheme)?,
+        resources,
+        ..App::default()
+    };
+    if let Some(e) = table.get("macos") {
+        let mac = e.value.table().ok_or_else(|| wrong("macos", "`macos` is a section; write `[app.macos]`".into()))?;
+        only(mac, &["minimum", "info", "entitlements"], "app.macos")?;
+        found.minimum = string(mac, "minimum")?;
+        let version = |v: &str| v.split('.').count() <= 3 && v.split('.').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        if found.minimum.as_deref().is_some_and(|v| !version(v)) {
+            return Err(Error { line: mac.get("minimum").map_or(0, |e| e.line), msg: "`minimum` takes a version of macOS, as in `minimum = \"14.0\"`".into() });
+        }
+        for (key, to) in [("info", &mut found.info), ("entitlements", &mut found.entitlements)] {
+            *to = string(mac, key)?;
+            if to.as_deref().is_some_and(|f| !inside(f)) {
+                return Err(Error { line: mac.get(key).map_or(0, |e| e.line), msg: format!("`{key}` takes a file in this folder, as in `{key} = \"macos/{key}.plist\"`") });
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn only(table: &Table, known: &[&str], section: &str) -> Result<(), Error> {
+    let Some(e) = table.entries.iter().find(|e| !known.contains(&e.key.as_str())) else { return Ok(()) };
+    let meant = crate::suggest::closest(&e.key, known.iter().copied()).first().map(|k| format!("; did you mean `{k}`?"));
+    Err(Error { line: e.line, msg: format!("`[{section}]` has no `{}`{}", e.key, meant.unwrap_or_else(|| format!("; it has {}", known.join(", ")))) })
+}
+
+fn can_be_a_file(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with(['.', '-']) && !name.contains(['/', ':', '\\']) && !name.contains(char::is_control)
+}
+
+fn last(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Tells `std::ui::app` who the program is and where its files are: in the project for one that is only
+/// built or run, and beside the program for one in a bundle.
+pub fn fill(program: &mut crate::ast::Program, file: &str) {
+    use crate::ast::{ExprKind, Item, StmtKind};
+    if !program.items.iter().any(|i| matches!(i, Item::Fn(f) if f.name.starts_with("std::ui::app::"))) {
+        return;
+    }
+    let Some(m) = crate::manifest::find(Path::new(file)).and_then(|p| crate::manifest::load(&p).ok()) else { return };
+    let Some(app) = &m.app else { return };
+    let folder = if std::env::var_os(BUNDLING).is_some() { None } else { m.dir.canonicalize().ok() };
+    let paths = app.resources.iter().map(|r| {
+        // A page asks for them beside itself, and `krait build --target web` puts them there.
+        let place = if crate::web::is_on() { last(r).to_string() } else { folder.as_ref().map_or(String::new(), |f| f.join(r).display().to_string()) };
+        format!("{}\n{place}\n", last(r))
+    });
+    let values = [("std::ui::app::id", app.id.clone()), ("std::ui::app::known", paths.collect())];
+    for item in &mut program.items {
+        let Item::Fn(f) = item else { continue };
+        let Some((_, value)) = values.iter().find(|(name, _)| *name == f.name) else { continue };
+        for s in &mut f.body.stmts {
+            if let StmtKind::Give(e) | StmtKind::Return(Some(e)) | StmtKind::Expr(e) = &mut s.kind {
+                e.kind = ExprKind::Str(value.clone());
+            }
+        }
+    }
+}
+
+/// Puts the resources beside a page, under the names that `std::ui::app::resource` gives.
+pub fn beside_a_page(source: &str, folder: &Path) -> Result<(), String> {
+    let Some(m) = crate::manifest::find(Path::new(source)) else { return Ok(()) };
+    let m = crate::manifest::load(&m).map_err(|e| e.to_string())?;
+    resources(&m, m.app.as_ref().map_or(&[], |a| &a.resources), folder)
+}
+
+struct Wish<'a> {
+    manifest: &'a Manifest,
+    app: &'a App,
+    /// What users see, and what the file of the program is called.
+    name: String,
+    program: String,
+    version: String,
+    sign: Option<&'a str>,
+    notarize: Option<&'a str>,
+    is_universal: bool,
+    is_json: bool,
+    cc_flags: Option<&'a str>,
+}
+
+/// Makes the bundle and gives its paths: the last one is what to hand out.
+pub fn run(line: &crate::flags::Line) -> Result<Vec<PathBuf>, String> {
+    let from = line.files.first().map_or(Path::new("."), Path::new);
+    let path = crate::manifest::find(from).ok_or("there is no krait.toml in this folder or above it; `krait bundle` needs one with `[app]`")?;
+    let manifest = crate::manifest::load_own(&path).map_err(|e| e.to_string())?;
+    let app = manifest.app.as_ref().ok_or("krait.toml says nothing about the program; add `[app]` with an `id`, as in `id = \"com.example.player\"`")?;
+    let entry = line.files.first().filter(|f| !Path::new(f.as_str()).is_dir()).map_or_else(|| manifest.entry_path(), PathBuf::from);
+    let stem = || entry.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let program = manifest.name.clone().unwrap_or_else(stem);
+    let wish = Wish {
+        name: app.name.clone().unwrap_or_else(|| program.clone()),
+        program,
+        version: manifest.version.clone().unwrap_or_else(|| "0.1.0".into()),
+        sign: line.value("--sign"),
+        notarize: line.value("--notarize"),
+        is_universal: line.has("--universal"),
+        is_json: line.has("--json"),
+        cc_flags: line.value("--cc-flags"),
+        app,
+        manifest: &manifest,
+    };
+    if !can_be_a_file(&wish.name) || !can_be_a_file(&wish.program) {
+        return Err(format!("`{}` cannot be the name of a file; give the program another one with `name` in `[app]`", wish.name));
+    }
+    let to = Path::new(line.value("-o").unwrap_or("dist"));
+    std::fs::create_dir_all(to).map_err(|e| format!("cannot make the folder {}: {e}", to.display()))?;
+    // Until it is whole it is in a folder of its own, so a bundle from before stays when something fails.
+    let work = to.join(format!(".bundle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir(&work).map_err(|e| format!("cannot make the folder {}: {e}", work.display()))?;
+    let made = if cfg!(target_os = "macos") {
+        mac(&wish, &entry, &work, to)
+    } else if cfg!(target_os = "linux") {
+        linux(&wish, &entry, &work, to)
+    } else {
+        Err("`krait bundle` works on macOS and Linux only so far".into())
+    };
+    let _ = std::fs::remove_dir_all(&work);
+    made
+}
+
+/// Compiles the program with this compiler, as `krait build` does.
+fn build(wish: &Wish, entry: &Path, to: &Path, target: Option<&str>, link: &str) -> Result<(), String> {
+    let own = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
+    // Errors that stop the program name this path, and it should not be one of this machine.
+    let here = std::env::current_dir().and_then(|d| d.canonicalize()).ok();
+    let near = here.and_then(|d| entry.canonicalize().ok()?.strip_prefix(d).ok().map(Path::to_path_buf));
+    let mut krait = Command::new(own);
+    krait.arg("build").arg(near.as_deref().unwrap_or(entry)).arg("-o").arg(to).env(BUNDLING, "1");
+    if let Some(t) = target {
+        krait.args(["--target", t]);
+    }
+    if wish.is_json {
+        krait.arg("--json");
+    }
+    let flags = [link, wish.cc_flags.unwrap_or("")].join(" ");
+    if !flags.trim().is_empty() {
+        krait.args(["--cc-flags", flags.trim()]);
+    }
+    if cfg!(target_os = "macos") && std::env::var_os("MACOSX_DEPLOYMENT_TARGET").is_none() {
+        krait.env("MACOSX_DEPLOYMENT_TARGET", wish.app.minimum.as_deref().unwrap_or(OLDEST_MAC));
+    }
+    let out = krait.output().map_err(|e| format!("cannot run this compiler again: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    // Its messages say all there is to say. Those of a program that does not compile are complete.
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    Err(said.strip_prefix("error: ").unwrap_or(&said).trim_end().to_string())
+}
+
+/// Runs a tool of the system and gives what it prints.
+fn tool(name: &str, make: impl FnOnce(&mut Command)) -> Result<String, String> {
+    let mut c = Command::new(name);
+    make(&mut c);
+    let out = c.output().map_err(|e| format!("cannot run `{name}`: {e}"))?;
+    let said = |b: &[u8]| String::from_utf8_lossy(b).trim_end().to_string();
+    if !out.status.success() {
+        return Err(format!("`{name}` failed with {}\n{}\n{}", out.status, said(&out.stdout), said(&out.stderr)).trim_end().to_string());
+    }
+    Ok(said(&out.stdout))
+}
+
+fn write(path: &Path, text: impl AsRef<[u8]>) -> Result<(), String> {
+    let folder = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+    folder.and_then(|()| std::fs::write(path, text)).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+fn copy_file(from: &Path, to: &Path) -> Result<(), String> {
+    let folder = to.parent().map_or(Ok(()), std::fs::create_dir_all);
+    folder.and_then(|()| std::fs::copy(from, to)).map(drop).map_err(|e| format!("cannot copy {} to {}: {e}", from.display(), to.display()))
+}
+
+fn resources(m: &Manifest, all: &[String], to: &Path) -> Result<(), String> {
+    for r in all {
+        let from = m.dir.join(r);
+        if !from.exists() {
+            return Err(format!("`resources` in `[app]` names `{r}`, and there is no such file or folder in {}", m.dir.display()));
+        }
+        copy_all(&from, &to.join(last(r)))?;
+    }
+    Ok(())
+}
+
+/// A file or a folder with all that is in it. A link to a file becomes that file: the bundle goes to
+/// machines where the link leads nowhere.
+fn copy_all(from: &Path, to: &Path) -> Result<(), String> {
+    if !from.is_dir() {
+        return copy_file(from, to);
+    }
+    let unreadable = |e: std::io::Error| format!("cannot read {}: {e}", from.display());
+    std::fs::create_dir_all(to).map_err(|e| format!("cannot make the folder {}: {e}", to.display()))?;
+    for entry in std::fs::read_dir(from).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
+        if entry.file_name() == ".DS_Store" {
+            continue;
+        }
+        let link = entry.file_type().map_err(unreadable)?.is_symlink();
+        if link && entry.path().is_dir() {
+            return Err(format!("{} is a link to a folder; put the folder itself there", entry.path().display()));
+        }
+        copy_all(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+/// Replaces what an earlier run left at `to`.
+fn replace(from: &Path, to: &Path) -> Result<PathBuf, String> {
+    let gone = if to.is_dir() { std::fs::remove_dir_all(to) } else if to.exists() { std::fs::remove_file(to) } else { Ok(()) };
+    gone.and_then(|()| std::fs::rename(from, to)).map_err(|e| format!("cannot replace {}: {e}", to.display()))?;
+    Ok(to.to_path_buf())
+}
+
+/// Width and height of a PNG, from its first bytes.
+fn png_size(data: &[u8]) -> Option<(u32, u32)> {
+    let number = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
+    if !data.starts_with(b"\x89PNG\r\n\x1a\n") || data.get(12..16)? != b"IHDR" {
+        return None;
+    }
+    Some((number(16)?, number(20)?))
+}
+
+/// The side of the icon, which has to be a square.
+fn icon_side(path: &Path) -> Result<u32, String> {
+    let data = std::fs::read(path).map_err(|e| format!("cannot read the icon {}: {e}", path.display()))?;
+    match png_size(&data) {
+        Some((w, h)) if w == h && w >= 512 => Ok(w),
+        Some((w, h)) => Err(format!("the icon {} has {w} x {h} pixels; it has to be a square of 1024, or at least 512", path.display())),
+        None => Err(format!("the icon {} is no PNG", path.display())),
+    }
+}
+
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// What Info.plist says.
+fn info(wish: &Wish, minimum: &str, icon: bool) -> String {
+    let app = wish.app;
+    let string = |t: &str| format!("<string>{}</string>", escaped(t));
+    let list = |all: &[String]| format!("<array>{}</array>", all.iter().map(|t| string(t)).collect::<String>());
+    // Apple takes up to three numbers here; `1.2.0-beta` is 1.2.0.
+    let numbers = wish.version.split(['-', '+']).next().unwrap_or_default().to_string();
+    let mut keys = vec![
+        ("CFBundleDevelopmentRegion", string("en")),
+        ("CFBundleDisplayName", string(&wish.name)),
+        ("CFBundleExecutable", string(&wish.program)),
+        ("CFBundleIdentifier", string(&app.id)),
+        ("CFBundleInfoDictionaryVersion", string("6.0")),
+        ("CFBundleName", string(&wish.name)),
+        ("CFBundlePackageType", string("APPL")),
+        ("CFBundleShortVersionString", string(&numbers)),
+        ("CFBundleVersion", string(&numbers)),
+        ("LSMinimumSystemVersion", string(minimum)),
+        ("NSHighResolutionCapable", "<true/>".into()),
+        ("NSPrincipalClass", string("NSApplication")),
+        ("NSSupportsAutomaticGraphicsSwitching", "<true/>".into()),
+    ];
+    if icon {
+        keys.push(("CFBundleIconFile", string("AppIcon")));
+    }
+    if let Some(c) = app.category {
+        keys.push(("LSApplicationCategoryType", string(&format!("public.app-category.{}", c.apple))));
+    }
+    if !app.opens.is_empty() {
+        let kind = format!(
+            "<array><dict><key>CFBundleTypeName</key>{}<key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key>{}</dict></array>",
+            string(&format!("File of {}", wish.name)), list(&app.opens)
+        );
+        keys.push(("CFBundleDocumentTypes", kind));
+    }
+    if !app.schemes.is_empty() {
+        let kind = format!("<array><dict><key>CFBundleURLName</key>{}<key>CFBundleURLSchemes</key>{}</dict></array>", string(&app.id), list(&app.schemes));
+        keys.push(("CFBundleURLTypes", kind));
+    }
+    let body: String = keys.iter().map(|(k, v)| format!("\t<key>{k}</key>\n\t{v}\n")).collect();
+    format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n{body}</dict>\n</plist>\n")
+}
+
+fn mac(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
+    if wish.notarize.is_some() && wish.sign.is_none_or(|s| s == "-") {
+        return Err("Apple only takes what is signed; add `--sign \"Developer ID Application: ...\"`".into());
+    }
+    let app = work.join(format!("{}.app", wish.name));
+    let inside = app.join("Contents");
+    let program = inside.join("MacOS").join(&wish.program);
+    std::fs::create_dir_all(inside.join("MacOS")).map_err(|e| format!("cannot make the folder {}: {e}", inside.display()))?;
+    // Room for the longer paths that `libraries` may write.
+    let link = "-Wl,-headerpad_max_install_names";
+    if wish.is_universal {
+        let parts = [("arm64", "aarch64-apple-darwin"), ("x86_64", "x86_64-apple-darwin")].map(|(arch, target)| (work.join(arch), target));
+        for (part, target) in &parts {
+            build(wish, entry, part, Some(target), link)?;
+        }
+        tool("lipo", |c| { c.arg("-create").args(parts.iter().map(|(p, _)| p)).arg("-output").arg(&program); })?;
+    } else {
+        build(wish, entry, &program, None, link)?;
+    }
+    let copied = libraries(&program, &inside.join("Frameworks"), wish.is_universal)?;
+    let own = inside.join("Resources");
+    resources(wish.manifest, &wish.app.resources, &own)?;
+    if let Some(icon) = &wish.app.icon {
+        icns(&wish.manifest.dir.join(icon), work, &own.join("AppIcon.icns"))?;
+    }
+    let plist = inside.join("Info.plist");
+    write(&plist, info(wish, wish.app.minimum.as_deref().unwrap_or(OLDEST_MAC), wish.app.icon.is_some()))?;
+    if let Some(more) = &wish.app.info {
+        // What the project says comes first: merging leaves the keys that are there.
+        let own = work.join("own.plist");
+        copy_file(&plist, &own)?;
+        copy_file(&wish.manifest.dir.join(more), &plist)?;
+        tool("plutil", |c| { c.args(["-convert", "xml1"]).arg(&plist); })?;
+        tool("/usr/libexec/PlistBuddy", |c| { c.arg("-c").arg(format!("Merge {}", own.display())).arg(&plist); })?;
+    }
+    tool("plutil", |c| { c.arg("-lint").arg(&plist); })?;
+    // From the inside out, since a signature covers those of what is in it.
+    let who = wish.sign.unwrap_or("-");
+    let sign = |path: &Path, whole: bool| {
+        tool("codesign", |c| {
+            c.args(["--force", "--sign", who]);
+            if who != "-" {
+                c.args(["--options", "runtime", "--timestamp"]);
+            }
+            if let Some(e) = wish.app.entitlements.as_ref().filter(|_| whole) {
+                c.arg("--entitlements").arg(wish.manifest.dir.join(e));
+            }
+            c.arg(path);
+        })
+    };
+    for lib in &copied {
+        sign(lib, false)?;
+    }
+    sign(&app, true)?;
+    tool("codesign", |c| { c.args(["--verify", "--strict", "--deep"]).arg(&app); })?;
+    if let Some(profile) = wish.notarize {
+        let zip = work.join("app.zip");
+        tool("ditto", |c| { c.args(["-c", "-k", "--keepParent"]).arg(&app).arg(&zip); })?;
+        let said = tool("xcrun", |c| { c.args(["notarytool", "submit"]).arg(&zip).args(["--keychain-profile", profile, "--wait"]); })?;
+        // It ends with status 0 for what Apple refuses, too.
+        if !said.lines().any(|l| l.trim() == "status: Accepted") {
+            return Err(format!("Apple did not take it:\n{said}\n`xcrun notarytool log ID --keychain-profile {profile}` says why"));
+        }
+        tool("xcrun", |c| { c.args(["stapler", "staple"]).arg(&app); })?;
+    }
+    Ok(vec![replace(&app, &to.join(app.file_name().unwrap_or_default()))?])
+}
+
+/// Makes an icon of all sizes that the Finder and the Dock ask for.
+fn icns(from: &Path, work: &Path, to: &Path) -> Result<(), String> {
+    if from.extension().is_some_and(|e| e == "icns") {
+        return copy_file(from, to);
+    }
+    let side = icon_side(from)?;
+    let set = work.join("AppIcon.iconset");
+    std::fs::create_dir_all(&set).and_then(|()| std::fs::create_dir_all(to.parent().unwrap_or(work))).map_err(|e| format!("cannot make the folder {}: {e}", set.display()))?;
+    for points in [16u32, 32, 128, 256, 512] {
+        for (scale, end) in [(1, ""), (2, "@2x")] {
+            let size = (points * scale).to_string();
+            if points * scale <= side {
+                let file = set.join(format!("icon_{points}x{points}{end}.png"));
+                tool("sips", |c| { c.args(["-s", "format", "png", "-z", &size, &size]).arg(from).arg("--out").arg(&file); })?;
+            }
+        }
+    }
+    tool("iconutil", |c| { c.args(["-c", "icns", "-o"]).arg(to).arg(&set); }).map(drop)
+}
+
+/// Copies the libraries that are not of the system into `folder`, with those that they need, and lets all of them
+/// look for each other there.
+fn libraries(program: &Path, folder: &Path, both: bool) -> Result<Vec<PathBuf>, String> {
+    // What was copied, and where it came from.
+    let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut todo = vec![(program.to_path_buf(), program.to_path_buf())];
+    while let Some((file, origin)) = todo.pop() {
+        let mut changes: Vec<String> = Vec::new();
+        for name in needed(&origin)? {
+            if name.starts_with("/usr/lib/") || name.starts_with("/System/") || (file != program && last(&name) == origin.file_name().unwrap_or_default().to_string_lossy()) {
+                continue;
+            }
+            let from = found(&name, &origin, program)?;
+            if name.contains(".framework/") {
+                return Err(format!("the program uses `{name}`, a framework that is not of the system; link a library of it instead, or copy it into the bundle and sign that yourself"));
+            }
+            let to = folder.join(last(&name));
+            if !done.iter().any(|(t, _)| *t == to) {
+                if both && !tool("lipo", |c| { c.arg("-archs").arg(&from); })?.contains("x86_64 arm64") {
+                    return Err(format!("{} is not for both processors, so `--universal` cannot take it", from.display()));
+                }
+                copy_file(&from, &to)?;
+                writable(&to)?;
+                done.push((to.clone(), from.clone()));
+                todo.push((to, from));
+            }
+            changes.extend(["-change".to_string(), name.clone(), format!("@rpath/{}", last(&name))]);
+        }
+        if file != program {
+            changes.extend(["-id".to_string(), format!("@rpath/{}", last(&file.to_string_lossy()))]);
+        } else if !changes.is_empty() {
+            changes.extend(["-add_rpath".to_string(), "@executable_path/../Frameworks".to_string()]);
+        }
+        if !changes.is_empty() {
+            tool("install_name_tool", |c| { c.args(&changes).arg(&file); })?;
+        }
+    }
+    Ok(done.into_iter().map(|(to, _)| to).collect())
+}
+
+#[cfg(unix)]
+fn writable(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("cannot change {}: {e}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn writable(_: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+/// The libraries that a file is linked with, as it names them.
+fn needed(file: &Path) -> Result<Vec<String>, String> {
+    let said = tool("otool", |c| { c.arg("-L").arg(file); })?;
+    // One line for each, and one for each processor that has no ` (compatibility version ..)`.
+    let mut all: Vec<String> = said.lines().filter_map(|l| Some(l.strip_prefix('\t')?.split(" (compatibility").next()?.to_string())).collect();
+    all.sort();
+    all.dedup();
+    Ok(all)
+}
+
+/// Where the library is that `of` names like this.
+fn found(name: &str, of: &Path, program: &Path) -> Result<PathBuf, String> {
+    let here = |path: &str, base: &Path| -> PathBuf {
+        let folder = base.parent().unwrap_or(Path::new("."));
+        match path.strip_prefix("@loader_path/").map(|p| folder.join(p)).or_else(|| path.strip_prefix("@executable_path/").map(|p| program.parent().unwrap_or(folder).join(p))) {
+            Some(p) => p,
+            None => PathBuf::from(path),
+        }
+    };
+    let mut places = vec![here(name, of)];
+    if let Some(rest) = name.strip_prefix("@rpath/") {
+        let said = tool("otool", |c| { c.arg("-l").arg(of); })?;
+        let lines: Vec<&str> = said.lines().map(str::trim).collect();
+        let paths = lines.windows(3).filter(|w| w[0] == "cmd LC_RPATH").filter_map(|w| w[2].strip_prefix("path ")?.split(" (offset").next());
+        // Libraries of one package lie side by side.
+        places = paths.map(|p| here(p, of).join(rest)).chain([of.canonicalize().unwrap_or_else(|_| of.to_path_buf()).with_file_name(rest)]).collect();
+    }
+    places.into_iter().find(|p| p.is_file()).ok_or_else(|| format!("{} needs the library `{name}`, which is not there", of.display()))
+}
+
+fn linux(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
+    for flag in [wish.sign.map(|_| "--sign"), wish.notarize.map(|_| "--notarize"), wish.is_universal.then_some("--universal")].into_iter().flatten() {
+        return Err(format!("`{flag}` is for macOS; leave it out"));
+    }
+    let app = wish.app;
+    let whole = format!("{}-{}-linux-{}", wish.program, wish.version, std::env::consts::ARCH);
+    let root = work.join(&whole);
+    let share = root.join("share");
+    std::fs::create_dir_all(root.join("bin")).map_err(|e| format!("cannot make the folder {}: {e}", root.display()))?;
+    build(wish, entry, &root.join("bin").join(&wish.program), None, "")?;
+    resources(wish.manifest, &app.resources, &share.join(&app.id))?;
+    if let Some(icon) = &app.icon {
+        let from = wish.manifest.dir.join(icon);
+        let (folder, end) = if icon.ends_with(".svg") {
+            ("scalable".to_string(), "svg")
+        } else {
+            // The sizes that the theme has. A desktop makes others of the closest one.
+            match icon_side(&from)? {
+                1024 => ("512x512@2".to_string(), "png"),
+                512 => ("512x512".to_string(), "png"),
+                side => return Err(format!("the icon {icon} has {side} pixels on each side; Linux takes 512 or 1024, or an SVG")),
+            }
+        };
+        copy_file(&from, &share.join("icons/hicolor").join(folder).join("apps").join(format!("{}.{end}", app.id)))?;
+    }
+    write(&share.join("applications").join(format!("{}.desktop", app.id)), desktop(wish))?;
+    if let Some(kinds) = own_kinds(wish) {
+        write(&share.join("mime/packages").join(format!("{}.xml", app.id)), kinds)?;
+    }
+    let install = root.join("install.sh");
+    write(&install, INSTALL.replace("@NAME@", &wish.program).replace("@ID@", &app.id))?;
+    writable(&install)?;
+    let pack = format!("{whole}.tar.gz");
+    tool("tar", |c| { c.arg("-C").arg(work).args(["--owner=0", "--group=0", "-czf"]).arg(work.join(&pack)).arg(&whole); })?;
+    Ok(vec![replace(&root, &to.join(&whole))?, replace(&work.join(&pack), &to.join(&pack))?])
+}
+
+/// What kind of file one with this ending is for Linux.
+fn kind_of(wish: &Wish, ending: &str) -> String {
+    KINDS.iter().find(|(e, _)| *e == ending).map_or_else(|| format!("application/x-{}-{ending}", wish.program.to_lowercase().replace(' ', "-")), |(_, kind)| kind.to_string())
+}
+
+fn desktop(wish: &Wish) -> String {
+    let app = wish.app;
+    let kinds: String = app.opens.iter().map(|e| kind_of(wish, e) + ";").chain(app.schemes.iter().map(|s| format!("x-scheme-handler/{s};"))).collect();
+    let mut text = format!("[Desktop Entry]\nType=Application\nVersion=1.5\nName={}\n", wish.name);
+    if let Some(d) = wish.manifest.description.as_ref().filter(|d| !d.contains('\n')) {
+        text += &format!("Comment={}\n", d.replace('\\', "\\\\"));
+    }
+    text += &format!("Exec={} %U\nIcon={}\nTerminal=false\nStartupWMClass={}\n", quoted(&wish.program), app.id, app.id);
+    if let Some(c) = app.category {
+        text += &format!("Categories={}\n", c.linux);
+    }
+    if !kinds.is_empty() {
+        text += &format!("MimeType={kinds}\n");
+    }
+    text
+}
+
+/// A word of the line `Exec`, where a few characters have to be in quotes.
+fn quoted(word: &str) -> String {
+    let plain = word.chars().all(|c| c.is_alphanumeric() || "-_.+".contains(c));
+    if plain { word.to_string() } else { format!("\"{}\"", word.replace('\\', "\\\\\\\\").replace('"', "\\\\\"").replace('`', "\\\\`").replace('$', "\\\\$")) }
+}
+
+/// The kinds of files that Linux does not know yet.
+fn own_kinds(wish: &Wish) -> Option<String> {
+    let own: Vec<&String> = wish.app.opens.iter().filter(|e| KINDS.iter().all(|(k, _)| k != e)).collect();
+    if own.is_empty() {
+        return None;
+    }
+    let kinds: String = own.iter().map(|e| {
+        format!("  <mime-type type=\"{}\">\n    <comment>File of {}</comment>\n    <glob pattern=\"*.{e}\"/>\n  </mime-type>\n", kind_of(wish, e), escaped(&wish.name))
+    }).collect();
+    Some(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n{kinds}</mime-info>\n"))
+}
+
+/// Puts the folder where a desktop looks for programs, for one user or with `PREFIX` for all.
+const INSTALL: &str = r#"#!/bin/sh
+# Installs @NAME@ for you: ./install.sh
+# For all users: sudo PREFIX=/usr/local ./install.sh
+# And takes it away again: ./install.sh --remove
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+to=${PREFIX:-$HOME/.local}
+if [ "${1:-}" = --remove ]; then
+    (cd "$here" && find bin share -type f) | while IFS= read -r f; do rm -f "$to/$f"; done
+    rm -rf "$to/share/@ID@"
+else
+    mkdir -p "$to/bin"
+    # In place of one that may be running.
+    rm -f "$to/bin/@NAME@"
+    rm -rf "$to/share/@ID@"
+    (cd "$here" && tar cf - bin share) | (cd "$to" && tar xf -)
+    # A desktop may not have this folder in its PATH.
+    entry="$to/share/applications/@ID@.desktop"
+    sed "s|^Exec=.*|Exec=\"$to/bin/@NAME@\" %U|" "$here/share/applications/@ID@.desktop" >"$entry"
+fi
+tell() { if command -v "$1" >/dev/null 2>&1; then "$@" >/dev/null 2>&1 || true; fi; }
+tell update-desktop-database "$to/share/applications"
+tell update-mime-database "$to/share/mime"
+tell gtk-update-icon-cache -qtf "$to/share/icons/hicolor"
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> Result<App, String> {
+        crate::manifest::parse(text, Path::new("p/krait.toml")).map_err(|e| e.to_string()).map(|m| m.app.unwrap())
+    }
+
+    #[test]
+    fn app_of_a_manifest() {
+        let app = read("[app]\nid = \"com.example.a-b\"\nname = \"Ä & B\"\ncategory = \"music\"\nopens = [\"mp3\"]\nschemes = [\"a+b\"]\nresources = [\"assets/covers\", \"LICENSE\"]\n[app.macos]\nminimum = \"15\"\n").unwrap();
+        assert_eq!((app.id.as_str(), app.name.as_deref(), app.category.unwrap().apple, app.minimum.as_deref()), ("com.example.a-b", Some("Ä & B"), "music", Some("15")));
+        for (text, line, wrong) in [
+            ("[app]\nname = \"A\"", 1, "`[app]` needs an `id`"),
+            ("[app]\nid = \"player\"", 2, "`[app]` needs an `id`"),
+            ("[app]\nid = \"a.b/c\"", 2, "`[app]` needs an `id`"),
+            ("[app]\nid = \"a.b\"\nnmae = \"A\"", 3, "`[app]` has no `nmae`; did you mean `name`?"),
+            ("[app]\nid = \"a.b\"\nname = \"A/B\"", 3, "`name` becomes the name of a file"),
+            ("[app]\nid = \"a.b\"\ncategory = \"musik\"", 3, "there is no category `musik`; take one of business"),
+            ("[app]\nid = \"a.b\"\nopens = [\".mp3\"]", 3, "`opens` takes an array"),
+            ("[app]\nid = \"a.b\"\nresources = [\"../x\"]", 3, "`resources` takes an array"),
+            ("[app]\nid = \"a.b\"\nresources = [\"a/x\", \"b/x\"]", 3, "`a/x` and `b/x` would both be `x`"),
+            ("[app]\nid = \"a.b\"\n[app.macos]\nminimum = \"new\"", 4, "`minimum` takes a version"),
+            ("[app]\nid = \"a.b\"\n[app.macos]\nplist = \"a\"", 4, "`[app.macos]` has no `plist`"),
+        ] {
+            let got = read(text).unwrap_err();
+            assert!(got.starts_with(&format!("krait.toml:{line}: {wrong}")), "{text}\n{got}");
+        }
+    }
+
+    #[test]
+    fn names_with_signs_in_the_files_of_a_desktop() {
+        assert_eq!(quoted("player"), "player");
+        assert_eq!(quoted("my player"), "\"my player\"");
+        assert_eq!(quoted("a$b"), "\"a\\\\$b\"");
+        assert_eq!(escaped("a<b & c"), "a&lt;b &amp; c");
+        assert_eq!(png_size(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x04\0\0\0\x02\0\x08"), Some((1024, 512)));
+        assert_eq!(png_size(b"GIF89a"), None);
+    }
+}

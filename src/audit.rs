@@ -189,6 +189,8 @@ pub fn effect_of(name: &str) -> Option<&'static str> {
         "krait_input_stdin" | "krait_read_line" | "krait_stdin_read_all" => "input",
         "krait_input_open" | "krait_list_dir" | "krait_dir_entries" => "files",
         n if n.starts_with("krait_input_") => return None,
+        // Where the program itself is, which stays the same.
+        "krait_app_folder" => return None,
         n if n.starts_with("krait_ui_") => return None,
         n if n.starts_with("krait_win_") || n.starts_with("krait_page_") => "window",
         "krait_task_sleep" | "krait_task_join_for" => "time",

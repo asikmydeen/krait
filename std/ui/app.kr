@@ -1,0 +1,34 @@
+//! The program as its users have it: who it is, and the files that come with it. Both are in
+//! `[app]` of krait.toml, and `krait bundle` puts them where the system wants them.
+
+/// The `id` in `[app]`, or nothing. The compiler puts it here.
+fn id() -> str { "" }
+
+/// The `resources` in `[app]`: a line with the name of each, and one with the place that it has in the
+/// project. A program in a bundle has empty places.
+fn known() -> str { "" }
+
+/// Where the files of a bundle are, with `/` at the end, or nothing.
+extern fn krait_app_folder(id: str) -> String;
+
+/// The path of a file that comes with the program: `resource("covers/a.png")` for
+/// `resources = ["assets/covers"]`. With `krait run` and `krait build` that is the file of the project,
+/// and in a bundle the copy there. Stops the program if `[app]` has no such resource.
+fn resource(path: str) -> String {
+    let parts = path.split("/");
+    let folder = krait_app_folder(id());
+    let lines = known().split("\n");
+    let mut found = str_from("");
+    if !parts.contains("..") {
+        let mut i = 0;
+        while i + 1 < lines.len() {
+            if lines[i] == parts[0] {
+                let first = if folder.len() > 0 { str_concat(folder.clone(), parts[0]) } else { lines[i + 1].clone() };
+                found = str_concat(first, path.slice(parts[0].len(), path.len()));
+            }
+            i += 2;
+        }
+    }
+    assert(found.len() > 0, format("`{}` is not in the `resources` of `[app]` in krait.toml", [str_from(path)]));
+    found
+}

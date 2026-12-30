@@ -10,6 +10,7 @@ use std::ui::moving::{Mover, Snap};
 use std::ui::style::{Font, Look, Table};
 use std::vec::Vec;
 
+mod app;
 mod edit;
 mod layout;
 mod matrix;

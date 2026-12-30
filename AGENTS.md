@@ -135,7 +135,7 @@ Program + Checked
 | Function or method of `std` | STDLIB, and its topic in `docs/guide/` if agents will look for it |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |
-| Key of `krait.toml` | `manifest.rs`, and `registry/edit.rs` if a command writes it; PACKAGES |
+|Key of `krait.toml`|`manifest.rs`, for `[app]` `bundle.rs`, and `registry/edit.rs` if a command writes it; PACKAGES, or CLI for `[app]`|
 | What a package may hold, or its hash | `registry/files.rs`. Locks in use have the old hash, so a change needs a new `FORMAT` in `registry/lock.rs` |
 | Version | `Cargo.toml`, `Cargo.lock`, `docs/CLI.md` and `docs/INSTALL.md`. A release is a tag `v` + that version. Before it, `gh workflow run release.yml` tries the binaries for all systems |
 
@@ -355,7 +355,8 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `audit.rs`, helpers in generated C | `tests/audit_check.py` |
 | `libc.rs`, `extern fn` | `tests/libc_check.py`, with `CC=gcc` and `CC=clang` on Linux |
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
-| `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
+|`flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs`|`tests/cli_test.py $K`|
+|`bundle.rs`, `std/ui/app.kr`, `runtime/app.c`|`tests/bundle_test.py $K` on macOS and Linux, and with `--window`|
 | `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
 | `runtime/task.c`, `interp/tasks.rs`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/runtime_fail/{deadlock,task,thread}_*.kr`; `tests/task_fuzz.py --runs 1000` (1 min); `tests/fault_test.py $K`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after; what is for `__wasi__` as in the next row |
 | `runtime/web.js`, `src/wasi.rs`, `WEB_STACK` in `codegen_c.rs`, `WEB_UNWINDING` in `cc.rs` | with `WASI_SDK_PATH` and Node.js 24: `tests/web/tasks.py $K`; `tests/task_fuzz.py --runs 300 --web`. The C of a program with `attempt` is compiled as C++ for the web, so all that is generated and all in `runtime/` that a page can have is valid as both |

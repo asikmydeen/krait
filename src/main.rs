@@ -15,6 +15,7 @@ mod bind;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod cache;
 mod cores;
+mod bundle;
 mod check_cache;
 mod cc;
 mod wasi;
@@ -103,6 +104,8 @@ usage:
                     [--target <triple>] [--wasm-imports <name,name>] [--static] [--json]
                     [--require-proved] [--require-contracts] [--no-traps]
                     [--allow-effects <none|print,files,...>]
+  krait bundle [<file.kr>] [-o <folder>] [--universal] [--sign <identity>] [--notarize <profile>]
+                    [--cc-flags \"<flags>\"] [--json]   (what users install: a signed .app, or a .tar.gz on Linux)
   krait ui css [--watch]                let Tailwind write the classes in the .kr files as CSS
   krait lsp [--stdio]                   start the language server on stdio
   krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags \"<flags>\"]
@@ -175,6 +178,23 @@ fn main() -> ExitCode {
         Ok(l) => l,
         Err(e) => return refuse(asks_json(), &e),
     };
+    if cmd == "bundle" {
+        return match bundle::run(&line) {
+            Ok(made) if line.has("--json") => {
+                let all: Vec<String> = made.iter().map(|p| json_str(&p.display().to_string())).collect();
+                println!("{{\"event\":\"bundle\",\"made\":[{}]}}", all.join(","));
+                ExitCode::SUCCESS
+            }
+            Ok(made) => {
+                made.iter().for_each(|p| println!("made {}", p.display()));
+                ExitCode::SUCCESS
+            }
+            // What the compiler says of the program has its places already.
+            Err(e) if e.starts_with("error[") => { eprintln!("{}", e); ExitCode::FAILURE }
+            Err(e) if e.starts_with('{') => { println!("{}", e); ExitCode::FAILURE }
+            Err(e) => refuse(line.has("--json"), &e),
+        };
+    }
     let json = line.has("--json");
     if cmd == "version" {
         println!("{}", VERSION);
@@ -1553,6 +1573,7 @@ fn analyze_timed(file: &str, source: Option<&str>, need_main: bool, overlay: Opt
 /// Goes on with `program` after `ui { }` is gone from it, and says what is wrong in its words.
 fn lowered<T>(file: &str, mut program: ast::Program, graph: &registry::graph::Graph, then: impl FnOnce(ast::Program) -> Result<T, Vec<Diag>>) -> Result<T, Vec<Diag>> {
     let has_ui = program.ui;
+    bundle::fill(&mut program, file);
     let said = match ui::lower(&mut program, graph) {
         Ok(said) => said,
         Err(errors) => {

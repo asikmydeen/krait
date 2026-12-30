@@ -48,6 +48,8 @@ krait doc <file.kr> [--out <dir>]
 krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags "<flags>"]
 krait test [<file.kr>] [--json] [--interp] [--list] [--filter <text>] [--exact] [--reuse]
                  [--link <lib>] [--cc-flags "<flags>"]
+krait bundle [<file.kr>] [-o <folder>] [--universal] [--sign <identity>] [--notarize <profile>]
+                  [--cc-flags "<flags>"] [--json]
 krait ui css [--watch]                let Tailwind write the classes in the .kr files as CSS
 krait lsp [--stdio]                   start the language server on stdio
 ```
@@ -245,6 +247,47 @@ in `krait.toml`, or that of the file if one is given.
 
 The generated C defines `_DEFAULT_SOURCE` and `_POSIX_C_SOURCE` on non-Apple
 platforms.
+
+### `krait bundle [<file.kr>] [-o <folder>] [--universal] [--sign <identity>] [--notarize <profile>] [--cc-flags "<flags>"] [--json]`
+
+Makes what users install of a program, in the folder `dist` or that of `-o`: `Name.app` on macOS, and on Linux a
+`.tar.gz` with an `install.sh`. It is made on the system that it is for. What the system has to know is in krait.toml:
+
+```toml
+[app]
+id = "com.example.player"          # needed: the name of your site backwards, and one for each program
+name = "Player"                    # what users see; without it the name of the package
+icon = "assets/icon.png"           # a square of 1024 pixels, or 512; on Linux also an SVG
+category = "music"
+opens = ["mp3", "flac"]            # endings of the files it can open
+schemes = ["player"]               # links that begin with `player:`
+resources = ["assets/covers"]      # files and folders that come with it
+
+[app.macos]
+minimum = "14.0"                   # the oldest macOS; 14.0 without it, and windows need no older one
+info = "macos/info.plist"          # more keys for Info.plist, such as why it needs the microphone
+entitlements = "macos/entitlements.plist"
+```
+
+- **A key that is not listed here is an error.** Categories are `business`, `development`, `education`, `entertainment`, `finance`, `game`,
+  `graphics`, `health`, `lifestyle`, `medical`, `music`, `news`, `photography`, `productivity`, `reference`, `social`, `travel`, `utility`
+  and `video`.
+- **Its files**: `std::ui::app::resource("covers/a.png")` is the path of a file in `assets/covers`, in the bundle and with
+  `krait run`. See [STDLIB](STDLIB.md#the-program-as-users-have-it).
+- **Libraries that are not of macOS** go into `Contents/Frameworks`, with those that they need, and are found there. A framework that is not
+  of the system is refused. On Linux, users install the libraries that the program is linked with.
+- **`--universal`** builds for Apple silicon and for Intel, and joins both. Each library has to be for both, too.
+- **`--sign`** takes the name of a certificate from the keychain, such as `"Developer ID Application: Ada (TEAM)"`, and switches the hardened
+  runtime on. That only loads libraries that you or Apple have signed: a program that opens others, such as Python, needs the entitlement
+  `com.apple.security.cs.disable-library-validation`. Without `--sign` the signature has no name. Then the app starts on this Mac, and
+  on others only after `xattr -d com.apple.quarantine Player.app`.
+- **`--notarize`** needs `--sign`. It sends the app to Apple, waits for the answer and staples it to the app, so that it starts everywhere. The
+  profile is what `xcrun notarytool store-credentials` made.
+- **On Linux** `./install.sh` puts the program into `~/.local` with its entry, icon and kinds of files, `sudo PREFIX=/usr/local
+  ./install.sh` does that for all users, and `./install.sh --remove` takes it away. The program also starts from the folder where it was unpacked.
+
+An older bundle stays until the new one is whole. With `--json` it prints `{"event":"bundle","made":["dist/Player.app"]}`, and errors as other
+commands do. Installers such as `.dmg`, `.deb`, AppImage and Flatpak are not made.
 
 ### `krait check [<file.kr>] [--json] [--timings] [--incremental]`
 

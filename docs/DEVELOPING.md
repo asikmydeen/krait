@@ -48,6 +48,7 @@ krait/
     export.rs           shared library, C header and Python module (`--lib`)
     cache.rs            compiled programs kept for `krait run`
     cores.rs            questions about many functions, answered on all cores
+    bundle.rs           `krait bundle`, and what `[app]` in krait.toml says
     cc.rs               finds the C compiler, or says what to install
     packages/           npm, pip and Cargo installation, which Python and Node.js to use;
                         rust.rs: building with Cargo; crates.rs: modules for crates;
@@ -126,6 +127,7 @@ krait/
     watch_test.py       `check --watch` against `check`
     registry_test.py    packages: versions, the lock, git, publishing, what is refused
     cli_test.py         flags, arguments of the program, and notes about the interpreter
+    bundle_test.py      what users install: its files, libraries, signature, and how it starts
     names_test.py       what wrong names and uses that disagree are answered with
     net_test.py net/    sockets, TLS, web server and clients against those of Python
     stream_test.py      files, stdin and pipes piece by piece, and the memory for a large log

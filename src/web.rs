@@ -60,6 +60,7 @@ pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Resu
     let (module, wasm) = marked(module?);
     let looks = LOOKS.take();
     put(&folder.join("app.wasm"), &module)?;
+    crate::bundle::beside_a_page(source, folder)?;
     let mut images = Vec::new();
     for path in &looks.images {
         if let Some(mark) = copy_image(path, source, folder)? {

@@ -338,6 +338,12 @@ resources = ["assets/covers"]
 Done when: CI builds the `notes` example, `codesign --verify --strict` and `plutil -lint` pass, the app starts from another folder with an empty environment, and on
 Linux `desktop-file-validate` passes. Notarizing is tried once with the certificate of the owner.
 
+**Built.** `src/bundle.rs`, `std::ui::app::id` and `resource`, and `[app]` with `id`, `name`, `icon`, `category`, `opens`, `schemes`, `resources` and
+`[app.macos]` with `minimum`, `info` and `entitlements`. More than planned: libraries that the program is linked with are copied with those that they need, and all of
+them are found inside; bundles are made for macOS 14 and later, whatever Mac makes them; on Linux `install.sh --remove` takes the program away again.
+`tests/bundle_test.py` has 28 checks on each system: the bundle moves, the project goes away, and the program starts with an empty environment.
+**Not tried:** a certificate with a name and notarizing, since this Mac has no Developer ID. Only the error of `codesign` for a wrong name is tested.
+
 ### P9. Audio and media keys
 
 A package, `krait install audio`, not `std`: programs without sound should not carry it, and it can have its own releases. It needs `sources` of P2 and `Port` of P5.

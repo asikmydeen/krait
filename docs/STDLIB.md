@@ -844,6 +844,16 @@ each event the window is compared with a new one for the same model, also all pl
 Texts are measured with a font for tests, in which each letter is half as wide as the font is high: 8 pixels at first, in lines of 24. An error that starts with `wrong ui:` is
 a bug in Krait. Two rows of a `for` with the same `key` are an error too, unless `w.allow_equal_keys` is `true`.
 
+### The program as users have it
+
+`krait bundle` makes an app of a program, from what `[app]` in krait.toml says ([CLI](CLI.md)). `std::ui::app` has what the program
+itself needs of that. It works without a window, too.
+
+| Function | Gives |
+|---|---|
+| `std::ui::app::id() -> str` | the `id`, or `""` without `[app]` |
+| `std::ui::app::resource(path: str) -> String` | the path of a file or folder that comes with the program: `resource("covers/a.png")` for `resources = ["assets/covers"]`. In a bundle that is the copy in it, with `krait run`, `build` and `test` the one in the project, and in a page the one beside it. A path that no resource begins with stops the program, and so does one with `..` in it. Whether the file is there is for whoever reads it |
+
 ## `std::path`
 
 Paths are a `str`:

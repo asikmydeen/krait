@@ -35,6 +35,8 @@ pub struct Manifest {
     pub tailwind: Option<String>,
     /// `[ui] icons`: the folder with the SVG files for `icon`, and the line that names it.
     pub icons: Option<(String, usize)>,
+    /// `[app]`: what users see of the program, for `krait bundle` and `std::ui::app`.
+    pub app: Option<crate::bundle::App>,
 }
 
 /// One line of `[dependencies]`.
@@ -273,6 +275,7 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, Error> {
         deps: section("dependencies")?.entries.iter().map(dependency).collect::<Result<_, _>>()?,
         links,
         registry: string(section("registry")?, "url")?,
+        app: doc.root.get("app").map(|e| crate::bundle::app(section("app")?, e.line)).transpose()?,
     })
 }
 
