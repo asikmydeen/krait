@@ -359,6 +359,13 @@ Done when: a test for each through `KRAIT_UI_PLAY` on both systems, and once by 
 
 Afterglow leaves out `getenv` and `mkdir` (`src/desktop.kr`), its SHA-256 and `coverJPEG` in Objective-C, and can keep volume and queue.
 
+**Built.** The first half: `std::dirs`, `std::settings`, the additions to `std::fs`, `on_drop` with `:drop-target`, and `Picture::resized`, `to_jpeg`, `to_png` and `size`. Not yet: `std::fs::watch` and `std::ui::app`. What differs from
+the table, and why. The functions of `std::dirs` and `std::fs` give a `Result` with the reason of the system, but for `modified`, which gives -1 as `file_size` does. `std::settings` has a pair of functions for each kind of value (`get_int`, `set_int`),
+because a trait cannot be for an `i64`. `std::fs` also has `read`, `replace_private` and `create_private_dirs`, which settings need. The plan puts new Objective-C into `runtime/window/system.m`, and the parts that are the same
+on both systems are in `remake.c` and `drop.c`. In a page `on_drop` gives names, and `file_read` of them what was in the files; `std::dirs` is an error of the compiler there; the three functions for pictures work there too. The interpreter refuses those, as it
+does all of a window. Measured on an M5 Pro that was busy with other work: a `save` takes 9 ms, nearly all of it until the disk has it (`F_FULLFSYNC`), and a cover of 300 x 300 from a JPEG of 3,000 x 3,000 takes 30 ms. Real drags with a pointer were
+tried under openbox and sway with a program of GTK 3, also 20,000 files at once. On macOS the methods for drags were only called by the test, not by the Finder.
+
 ### P8. `krait bundle`
 
 ```toml

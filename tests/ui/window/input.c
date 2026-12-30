@@ -1,4 +1,4 @@
-/* Queue order through wrap and growth, and keyboard/pointer agreement on actual shaped glyphs. */
+/* Queue order through wrap and growth, keyboard/pointer agreement on actual shaped glyphs, lists of dropped files, and other sizes of pictures. */
 #ifdef __APPLE__
 #include "../../../runtime/window.m"
 #else
@@ -63,6 +63,53 @@ static void walk(const char* text, int least) {
     assert(steps >= least);
 }
 
+static void drops(void) {
+    /* Of many places in a row only the last one counts, but no list of files is lost. */
+    kw_carry(0, 1, 1, true);
+    kw_carry(0, 2, 2, true);
+    kw_drop(0, 2, 2, strdup("/a"));
+    kw_drop(0, 3, 3, strdup("/b"));
+    kw_carry(0, 0, 0, false);
+    assert(kw_next() == EV_CARRY && kw_e.x == 2 && kw_e.key == 1);
+    assert(kw_next() == EV_DROP && !strcmp(kw_e.text, "/a"));
+    assert(kw_next() == EV_DROP && !strcmp(kw_e.text, "/b"));
+    assert(kw_next() == EV_CARRY && kw_e.key == 0);
+    assert(kw_next() == 0 && !kw_wants(0) && !kw_wants(77));
+    kw_paths all = { 0 };
+    kw_add_path(&all, "/50%\n", 5, false);
+    kw_add_path(&all, "", 0, false);
+    kw_add_path(&all, "/%20", 4, true);
+    assert(!strcmp(all.text, "/50%25%0A\n/%20"));
+    free(all.text);
+#ifndef __APPLE__
+    char host[256] = "", list[1024];
+    gethostname(host, sizeof host - 1);
+    int n = snprintf(list, sizeof list, "# a comment\r\nfile:///a%%20b\r\nhttp://x/y\r\nfile://localhost/c\nfile://%s/d\r\nfile://elsewhere/e\r\nfile:/f\r\nfile:g\r\nfile://\r\nfile:", host);
+    char* paths = ca_paths(list, (size_t)n);
+    assert(!strcmp(paths, "/a%20b\n/c\n/d\n/f"));
+    free(paths);
+    assert(!ca_paths("file://elsewhere/e", 18) && !ca_paths("", 0) && !ca_paths("file:", 5));
+#endif
+}
+
+/* One color stays that color, however small or large the picture becomes, and nothing is read beside it. */
+static void sizes(void) {
+    for (int from = 1; from < 40; from += 6) for (int to = 1; to < 90; to += 7) {
+        uint8_t* pixels = malloc((size_t)from * 3 * 4);
+        for (int i = 0; i < from * 3; i++) memcpy(pixels + i * 4, (uint8_t[4]){ 10, 100, 200, 250 }, 4);
+        uint8_t* wide = kw_resized(pixels, from, 3, to, 5), *high = kw_resized(pixels, 3, from, 2, to);
+        for (int i = 0; i < to * 5; i++) assert(!memcmp(wide + i * 4, (uint8_t[4]){ 10, 100, 200, 250 }, 4));
+        for (int i = 0; i < to * 2; i++) assert(!memcmp(high + i * 4, (uint8_t[4]){ 10, 100, 200, 250 }, 4));
+        free(pixels);
+        free(wide);
+        free(high);
+    }
+    int64_t n = -1;
+    const char* why = NULL;
+    assert(!kw_remade("no picture", 10, 0, 0, -1, &n, &why) && !n && why);
+    assert(!kw_remade("", 0, 5, 5, 90, &n, &why) && !n && why);
+}
+
 int main(void) {
 #ifdef __APPLE__
     kw_fonts = [NSMutableDictionary new];
@@ -73,6 +120,8 @@ int main(void) {
     kw_with_font(16 * 64, 400, 0, 0, 0, 2);
     fifo(8192);
     fifo(16384);
+    drops();
+    sizes();
     walk("latin", 5);
     walk("אבגד", 4);
     walk("aאבגדb", 4);

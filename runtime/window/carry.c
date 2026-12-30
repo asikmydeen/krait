@@ -16,7 +16,7 @@ static char* ca_paths(const char* list, size_t n) {
         if (left < 6 || strncasecmp(p, "file:", 5)) continue;
         p += 5;
         left -= 5;
-        if (left > 2 && p[0] == '/' && p[1] == '/') {
+        if (left >= 2 && p[0] == '/' && p[1] == '/') {
             const char* path = memchr(p + 2, '/', left - 2);
             size_t name = path ? (size_t)(path - p) - 2 : 0;
             bool is_here = path && (!name || (name == 9 && !strncasecmp(p + 2, "localhost", 9)) || (name == strlen(host) && !strncasecmp(p + 2, host, name)));
