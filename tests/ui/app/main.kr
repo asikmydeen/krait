@@ -79,6 +79,34 @@ fn show_moving() {
     }
 }
 
+/// Widths and parts of the window are those of the window that something is in.
+fn several(m: &i64) -> Ui<i64> {
+    ui {
+        page()
+        for i in 1..m + 1 { window(format("Window {}", [int_to_str(i)]), width = 500 * i, height = 200) { page() } }
+    }
+}
+
+fn page() -> Ui<i64> {
+    ui {
+        column(class = "p-4 md:p-8") {
+            text("wide", class = "max-md:hidden text-xs")
+            column(class = "half bg-black/10")
+        }
+    }
+}
+
+fn show_several() {
+    let mut w = std::ui::test::open(2, set, several);
+    print(w.places());
+    w.in_window("Window 1");
+    w.resize(900, 100);
+    w.in_main_window();
+    w.resize(400, 600);
+    w.in_window("");
+    print(w.places());
+}
+
 fn main() {
     let mut w = std::ui::test::open(Model { tasks: Vec::new(), draft: str_from("") }, update, view);
     show(&w);
@@ -96,4 +124,5 @@ fn main() {
     println(w.look("Add"));
     print(w.looks());
     show_moving();
+    show_several();
 }

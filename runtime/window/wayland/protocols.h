@@ -80,6 +80,7 @@ WAY_SILENT(wp_viewport, 1, way_viewport_requests)
 enum { FRACTIONS_DESTROY, FRACTIONS_GET };
 static const way_message way_fractions_requests[] = { M("destroy", ""), M("get_fractional_scale", "no") };
 WAY_SILENT(wp_fractional_scale_manager_v1, 1, way_fractions_requests)
+enum { FRACTION_DESTROY };
 static const way_message way_fraction_requests[] = { M("destroy", "") };
 static const way_message way_fraction_events[] = { M("preferred_scale", "u") };
 WAY(wp_fractional_scale_v1, 1, way_fraction_requests, way_fraction_events)
@@ -124,9 +125,14 @@ WAY_SILENT(wp_cursor_shape_device_v1, 1, way_shape_requests)
 enum { EXPORTER_DESTROY, EXPORTER_EXPORT };
 static const way_message way_exporter_requests[] = { M("destroy", ""), M("export_toplevel", "no") };
 WAY_SILENT(zxdg_exporter_v2, 1, way_exporter_requests)
+enum { EXPORTED_DESTROY };
 static const way_message way_exported_requests[] = { M("destroy", "") };
 static const way_message way_exported_events[] = { M("handle", "s") };
 WAY(zxdg_exported_v2, 1, way_exported_requests, way_exported_events)
+enum { TOKEN_SET_SERIAL, TOKEN_SET_APP_ID, TOKEN_SET_SURFACE, TOKEN_COMMIT, TOKEN_DESTROY };
+static const way_message way_token_requests[] = { M("set_serial", "uo"), M("set_app_id", "s"), M("set_surface", "o"), M("commit", ""), M("destroy", "") };
+static const way_message way_token_events[] = { M("done", "s") };
+WAY(xdg_activation_token_v1, 1, way_token_requests, way_token_events)
 enum { ACTIVATION_DESTROY, ACTIVATION_GET_TOKEN, ACTIVATION_ACTIVATE };
 static const way_message way_activation_requests[] = { M("destroy", ""), M("get_activation_token", "n"), M("activate", "so") };
 WAY_SILENT(xdg_activation_v1, 1, way_activation_requests)

@@ -28,10 +28,14 @@ struct Item {
     can_select: bool,
 }
 
-fn items<M>(f: &Frame<M>) -> Vec<Item> {
+/// In the window that is meant now.
+fn items<M>(f: &Frame<M>) -> Vec<Item> { items_in(f, f.window) }
+
+/// In the `window` with this node, or for -1 in the main one.
+fn items_in<M>(f: &Frame<M>, window: i64) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
-    let m = f.modal();
-    if m >= 0 { find(f, m, -1, 0, 0, false, &mut out); } else { find_all(f, &f.roots(), -1, 0, 0, &mut out); }
+    let m = f.modal_in(window);
+    if m >= 0 { find(f, m, -1, 0, 0, false, &mut out); } else { find_all(f, &f.roots_in(window), -1, 0, 0, &mut out); }
     out
 }
 
@@ -50,6 +54,8 @@ fn find_all<M>(f: &Frame<M>, all: &Vec<i64>, around: i64, row: i64, rows: i64, o
 fn find<M>(f: &Frame<M>, n: i64, around: i64, row: i64, rows: i64, is_name: bool, out: &mut Vec<Item>) {
     if !f.is_shown(n) { return; }
     let kind = f.kind[n];
+    // The system says its title.
+    if kind == std::ui::WINDOW && !f.can_scroll(n) { find_all(f, &f.inside(n), around, row, rows, out); return; }
     let has_words = kind == std::ui::TEXT && f.label[n] == "";
     let is_control = std::ui::is_control(kind);
     let scrolls = !is_control && f.can_scroll(n);
@@ -65,7 +71,7 @@ fn find<M>(f: &Frame<M>, n: i64, around: i64, row: i64, rows: i64, is_name: bool
         out.push(Item {
             node: n, id: f.id_of(n), around: around, kind: if is_control || kind == std::ui::ROLL || kind == std::ui::TEXT { kind } else if scrolls { std::ui::SCROLL } else if kind == std::ui::ICON || kind == std::ui::IMAGE { std::ui::IMAGE } else { std::ui::COLUMN }, name: name,
             value: if std::ui::is_typed_in(kind) || kind == std::ui::SELECT { f.text[n].clone() } else { str_from("") }, placeholder: f.placeholder[n].clone(),
-            is_checked: f.is_checked[n], is_disabled: f.is_disabled[n], has_focus: f.focused == n, has_menu: f.has_menus && std::ui::menu::context(f, n).len() > 0,
+            is_checked: f.is_checked[n], is_disabled: f.is_disabled[n], has_focus: f.states[n] / std::ui::style::FOCUS % 2 == 1, has_menu: f.has_menus && std::ui::menu::context(f, n).len() > 0,
             row: row, rows: rows, has_words: has_words, can_select: has_words && std::ui::select::allows(f, n) && (!is_name || f.fonts[f.font_of[n]].select != std::ui::select::AUTO),
         });
     }
@@ -83,13 +89,13 @@ fn is_said<M>(f: &Frame<M>, named: &Vec<i64>, name: str) -> bool {
     false
 }
 
-/// A line for each: what it is, its name, and its state.
-fn written(all: &Vec<Item>) -> String {
+/// A line for each: what it is, its name, and its state. The outermost are `inside` so many others.
+fn written(all: &Vec<Item>, inside: i64) -> String {
     let mut out = str_from("");
     let mut depth: Vec<i64> = Vec::new();
     for i in 0..all.len() {
         let around = all[i].around;
-        let deep = if around < 0 { 0 } else { depth[around] + 1 };
+        let deep = if around < 0 { inside } else { depth[around] + 1 };
         depth.push(deep);
         let kind = all[i].kind;
         str_push(out, str_from("  ").repeat(deep));

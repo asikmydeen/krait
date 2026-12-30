@@ -121,6 +121,7 @@ enum { X_ATOM = 4, X_CARDINAL = 6, X_STRING = 31, X_WINDOW = 33 };      /* atoms
     X(int, Xutf8LookupString, (void* ic, x_event* e, char* to, int n, x_id* sym, int* status)) \
     X(void*, XVaCreateNestedList, (int none, ...)) \
     X(void*, XCreateFontSet, (void* d, const char* names, char*** missing, int* n, char** other)) \
+    X(void, XDestroyIC, (void* ic)) \
     X(void, XFreeStringList, (char** all))
 static struct { X_LIB(DS_FIELD) } xl;
 
@@ -158,7 +159,8 @@ static struct { X_INPUT(DS_FIELD) } xi;
     X(int, XSyncQueryExtension, (void* d, int* event, int* error)) \
     X(int, XSyncInitialize, (void* d, int* major, int* minor)) \
     X(x_id, XSyncCreateCounter, (void* d, x_number n)) \
-    X(int, XSyncSetCounter, (void* d, x_id counter, x_number n))
+    X(int, XSyncSetCounter, (void* d, x_id counter, x_number n)) \
+    X(int, XSyncDestroyCounter, (void* d, x_id counter))
 #define X_FIXES(X) \
     X(int, XFixesQueryExtension, (void* d, int* event, int* error)) \
     X(int, XFixesQueryVersion, (void* d, int* major, int* minor)) \
@@ -186,7 +188,8 @@ typedef struct { unsigned int number; } x_cookie_of;
     X(const uint8_t*, xcb_get_extension_data, (void* c, void* of)) \
     X(uint32_t, xcb_generate_id, (void* c)) \
     X(void*, xcb_register_for_special_xge, (void* c, void* of, uint32_t number, uint32_t* stamp)) \
-    X(uint8_t*, xcb_poll_for_special_event, (void* c, void* queue))
+    X(uint8_t*, xcb_poll_for_special_event, (void* c, void* queue)) \
+    X(void, xcb_unregister_for_special_event, (void* c, void* queue))
 #define X_PRESENT(X) X(x_cookie_of, xcb_present_select_input, (void* c, uint32_t number, uint32_t w, uint32_t events))
 static struct { X_MORE(DS_FIELD) X_FIXES(DS_FIELD) X_RANDR(DS_FIELD) X_CURSOR(DS_FIELD) X_XCB(DS_FIELD) X_KEYS(DS_FIELD) X_EVENTS(DS_FIELD) X_PRESENT(DS_FIELD) } xm;
 static struct { bool shape, sync, fixes, monitors, cursors, xcb, keymap; int fixes_event, keyboard_event, input; } x_has;
@@ -204,7 +207,7 @@ X_OPEN("libxcb.so.1", X_EVENTS)
 X_OPEN("libxcb-present.so.0", X_PRESENT)
 
 #define X_NAMES(X) \
-    X(WM_PROTOCOLS) X(WM_DELETE_WINDOW) X(WM_CLASS) X(WM_NAME) X(WM_HINTS) X(WM_NORMAL_HINTS) X(WM_CLIENT_MACHINE) X(WM_TRANSIENT_FOR) X(UTF8_STRING) X(MANAGER) X(RESOURCE_MANAGER) \
+    X(WM_PROTOCOLS) X(WM_DELETE_WINDOW) X(WM_CLASS) X(WM_NAME) X(WM_HINTS) X(WM_NORMAL_HINTS) X(WM_CLIENT_MACHINE) X(WM_CLIENT_LEADER) X(_NET_WM_USER_TIME) X(WM_TRANSIENT_FOR) X(UTF8_STRING) X(MANAGER) X(RESOURCE_MANAGER) \
     X(_NET_WM_NAME) X(_NET_WM_ICON_NAME) X(_NET_WM_PID) X(_NET_WM_PING) X(_NET_WM_SYNC_REQUEST) X(_NET_WM_SYNC_REQUEST_COUNTER) X(_NET_WM_MOVERESIZE) X(_NET_SUPPORTED) X(_NET_WORKAREA) X(_NET_WM_OPAQUE_REGION) \
     X(_NET_WM_STATE) X(_NET_WM_STATE_MAXIMIZED_VERT) X(_NET_WM_STATE_MAXIMIZED_HORZ) X(_NET_WM_STATE_FULLSCREEN) X(_NET_WM_STATE_HIDDEN) \
     X(_NET_WM_WINDOW_TYPE) X(_NET_WM_WINDOW_TYPE_NORMAL) X(_NET_WM_WINDOW_TYPE_DROPDOWN_MENU) X(_NET_WM_WINDOW_TYPE_POPUP_MENU) X(_NET_WM_WINDOW_TYPE_COMBO) \
@@ -221,7 +224,7 @@ static x_id x_atoms[X_ATOMS];
 static struct {
     void* display, *draws;                      /* the connection of the main thread, and that of the program */
     void* xcb;                                  /* `display` for the libraries of XCB, or NULL */
-    void* presents;                             /* the queue of what says that a frame is there, or NULL */
+    void* present;                              /* what says that a frame is on the screen, or NULL */
     int screen;
     x_id root, board;                           /* `board` is a window that nobody sees, for the clipboard */
     x_id time;                                  /* of the last thing that the user did */
@@ -236,12 +239,12 @@ static struct {
 } x;
 
 typedef struct { double w, h, above; int margin, wide, high; } x_size;       /* `wide` and `high` are of the whole window, in pixels */
-/* The window. With `ds_lock`, but for what never changes. */
-static struct {
+/* A window. With `ds_lock`, but for what never changes. */
+struct x_window {
     x_id window, inner, bar, pieces[8];         /* what the desktop sees; in it that of the GPU, the menu bar and the shadow */
     bool can_blend;                             /* it has the visual for it */
     double free_w, free_h;                      /* the size of the program while the desktop does not give one, in points */
-    double last_w, last_h, last_at;                      /* the one before that, and since when it is not that any more */
+    double last_w, last_h, last_at;              /* the one before that, and since when it is not that any more */
     int wide, high;                             /* of the window with all, in pixels */
     int margin;                                 /* how much of that is the shadow on each side */
     int root_x, root_y;                         /* where all of it is on the screen */
@@ -256,11 +259,28 @@ static struct {
     int64_t shown;                              /* the number of the size of the last frame */
     int64_t color;                              /* what is behind the picture while there is none of the right size */
     bool is_told, was_told;                     /* somebody says when a frame is on the screen; it did so once */
+    bool gpu_is_told;                           /* what the GPU knows of that. Only for the program */
     int64_t placed;                             /* the size that all parts have */
-} x_win = { .is_told = true, .placed = -1, .is_unmapped = true };
-static x_size x_sizes[64];
-static bool x_is_unseen(void) { return x_win.is_low || x_win.is_unmapped || x_win.is_covered; }
-static bool x_is_large(void) { return x_win.is_max_w || x_win.is_max_h || x_win.is_full || x_win.is_tiled; }
+    double seen_at;                             /* when the screen had the last frame, where nobody says so. Only for the main thread */
+    void* presents;                             /* the queue of what says that a frame is there, or NULL */
+    uint32_t present;                           /* its number */
+    x_size sizes[64];
+    /* For the input method, only for the main thread: */
+    void* context;
+    bool is_on;                                 /* it has the keys, since a text has the focus */
+    short px, py;
+};
+static x_window* x_own(void) { return ds_own()->x; }
+/* Chooses the window that has this one of the server, whatever part of it that is. */
+static bool x_choose(x_id w) {
+    for (size_t i = 0; w && i < ds_all_count; i++) {
+        const x_window* o = ds_all[i]->x;
+        if (o && (o->window == w || o->inner == w)) { kw_on = ds_all[i]->of; return true; }
+    }
+    return false;
+}
+static bool x_is_unseen(void) { return x_own()->is_low || x_own()->is_unmapped || x_own()->is_covered; }
+static bool x_is_large(void) { return x_own()->is_max_w || x_own()->is_max_h || x_own()->is_full || x_own()->is_tiled; }
 
 /* A menu. With `ds_lock`. */
 static struct { x_id window; int x, y, w, h, edge; bool blends, is_shown; } x_menus[MOST_LEVELS];      /* where its lines are on the screen; `edge` is around them, with the shadow or only a line */
@@ -307,7 +327,7 @@ static bool x_supports(x_id what) {
 }
 /* Asks the desktop for something about the window. */
 static void x_tell_root(x_id kind, long a, long b, long c, long d, long e) {
-    x_event m = { .message = { .type = X_MESSAGE, .window = x_win.window, .kind = kind, .format = 32, .data = { .l = { a, b, c, d, e } } } };
+    x_event m = { .message = { .type = X_MESSAGE, .window = x_own()->window, .kind = kind, .format = 32, .data = { .l = { a, b, c, d, e } } } };
     xl.XSendEvent(x.display, x.root, 0, ON_CHILDREN, &m);
 }
 
@@ -396,73 +416,74 @@ static void x_read_supported(void) {
 /* ---- The size of the window. */
 /* Asks the program for a picture of this size. With `ds_lock`. */
 static void x_ask_size(double w, double h, double scale) {
-    ds_top.above = ds_above();
+    ds_own()->top.above = ds_above();
     pthread_mutex_lock(&kw_lock);
-    kw_w = fmax(w, 1);
-    kw_h = fmax(h, 1);
-    kw_scale = scale;
-    kw_asked_size++;
-    x_sizes[kw_asked_size % 64] = (x_size){ kw_w, kw_h, ds_top.above, x_win.margin, x_win.wide, x_win.high };
+    kw_on->w = fmax(w, 1);
+    kw_on->h = fmax(h, 1);
+    kw_on->scale = scale;
+    kw_on->asked_size++;
+    x_own()->sizes[kw_on->asked_size % 64] = (x_size){ kw_on->w, kw_on->h, ds_own()->top.above, x_own()->margin, x_own()->wide, x_own()->high };
     pthread_mutex_unlock(&kw_lock);
-    if (!kw_has_event(EV_SIZE)) kw_push((kw_event){ .kind = EV_SIZE });
+    if (!kw_has_event(EV_SIZE, kw_on->number)) ds_push((kw_event){ .kind = EV_SIZE });
 }
 /* What the program gets of the size that the window has now. A point of which only a part is in the window is there as well. */
 static void x_fit(double* w, double* h) {
-    *w = ceil((x_win.wide - 2 * x_win.margin) / x.scale - 1.0 / 64);
-    *h = ceil((x_win.high - 2 * x_win.margin) / x.scale - 1.0 / 64) - ds_above();
+    *w = ceil((x_own()->wide - 2 * x_own()->margin) / x.scale - 1.0 / 64);
+    *h = ceil((x_own()->high - 2 * x_own()->margin) / x.scale - 1.0 / 64) - ds_above();
 }
 static void x_say_least(void) {
     long all[18] = { 1 << 4 | 1 << 3 | 1 << 9 };    /* the least size, that it was said by the program, and that its place is that of the frame */
-    all[3] = x_win.wide;
-    all[4] = x_win.high;
-    all[5] = x_pixels_of(kw_how.least_w, x.scale) + 2 * x_win.margin;
-    all[6] = x_pixels_of(kw_how.least_h + ds_above(), x.scale) + 2 * x_win.margin;
+    all[3] = x_own()->wide;
+    all[4] = x_own()->high;
+    all[5] = x_pixels_of(kw_on->how.least_w, x.scale) + 2 * x_own()->margin;
+    all[6] = x_pixels_of(kw_on->how.least_h + ds_above(), x.scale) + 2 * x_own()->margin;
+    if (!kw_on->how.can_resize) { all[0] |= 1 << 5; all[5] = all[7] = x_own()->wide; all[6] = all[8] = x_own()->high; }
     all[17] = 1;
-    x_put_longs(x.display, x_win.window, ATOM(WM_NORMAL_HINTS), 41, all, 18);
+    x_put_longs(x.display, x_own()->window, ATOM(WM_NORMAL_HINTS), 41, all, 18);
 }
 /* Gives the window the size that the program has. */
 static void x_give_size(void) {
-    x_win.wide = (int)fmin(x_pixels_of(x_win.free_w, x.scale) + 2 * x_win.margin, 32767);
-    x_win.high = (int)fmin(x_pixels_of(x_win.free_h + ds_above(), x.scale) + 2 * x_win.margin, 32767);
+    x_own()->wide = (int)fmin(x_pixels_of(x_own()->free_w, x.scale) + 2 * x_own()->margin, 32767);
+    x_own()->high = (int)fmin(x_pixels_of(x_own()->free_h + ds_above(), x.scale) + 2 * x_own()->margin, 32767);
     x_say_least();
-    x_win.asked = xl.XNextRequest(x.display);
-    xl.XResizeWindow(x.display, x_win.window, (unsigned)x_win.wide, (unsigned)x_win.high);
+    x_own()->asked = xl.XNextRequest(x.display);
+    xl.XResizeWindow(x.display, x_own()->window, (unsigned)x_own()->wide, (unsigned)x_own()->high);
 }
 /* Something is another one now: the state of the window, its size, what is above the program, or how many pixels a point has. With `ds_lock`. */
 static void x_changed(void) {
-    bool was_ours = ds_top.is_ours, was_large = ds_top.is_large, was_full = ds_top.is_full, was_solid = ds_is_solid, had_no_shadow = ds_has_no_shadow;
-    int margin = x_win.margin;
+    bool was_ours = ds_own()->top.is_ours, was_large = ds_own()->top.is_large, was_full = ds_own()->top.is_full, was_solid = ds_own()->is_solid, had_no_shadow = ds_own()->has_no_shadow;
+    int margin = x_own()->margin;
     double scale = kw_scale_now(), w, h, was_w, was_h;
     x_fit(&was_w, &was_h);
-    ds_top.is_ours = !kw_how.has_bar;
-    ds_top.is_full = x_win.is_full;
-    ds_top.is_large = x_is_large();
-    ds_is_solid = !x_win.can_blend || !x.has_compositor;
-    ds_has_no_shadow = ds_is_solid || !x_has.shape || !x_supports(ATOM(_GTK_FRAME_EXTENTS));
-    ds_top.grip = ds_top.is_ours && !ds_top.is_large && ds_has_no_shadow ? 5 : 0;
-    x_win.margin = ds_top.is_ours && !ds_top.is_large && !ds_has_no_shadow ? x_pixels_of(SHADOW_EDGE, x.scale) : 0;
-    if (margin != x_win.margin) {
-        long all[4] = { x_win.margin, x_win.margin, x_win.margin, x_win.margin };
-        x_put_longs(x.display, x_win.window, ATOM(_GTK_FRAME_EXTENTS), X_CARDINAL, all, 4);
+    ds_own()->top.is_ours = !kw_on->how.has_bar;
+    ds_own()->top.is_full = x_own()->is_full;
+    ds_own()->top.is_large = x_is_large();
+    ds_own()->is_solid = !x_own()->can_blend || !x.has_compositor;
+    ds_own()->has_no_shadow = ds_own()->is_solid || !x_has.shape || !x_supports(ATOM(_GTK_FRAME_EXTENTS));
+    ds_own()->top.grip = ds_own()->top.is_ours && !ds_own()->top.is_large && ds_own()->has_no_shadow ? 5 : 0;
+    x_own()->margin = ds_own()->top.is_ours && !ds_own()->top.is_large && !ds_own()->has_no_shadow ? x_pixels_of(SHADOW_EDGE, x.scale) : 0;
+    if (margin != x_own()->margin) {
+        long all[4] = { x_own()->margin, x_own()->margin, x_own()->margin, x_own()->margin };
+        x_put_longs(x.display, x_own()->window, ATOM(_GTK_FRAME_EXTENTS), X_CARDINAL, all, 4);
     }
     bool is_free = !x_is_large();
-    if (is_free && (margin != x_win.margin || scale != x.scale || ds_above() != ds_top.above)) x_give_size();
+    if (is_free && (margin != x_own()->margin || scale != x.scale || ds_above() != ds_own()->top.above)) x_give_size();
     x_fit(&w, &h);
-    if (is_free && (w != x_win.free_w || h != x_win.free_h)) {
-        x_win.last_w = x_win.free_w;
-        x_win.last_h = x_win.free_h;
-        x_win.last_at = kw_real_clock();
-        x_win.free_w = w;
-        x_win.free_h = h;
+    if (is_free && (w != x_own()->free_w || h != x_own()->free_h)) {
+        x_own()->last_w = x_own()->free_w;
+        x_own()->last_h = x_own()->free_h;
+        x_own()->last_at = kw_real_clock();
+        x_own()->free_w = w;
+        x_own()->free_h = h;
     }
     /* Some desktops say how large it is before they say that it fills the screen. */
-    if (!is_free && !was_large && !was_full && was_w == x_win.free_w && was_h == x_win.free_h && x_win.last_w > 0 && kw_real_clock() - x_win.last_at < 0.3) { x_win.free_w = x_win.last_w; x_win.free_h = x_win.last_h; }
+    if (!is_free && !was_large && !was_full && was_w == x_own()->free_w && was_h == x_own()->free_h && x_own()->last_w > 0 && kw_real_clock() - x_own()->last_at < 0.3) { x_own()->free_w = x_own()->last_w; x_own()->free_h = x_own()->last_h; }
     pthread_mutex_lock(&kw_lock);
-    const x_size* s = &x_sizes[kw_asked_size % 64];
-    bool is_same = w == kw_w && h == kw_h && scale == x.scale && ds_above() == ds_top.above && s->margin == x_win.margin && s->wide == x_win.wide && s->high == x_win.high;
+    const x_size* s = &x_own()->sizes[kw_on->asked_size % 64];
+    bool is_same = w == kw_on->w && h == kw_on->h && scale == x.scale && ds_above() == ds_own()->top.above && s->margin == x_own()->margin && s->wide == x_own()->wide && s->high == x_own()->high;
     pthread_mutex_unlock(&kw_lock);
-    bool is_other = was_ours != ds_top.is_ours || was_large != ds_top.is_large || was_full != ds_top.is_full || was_solid != ds_is_solid || had_no_shadow != ds_has_no_shadow;
-    if (scale != x.scale || is_other) for (int i = 0; i < PANELS; i++) ds_panels[i].is_new = true;
+    bool is_other = was_ours != ds_own()->top.is_ours || was_large != ds_own()->top.is_large || was_full != ds_own()->top.is_full || was_solid != ds_own()->is_solid || had_no_shadow != ds_own()->has_no_shadow;
+    if (scale != x.scale || is_other) for (int i = 0; i < PANELS; i++) ds_own()->panels[i].is_new = true;
     if (!is_same) x_ask_size(w, h, x.scale);
     if (is_other) ds_changed();
     if (scale != x.scale) for (int i = 0; i < ds_level_count; i++) ds_draw_soon(PN_MENU + i);
@@ -470,25 +491,25 @@ static void x_changed(void) {
 /* `w` is 0 when only what is above the program is new. */
 static void x_resize(double w, double h) {
     if (w > 0) {
-        x_win.free_w = w;
-        x_win.free_h = h;
+        x_own()->free_w = w;
+        x_own()->free_h = h;
         x_give_size();
     }
     x_changed();
 }
 /* Where the program begins on the screen. */
 static bool x_is_at(double* px, double* py) {
-    *px = x_win.root_x + x_win.margin;
-    *py = x_win.root_y + x_win.margin + x_pixels_of(ds_top.above, x.scale);
-    return x_win.is_mapped;
+    *px = x_own()->root_x + x_own()->margin;
+    *py = x_own()->root_y + x_own()->margin + x_pixels_of(ds_own()->top.above, x.scale);
+    return x_own()->is_mapped;
 }
 
 /* Tells the desktop that the last size it gave is on the screen, so that it gives the next one. */
 static void x_answer_sync(void* of) {
     (void)of;
     pthread_mutex_lock(&ds_lock);
-    if (x_win.is_synced) xm.XSyncSetCounter(x.display, x_win.counter, x_win.sync);
-    x_win.is_synced = false;
+    if (x_own()->is_synced) xm.XSyncSetCounter(x.display, x_own()->counter, x_own()->sync);
+    x_own()->is_synced = false;
     pthread_mutex_unlock(&ds_lock);
     ds_stop(x_answer_sync);
 }
@@ -497,22 +518,22 @@ static void x_sized(const x_size_event* e) {
     int a = e->x, b = e->y;
     x_id inner;
     /* The desktop says where it is on the screen, and the server where it is in the frame that the desktop has put around it. */
-    if (!e->is_sent) xl.XTranslateCoordinates(x.display, x_win.window, x.root, 0, 0, &a, &b, &inner);
+    if (!e->is_sent) xl.XTranslateCoordinates(x.display, x_own()->window, x.root, 0, 0, &a, &b, &inner);
     pthread_mutex_lock(&ds_lock);
-    x_win.root_x = a;
-    x_win.root_y = b;
-    if (e->serial >= x_win.asked) {
-        x_win.wide = e->w;
-        x_win.high = e->h;
+    x_own()->root_x = a;
+    x_own()->root_y = b;
+    if (e->serial >= x_own()->asked) {
+        x_own()->wide = e->w;
+        x_own()->high = e->h;
         x_changed();
     }
-    if (x_win.has_sync) {
+    if (x_own()->has_sync) {
         pthread_mutex_lock(&kw_lock);
-        x_win.sync_size = kw_asked_size;
+        x_own()->sync_size = kw_on->asked_size;
         pthread_mutex_unlock(&kw_lock);
-        x_win.is_synced = true;
-        x_win.has_sync = false;
-        answers = x_win.shown >= x_win.sync_size;
+        x_own()->is_synced = true;
+        x_own()->has_sync = false;
+        answers = x_own()->shown >= x_own()->sync_size;
         /* It waits for that, but not for ever. */
         if (!answers) ds_after(0.3, x_answer_sync, NULL);
     }
@@ -525,7 +546,7 @@ static void x_sized(const x_size_event* e) {
 static void x_on_screen(void* of) {
     (void)of;
     pthread_mutex_lock(&ds_lock);
-    bool answers = x_win.is_synced && x_win.shown >= x_win.sync_size, is_unseen = x_is_unseen();
+    bool answers = x_own()->is_synced && x_own()->shown >= x_own()->sync_size, is_unseen = x_is_unseen();
     pthread_mutex_unlock(&ds_lock);
     if (answers) x_answer_sync(NULL);
     /* The server says it also of a window that nobody can see, but then nothing has to move. */
@@ -534,9 +555,8 @@ static void x_on_screen(void* of) {
 /* Nothing says when the screen has it. The driver waits for that itself, if it can; one that draws without a GPU cannot. */
 static void x_on_screen_soon(void* of) {
     (void)of;
-    static double last;
-    double now = kw_real_clock(), at = last + 1 / x.rate - 0.001;
-    last = fmax(at, now);
+    double now = kw_real_clock(), at = x_own()->seen_at + 1 / x.rate - 0.001;
+    x_own()->seen_at = fmax(at, now);
     if (at > now) ds_at(at, x_on_screen, NULL); else x_on_screen(NULL);
 }
 /* Somebody can see the window again, or no more. With `ds_lock` before, and `was` is what `x_is_unseen` said then. */
@@ -549,58 +569,58 @@ static void x_look_seen(bool was) {
 static void x_place(const x_size* s, double scale) {
     void* d = x.draws;
     int m = s->margin, up = x_pixels_of(s->above, scale), w = (int)lround(s->w * scale), h = (int)lround(s->h * scale);
-    xl.XMoveResizeWindow(d, x_win.inner, m, m + up, (unsigned)w, (unsigned)h);
+    xl.XMoveResizeWindow(d, x_own()->inner, m, m + up, (unsigned)w, (unsigned)h);
     if (up > 0) {
-        xl.XMoveResizeWindow(d, x_win.bar, m, m, (unsigned)w, (unsigned)up);
-        xl.XMapWindow(d, x_win.bar);
-    } else xl.XUnmapWindow(d, x_win.bar);
+        xl.XMoveResizeWindow(d, x_own()->bar, m, m, (unsigned)w, (unsigned)up);
+        xl.XMapWindow(d, x_own()->bar);
+    } else xl.XUnmapWindow(d, x_own()->bar);
     int corner = x_pixels_of(SHADOW_CORNER, scale);
-    for (int i = 0; i < 8 && x_win.pieces[0]; i++) {
+    for (int i = 0; i < 8 && x_own()->pieces[0]; i++) {
         int k = i < 4 ? i : i + 1, a = k % 3, b = k / 3, pw = a == 1 ? s->wide - 2 * corner : corner, ph = b == 1 ? s->high - 2 * corner : corner;
-        if (!m || pw < 1 || ph < 1) { xl.XUnmapWindow(d, x_win.pieces[i]); continue; }
-        xl.XMoveResizeWindow(d, x_win.pieces[i], a == 0 ? 0 : a == 1 ? corner : s->wide - corner, b == 0 ? 0 : b == 1 ? corner : s->high - corner, (unsigned)pw, (unsigned)ph);
-        xl.XMapWindow(d, x_win.pieces[i]);
+        if (!m || pw < 1 || ph < 1) { xl.XUnmapWindow(d, x_own()->pieces[i]); continue; }
+        xl.XMoveResizeWindow(d, x_own()->pieces[i], a == 0 ? 0 : a == 1 ? corner : s->wide - corner, b == 0 ? 0 : b == 1 ? corner : s->high - corner, (unsigned)pw, (unsigned)ph);
+        xl.XMapWindow(d, x_own()->pieces[i]);
     }
     /* One can take the window a little outside of it. What is farther away is for what is behind. */
     int out = x_pixels_of(SHADOW_EDGE - 10, scale);
     x_box in = { (short)out, (short)out, (unsigned short)(s->wide - 2 * out), (unsigned short)(s->high - 2 * out) };
-    if (m) xm.XShapeCombineRectangles(d, x_win.window, 2, 0, 0, &in, 1, 0, 0);
-    else if (x_has.shape) xm.XShapeCombineMask(d, x_win.window, 2, 0, 0, 0, 0);
-    if (kw_how.glass && ds_has_blur) {
+    if (m) xm.XShapeCombineRectangles(d, x_own()->window, 2, 0, 0, &in, 1, 0, 0);
+    else if (x_has.shape) xm.XShapeCombineMask(d, x_own()->window, 2, 0, 0, 0, 0);
+    if (kw_on->how.glass && ds_has_blur) {
         long all[4] = { m, m, s->wide - 2 * m, s->high - 2 * m };
-        x_put_longs(d, x_win.window, ATOM(_KDE_NET_WM_BLUR_BEHIND_REGION), X_CARDINAL, all, 4);
-    } else if (!kw_how.glass && x_win.can_blend) {
+        x_put_longs(d, x_own()->window, ATOM(_KDE_NET_WM_BLUR_BEHIND_REGION), X_CARDINAL, all, 4);
+    } else if (!kw_on->how.glass && x_own()->can_blend) {
         long all[4] = { m, m + (up ? x_pixels_of(12, scale) : 0), s->wide - 2 * m, s->high - 2 * m - (up ? x_pixels_of(12, scale) : 0) };
-        x_put_longs(d, x_win.window, ATOM(_NET_WM_OPAQUE_REGION), X_CARDINAL, all, 4);
+        x_put_longs(d, x_own()->window, ATOM(_NET_WM_OPAQUE_REGION), X_CARDINAL, all, 4);
     }
 }
 static void x_frame(int64_t size_number) {
     pthread_mutex_lock(&ds_lock);
     ds_wait_for_frames();
-    static bool is_told = true;
-    if (is_told != x_win.is_told) { is_told = x_win.is_told; gpu_is_told(is_told); }
+    bool is_told = x_own()->is_told;
+    if (is_told != x_own()->gpu_is_told) { x_own()->gpu_is_told = is_told; gpu_is_told(kw_on->screen, is_told); }
     pthread_mutex_lock(&kw_lock);
-    x_size s = x_sizes[size_number % 64];
-    double scale = kw_scale;
+    x_size s = x_own()->sizes[size_number % 64];
+    double scale = kw_on->scale;
     pthread_mutex_unlock(&kw_lock);
-    if (size_number != x_win.placed) {
-        x_win.placed = size_number;
+    if (size_number != x_own()->placed) {
+        x_own()->placed = size_number;
         ds_arrange();
         x_place(&s, scale);
     }
-    int64_t color = ds_is_solid ? 0xff000000 | ds_palette().window >> 8 : 0;
-    if (color != x_win.color) { x_win.color = color; xl.XSetWindowBackground(x.draws, x_win.window, (unsigned long)color); }
+    int64_t color = ds_own()->is_solid ? 0xff000000 | ds_palette().window >> 8 : 0;
+    if (color != x_own()->color) { x_own()->color = color; xl.XSetWindowBackground(x.draws, x_own()->window, (unsigned long)color); }
     xl.XFlush(x.draws);
     pthread_mutex_unlock(&ds_lock);
 }
 static void x_shows(int64_t size_number) {
-    if (!x_win.is_mapped) {
-        x_win.is_mapped = true;
-        xl.XMapWindow(x.draws, x_win.window);
+    if (!x_own()->is_mapped) {
+        x_own()->is_mapped = true;
+        xl.XMapWindow(x.draws, x_own()->window);
         xl.XFlush(x.draws);
     }
     ds_frame_goes();
-    x_win.shown = size_number;
+    x_own()->shown = size_number;
     /* The driver may have to wait for the screen now, and the main thread goes on. */
     pthread_mutex_unlock(&ds_lock);
 }
@@ -608,7 +628,7 @@ static void x_mind_caret(void* of);
 static bool x_has_method(void);
 static void x_shown(void) {
     pthread_mutex_lock(&ds_lock);
-    if (!x_win.is_told) ds_do(x_on_screen_soon, NULL);
+    if (!x_own()->is_told) ds_do(x_on_screen_soon, NULL);
     ds_frame_went();
     if (x_has_method()) ds_do(x_mind_caret, NULL);
 }
@@ -668,17 +688,17 @@ static void x_cut(x_id w, int wide, int high, double round) {
 static void x_put(int panel) {
     ds_colors c = ds_palette();
     if (panel == PN_TOP) {
-        if (ds_is_solid) x_make_solid(ds_top.is_active ? c.bar : c.window);
-        x_paint(x_win.bar, x_win.can_blend, 0, 0, x_drawn.w, x_drawn.h);
+        if (ds_own()->is_solid) x_make_solid(ds_own()->top.is_active ? c.bar : c.window);
+        x_paint(x_own()->bar, x_own()->can_blend, 0, 0, x_drawn.w, x_drawn.h);
     } else if (panel == PN_SHADOW) {
         int corner = x_drawn.w * SHADOW_CORNER / SHADOW_ALL, between = x_drawn.w - 2 * corner;
         for (int i = 0; i < 8; i++) {
             int k = i < 4 ? i : i + 1, a = k % 3, b = k / 3;
-            x_paint(x_win.pieces[i], true, a == 0 ? 0 : a == 1 ? corner : x_drawn.w - corner, b == 0 ? 0 : b == 1 ? corner : x_drawn.w - corner, a == 1 ? between : corner, b == 1 ? between : corner);
+            x_paint(x_own()->pieces[i], true, a == 0 ? 0 : a == 1 ? corner : x_drawn.w - corner, b == 0 ? 0 : b == 1 ? corner : x_drawn.w - corner, a == 1 ? between : corner, b == 1 ? between : corner);
         }
     } else {
         int i = panel - PN_MENU;
-        const ds_panel* p = &ds_panels[panel];
+        const ds_panel* p = &ds_own()->panels[panel];
         if (x_menus[i].blends) x_paint(x_menus[i].window, true, 0, 0, x_drawn.w, x_drawn.h);
         else {
             int wide = x_menus[i].w + 2 * x_menus[i].edge, high = x_menus[i].h + 2 * x_menus[i].edge, from = (int)lround(MENU_EDGE * x_drawn.w / p->w) - x_menus[i].edge;
@@ -723,22 +743,22 @@ static x_id x_cursor_of(int c) {
     x_at.has_cursor[c] = true;
     return x_at.cursors[c] = found;
 }
-static void x_cursor(int c) { if (in_at.on < PN_MENU) xl.XDefineCursor(x.display, x_win.window, x_cursor_of(c)); }
+static void x_cursor(int c) { if (in_at.on < PN_MENU) xl.XDefineCursor(x.display, x_own()->window, x_cursor_of(c)); }
 
 static bool x_is_in(const ds_panel* p, double px, double py) { return p->is_shown && px >= p->x && px < p->x + p->w && py >= p->y && py < p->y + p->h; }
 /* What is at this pixel of the window. With `ds_lock`. */
 static int x_what(double px, double py) {
-    double left = (px - x_win.margin) / x.scale, top = (py - x_win.margin) / x.scale, wide = (x_win.wide - 2 * x_win.margin) / x.scale, high = (x_win.high - 2 * x_win.margin) / x.scale;
-    double out = x_win.margin ? 10 : 0, in = ds_top.grip;
+    double left = (px - x_own()->margin) / x.scale, top = (py - x_own()->margin) / x.scale, wide = (x_own()->wide - 2 * x_own()->margin) / x.scale, high = (x_own()->high - 2 * x_own()->margin) / x.scale;
+    double out = x_own()->margin ? 10 : 0, in = ds_own()->top.grip;
     if (left < -out || top < -out || left >= wide + out || top >= high + out) return ON_NOTHING;
-    double y = top - ds_top.above;
-    const ds_panel* t = &ds_panels[PN_TOP];
+    double y = top - ds_own()->top.above;
+    const ds_panel* t = &ds_own()->panels[PN_TOP];
     bool is_top = x_is_in(t, left, y);
     /* Between buttons that lie on what the program draws, the pointer is for that. */
-    if (is_top && !(ds_above() > 0)) is_top = left - t->x < ds_buttons_wide(ds_set.left) || left - t->x >= t->w - ds_buttons_wide(ds_set.right);
+    if (is_top && !(ds_above() > 0)) is_top = left - t->x < ds_buttons_wide(ds_own()->left) || left - t->x >= t->w - ds_buttons_wide(ds_own()->right);
     if (left < in || top < in || left >= wide - in || top >= high - in) return ON_EDGE;
-    if (x_is_in(&ds_panels[PN_ASK], left, y)) return PN_ASK;
-    if (x_is_in(&ds_panels[PN_VEIL], left, y)) return PN_VEIL;
+    if (x_is_in(&ds_own()->panels[PN_ASK], left, y)) return PN_ASK;
+    if (x_is_in(&ds_own()->panels[PN_VEIL], left, y)) return PN_VEIL;
     return is_top ? PN_TOP : ON_WINDOW;
 }
 /* Where the pointer is in that, from the pixels of `window` and those of the screen. */
@@ -749,36 +769,47 @@ static void x_where(int on, x_id window, double px, double py, double root_x, do
         to[1] = (root_y - x_menus[on - PN_MENU].y) / x.scale + MENU_EDGE;
         return;
     }
-    if (window != x_win.window) {
+    if (window != x_own()->window) {
         int a, b;
         x_id inner;
-        xl.XTranslateCoordinates(x.display, x.root, x_win.window, 0, 0, &a, &b, &inner);
+        xl.XTranslateCoordinates(x.display, x.root, x_own()->window, 0, 0, &a, &b, &inner);
         px = root_x + a;
         py = root_y + b;
     }
-    to[0] = (px - x_win.margin) / x.scale;
-    to[1] = (py - x_win.margin) / x.scale;
+    to[0] = (px - x_own()->margin) / x.scale;
+    to[1] = (py - x_own()->margin) / x.scale;
     if (on == ON_EDGE) return;
-    to[1] -= ds_top.above;
-    if (on >= 0) { to[0] -= ds_panels[on].x; to[1] -= ds_panels[on].y; }
+    to[1] -= ds_own()->top.above;
+    if (on >= 0) { to[0] -= ds_own()->panels[on].x; to[1] -= ds_own()->panels[on].y; }
 }
 /* The menu at this place of the screen. Events do not always say it: those of a finger are for the window that has the grab. */
 static int x_menu_at(double root_x, double root_y) {
     for (int i = ds_level_count - 1; i >= 0; i--) if (root_x >= x_menus[i].x && root_x < x_menus[i].x + x_menus[i].w && root_y >= x_menus[i].y && root_y < x_menus[i].y + x_menus[i].h) return PN_MENU + i;
     return ON_NOTHING;
 }
+/* Chooses the window that this is in, and says what it is there. */
+static int x_find(x_id window, double px, double py, double root_x, double root_y, double to[2]) {
+    int menu = x_menu_at(root_x, root_y), on = ON_NOTHING;
+    if (menu != ON_NOTHING) { on = menu; kw_on = ds_menu_of; }
+    else if (x_choose(window)) on = x_what(px, py);
+    if (on != ON_NOTHING) x_where(on, window, px, py, root_x, root_y, to);
+    return on;
+}
 static void x_go_to(x_id window, double px, double py, double root_x, double root_y) {
     double to[2] = { 0, 0 };
     pthread_mutex_lock(&ds_lock);
     /* What a button went down on has the pointer until that goes up, unless a menu has opened. */
-    int menu = x_menu_at(root_x, root_y), on = menu != ON_NOTHING ? menu : in_at.down && in_at.on != ON_NOTHING ? in_at.on : window == x_win.window ? x_what(px, py) : ON_NOTHING;
-    if (on != ON_NOTHING) x_where(on, window, px, py, root_x, root_y, to);
-    bool is_other = on != in_at.on;
+    bool is_kept = in_at.down && in_at.on != ON_NOTHING && x_menu_at(root_x, root_y) == ON_NOTHING;
+    int on = in_at.on;
+    if (is_kept) { kw_on = in_at.of; x_where(on, window, px, py, root_x, root_y, to); }
+    else on = x_find(window, px, py, root_x, root_y, to);
+    bool is_other = on != in_at.on || (on != ON_NOTHING && in_at.of != kw_on);
     pthread_mutex_unlock(&ds_lock);
     x_at.root_x = root_x;
     x_at.root_y = root_y;
     if (is_other) in_left();
     pthread_mutex_lock(&ds_lock);
+    in_at.of = kw_on;
     in_at.on = on;
     in_at.x = to[0];
     in_at.y = to[1];
@@ -860,6 +891,8 @@ static void x_pointer(const x_cookie* c) {
         x_take_mods(o->mods, o->groups);
         /* From here into a part of it, or while a button is down, which ends with another one. */
         if (o->detail == 2 || in_at.down) return;
+        /* The one that it leaves may hear of it after the one that it is in now. */
+        if (e->kind == XI_LEAVE && x_choose(o->window) && in_at.of != kw_on) return;
         if (e->kind == XI_ENTER) { x_read_devices(); x_go_to(o->window, o->x, o->y, o->root_x, o->root_y); return; }
         pthread_mutex_lock(&ds_lock);
         bool counts = !ds_level_count;
@@ -871,10 +904,11 @@ static void x_pointer(const x_cookie* c) {
     x_take_mods(e->mods, e->groups);
     if (e->kind != XI_MOTION) x.time = e->time;
     if (e->kind >= XI_TOUCH) {
-        double to[2];
+        double to[2] = { 0, 0 };
         pthread_mutex_lock(&ds_lock);
-        int menu = x_menu_at(e->root_x, e->root_y), on = e->kind != XI_TOUCH ? in_finger.on : menu != ON_NOTHING ? menu : e->window == x_win.window ? x_what(e->x, e->y) : ON_NOTHING;
-        x_where(on, e->window, e->x, e->y, e->root_x, e->root_y, to);
+        int on = in_finger.on;
+        if (e->kind == XI_TOUCH) on = x_find(e->window, e->x, e->y, e->root_x, e->root_y, to);
+        else { kw_on = in_finger.of; x_where(on, e->window, e->x, e->y, e->root_x, e->root_y, to); }
         pthread_mutex_unlock(&ds_lock);
         x_at.root_x = e->root_x;
         x_at.root_y = e->root_y;
@@ -906,8 +940,8 @@ static void x_act(int what, int edges) {
         x_tell_root(ATOM(_NET_WM_MOVERESIZE), (long)x_at.root_x, (long)x_at.root_y, way, 1, 1);
         ds_do(x_left, NULL);
     }
-    if (what == DO_MAXIMIZE) x_tell_root(ATOM(_NET_WM_STATE), !(x_win.is_max_w && x_win.is_max_h), (long)ATOM(_NET_WM_STATE_MAXIMIZED_VERT), (long)ATOM(_NET_WM_STATE_MAXIMIZED_HORZ), 1, 0);
-    if (what == DO_MINIMIZE) xl.XIconifyWindow(x.display, x_win.window, x.screen);
+    if (what == DO_MAXIMIZE) x_tell_root(ATOM(_NET_WM_STATE), !(x_own()->is_max_w && x_own()->is_max_h), (long)ATOM(_NET_WM_STATE_MAXIMIZED_VERT), (long)ATOM(_NET_WM_STATE_MAXIMIZED_HORZ), 1, 0);
+    if (what == DO_MINIMIZE) xl.XIconifyWindow(x.display, x_own()->window, x.screen);
     if (what == DO_WINDOW_MENU && x_supports(ATOM(_GTK_SHOW_WINDOW_MENU))) {
         xi.XIUngrabDevice(x.display, x_at.device, x.time);
         x_tell_root(ATOM(_GTK_SHOW_WINDOW_MENU), x_at.device, (long)x_at.root_x, (long)x_at.root_y, 0, 0);
@@ -953,7 +987,7 @@ static bool x_pop(int level, double px, double py, double w, double h, bool is_b
     if (level) { left = x_menus[level - 1].x; top = x_menus[level - 1].y; }
     else {
         x_id inner;
-        xl.XTranslateCoordinates(x.display, x_win.window, x.root, x_win.margin, x_win.margin + x_pixels_of(ds_top.above, s), &left, &top, &inner);
+        xl.XTranslateCoordinates(x.display, x_own()->window, x.root, x_own()->margin, x_own()->margin + x_pixels_of(ds_own()->top.above, s), &left, &top, &inner);
     }
     /* The box that it belongs to, and where it goes if there is room. */
     int bx = left + x_pixels_of(px, s), by = top + x_pixels_of(py, s), bw = x_pixels_of(w, s), bh = x_pixels_of(h, s), mw = x_pixels_of(l->w, s), mh = x_pixels_of(l->h, s);
@@ -967,8 +1001,8 @@ static bool x_pop(int level, double px, double py, double w, double h, bool is_b
     if (mx < in.x) mx = in.x;
     if (my < in.y) my = in.y;
     bool blends = x.has_compositor && x.visuals[1];
-    ds_place_level(level, (mx - left) / s, (my - top) / s + (level ? 0 : ds_top.above));
-    ds_panel* p = &ds_panels[PN_MENU + level];
+    ds_place_level(level, (mx - left) / s, (my - top) / s + (level ? 0 : ds_own()->top.above));
+    ds_panel* p = &ds_own()->panels[PN_MENU + level];
     int edge = x_pixels_of(blends ? MENU_EDGE : 1, s), all_w = blends ? (int)llround(p->w * s) : mw + 2 * edge, all_h = blends ? (int)llround(p->h * s) : mh + 2 * edge;
     x_id window = x_new_window(x.root, mx - edge, my - edge, all_w, all_h, blends, true, 0);
     x_menus[level].window = window;
@@ -979,7 +1013,7 @@ static bool x_pop(int level, double px, double py, double w, double h, bool is_b
     x_menus[level].edge = edge;
     x_menus[level].blends = blends;
     x_menus[level].is_shown = false;
-    long kind = (long)(ds_menu_is_select ? ATOM(_NET_WM_WINDOW_TYPE_COMBO) : ds_bar_open >= 0 ? ATOM(_NET_WM_WINDOW_TYPE_DROPDOWN_MENU) : ATOM(_NET_WM_WINDOW_TYPE_POPUP_MENU)), edges[4] = { edge, edge, edge, edge }, owner = (long)x_win.window;
+    long kind = (long)(ds_menu_is_select ? ATOM(_NET_WM_WINDOW_TYPE_COMBO) : ds_bar_open >= 0 ? ATOM(_NET_WM_WINDOW_TYPE_DROPDOWN_MENU) : ATOM(_NET_WM_WINDOW_TYPE_POPUP_MENU)), edges[4] = { edge, edge, edge, edge }, owner = (long)x_own()->window;
     x_put_longs(x.display, window, ATOM(_NET_WM_WINDOW_TYPE), X_ATOM, &kind, 1);
     x_put_longs(x.display, window, ATOM(WM_TRANSIENT_FOR), X_WINDOW, &owner, 1);
     if (blends) x_put_longs(x.display, window, ATOM(_GTK_FRAME_EXTENTS), X_CARDINAL, edges, 4);
@@ -990,8 +1024,8 @@ static bool x_pop(int level, double px, double py, double w, double h, bool is_b
     xl.XDefineCursor(x.display, window, x_cursor_of(0));
     if (!level) {
         /* All that the user does is for the menu now, wherever the pointer is. If another program has it, the menu works without. */
-        xi.XIGrabDevice(x.display, x_at.device, x_win.window, x.time, 0, 1, 1, 1, &hears);
-        xl.XGrabKeyboard(x.display, x_win.window, 1, 1, 1, x.time);
+        xi.XIGrabDevice(x.display, x_at.device, x_own()->window, x.time, 0, 1, 1, 1, &hears);
+        xl.XGrabKeyboard(x.display, x_own()->window, 1, 1, 1, x.time);
     }
     xl.XSync(x.display, 0);
     p->is_shown = true;
@@ -1037,14 +1071,16 @@ typedef struct { void* of; void* call; } x_callback;
 typedef struct { unsigned short length; unsigned long* feedback; int is_wide; union { char* bytes; wchar_t* wide; } text; } x_marked_text;
 typedef struct { int caret, first, length; x_marked_text* text; } x_marked;
 static struct {
-    void* method, *context;
+    void* method;
+    unsigned long style;                        /* how it shows what is not yet a text */
+    void* letters;                              /* with which it does so, if it needs some */
     bool has_place, is_waiting;                 /* it wants to know where the caret is; it is not there yet */
-    bool is_on;                                 /* it has the keys, since a text has the focus */
-    short px, py;
+    kw_win* of;                                 /* the window that it writes in */
     wchar_t* marked;                            /* what it shows in the text, of which it says only what is new */
     size_t length, room;
-} x_text;
-static bool x_has_method(void) { return x_text.context != NULL; }
+} x_text = { .of = &kw_first };
+/* For each window it has a context. */
+static bool x_has_method(void) { return x_own()->context != NULL; }
 static void x_mark(void) {
     char* s = malloc(x_text.length * 4 + 1), *to = s;
     if (!s) abort();
@@ -1058,10 +1094,21 @@ static void x_mark(void) {
     *to = 0;
     in_marks(s);
 }
+/* The input method says it with a message that is for no window, but for a context. */
+static void x_choose_context(void* ic) {
+    for (size_t i = 0; i < ds_all_count; i++) if (ds_all[i]->x && ds_all[i]->x->context == ic) kw_on = ds_all[i]->of;
+}
+static void x_mark_none(void) { x_text.length = 0; in_marks(NULL); }
 static int x_mark_begins(void* ic, void* of, void* data) { (void)ic; (void)of; (void)data; x_text.length = 0; return -1; }
-static void x_mark_ends(void* ic, void* of, void* data) { (void)ic; (void)of; (void)data; x_text.length = 0; in_marks(NULL); }
+static void x_mark_ends(void* ic, void* of, void* data) {
+    (void)of; (void)data;
+    kw_win* was = kw_on;
+    x_choose_context(ic);
+    x_mark_none();
+    kw_on = was;
+}
 static void x_mark_draws(void* ic, void* of, x_marked* m) {
-    (void)ic; (void)of;
+    (void)of;
     size_t n = m->text ? m->text->length : 0, first = m->first > 0 ? (size_t)m->first : 0;
     /* Without letters only the look of some is new. */
     if (m->text && !m->text->text.bytes && n) return;
@@ -1085,22 +1132,28 @@ static void x_mark_draws(void* ic, void* of, x_marked* m) {
         }
     }
     x_text.length = all;
+    kw_win* was = kw_on;
+    x_choose_context(ic);
     x_mark();
+    kw_on = was;
 }
 static void x_mark_caret(void* ic, void* of, void* data) { (void)ic; (void)of; (void)data; }
 static void x_find_method(void* d, void* of, void* data);
+static void x_open_context(void);
+enum { IM_CALLS = 2 | 0x400, IM_PLACE = 4 | 0x400, IM_NOTHING = 8 | 0x400 };
 static void x_method_gone(void* im, void* of, void* data) {
     (void)im; (void)of; (void)data;
-    x_text.method = x_text.context = NULL;
-    x_text.is_on = false;
-    x_mark_ends(NULL, NULL, NULL);
+    x_text.method = NULL;
+    for (size_t i = 0; i < ds_all_count; i++) if (ds_all[i]->x) { ds_all[i]->x->context = NULL; ds_all[i]->x->is_on = false; }
+    kw_on = x_text.of;
+    x_mark_none();
     x_text.is_waiting = true;
     xl.XRegisterIMInstantiateCallback(x.display, NULL, NULL, NULL, x_find_method, NULL);
 }
 static void x_find_method(void* d, void* of, void* data) {
     (void)d; (void)of; (void)data;
     struct { unsigned short count; unsigned long* all; }* styles = NULL;
-    static x_callback gone = { NULL, NULL }, calls[4];
+    static x_callback gone;
     if (x_text.method) return;
     x_text.method = xl.XOpenIM(x.display, NULL, NULL, NULL);
     if (!x_text.method) {
@@ -1114,37 +1167,44 @@ static void x_find_method(void* d, void* of, void* data) {
     xl.XSetIMValues(x_text.method, "destroyCallback", &gone, NONE);
     xl.XGetIMValues(x_text.method, "queryInputStyle", &styles, NONE);
     /* It says what is not yet a text and we show it, or it has a window for that beside the caret, or somewhere. */
-    enum { CALLS = 2 | 0x400, PLACE = 4 | 0x400, NOTHING = 8 | 0x400 };
     unsigned long style = 0;
     for (int i = 0; styles && i < styles->count; i++) {
         unsigned long s = styles->all[i];
-        if (s == CALLS || (s == PLACE && style != CALLS) || (s == NOTHING && !style)) style = s;
+        if (s == IM_CALLS || (s == IM_PLACE && style != IM_CALLS) || (s == IM_NOTHING && !style)) style = s;
     }
     if (styles) xl.XFree(styles);
-    x_text.has_place = style == CALLS || style == PLACE;
+    if (style == IM_PLACE && !x_text.letters) {
+        /* The letters are those of the input method, but it cannot be asked for a place without some. */
+        char** missing = NULL;
+        int n = 0;
+        x_text.letters = xl.XCreateFontSet(x.display, "-*-fixed-medium-r-normal-*-*-120-*-*-*-*-*-*,-*-*-medium-r-normal-*-*-120-*-*-*-*-*-*,*", &missing, &n, NULL);
+        if (missing) xl.XFreeStringList(missing);
+        if (!x_text.letters) style = IM_NOTHING;
+    }
+    x_text.style = style;
+    x_text.has_place = style == IM_CALLS || style == IM_PLACE;
+    kw_win* was = kw_on;
+    for (size_t i = 0; i < ds_all_count; i++) if (ds_all[i]->x) { kw_on = ds_all[i]->of; x_open_context(); }
+    kw_on = was;
+}
+/* The window can be written in with it, if there is one. */
+static void x_open_context(void) {
+    x_window* w = x_own();
+    static x_callback calls[4];
     static short place[2];
-    void* how = NULL, *set = NULL;
-    if (style == CALLS) {
+    void* how = NULL;
+    if (!x_text.method || !x_text.style || w->context) return;
+    if (x_text.style == IM_CALLS) {
         *(int (**)(void*, void*, void*))(void*)&calls[0].call = x_mark_begins;
         *(void (**)(void*, void*, void*))(void*)&calls[1].call = x_mark_ends;
         *(void (**)(void*, void*, x_marked*))(void*)&calls[2].call = x_mark_draws;
         *(void (**)(void*, void*, void*))(void*)&calls[3].call = x_mark_caret;
         how = xl.XVaCreateNestedList(0, "preeditStartCallback", &calls[0], "preeditDoneCallback", &calls[1], "preeditDrawCallback", &calls[2], "preeditCaretCallback", &calls[3], "spotLocation", place, NONE);
-    } else if (style == PLACE) {
-        /* The letters are those of the input method, but it cannot be asked for a place without some. */
-        char** missing = NULL;
-        int n = 0;
-        set = xl.XCreateFontSet(x.display, "-*-fixed-medium-r-normal-*-*-120-*-*-*-*-*-*,-*-*-medium-r-normal-*-*-120-*-*-*-*-*-*,*", &missing, &n, NULL);
-        if (missing) xl.XFreeStringList(missing);
-        if (set) how = xl.XVaCreateNestedList(0, "spotLocation", place, "fontSet", set, NONE);
-        else { style = NOTHING; x_text.has_place = false; }
-    }
-    if (style) {
-        x_text.context = how ? xl.XCreateIC(x_text.method, "inputStyle", style, "clientWindow", x_win.window, "focusWindow", x_win.window, "preeditAttributes", how, NONE)
-                             : xl.XCreateIC(x_text.method, "inputStyle", style, "clientWindow", x_win.window, "focusWindow", x_win.window, NONE);
-    }
+    } else if (x_text.style == IM_PLACE) how = xl.XVaCreateNestedList(0, "spotLocation", place, "fontSet", x_text.letters, NONE);
+    w->context = how ? xl.XCreateIC(x_text.method, "inputStyle", x_text.style, "clientWindow", w->window, "focusWindow", w->window, "preeditAttributes", how, NONE)
+                     : xl.XCreateIC(x_text.method, "inputStyle", x_text.style, "clientWindow", w->window, "focusWindow", w->window, NONE);
     if (how) xl.XFree(how);
-    x_text.px = x_text.py = -1;
+    w->px = w->py = -1;
 }
 static void x_open_method(void) {
     const char* names = getenv("XMODIFIERS"), *at = names ? strstr(names, "@im=") : NULL;
@@ -1156,44 +1216,44 @@ static void x_open_method(void) {
 /* After each frame, if there is an input method: it has the keys while a text has the focus, and knows where the caret is. */
 static void x_mind_caret(void* of) {
     (void)of;
-    if (!x_text.context) return;
+    if (!x_own()->context) return;
     pthread_mutex_lock(&ds_lock);
     pthread_mutex_lock(&kw_lock);
-    bool is_typing = kw_can_do & 8;
-    double px = ds_caret.x, py = ds_caret.y + ds_caret.h;
+    bool is_typing = kw_on->can_do & 8;
+    double px = ds_own()->caret.x, py = ds_own()->caret.y + ds_own()->caret.h;
     pthread_mutex_unlock(&kw_lock);
-    is_typing &= ds_top.is_active && !ds_level_count && !ds_asked;
-    short to[2] = { (short)(x_win.margin + lround(px * x.scale)), (short)(x_win.margin + lround((py + ds_top.above) * x.scale)) };
+    is_typing &= ds_own()->top.is_active && !ds_level_count && !ds_own()->asked;
+    short to[2] = { (short)(x_own()->margin + lround(px * x.scale)), (short)(x_own()->margin + lround((py + ds_own()->top.above) * x.scale)) };
     pthread_mutex_unlock(&ds_lock);
-    if (is_typing != x_text.is_on) {
-        x_text.is_on = is_typing;
-        if (is_typing) xl.XSetICFocus(x_text.context);
+    if (is_typing != x_own()->is_on) {
+        x_own()->is_on = is_typing;
+        if (is_typing) { x_text.of = kw_on; xl.XSetICFocus(x_own()->context); }
         else {
-            char* left = xl.Xutf8ResetIC(x_text.context);
+            char* left = xl.Xutf8ResetIC(x_own()->context);
             if (left) xl.XFree(left);
-            xl.XUnsetICFocus(x_text.context);
-            x_mark_ends(NULL, NULL, NULL);
+            xl.XUnsetICFocus(x_own()->context);
+            x_mark_none();
         }
     }
-    if (!is_typing || !x_text.has_place || (to[0] == x_text.px && to[1] == x_text.py)) return;
-    x_text.px = to[0];
-    x_text.py = to[1];
+    if (!is_typing || !x_text.has_place || (to[0] == x_own()->px && to[1] == x_own()->py)) return;
+    x_own()->px = to[0];
+    x_own()->py = to[1];
     void* place = xl.XVaCreateNestedList(0, "spotLocation", to, NONE);
-    xl.XSetICValues(x_text.context, "preeditAttributes", place, NONE);
+    xl.XSetICValues(x_own()->context, "preeditAttributes", place, NONE);
     xl.XFree(place);
 }
 static void x_key(x_event* e) {
     const x_key_event* k = &e->key;
     if (!in_keys.state) return;
     if (e->type == X_KEY_DOWN) x.time = k->time;
-    if (x_text.context && !k->key) {
+    if (x_own()->context && !k->key) {
         /* No key at all, but what the input method has written. */
         char some[256], *s = some;
-        int status = 0, n = xl.Xutf8LookupString(x_text.context, e, some, sizeof some - 1, NULL, &status);
+        int status = 0, n = xl.Xutf8LookupString(x_own()->context, e, some, sizeof some - 1, NULL, &status);
         if (status == -1) {
             s = malloc((size_t)n + 1);
             if (!s) abort();
-            n = xl.Xutf8LookupString(x_text.context, e, s, n, NULL, &status);
+            n = xl.Xutf8LookupString(x_own()->context, e, s, n, NULL, &status);
         }
         s[n > 0 ? n : 0] = 0;
         in_writes(strdup(s));
@@ -1211,7 +1271,7 @@ static struct { x_copied* own; x_id since; bool has_text; } x_boards[2];        
 static pthread_cond_t x_board_says = PTHREAD_COND_INITIALIZER;
 static x_id x_board_of(bool is_primary) { return is_primary ? 1 : ATOM(CLIPBOARD); }
 static void x_drop_copied(x_copied* c) { if (c && !--c->uses) free(c); }
-static x_copied* x_own(int k) {
+static x_copied* x_own_text(int k) {
     pthread_mutex_lock(&ds_lock);
     x_copied* c = x_boards[k].own;
     if (c) c->uses++;
@@ -1302,7 +1362,7 @@ static x_copied* x_latin(const x_copied* c) {
 }
 /* Puts it into the property of the other window. False if it cannot be had like that. */
 static bool x_give(int k, x_id window, x_id target, x_id property) {
-    x_copied* c = x_own(k);
+    x_copied* c = x_own_text(k);
     if (!c) return false;
     const x_id texts[] = { ATOM(UTF8_STRING), x_atoms[A_UTF8], x_atoms[A_PLAIN], ATOM(TEXT), X_STRING };
     bool is_text = false;
@@ -1481,19 +1541,19 @@ static void x_save(void) {
 /* ---- What the server says. */
 static void x_read_state(void) {
     size_t n = 0;
-    x_id* all = x_get(x_win.window, ATOM(_NET_WM_STATE), X_ATOM, &n);
+    x_id* all = x_get(x_own()->window, ATOM(_NET_WM_STATE), X_ATOM, &n);
     pthread_mutex_lock(&ds_lock);
     bool was = x_is_unseen();
-    x_win.is_max_w = x_win.is_max_h = x_win.is_full = x_win.is_low = false;
+    x_own()->is_max_w = x_own()->is_max_h = x_own()->is_full = x_own()->is_low = false;
     for (size_t i = 0; i < n; i++) {
-        if (all[i] == ATOM(_NET_WM_STATE_MAXIMIZED_HORZ)) x_win.is_max_w = true;
-        if (all[i] == ATOM(_NET_WM_STATE_MAXIMIZED_VERT)) x_win.is_max_h = true;
-        if (all[i] == ATOM(_NET_WM_STATE_FULLSCREEN)) x_win.is_full = true;
-        if (all[i] == ATOM(_NET_WM_STATE_HIDDEN)) x_win.is_low = true;
+        if (all[i] == ATOM(_NET_WM_STATE_MAXIMIZED_HORZ)) x_own()->is_max_w = true;
+        if (all[i] == ATOM(_NET_WM_STATE_MAXIMIZED_VERT)) x_own()->is_max_h = true;
+        if (all[i] == ATOM(_NET_WM_STATE_FULLSCREEN)) x_own()->is_full = true;
+        if (all[i] == ATOM(_NET_WM_STATE_HIDDEN)) x_own()->is_low = true;
     }
     if (all) xl.XFree(all);
-    long* tiled = x_get(x_win.window, ATOM(_GTK_EDGE_CONSTRAINTS), X_CARDINAL, &n);
-    x_win.is_tiled = tiled && tiled[0] & (1 | 4 | 16 | 64);
+    long* tiled = x_get(x_own()->window, ATOM(_GTK_EDGE_CONSTRAINTS), X_CARDINAL, &n);
+    x_own()->is_tiled = tiled && tiled[0] & (1 | 4 | 16 | 64);
     if (tiled) xl.XFree(tiled);
     x_look_seen(was);
     x_changed();
@@ -1516,12 +1576,13 @@ static void x_read_compositor(void) {
 static void x_look_again(void) {
     x_read_look();
     pthread_mutex_lock(&ds_lock);
-    x_changed();
+    for (size_t i = 0; i < ds_all_count; i++) { kw_on = ds_all[i]->of; x_changed(); }
+    kw_on = &kw_first;
     pthread_mutex_unlock(&ds_lock);
     ds_new_look(NULL);
 }
 static void x_property(const x_property_event* e) {
-    if (e->window == x_win.window && (e->name == ATOM(_NET_WM_STATE) || e->name == ATOM(_GTK_EDGE_CONSTRAINTS))) x_read_state();
+    if (x_choose(e->window)) { if (e->name == ATOM(_NET_WM_STATE) || e->name == ATOM(_GTK_EDGE_CONSTRAINTS)) x_read_state(); }
     else if (e->window == x.root) {
         if (e->name == ATOM(RESOURCE_MANAGER)) x_look_again();
         if (e->name == ATOM(_NET_SUPPORTED) || e->name == ATOM(_KDE_NET_WM_BLUR_BEHIND_REGION)) { x_read_supported(); x_read_compositor(); x_look_again(); }
@@ -1536,22 +1597,22 @@ static void x_focused(const x_focus_event* e) {
     /* A grab takes the keys only for a moment, and what is with the pointer is not about them. */
     if (e->mode == 1 || e->mode == 2 || e->detail >= 5) return;
     bool is_active = e->type == X_FOCUS_IN;
-    x_win.had_focus |= is_active;
+    x_own()->had_focus |= is_active;
     pthread_mutex_lock(&ds_lock);
-    bool is_new = ds_top.is_active != is_active;
-    ds_top.is_active = is_active;
-    if (is_new) { ds_panels[PN_TOP].is_new = ds_panels[PN_SHADOW].is_new = true; ds_changed(); }
-    if (!is_active && ds_level_count) ds_close_menu();
+    bool is_new = ds_own()->top.is_active != is_active;
+    ds_own()->top.is_active = is_active;
+    if (is_new) { ds_own()->panels[PN_TOP].is_new = ds_own()->panels[PN_SHADOW].is_new = true; ds_changed(); }
+    if (!is_active && ds_level_count && ds_menu_of == kw_on) ds_close_menu();
     pthread_mutex_unlock(&ds_lock);
     in_alt_alone = false;
     if (!is_new) return;
-    if (!ds_is_play) kw_push((kw_event){ .kind = EV_FOCUS, .key = is_active });
-    if (x_text.context) x_mind_caret(NULL);
+    if (!ds_is_play) ds_push((kw_event){ .kind = EV_FOCUS, .key = is_active });
+    if (x_own()->context) x_mind_caret(NULL);
 }
 /* It was shown a while ago, and the desktop has not given it the keys. */
 static void x_mind_focus(void* of) {
     (void)of;
-    if (!x_win.had_focus) x_focused(&(x_focus_event){ .type = X_FOCUS_OUT });
+    if (!x_own()->had_focus) x_focused(&(x_focus_event){ .type = X_FOCUS_OUT });
 }
 static void x_said(const x_message* m) {
     if (m->kind == ATOM(MANAGER) && m->window == x.root) {
@@ -1560,47 +1621,50 @@ static void x_said(const x_message* m) {
     }
     if (m->kind != ATOM(WM_PROTOCOLS) || m->format != 32) return;
     x_id what = (x_id)m->data.l[0];
-    if (what == ATOM(WM_DELETE_WINDOW)) kw_push((kw_event){ .kind = EV_CLOSE });
+    if (!x_choose(m->window)) return;
+    if (what == ATOM(WM_DELETE_WINDOW) && kw_on->how.can_close) ds_push((kw_event){ .kind = EV_CLOSE });
     if (what == ATOM(_NET_WM_PING)) {
         x_event back = { .message = *m };
         back.message.window = x.root;
         xl.XSendEvent(x.display, x.root, 0, ON_CHILDREN, &back);
     }
-    if (what == ATOM(_NET_WM_SYNC_REQUEST) && x_win.counter) {
+    if (what == ATOM(_NET_WM_SYNC_REQUEST) && x_own()->counter) {
         pthread_mutex_lock(&ds_lock);
-        x_win.sync = (x_number){ (int)m->data.l[3], (unsigned int)m->data.l[2] };
-        x_win.has_sync = true;
+        x_own()->sync = (x_number){ (int)m->data.l[3], (unsigned int)m->data.l[2] };
+        x_own()->has_sync = true;
         pthread_mutex_unlock(&ds_lock);
     }
 }
 static void x_event_is(x_event* e) {
+    kw_on = &kw_first;
     /* A key is for the input method only while a text has it, which a menu or a question can have changed since the last frame. */
     bool is_key = e->type == X_KEY_DOWN || e->type == X_KEY_UP;
-    if (is_key && x_text.is_on) x_mind_caret(NULL);
-    if ((is_key ? x_text.is_on : x_text.method || x_text.is_waiting) && xl.XFilterEvent(e, 0)) return;
+    if (is_key && !x_choose(e->any.window)) return;
+    if (is_key && x_own()->is_on) x_mind_caret(NULL);
+    if ((is_key ? x_own()->is_on : x_text.method || x_text.is_waiting) && xl.XFilterEvent(e, 0)) return;
     switch (e->type) {
     case X_KEY_DOWN: case X_KEY_UP: x_key(e); return;
     case X_COOKIE:
         if (e->cookie.extension == x_has.input && xl.XGetEventData(x.display, &e->cookie)) { x_pointer(&e->cookie); xl.XFreeEventData(x.display, &e->cookie); }
         return;
     case X_SIZED:
-        if (e->size.window != x_win.window) return;
+        if (e->size.window != e->size.event || !x_choose(e->size.window) || e->size.window != x_own()->window) return;
         /* Of many only the last one counts. If the desktop waits for an answer to this one, there are no others. */
-        while (!x_win.has_sync && xl.XCheckTypedWindowEvent(x.display, x_win.window, X_SIZED, e)) {}
+        while (!x_own()->has_sync && xl.XCheckTypedWindowEvent(x.display, x_own()->window, X_SIZED, e)) {}
         x_sized(&e->size);
         return;
-    case X_EXPOSE: if (e->any.window == x_win.inner) ds_again(); return;
+    case X_EXPOSE: if (x_choose(e->any.window)) ds_again(); return;
     case X_VISIBLE: case X_MAPPED: case X_UNMAPPED:
-        if (e->any.window != x_win.window) return;
+        if (!x_choose(e->any.window) || e->any.window != x_own()->window) return;
         pthread_mutex_lock(&ds_lock);
         bool was = x_is_unseen();
         /* With a compositor a window that is behind others can still be seen, for example as a small picture of it. */
-        if (e->type == X_VISIBLE) x_win.is_covered = e->visible.state == 2 && !x.has_compositor; else x_win.is_unmapped = e->type == X_UNMAPPED;
+        if (e->type == X_VISIBLE) x_own()->is_covered = e->visible.state == 2 && !x.has_compositor; else x_own()->is_unmapped = e->type == X_UNMAPPED;
         x_look_seen(was);
         pthread_mutex_unlock(&ds_lock);
-        if (e->type == X_MAPPED && !x_win.had_focus) ds_after(0.5, x_mind_focus, NULL);
+        if (e->type == X_MAPPED && !x_own()->had_focus) ds_after(0.5, x_mind_focus, NULL);
         return;
-    case X_FOCUS_IN: case X_FOCUS_OUT: if (e->any.window == x_win.window) x_focused(&e->focus); return;
+    case X_FOCUS_IN: case X_FOCUS_OUT: if (x_choose(e->any.window)) x_focused(&e->focus); return;
     case X_PROPERTY: x_property(&e->property); return;
     case X_MESSAGE: x_said(&e->message); return;
     case X_REQUEST: x_asked(&e->request); return;
@@ -1615,15 +1679,19 @@ static void x_event_is(x_event* e) {
         return;
     }
     case X_MAPPING: xl.XRefreshKeyboardMapping(e); return;
-    case X_GONE: if (e->any.window == x.manager) x_look_again(); return;
+    case X_GONE:
+        if (e->any.window == x.manager) x_look_again();
+        /* Another program has taken it away. */
+        else if (x_choose(e->any.window)) ds_push((kw_event){ .kind = EV_CLOSE });
+        return;
     }
     if (x_has.keyboard_event && e->type == x_has.keyboard_event) { if (e->keyboard.kind <= 1) x_read_keys(); return; }
     if (x_has.fixes && e->type == x_has.fixes_event) { if (e->owner.board == ATOM(CLIPBOARD)) x_look_at_board(); else { x_read_compositor(); x_look_again(); } }
 }
-/* Whether the screen has a frame now, which has a queue of its own. */
+/* Whether the screen has a frame of the window now, which has a queue of its own. */
 static bool x_is_there(void) {
     bool has = false, shows = false;
-    for (uint8_t* e; x.presents && (e = xm.xcb_poll_for_special_event(x.xcb, x.presents));) {
+    for (uint8_t* e; x_own()->presents && (e = xm.xcb_poll_for_special_event(x.xcb, x_own()->presents));) {
         uint16_t kind;
         memcpy(&kind, e + 8, 2);
         /* It is about a picture, and that was not left out for the next one. */
@@ -1633,7 +1701,7 @@ static bool x_is_there(void) {
     }
     if (!shows) return has;
     pthread_mutex_lock(&ds_lock);
-    x_win.was_told = true;
+    x_own()->was_told = true;
     pthread_mutex_unlock(&ds_lock);
     x_on_screen(NULL);
     return true;
@@ -1641,21 +1709,25 @@ static bool x_is_there(void) {
 /* The driver has another way to the screen than the one that is told, if nothing came of a frame that somebody could see. */
 static void x_mind_told(void) {
     pthread_mutex_lock(&ds_lock);
-    bool is_new = x_win.is_told ? !x_win.was_told && ds_screen.ahead && ds_screen.is_hidden && !x_is_unseen() : x_win.was_told;
-    x_win.is_told ^= is_new;
+    bool is_new = x_own()->is_told ? !x_own()->was_told && ds_own()->screen.ahead && ds_own()->screen.is_hidden && !x_is_unseen() : x_own()->was_told;
+    x_own()->is_told ^= is_new;
     pthread_mutex_unlock(&ds_lock);
     if (is_new) x_on_screen(NULL);
 }
 static int x_file(void) { return xl.XConnectionNumber(x.display); }
 static short x_before_poll(void) {
+    bool has_more;
     do {
         while (xl.XPending(x.display)) {
             x_event e;
             xl.XNextEvent(x.display, &e);
             x_event_is(&e);
         }
-    } while (x_is_there());
-    x_mind_told();
+        has_more = false;
+        for (size_t i = 0; i < ds_all_count; i++) { kw_on = ds_all[i]->of; has_more |= x_is_there(); }
+    } while (has_more);
+    for (size_t i = 0; i < ds_all_count; i++) { kw_on = ds_all[i]->of; x_mind_told(); }
+    kw_on = &kw_first;
     xl.XFlush(x.display);
     return POLLIN;
 }
@@ -1711,44 +1783,52 @@ static void x_open_extensions(void) {
     const char* names[] = { X_NAMES(X_AS_TEXT) "text/plain;charset=utf-8", "text/plain", "libinput Tapping Enabled", "Synaptics Off", number[0], number[1] };
     xl.XInternAtoms(x.display, (char**)(uintptr_t)names, X_ATOMS, 0, x_atoms);
 }
+static void x_title(void) {
+    const x_id names[] = { ATOM(WM_NAME), ATOM(_NET_WM_NAME), ATOM(_NET_WM_ICON_NAME) };
+    for (int i = 0; i < 3; i++) x_put_text(x_own()->window, names[i], ATOM(UTF8_STRING), ds_own()->title);
+}
 static void x_open_window(void) {
-    int w = (int)lround(x_win.free_w * x.scale), h = (int)lround((x_win.free_h + ds_above()) * x.scale);
-    bool blends = x_win.can_blend;
+    int w = (int)lround(x_own()->free_w * x.scale), h = (int)lround((x_own()->free_h + ds_above()) * x.scale);
+    bool blends = x_own()->can_blend;
     void* d = x.display;
-    x_win.wide = w;
-    x_win.high = h;
-    x_win.window = x_new_window(x.root, 0, 0, w, h, blends, false, ON_KEYS | ON_VISIBLE | ON_STRUCTURE | ON_FOCUS | ON_PROPERTY);
-    for (int i = 0; blends && !kw_how.has_bar && i < 8; i++) x_win.pieces[i] = x_new_window(x_win.window, 0, 0, 1, 1, true, false, 0);
-    x_win.inner = x_new_window(x_win.window, 0, 0, w, h, blends, false, ON_EXPOSE);
-    x_win.bar = x_new_window(x_win.window, 0, 0, w, 1, blends, false, 0);
-    x.board = x_new_window(x.root, -1, -1, 1, 1, false, true, ON_PROPERTY);
-    xl.XMapWindow(d, x_win.inner);
+    x_own()->wide = w;
+    x_own()->high = h;
+    x_own()->window = x_new_window(x.root, 0, 0, w, h, blends, false, ON_KEYS | ON_VISIBLE | ON_STRUCTURE | ON_FOCUS | ON_PROPERTY);
+    for (int i = 0; blends && !kw_on->how.has_bar && i < 8; i++) x_own()->pieces[i] = x_new_window(x_own()->window, 0, 0, 1, 1, true, false, 0);
+    x_own()->inner = x_new_window(x_own()->window, 0, 0, w, h, blends, false, ON_EXPOSE);
+    x_own()->bar = x_new_window(x_own()->window, 0, 0, w, 1, blends, false, 0);
+    xl.XMapWindow(d, x_own()->inner);
     x_hears hears;
-    x_hear(x_win.window, &hears);
+    x_hear(x_own()->window, &hears);
 
     char host[256] = "", class[600];
     gethostname(host, sizeof host - 1);
     const char* name = program_invocation_short_name;
     int n = snprintf(class, sizeof class, "%.250s%c%.250s", name, 0, name);
-    xl.XChangeProperty(d, x_win.window, ATOM(WM_CLASS), X_STRING, 8, 0, class, n + 1);
-    x_put_text(x_win.window, ATOM(WM_NAME), ATOM(UTF8_STRING), ds_title);
-    x_put_text(x_win.window, ATOM(_NET_WM_NAME), ATOM(UTF8_STRING), ds_title);
-    x_put_text(x_win.window, ATOM(_NET_WM_ICON_NAME), ATOM(UTF8_STRING), ds_title);
-    x_put_text(x_win.window, ATOM(WM_CLIENT_MACHINE), X_STRING, host);
-    long pid = getpid(), kind = (long)ATOM(_NET_WM_WINDOW_TYPE_NORMAL), hints[9] = { 1 | 2, 1, 1 };      /* it takes the keys, and begins as a window */
-    x_put_longs(d, x_win.window, ATOM(_NET_WM_PID), X_CARDINAL, &pid, 1);
-    x_put_longs(d, x_win.window, ATOM(_NET_WM_WINDOW_TYPE), X_ATOM, &kind, 1);
-    x_put_longs(d, x_win.window, ATOM(WM_HINTS), 35, hints, 9);
+    xl.XChangeProperty(d, x_own()->window, ATOM(WM_CLASS), X_STRING, 8, 0, class, n + 1);
+    x_title();
+    x_put_text(x_own()->window, ATOM(WM_CLIENT_MACHINE), X_STRING, host);
+    long pid = getpid(), kind = (long)ATOM(_NET_WM_WINDOW_TYPE_NORMAL), hints[9] = { 1 | 2 | 1 << 6, 1, 1 }, leader = (long)kw_first.sys->x->window;      /* it takes the keys, begins as a window, and belongs to the main one */
+    hints[8] = leader;
+    x_put_longs(d, x_own()->window, ATOM(WM_CLIENT_LEADER), X_WINDOW, &leader, 1);
+    /* What the user did last has opened it, so it gets the keys, unless something else was used since. */
+    long since = (long)x.time;
+    if (kw_on != &kw_first && since) x_put_longs(d, x_own()->window, ATOM(_NET_WM_USER_TIME), X_CARDINAL, &since, 1);
+    x_put_longs(d, x_own()->window, ATOM(_NET_WM_PID), X_CARDINAL, &pid, 1);
+    x_put_longs(d, x_own()->window, ATOM(_NET_WM_WINDOW_TYPE), X_ATOM, &kind, 1);
+    x_put_longs(d, x_own()->window, ATOM(WM_HINTS), 35, hints, 9);
     long protocols[3] = { (long)ATOM(WM_DELETE_WINDOW), (long)ATOM(_NET_WM_PING), (long)ATOM(_NET_WM_SYNC_REQUEST) };
     if (x_has.sync) {
-        x_win.counter = xm.XSyncCreateCounter(d, (x_number){ 0, 0 });
-        long counter = (long)x_win.counter;
-        x_put_longs(d, x_win.window, ATOM(_NET_WM_SYNC_REQUEST_COUNTER), X_CARDINAL, &counter, 1);
+        x_own()->counter = xm.XSyncCreateCounter(d, (x_number){ 0, 0 });
+        long counter = (long)x_own()->counter;
+        x_put_longs(d, x_own()->window, ATOM(_NET_WM_SYNC_REQUEST_COUNTER), X_CARDINAL, &counter, 1);
     }
-    x_put_longs(d, x_win.window, ATOM(WM_PROTOCOLS), X_ATOM, protocols, x_win.counter ? 3 : 2);
-    if (!kw_how.has_bar) {
-        long none[5] = { 2, 0, 0, 0, 0 };       /* what is said is about what is around the window, and that is nothing */
-        x_put_longs(d, x_win.window, ATOM(_MOTIF_WM_HINTS), ATOM(_MOTIF_WM_HINTS), none, 5);
+    x_put_longs(d, x_own()->window, ATOM(WM_PROTOCOLS), X_ATOM, protocols, x_own()->counter ? 3 : 2);
+    const kw_options_of* how = &kw_on->how;
+    if (!how->has_bar || !how->can_resize || !how->can_close) {
+        /* What is around the window, which is nothing or all, and what can be done with it: to move it (4), to minimize it (8) and more. */
+        long all[5] = { how->has_bar ? 1 : how->can_resize && how->can_close ? 2 : 3, 4 | 8 | (how->can_resize ? 2 | 16 : 0) | (how->can_close ? 32 : 0) };
+        x_put_longs(d, x_own()->window, ATOM(_MOTIF_WM_HINTS), ATOM(_MOTIF_WM_HINTS), all, 5);
     }
     x_say_least();
     const char* start = getenv("DESKTOP_STARTUP_ID");
@@ -1756,17 +1836,18 @@ static void x_open_window(void) {
         /* Who started the program shows that it does so until this comes. */
         char all[512];
         int length = snprintf(all, sizeof all, "remove: ID=\"%.480s\"", start) + 1;
-        x_put_text(x_win.window, ATOM(_NET_STARTUP_ID), ATOM(UTF8_STRING), start);
+        x_put_text(x_own()->window, ATOM(_NET_STARTUP_ID), ATOM(UTF8_STRING), start);
         for (int at = 0; at < length; at += 20) {
-            x_event m = { .message = { .type = X_MESSAGE, .window = x_win.window, .kind = at ? ATOM(_NET_STARTUP_INFO) : ATOM(_NET_STARTUP_INFO_BEGIN), .format = 8 } };
+            x_event m = { .message = { .type = X_MESSAGE, .window = x_own()->window, .kind = at ? ATOM(_NET_STARTUP_INFO) : ATOM(_NET_STARTUP_INFO_BEGIN), .format = 8 } };
             memcpy(m.message.data.bytes, all + at, (size_t)(length - at < 20 ? length - at : 20));
             xl.XSendEvent(d, x.root, 0, ON_PROPERTY, &m);
         }
         unsetenv("DESKTOP_STARTUP_ID");
     }
-    snprintf(ds_parent, sizeof ds_parent, "x11:%lx", x_win.window);
+    snprintf(ds_own()->parent, sizeof ds_own()->parent, "x11:%lx", x_own()->window);
 }
-static void x_open(double w, double h) {
+/* What all windows share. */
+static void x_open_all(void) {
     x_main_thread = pthread_self();
     x.screen = xl.XDefaultScreen(x.display);
     x.root = xl.XRootWindow(x.display, x.screen);
@@ -1778,33 +1859,12 @@ static void x_open(double w, double h) {
     for (int i = 0; i < 2; i++) if (xl.XMatchVisualInfo(x.display, x.screen, i ? 32 : 24, 4, &v)) { x.visuals[i] = v.visual; x.colors[i] = xl.XCreateColormap(x.display, x.root, v.visual, 0); }
     if (!x.draws || !x.visuals[0]) { fprintf(stderr, "error: the window needs an X server with colors of 24 bits\n"); exit(2); }
     xl.XSelectInput(x.display, x.root, ON_PROPERTY | ON_STRUCTURE);
+    x.board = x_new_window(x.root, -1, -1, 1, 1, false, true, ON_PROPERTY);
     in_open_keys();
     x_read_keys();
     x_read_supported();
     x_read_look();
     x_read_compositor();
-    x_win.can_blend = (kw_how.glass || !kw_how.has_bar) && x.visuals[1];
-    x_win.free_w = w;
-    x_win.free_h = h;
-    if (!ds_is_play) {
-        /* It does not begin larger than the screen, of which the desktop may need a part, and its title as well. */
-        size_t n = 0;
-        x_box s = x_screen_at(0, 0);
-        long* room = x_get(x.root, ATOM(_NET_WORKAREA), X_CARDINAL, &n);
-        double most_w = s.w, most_h = s.h;
-        if (n >= 4) { most_w = fmin(most_w, (double)room[2]); most_h = fmin(most_h, (double)room[3]); }
-        if (room) xl.XFree(room);
-        x_win.free_w = fmax(fmin(w, floor(most_w / x.scale)), 1);
-        x_win.free_h = fmax(fmin(h, floor(most_h / x.scale) - (kw_how.has_bar ? 40 : 0)), 1);
-    }
-    pthread_mutex_lock(&ds_lock);
-    pthread_mutex_lock(&kw_lock);
-    kw_scale = x.scale;
-    pthread_mutex_unlock(&kw_lock);
-    x_open_window();
-    x_changed();
-    pthread_mutex_unlock(&ds_lock);
-    x_open_method();
     if (x_has.fixes) {
         xm.XFixesSelectSelectionInput(x.display, x.board, ATOM(CLIPBOARD), 7);
         xm.XFixesSelectSelectionInput(x.display, x.board, x_atoms[A_COMPOSITOR], 7);
@@ -1814,27 +1874,71 @@ static void x_open(double w, double h) {
     if (x_has.xcb && x_open_X_EVENTS() && x_open_X_PRESENT()) {
         void* present = dlsym(dlopen("libxcb-present.so.0", RTLD_NOW), "xcb_present_id");
         const uint8_t* is = present ? xm.xcb_get_extension_data(x.xcb, present) : NULL;
-        if (is && is[8]) {
-            uint32_t number = xm.xcb_generate_id(x.xcb);
-            xm.xcb_present_select_input(x.xcb, number, (uint32_t)x_win.inner, 2);
-            x.presents = xm.xcb_register_for_special_xge(x.xcb, present, number, NULL);
-        }
+        if (is && is[8]) x.present = present;
     }
-    x_win.is_told = x.presents != NULL;
     void* info = x_has.monitors ? xm.XRRGetScreenInfo(x.display, x.root) : NULL;
     x.rate = info ? fmax(xm.XRRConfigCurrentRate(info), 60) : 60;
     if (info) xm.XRRFreeScreenConfigInfo(info);
+}
+static void x_open(double w, double h) {
+    if (!x.root) x_open_all();
+    x_window* own = calloc(1, sizeof *own);
+    if (!own) abort();
+    own->placed = -1;
+    own->is_unmapped = true;
+    pthread_mutex_lock(&ds_lock);
+    ds_own()->x = own;
+    pthread_mutex_unlock(&ds_lock);
+    own->can_blend = (kw_on->how.glass || !kw_on->how.has_bar) && x.visuals[1];
+    own->free_w = w;
+    own->free_h = h;
+    if (!ds_is_play) {
+        /* It does not begin larger than the screen, of which the desktop may need a part, and its title as well. */
+        size_t n = 0;
+        x_box s = x_screen_at(0, 0);
+        long* room = x_get(x.root, ATOM(_NET_WORKAREA), X_CARDINAL, &n);
+        double most_w = s.w, most_h = s.h;
+        if (n >= 4) { most_w = fmin(most_w, (double)room[2]); most_h = fmin(most_h, (double)room[3]); }
+        if (room) xl.XFree(room);
+        own->free_w = fmax(fmin(w, floor(most_w / x.scale)), 1);
+        own->free_h = fmax(fmin(h, floor(most_h / x.scale) - (kw_on->how.has_bar ? 40 : 0)), 1);
+    }
+    pthread_mutex_lock(&ds_lock);
+    pthread_mutex_lock(&kw_lock);
+    kw_on->scale = x.scale;
+    pthread_mutex_unlock(&kw_lock);
+    x_open_window();
+    x_changed();
+    pthread_mutex_unlock(&ds_lock);
+    if (kw_on == &kw_first) x_open_method(); else x_open_context();
+    if (x.present) {
+        own->present = xm.xcb_generate_id(x.xcb);
+        xm.xcb_present_select_input(x.xcb, own->present, (uint32_t)own->inner, 2);
+        own->presents = xm.xcb_register_for_special_xge(x.xcb, x.present, own->present, NULL);
+    }
+    own->is_told = own->gpu_is_told = own->presents != NULL;
     xl.XSync(x.display, 0);
 }
-static void x_open_gpu(void) {
+static void x_open_gpu(void) { kw_on->screen = gpu_open_x11(x.draws, x_own()->inner, x_own()->gpu_is_told); }
+/* Its menus are closed already. Requests that are on their way about it are refused, and nobody hears of that. */
+static void x_close(void) {
+    x_window* w = x_own();
+    if (x_text.of == kw_on) { x_text.of = &kw_first; x_text.length = 0; }
+    if (w->context) xl.XDestroyIC(w->context);
     pthread_mutex_lock(&ds_lock);
-    bool is_told = x_win.is_told;
+    if (w->presents) xm.xcb_unregister_for_special_event(x.xcb, w->presents);
+    /* What the program has said of it comes before it goes. */
+    xl.XSync(x.draws, 0);
+    if (w->counter) xm.XSyncDestroyCounter(x.display, w->counter);
+    xl.XDestroyWindow(x.display, w->window);
+    xl.XSync(x.display, 0);
+    ds_own()->x = NULL;
     pthread_mutex_unlock(&ds_lock);
-    gpu_open_x11(x.draws, x_win.inner, is_told);
+    free(w);
 }
 
 static const ds_system x_system = {
-    .open = x_open, .open_gpu = x_open_gpu, .file = x_file, .before_poll = x_before_poll,
+    .open = x_open, .close = x_close, .title = x_title, .open_gpu = x_open_gpu, .file = x_file, .before_poll = x_before_poll,
     .frame = x_frame, .shows = x_shows, .shown = x_shown, .is_in_frame = x_is_in_frame, .resize = x_resize, .place = x_is_at,
     .pixels = x_pixels, .put = x_put, .pop = x_pop, .unpop = x_unpop, .act = x_act, .cursor = x_cursor,
     .copy = x_copy, .paste = x_paste, .has_text = x_has_text,

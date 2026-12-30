@@ -208,8 +208,19 @@ struct gpu_texture { id<MTLTexture> t; int w, h, format; uint64_t number; };
 
 static id<MTLDevice> mt_device;
 static id<MTLCommandQueue> mt_queue;
-static CAMetalLayer* mt_layer;                  /* its size is of the main thread */
-static id<CAMetalDrawable> mt_waiting;          /* with the lock: drawn for a window that is being resized */
+/* Of each window. What has to do with it later holds it. */
+@interface MTScreen : NSObject { @public
+    int64_t number;                             /* of the window */
+    CAMetalLayer* layer;                        /* its size is of the main thread */
+    /* With the lock: */
+    id<CAMetalDrawable> waiting;                /* drawn for a window that is being resized */
+    int ahead;                                  /* how many frames the screen does not have yet, counted while there are other windows */
+    int64_t given;
+}
+@end
+@implementation MTScreen
+@end
+struct gpu_screen { MTScreen* it; };
 /* Only for the program: */
 static id<MTLRenderPipelineState> mt_shapes, mt_rare_shapes, mt_layers, mt_glass, mt_passes, mt_fine_passes, mt_blends, mt_cuts;
 static id<MTLLibrary> mt_library;
@@ -228,32 +239,74 @@ static bool mt_has_shapes;                      /* what shapes need is set, with
 static kw_v4 mt_view;
 static const gpu_texture* mt_photo;
 
+/* The main thread does this next. What it lets go of there goes at once, and not only with the next event of the user. */
+static void kw_later(void (^what)(void)) { dispatch_async(dispatch_get_main_queue(), ^{ @autoreleasepool { what(); } }); }
+
 /* ---- For window.m, on the main thread. */
-static CAMetalLayer* mt_open(void) {
-    mt_device = MTLCreateSystemDefaultDevice();
-    if (!mt_device) { fprintf(stderr, "error: the window needs Metal, which this computer does not have\n"); exit(2); }
-    mt_queue = [mt_device newCommandQueue];
-    mt_layer = [CAMetalLayer layer];
-    mt_layer.device = mt_device;
-    mt_layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-    mt_layer.presentsWithTransaction = YES;
-    mt_layer.contentsGravity = kCAGravityTopLeft;
+static gpu_screen* mt_open(int64_t number) {
+    if (!mt_device) {
+        mt_device = MTLCreateSystemDefaultDevice();
+        if (!mt_device) { fprintf(stderr, "error: the window needs Metal, which this computer does not have\n"); exit(2); }
+        mt_queue = [mt_device newCommandQueue];
+    }
+    gpu_screen* s = calloc(1, sizeof *s);
+    if (!s) abort();
+    s->it = [MTScreen new];
+    s->it->number = number;
+    CAMetalLayer* layer = s->it->layer = [CAMetalLayer layer];
+    layer.device = mt_device;
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer.presentsWithTransaction = YES;
+    layer.contentsGravity = kCAGravityTopLeft;
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    mt_layer.colorspace = space;
+    layer.colorspace = space;
     CGColorSpaceRelease(space);
-    return mt_layer;
+    return s;
 }
-static void mt_resize(double w, double h, double scale) {
-    mt_layer.contentsScale = scale;
-    mt_layer.drawableSize = CGSizeMake(round(w * scale), round(h * scale));
+static void mt_resize(MTScreen* s, double w, double h, double scale) {
+    s->layer.contentsScale = scale;
+    s->layer.drawableSize = CGSizeMake(round(w * scale), round(h * scale));
 }
 /* Shows the frame that was made for a new size, if nobody did that yet. */
-static void mt_show_waiting(void) {
+static void mt_show_waiting(MTScreen* s) {
     pthread_mutex_lock(&kw_lock);
-    id<CAMetalDrawable> d = mt_waiting;
-    mt_waiting = nil;
+    id<CAMetalDrawable> d = s->waiting;
+    s->waiting = nil;
     pthread_mutex_unlock(&kw_lock);
     [d present];
+}
+/* The layer goes with its last frame. */
+static void gpu_close(gpu_screen* s) {
+    @autoreleasepool {
+        /* Whoever lets go of the last drawable is told at once that it is not seen, by `mt_seen`, which takes the lock. */
+        NS_VALID_UNTIL_END_OF_SCOPE id<CAMetalDrawable> old = nil;
+        pthread_mutex_lock(&kw_lock);
+        old = s->it->waiting;
+        s->it->waiting = nil;
+        pthread_mutex_unlock(&kw_lock);
+        s->it = nil;
+    }
+    free(s);
+}
+/* With several windows none waits for the screen of another. So the next frame of this one begins only when there is a drawable for it, and until then the
+   others go on. A window that is covered in that moment is told nothing, so after a while that is over by itself. */
+static void mt_seen(MTScreen* s, int64_t given) {
+    pthread_mutex_lock(&kw_lock);
+    if (given) { if (s->given == given) s->ahead = 0; } else if (s->ahead) s->ahead--;
+    bool is_free = s->ahead < 3;
+    pthread_mutex_unlock(&kw_lock);
+    if (is_free) kw_hold(s->number, false);
+}
+static bool gpu_is_free(gpu_screen* s) { return true; }     /* `mt_seen` says when */
+static void mt_goes(MTScreen* s, id<CAMetalDrawable> d) {
+    pthread_mutex_lock(&kw_lock);
+    bool has_others = kw_all_count > 1, is_much = has_others && ++s->ahead >= 3;
+    int64_t given = ++s->given;
+    pthread_mutex_unlock(&kw_lock);
+    if (!has_others) return;
+    if (is_much) kw_hold(s->number, true);
+    [d addPresentedHandler:^(id<MTLDrawable> x) { mt_seen(s, 0); }];
+    if (is_much) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ mt_seen(s, given); });
 }
 
 static id<MTLFunction> mt_shape_function(bool has_rare) {
@@ -374,7 +427,7 @@ static gpu_texture* gpu_begin(const kw_shape* shapes, size_t shape_count, const 
         mt_copy(&mt_shape_buffers[mt_turn], shapes, shape_count * sizeof *shapes);
         mt_copy(&mt_stop_buffers[mt_turn], stops, stop_count * sizeof *stops);
         mt_is_shot = is_shot;
-        mt_drawable = is_shot ? nil : [mt_layer nextDrawable];
+        mt_drawable = is_shot ? nil : [kw_on->screen->it->layer nextDrawable];
         mt_screen.t = mt_drawable.texture;
         if (is_shot) {
             MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:(NSUInteger)w height:(NSUInteger)h mipmapped:NO];
@@ -452,17 +505,21 @@ static void gpu_end(int64_t size_number) {
         id<CAMetalDrawable> drawable = mt_drawable;
         mt_drawable = nil;
         mt_screen.t = nil;
+        MTScreen* s = kw_on->screen->it;
+        if (drawable) mt_goes(s, drawable);
+        NS_VALID_UNTIL_END_OF_SCOPE id<CAMetalDrawable> old = nil;      /* as in `gpu_close` */
         pthread_mutex_lock(&kw_lock);
-        bool is_new = size_number > kw_shown_size;
+        bool is_new = size_number > kw_on->shown_size;
         if (is_new) {
-            kw_shown_size = size_number;
-            mt_waiting = drawable;
+            kw_on->shown_size = size_number;
+            old = s->waiting;
+            s->waiting = drawable;
             pthread_cond_broadcast(&kw_drawn);
         }
         pthread_mutex_unlock(&kw_lock);
         /* Metal shows it with the size of the window. If nobody waited for it, it is shown now. */
-        if (is_new) dispatch_async(dispatch_get_main_queue(), ^{ mt_show_waiting(); });
-        else if (mt_layer.presentsWithTransaction) dispatch_async(dispatch_get_main_queue(), ^{ [drawable present]; });
+        if (is_new) kw_later(^{ mt_show_waiting(s); });
+        else if (s->layer.presentsWithTransaction) kw_later(^{ [drawable present]; });
         else [drawable present];
     }
 }

@@ -7,17 +7,19 @@
 
 static pthread_mutex_t kw_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t kw_drawn = PTHREAD_COND_INITIALIZER;
-static double kw_scale = 2;
-static kw_options_of kw_how = { 200, 120, 0, true };
+static kw_win kw_first = { .how = { 200, 120, 0, true, true, true }, .scale = 2, .change_at = INFINITY };
+static _Thread_local kw_win* kw_on = &kw_first;
+static kw_win* kw_only[1] = { &kw_first };
+static kw_win** kw_all = kw_only;
+static size_t kw_all_count = 1;
 /* With the lock: */
 static kw_event* kw_queue;
 static size_t kw_count, kw_room;
 static void (*kw_waits)(void);                  /* what to call for a program that waits for an event */
-static bool kw_is_held;
 static double kw_stopped_at;
 /* Only for the program: */
 static kw_event kw_e;
-static char* kw_shot;                           /* where the next frame goes, if not to the screen */
+static kw_options_of kw_next_how;               /* of the window that opens next */
 
 static void* kw_grown(void* all, size_t count, size_t* room, size_t each) {
     if (count < *room) return all;
@@ -37,29 +39,42 @@ static void kw_go_on(void) {
     if (call) call();
 }
 
+/* With the lock: events wait for the screen, but only if there is no other window that could go on. */
+static bool kw_all_waits(void) { return kw_all_count == 1 && kw_all[0]->is_held; }
+
 static void kw_push(kw_event e) {
     pthread_mutex_lock(&kw_lock);
     /* Of many moves in a row only the last one counts. */
-    if (kw_count && e.kind == EV_MOVE && kw_queue[kw_count - 1].kind == EV_MOVE) kw_count--;
-    if (kw_count && e.kind == EV_SCROLL && kw_queue[kw_count - 1].kind == EV_SCROLL) {
+    bool is_same = kw_count && kw_queue[kw_count - 1].kind == e.kind && kw_queue[kw_count - 1].window == e.window;
+    if (is_same && e.kind == EV_MOVE) kw_count--;
+    if (is_same && e.kind == EV_SCROLL) {
         e.key += kw_queue[kw_count - 1].key;
         e.mods += kw_queue[kw_count - 1].mods;
         kw_count--;
     }
     kw_queue = kw_grown(kw_queue, kw_count, &kw_room, sizeof *kw_queue);
     kw_queue[kw_count++] = e;
-    if (kw_is_held) pthread_mutex_unlock(&kw_lock); else kw_go_on();
+    if (kw_all_waits()) pthread_mutex_unlock(&kw_lock); else kw_go_on();
 }
-static void kw_hold(bool on) {
+static void kw_hold(int64_t window, bool on) {
     pthread_mutex_lock(&kw_lock);
-    kw_is_held = on;
+    kw_win* w = kw_win_of(window);
+    if (!w) { pthread_mutex_unlock(&kw_lock); return; }
+    w->is_held = on;
+    bool is_wanted = !on && w->is_wanted;
+    if (is_wanted) w->is_wanted = false;
+    if (is_wanted && kw_all_count > 1) {
+        pthread_mutex_unlock(&kw_lock);
+        kw_push((kw_event){ .kind = EV_AGAIN, .window = w->number });
+        return;
+    }
     if (!on && kw_count) kw_go_on(); else pthread_mutex_unlock(&kw_lock);
 }
 
-static bool kw_has_event(int kind) {
+static bool kw_has_event(int kind, int64_t window) {
     bool has_one = false;
     pthread_mutex_lock(&kw_lock);
-    for (size_t i = 0; i < kw_count; i++) has_one |= kw_queue[i].kind == kind;
+    for (size_t i = 0; i < kw_count; i++) has_one |= kw_queue[i].kind == kind && (window < 0 || kw_queue[i].window == window);
     pthread_mutex_unlock(&kw_lock);
     return has_one;
 }
@@ -98,14 +113,14 @@ static struct timespec kw_until(double seconds) {
 /* ---- Places in texts for screen readers. Nothing of this is known before somebody asks, and then only for what is asked. */
 static int64_t kw_where_asked, kw_where_told;   /* how many questions there were, and answers: with the lock, as the next one */
 static struct { bool is_known; int64_t is[4]; } kw_where_is;
-static bool kw_ask_where(int64_t node, int64_t ident, int what, int64_t a, int64_t b, int64_t out[4]) {
+static bool kw_ask_where(int64_t window, int64_t node, int64_t ident, int what, int64_t a, int64_t b, int64_t out[4]) {
     pthread_mutex_lock(&kw_lock);
     /* Who did not answer the last question in time is not waited for again. */
     bool is_slow = kw_where_told < kw_where_asked;
     int64_t mine = is_slow ? 0 : ++kw_where_asked;
     pthread_mutex_unlock(&kw_lock);
     if (is_slow) return false;
-    kw_push((kw_event){ .kind = EV_WHERE, .key = node, .mods = ident, .clicks = what, .x = (double)a / 64, .y = (double)b / 64 });
+    kw_push((kw_event){ .kind = EV_WHERE, .window = window, .key = node, .mods = ident, .clicks = what, .x = (double)a / 64, .y = (double)b / 64 });
     struct timespec until = kw_until(0.2);
     pthread_mutex_lock(&kw_lock);
     while (kw_where_told < mine) if (pthread_cond_timedwait(&kw_drawn, &kw_lock, &until)) break;
@@ -159,7 +174,7 @@ static void kw_time_frames(void) {
 }
 /* A frame is ready for the GPU. */
 static void kw_time_frame(void) {
-    if (!kw_cpu || kw_shot || kw_frames == MOST_TIMES) return;
+    if (!kw_cpu || kw_on->shot || kw_frames == MOST_TIMES) return;
     if (kw_since > 0) kw_cpu[kw_frames++] = kw_real_clock() - kw_since;
     kw_since = 0;
 }
@@ -187,7 +202,7 @@ static void kw_say_times(void) {
    there is one already. */
 bool kw_await(void (*call)(void)) {
     pthread_mutex_lock(&kw_lock);
-    bool waits = !kw_count || kw_is_held;
+    bool waits = !kw_count || kw_all_waits();
     if (waits) kw_waits = call;
     pthread_mutex_unlock(&kw_lock);
     return waits;
@@ -199,7 +214,7 @@ int64_t kw_next(void) {
         free(kw_e.text);
         kw_e = (kw_event){ 0 };
         pthread_mutex_lock(&kw_lock);
-        if (kw_count && !kw_is_held) {
+        if (kw_count && !kw_all_waits()) {
             kw_e = kw_queue[0];
             memmove(kw_queue, kw_queue + 1, --kw_count * sizeof *kw_queue);
         }
@@ -207,7 +222,12 @@ int64_t kw_next(void) {
         if (kw_e.kind >= EV_OWN) sys_own(&kw_e);
     } while (kw_e.kind >= EV_OWN);
     if (kw_cpu && kw_e.kind && kw_since == 0) kw_since = kw_real_clock();
-    if (kw_e.kind == EV_SHOT) { free(kw_shot); kw_shot = strdup(kw_e.text); }
+    if (kw_e.kind == EV_SHOT) {
+        pthread_mutex_lock(&kw_lock);
+        kw_win* w = kw_win_of(kw_e.window);
+        pthread_mutex_unlock(&kw_lock);
+        if (w) { free(w->shot); w->shot = strdup(kw_e.text); }
+    }
     return kw_e.kind;
 }
 int64_t kw_event_x(void) { return (int64_t)llround(kw_e.x * 64); }
@@ -217,17 +237,105 @@ int64_t kw_event_mods(void) { return kw_e.mods; }
 int64_t kw_event_clicks(void) { return kw_e.clicks; }
 const char* kw_event_text(void) { return kw_e.text ? kw_e.text : ""; }
 
-int64_t kw_width(void) { pthread_mutex_lock(&kw_lock); int64_t w = (int64_t)kw_w; pthread_mutex_unlock(&kw_lock); return w; }
-int64_t kw_height(void) { pthread_mutex_lock(&kw_lock); int64_t h = (int64_t)kw_h; pthread_mutex_unlock(&kw_lock); return h; }
-static double kw_scale_now(void) { pthread_mutex_lock(&kw_lock); double s = kw_scale; pthread_mutex_unlock(&kw_lock); return s; }
+int64_t kw_width(void) { pthread_mutex_lock(&kw_lock); int64_t w = (int64_t)kw_on->w; pthread_mutex_unlock(&kw_lock); return w; }
+int64_t kw_height(void) { pthread_mutex_lock(&kw_lock); int64_t h = (int64_t)kw_on->h; pthread_mutex_unlock(&kw_lock); return h; }
+static double kw_scale_now(void) { pthread_mutex_lock(&kw_lock); double s = kw_on->scale; pthread_mutex_unlock(&kw_lock); return s; }
 bool kw_dark(void) { pthread_mutex_lock(&kw_lock); bool d = kw_is_dark; pthread_mutex_unlock(&kw_lock); return d; }
 bool kw_calm(void) { pthread_mutex_lock(&kw_lock); bool d = kw_less_motion; pthread_mutex_unlock(&kw_lock); return d; }
 
 /* What the Edit menu can offer. */
-void kw_can(int64_t what) { pthread_mutex_lock(&kw_lock); kw_can_do = what; pthread_mutex_unlock(&kw_lock); }
+void kw_can(int64_t what) { pthread_mutex_lock(&kw_lock); kw_on->can_do = what; pthread_mutex_unlock(&kw_lock); }
 
-/* Before the window opens: its smallest size, what one sees through it (1 frosted, 2 clear glass), and whether it has a bar with
+/* ---- The windows. */
+static kw_win* kw_win_of(int64_t number) {
+    for (size_t i = 0; i < kw_all_count; i++) if (kw_all[i]->number == number) return kw_all[i];
+    return NULL;
+}
+/* From now on everything that the program calls is about this one. */
+void kw_window(int64_t number) {
+    if (kw_on->number == number) return;
+    pthread_mutex_lock(&kw_lock);
+    kw_win* w = kw_win_of(number);
+    pthread_mutex_unlock(&kw_lock);
+    if (w) kw_on = w;
+}
+int64_t kw_event_window(void) { return kw_e.window; }
+static void kw_again_at(kw_win* w, double at);  /* draw.c */
+/* Whether it can be drawn now. If not, an event says when it can. Nobody sees what a hidden one shows. */
+bool kw_is_free(void) {
+    pthread_mutex_lock(&kw_lock);
+    bool is_free = kw_all_count == 1 || kw_on->shot || (!kw_on->is_held && !kw_on->is_hidden);
+    kw_on->is_wanted = !is_free;
+    if (kw_on->is_hidden && !is_free) kw_on->frames_drawn++;
+    bool asks = is_free && kw_all_count > 1 && !kw_on->shot;
+    pthread_mutex_unlock(&kw_lock);
+    if (!asks || gpu_is_free(kw_on->screen)) return is_free;
+    /* Nobody says when, so it is asked again soon. */
+    kw_again_at(kw_on, kw_real_clock() + 0.002);
+    return false;
+}
+
+/* Before a window opens: its smallest size, what one sees through it (1 frosted, 2 clear glass), and whether it has a bar with
    its title. */
 void kw_options(int64_t least_w, int64_t least_h, int64_t glass, bool has_bar) {
-    kw_how = (kw_options_of){ (double)(least_w > 1 ? least_w : 1), (double)(least_h > 1 ? least_h : 1), (int)glass, has_bar };
+    kw_next_how = (kw_options_of){ (double)(least_w > 1 ? least_w : 1), (double)(least_h > 1 ? least_h : 1), (int)glass, has_bar, true, true };
+    /* The main one is the first. */
+    static bool was_said;
+    if (!was_said) kw_first.how = kw_next_how;
+    was_said = true;
+}
+/* Another one, which is chosen then. */
+void kw_window_open(int64_t number, const char* title, int64_t n, int64_t w, int64_t h, bool can_resize, bool can_close) {
+    kw_win* it = calloc(1, sizeof *it);
+    char* name = strndup(title, (size_t)n);
+    kw_win** all = malloc((kw_all_count + 1) * sizeof *all);
+    if (!it || !name || !all) abort();
+    it->number = number;
+    it->how = kw_next_how;
+    it->how.can_resize = can_resize;
+    it->how.can_close = can_close;
+    it->scale = 1;
+    it->change_at = INFINITY;
+    kw_on = it;
+    sys_open(it, name, (double)w, (double)h);
+    free(name);
+    pthread_mutex_lock(&kw_lock);
+    memcpy(all, kw_all, kw_all_count * sizeof *all);
+    all[kw_all_count++] = it;
+    if (kw_all != kw_only) free(kw_all);
+    kw_all = all;
+    pthread_mutex_unlock(&kw_lock);
+}
+static void kw_window_gone(kw_win* w);          /* draw.c */
+/* This one goes, and what waits for it: its events, and frames that the GPU has. The main one is chosen then. */
+void kw_window_close(int64_t number) {
+    pthread_mutex_lock(&kw_lock);
+    kw_win* w = number ? kw_win_of(number) : NULL;
+    if (!w) { pthread_mutex_unlock(&kw_lock); return; }
+    size_t kept = 0;
+    for (size_t i = 0; i < kw_all_count; i++) if (kw_all[i] != w) kw_all[kept++] = kw_all[i];
+    kw_all_count = kept;
+    /* A question about a place in it has somebody who waits, so that is answered. So is that of the system, which the program asked. */
+    kept = 0;
+    for (size_t i = 0; i < kw_count; i++) {
+        if (kw_queue[i].window == number && kw_queue[i].kind != EV_WHERE && kw_queue[i].kind != EV_ANSWER) free(kw_queue[i].text); else kw_queue[kept++] = kw_queue[i];
+    }
+    kw_count = kept;
+    /* The system does not wait for a frame that never comes. */
+    w->shown_size = INT64_MAX;
+    pthread_cond_broadcast(&kw_drawn);
+    pthread_mutex_unlock(&kw_lock);
+    kw_on = &kw_first;
+    gpu_close(w->screen);
+    sys_close(w);
+    kw_window_gone(w);
+    free(w->shot);
+    free(w->seen);
+    free(w);
+}
+void kw_window_title(const char* title, int64_t n) {
+    char* name = strndup(title, (size_t)n);
+    if (!name) abort();
+    sys_title(kw_on, name);
+    free(name);
 }

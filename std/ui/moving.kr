@@ -116,6 +116,8 @@ fn advance<M>(f: &mut Frame<M>, passed: i64) {
     let mut i = f.movers.len() - 1;
     f.is_moving = false;
     while i >= 0 {
+        // Those in other windows move with these.
+        if !f.is_here(f.movers[i].node) { i -= 1; continue; }
         step(f, i, passed);
         if f.movers[i].is_going { f.is_moving = true; }
         if f.movers[i].parts.len() == 0 && f.movers[i].animations.len() == 0 { drop(f, i); }

@@ -1,0 +1,29 @@
+// Where a `window` cannot stand, and what it does not have.
+mod std;
+use std::ui::Ui;
+
+enum Msg { A }
+
+fn view(on: bool, wide: i64) -> Ui<Msg> {
+    ui {
+        window(on_close = Msg::A) { text("a") }
+        column {
+            window("a") { text("a") }
+            if on { window("b", width = 300) { text("b") } }
+        }
+        window("c") {
+            window("d") { text("d") }
+            dialog(label = "e") { window("f") { } }
+        }
+        list(row_height = 20) { for i in 0..3 { window("g") { } } }
+        window("h", hidden = on)
+        window("i", label = "i", max_width = 100)
+        window("j", width = "50%", height = percent(50), min_width = 2.5)
+        window("k", on_click = Msg::A)
+        window("l", "m")
+        window("n", width = wide, min_height = wide * 2, resizable = false, class = "") { item("o") }
+        menu("p") { window("q") { } }
+    }
+}
+
+fn main() {}

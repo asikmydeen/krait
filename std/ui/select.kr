@@ -446,8 +446,10 @@ fn copied<M>(f: &Frame<M>, s: &Selection, fill: fn(&mut Frame<M>)) -> String {
     while is_first || page * PAGE < most {
         again.rows_only = [page * PAGE, (page + 1) * PAGE];
         fill(&mut again);
+        // The same window, by its place in the program.
+        if f.window >= 0 { again.choose(again.windows()[f.windows().index_of(f.pane)]); }
         again.arrange(f.width, f.height);
-        again.changed.clear();
+        again.settled();
         let mut there = selection();
         there.learn(&again);
         let mut more: Vec<Piece> = Vec::new();

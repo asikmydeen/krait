@@ -21,3 +21,4 @@
 .far { --from: 40px }
 @keyframes wider { to { width: 100% } }
 .grows { animation: wider 1s }
+.half { height: 50vh; width: 25vw }

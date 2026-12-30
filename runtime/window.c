@@ -4,6 +4,9 @@ extern void kw_open(const char* title, int64_t n, int64_t w, int64_t h), kw_show
 extern bool kw_end(int64_t background), kw_dark(void), kw_calm(void);
 extern bool kw_await(void (*call)(void));
 extern void kw_call(void);
+extern void kw_window(int64_t number), kw_window_open(int64_t number, const char* title, int64_t n, int64_t w, int64_t h, bool can_resize, bool can_close), kw_window_close(int64_t number), kw_window_title(const char* title, int64_t n);
+extern int64_t kw_event_window(void);
+extern bool kw_is_free(void);
 extern int64_t kw_next(void), kw_event_x(void), kw_event_y(void), kw_event_key(void), kw_event_mods(void), kw_event_clicks(void), kw_width(void), kw_height(void);
 extern const char *kw_event_text(void), *kw_paste(void);
 extern void kw_radius(int64_t a, int64_t b, int64_t c, int64_t d), kw_border(int64_t i, int64_t width, int64_t color), kw_stop(int64_t color, double part, int64_t px, int64_t how);
@@ -45,6 +48,13 @@ static void krait_win_open(krait_str title, int64_t w, int64_t h) {
     kw_open(title.ptr, title.len, w, h);
     krait_ui_measures = krait_win_measures;
 }
+/* Everything else is about the window that was chosen last, by its number. The main one has 0. */
+static void krait_win_window(int64_t number) { kw_window(number); }
+static void krait_win_window_open(int64_t number, krait_str title, int64_t w, int64_t h, bool can_resize, bool can_close) { kw_window_open(number, title.ptr, title.len, w, h, can_resize, can_close); }
+static void krait_win_window_close(int64_t number) { kw_window_close(number); }
+static void krait_win_window_title(krait_str title) { kw_window_title(title.ptr, title.len); }
+static int64_t krait_win_event_window(void) { return kw_event_window(); }
+static bool krait_win_is_free(void) { return kw_is_free(); }
 static krait_string krait_win_text_of(const char* s) { return krait_string_from(s, (int64_t)strlen(s)); }
 static krait_string krait_win_event_text(void) { return krait_win_text_of(kw_event_text()); }
 static krait_string krait_win_paste(void) { return krait_win_text_of(kw_paste()); }

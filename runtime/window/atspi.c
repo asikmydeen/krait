@@ -5,8 +5,9 @@
    All of it runs on the thread for D-Bus. While the desktop says that nobody needs it (`org.a11y.Status`), nothing is
    loaded, sent or handed out here. While tools are allowed but none listens, the program hands its items out only when one asks.
 
-   The thread keeps what is in the window as a tree of nodes (`at_now`). When there are new items or menus it makes another
-   tree, tells the others what differs, and forgets the old one. Every answer comes from the last tree, without a lock. */
+   The thread keeps what is in all windows as a tree of nodes (`at_now`). When there are new items or menus it makes another
+   tree, tells the others what differs, and forgets the old one. Every answer comes from the last tree, without a lock.
+   A window can go at any time, so it knows them by their numbers, and has one as `kw_on` only while it has `ds_lock`. */
 #include <stdatomic.h>
 #include <sys/socket.h>
 
@@ -199,6 +200,7 @@ typedef struct {
     int what, role;
     int around, first, last, next, count, at;   /* nodes by their place in the tree, or -1; how many are in it, and which one it is */
     int other;                                  /* the same node in the tree before or after this one, or -1 */
+    int part;                                   /* in which window, by its place in `parts` */
     int of;                                     /* which item, entry, line or button */
     bool is_moved;
     uint64_t states;
@@ -206,17 +208,25 @@ typedef struct {
     const char *name, *text, *hint;             /* `text` is NULL for what has none */
     int64_t from, to, caret;                    /* what is selected in the text, in signs, and which end of that moves */
 } at_node;
+/* A window. */
+typedef struct {
+    int64_t number;
+    int node;                                   /* or -1 if it is gone meanwhile */
+    ds_items items;
+    double w, h;
+    char* title, *ask[4];
+    int64_t asked;                              /* the number of the question */
+} at_window;
 typedef struct {
     at_node* all;
     size_t count, room, slot_count;
     int* slots;                                 /* finds a node by its number */
-    ds_items items;
+    at_window* parts;
+    size_t part_count, part_room;
+    int active;                                 /* the window that has the keys, or -1 */
     ds_entries bar, menu;
-    char* ask[4];
-    int64_t asked;                              /* the number of the question */
-    double opened_at, above;                    /* when the menu came, and how much of the window is above the program */
+    double opened_at;                           /* when the menu came */
     int focus, selected_in, selected;           /* the node with the focus or -1, and the line that is chosen in a menu that is open */
-    bool is_active;
 } at_tree;
 static at_tree at_trees[2];
 static at_tree* at_now = &at_trees[0];
@@ -253,6 +263,7 @@ static int at_add(at_tree* t, int around, at_node n) {
     t->all = kw_grown(t->all, t->count, &t->room, sizeof *t->all);
     int i = (int)t->count++;
     n.around = around;
+    n.part = (int)t->part_count - 1;
     n.first = n.last = n.next = n.other = -1;
     if (!n.name) n.name = "";
     if (!n.hint) n.hint = "";
@@ -275,18 +286,24 @@ static bool at_can_be_seen(const at_node* n) {
 }
 static void at_forget(at_tree* t) {
     t->count = 0;
-    t->focus = t->selected = t->selected_in = -1;
-    t->is_active = false;
-    ds_forget_items(&t->items);
-    if (t->items.room > at_spare.room) { ds_items was = at_spare; at_spare = t->items; t->items = was; }
-    free(t->items.all);
-    t->items = (ds_items){ 0 };
+    t->focus = t->selected = t->selected_in = t->active = -1;
+    for (size_t k = 0; k < t->part_count; k++) {
+        at_window* p = &t->parts[k];
+        ds_forget_items(&p->items);
+        if (p->items.room > at_spare.room) { ds_items was = at_spare; at_spare = p->items; p->items = was; }
+        free(p->items.all);
+        free(p->title);
+        for (int i = 0; i < 4; i++) free(p->ask[i]);
+        *p = (at_window){ 0 };
+    }
+    t->part_count = 0;
     ds_forget(&t->bar);
     ds_forget(&t->menu);
-    for (int i = 0; i < 4; i++) { free(t->ask[i]); t->ask[i] = NULL; }
 }
 
-static const ds_item* at_item(const at_tree* t, const at_node* n) { return n->what == WHAT_ITEM ? &t->items.all[n->of] : NULL; }
+static const ds_item* at_item(const at_tree* t, const at_node* n) { return n->what == WHAT_ITEM ? &t->parts[n->part].items.all[n->of] : NULL; }
+/* The window that is added now is the last one. */
+static at_window* at_last(const at_tree* t) { return &t->parts[t->part_count - 1]; }
 static bool at_is_typed_in(const at_node* n) { return n->role == ROLE_ENTRY || n->role == ROLE_TEXT; }
 /* Whether the program can be asked for places in its text, which is as it is shown. */
 static bool at_has_places(const at_tree* t, const at_node* n) { const ds_item* i = at_item(t, n); return i && (i->has_words || at_is_typed_in(n)); }
@@ -301,8 +318,9 @@ static void at_mark(at_node* n, int64_t anchor, int64_t caret) {
 }
 static void at_add_items(at_tree* t) {
     int base = (int)t->count;
-    for (size_t k = 0; k < t->items.count; k++) {
-        const ds_item* i = &t->items.all[k];
+    const ds_items* items = &at_last(t)->items;
+    for (size_t k = 0; k < items->count; k++) {
+        const ds_item* i = &items->all[k];
         at_node n = { .id = i->ident, .what = WHAT_ITEM, .of = (int)k, .box = { i->x, i->y, i->w, i->h }, .name = i->texts[0], .hint = i->texts[2] };
         bool is_control = true, is_text = false;
         switch (i->kind) {
@@ -320,9 +338,9 @@ static void at_add_items(at_tree* t) {
         if (!i->disabled) n.states |= ST(ENABLED) | ST(SENSITIVE) | (is_control ? ST(FOCUSABLE) : 0) | (is_text ? ST(EDITABLE) : 0);
         if (is_text || i->can_select) n.states |= ST(SELECTABLE_TEXT);
         if (i->anchor != i->caret && n.text) at_mark(&n, i->anchor, i->caret);
-        if (is_text && i->focused) at_mark(&n, t->items.anchor, t->items.caret);
+        if (is_text && i->focused) at_mark(&n, items->anchor, items->caret);
         if (i->checked) n.states |= ST(CHECKED);
-        int at = at_add(t, i->around < 0 ? 1 : base + (int)i->around, n);
+        int at = at_add(t, i->around < 0 ? at_last(t)->node : base + (int)i->around, n);
         if (at_can_be_seen(&t->all[at])) t->all[at].states |= ST(SHOWING);
         if (i->focused) t->focus = at;
     }
@@ -362,11 +380,11 @@ static void at_place_levels(at_tree* t, int base, int menu) {
 /* The dropdown that this menu is of. */
 static int at_owner(const at_tree* t, double x, double y) {
     if (t->focus >= 0 && t->all[t->focus].role == ROLE_COMBO_BOX) return t->focus;
-    for (size_t i = 2; i < t->count; i++) {
+    for (size_t i = (size_t)at_last(t)->node + 1; i < t->count; i++) {
         const at_node* n = &t->all[i];
         if (n->role == ROLE_COMBO_BOX && x >= n->box[0] && x < n->box[0] + n->box[2] && y >= n->box[1] && y < n->box[1] + n->box[3]) return (int)i;
     }
-    return 1;
+    return at_last(t)->node;
 }
 static void at_add_menu(at_tree* t) {
     static double last;
@@ -375,9 +393,9 @@ static void at_add_menu(at_tree* t) {
     t->opened_at = ds_opened_at;
     const ds_level* l = &ds_levels[0];
     at_copy_entries(&t->menu, &ds_menu);
-    int around = ds_menu_is_select ? at_owner(t, ds_menu_x, ds_menu_y) : 1;
+    int window = at_last(t)->node, around = ds_menu_is_select ? at_owner(t, ds_menu_x, ds_menu_y) : window;
     int menu = at_add(t, around, (at_node){ .id = at_own(WHAT_MENU, serial, 0), .what = WHAT_MENU, .role = ROLE_MENU, .states = ST(ENABLED) | ST(SENSITIVE) | ST(SHOWING) | ST(FOCUSABLE), .box = { l->x, l->y, l->w, l->seen } });
-    if (around != 1) t->all[around].states |= ST(EXPANDED);
+    if (around != window) t->all[around].states |= ST(EXPANDED);
     int base = (int)t->count;
     for (size_t i = 0; i < t->menu.count; i++) {
         const ds_entry* e = &t->menu.all[i];
@@ -389,10 +407,11 @@ static void at_add_menu(at_tree* t) {
     at_place_levels(t, base, menu);
     if (t->selected >= 0) t->all[t->selected].states |= ST(SELECTED);
 }
-static void at_add_bar(at_tree* t) {
-    const ds_panel* p = &ds_panels[PN_TOP];
+/* Gives where its entries begin. */
+static int at_add_bar(at_tree* t) {
+    const ds_panel* p = &ds_own()->panels[PN_TOP];
     double top = p->y + ds_bar_top(), high = p->h - ds_bar_top();
-    int bar = at_add(t, 1, (at_node){ .id = at_own(WHAT_BAR, 0, 0), .what = WHAT_BAR, .role = ROLE_MENU_BAR, .states = ST(ENABLED) | ST(SENSITIVE) | ST(SHOWING), .box = { p->x, top, p->w, high } });
+    int bar = at_add(t, at_last(t)->node, (at_node){ .id = at_own(WHAT_BAR, 0, 0), .what = WHAT_BAR, .role = ROLE_MENU_BAR, .states = ST(ENABLED) | ST(SENSITIVE) | ST(SHOWING), .box = { p->x, top, p->w, high } });
     int base = (int)t->count;
     at_copy_entries(&t->bar, &ds_bar);
     for (size_t i = 0; i < t->bar.count; i++) {
@@ -403,18 +422,20 @@ static void at_add_bar(at_tree* t) {
             memcpy(t->all[n].box, (double[4]){ p->x + ds_bar_x((int64_t)i), top, e->wide + 20, high }, sizeof t->all[n].box);
         }
     }
+    return base;
 }
 static void at_add_question(at_tree* t) {
-    const ds_ask* a = ds_asked;
-    const ds_panel* p = &ds_panels[PN_ASK];
-    for (int i = 0; i < 4; i++) { if (!(t->ask[i] = strdup(a->parts[i]))) abort(); at_clean(&t->ask[i]); }
-    t->asked = a->number;
+    at_window* w = at_last(t);
+    const ds_ask* a = ds_own()->asked;
+    const ds_panel* p = &ds_own()->panels[PN_ASK];
+    for (int i = 0; i < 4; i++) { if (!(w->ask[i] = strdup(a->parts[i]))) abort(); at_clean(&w->ask[i]); }
+    w->asked = a->number;
     double x = p->x + ASK_EDGE, y = p->y + ASK_EDGE;
     uint64_t is_there = ST(ENABLED) | ST(SENSITIVE) | ST(SHOWING);
-    int box = at_add(t, 1, (at_node){ .id = at_own(WHAT_ASK, a->number, 0), .what = WHAT_ASK, .role = ROLE_DIALOG, .name = t->ask[0], .states = is_there | ST(MODAL) | ST(ACTIVE), .box = { x, y, ASK_WIDE, ds_ask_high(a) } });
-    if (t->ask[1][0]) at_add(t, box, (at_node){ .id = at_own(WHAT_ANSWER, a->number, 3), .what = WHAT_ANSWER, .role = ROLE_LABEL, .name = t->ask[1], .text = t->ask[1], .states = is_there, .box = { x + ASK_PAD, y + ASK_PAD + a->title_high + 10, ASK_WIDE - 2 * ASK_PAD, a->text_high } });
+    int box = at_add(t, w->node, (at_node){ .id = at_own(WHAT_ASK, a->number, 0), .what = WHAT_ASK, .role = ROLE_DIALOG, .name = w->ask[0], .states = is_there | ST(MODAL) | ST(ACTIVE), .box = { x, y, ASK_WIDE, ds_ask_high(a) } });
+    if (w->ask[1][0]) at_add(t, box, (at_node){ .id = at_own(WHAT_ANSWER, a->number, 3), .what = WHAT_ANSWER, .role = ROLE_LABEL, .name = w->ask[1], .text = w->ask[1], .states = is_there, .box = { x + ASK_PAD, y + ASK_PAD + a->title_high + 10, ASK_WIDE - 2 * ASK_PAD, a->text_high } });
     for (int i = 1; i <= 2; i++) {
-        const char* s = t->ask[i == 2 ? 2 : 3];
+        const char* s = w->ask[i == 2 ? 2 : 3];
         double b[4];
         if (!*s && i == 1) continue;
         ds_ask_button(a, i, b);
@@ -425,11 +446,11 @@ static void at_add_question(at_tree* t) {
 
 /* The buttons of the window that we draw. */
 static void at_add_buttons(at_tree* t) {
-    const ds_panel* p = &ds_panels[PN_TOP];
-    const char* const sides[] = { ds_set.left, ds_set.right };
+    const ds_panel* p = &ds_own()->panels[PN_TOP];
+    const char* const sides[] = { ds_own()->left, ds_own()->right };
     for (int k = 0; k < 2; k++) for (const char* s = sides[k]; *s; s++) {
-        const char* name = *s == 'x' ? "Close" : *s == 'm' ? "Minimize" : ds_top.is_large ? "Restore" : "Maximize";
-        at_add(t, 1, (at_node){ .id = at_own(WHAT_BUTTON, 0, *s), .what = WHAT_BUTTON, .of = *s, .role = ROLE_BUTTON, .name = name, .states = ST(ENABLED) | ST(SENSITIVE) | ST(SHOWING), .box = { p->x + ds_button_at(*s), p->y + ds_button_top(), BUTTON, BUTTON } });
+        const char* name = *s == 'x' ? "Close" : *s == 'm' ? "Minimize" : ds_own()->top.is_large ? "Restore" : "Maximize";
+        at_add(t, at_last(t)->node, (at_node){ .id = at_own(WHAT_BUTTON, kw_on->number, *s), .what = WHAT_BUTTON, .of = *s, .role = ROLE_BUTTON, .name = name, .states = ST(ENABLED) | ST(SENSITIVE) | ST(SHOWING), .box = { p->x + ds_button_at(*s), p->y + ds_button_top(), BUTTON, BUTTON } });
     }
 }
 
@@ -500,6 +521,7 @@ static void at_tell_children(at_tree* was, at_tree* is) {
         n->is_moved = true;
         if (p->other >= 0) at_tell_child(was, p->id, false, n->at, (int)i);
         if (n->other >= 0) continue;
+        if (n->what == WHAT_WINDOW) at_emit(n->id, "Window", "Destroy", "", 0, 0, NULL);
         at_tell_state(n->id, "defunct", true);
         at_tell_cache("RemoveAccessible", at_g.g_variant_new("(@(so))", at_ref(was, (int)i)));
     }
@@ -514,6 +536,7 @@ static void at_tell_children(at_tree* was, at_tree* is) {
             if (n->other >= 0 && n->other == next) { next = was->all[next].next; continue; }
             if (n->other >= 0 && !was->all[n->other].is_moved) { was->all[n->other].is_moved = true; at_tell_child(is, p->id, false, n->at, c); }
             at_tell_child(is, p->id, true, n->at, c);
+            if (n->what == WHAT_WINDOW && n->other < 0) at_emit(n->id, "Window", "Create", "", 0, 0, NULL);
         }
     }
 }
@@ -555,12 +578,13 @@ static void at_tell(at_tree* was, at_tree* is) {
         }
     }
     if (is->selected != -1 && (was->selected < 0 || was->all[was->selected].other != is->selected)) at_emit(is->all[is->selected_in].id, "Object", "SelectionChanged", "", 0, 0, NULL);
-    int before = was->is_active ? was->focus : -1, now = is->is_active ? is->focus : -1, same = before < 0 ? -1 : was->all[before].other;
-    int64_t window = is->all[1].id;
-    if (is->is_active && !was->is_active) { at_emit(window, "Window", "Activate", "", 0, 0, NULL); at_tell_state(window, "active", true); }
+    int left = was->active < 0 ? -1 : was->parts[was->active].node, window = is->active < 0 ? -1 : is->parts[is->active].node;
+    int before = left < 0 ? -1 : was->focus, now = window < 0 ? -1 : is->focus, same = before < 0 ? -1 : was->all[before].other;
+    bool is_other = left < 0 || window < 0 ? left != window : was->all[left].other != window;
     if (same >= 0 && same != now) at_tell_state(was->all[before].id, "focused", false);
+    if (is_other && left >= 0 && was->all[left].other >= 0) { at_tell_state(was->all[left].id, "active", false); at_emit(was->all[left].id, "Window", "Deactivate", "", 0, 0, NULL); }
+    if (is_other && window >= 0) { at_emit(is->all[window].id, "Window", "Activate", "", 0, 0, NULL); at_tell_state(is->all[window].id, "active", true); }
     if (now >= 0 && same != now) at_tell_state(is->all[now].id, "focused", true);
-    if (!is->is_active && was->is_active) { at_tell_state(window, "active", false); at_emit(window, "Window", "Deactivate", "", 0, 0, NULL); }
     for (size_t i = 0; i < is->count; i++) {
         const at_node* n = &is->all[i], *o = n->other < 0 ? NULL : &was->all[n->other];
         if (!o || (n->from == o->from && n->to == o->to && n->caret == o->caret)) continue;
@@ -570,36 +594,60 @@ static void at_tell(at_tree* was, at_tree* is) {
         if ((n->from != n->to || o->from != o->to) && (n->from != o->from || n->to != o->to)) at_emit(n->id, "Object", "TextSelectionChanged", "", 0, 0, NULL);
     }
 }
-/* If there is something new, makes a tree of it and tells the others. */
-static void at_take(void) {
-    bool has_panels = atomic_exchange(&at_has_panels, false), has_items;
-    at_tree* old = at_now, *t = old == at_trees ? at_trees + 1 : at_trees;
-    pthread_mutex_lock(&kw_lock);
-    has_items = ds_has_fresh_items;
-    ds_has_fresh_items = false;
-    if (has_items) { t->items = ds_last_items; ds_last_items = at_spare; at_spare = (ds_items){ 0 }; }
-    double w = kw_w, h = kw_h;
-    pthread_mutex_unlock(&kw_lock);
-    if (!has_items && !has_panels) return;
-    if (has_items) for (size_t i = 0; i < t->items.count; i++) for (int k = 0; k < 3; k++) at_clean(&t->items.all[i].texts[k]);
-    else { t->items = old->items; old->items = (ds_items){ 0 }; }
-    t->focus = t->selected = t->selected_in = -1;
-    pthread_mutex_lock(&ds_lock);
-    t->above = ds_above();
-    t->is_active = ds_top.is_active || ds_is_play;
-    static char* title;
-    if (!title) { title = strdup(ds_title); at_clean(&title); }
-    at_add(t, -1, (at_node){ .id = at_own(WHAT_APP, 0, 0), .what = WHAT_APP, .role = ROLE_APPLICATION, .name = program_invocation_short_name, .states = ST(ENABLED) | ST(SENSITIVE) | ST(SHOWING), .seen = { -1e6, -1e6, 1e6, 1e6 } });
-    at_add(t, 0, (at_node){ .id = at_own(WHAT_WINDOW, 0, 0), .what = WHAT_WINDOW, .role = ROLE_FRAME, .name = title, .states = ST(ENABLED) | ST(SENSITIVE) | ST(SHOWING) | ST(RESIZABLE) | (t->is_active ? ST(ACTIVE) : 0), .box = { 0, -t->above, w, h + t->above } });
-    if (ds_has_bar) at_add_bar(t);
-    int bar = t->count > 2 ? 3 : -1;
+/* What is in the window `kw_on`, whose items are those of the last part. With `ds_lock`. */
+static void at_add_window(at_tree* t) {
+    at_window* p = at_last(t);
+    double above = ds_above();
+    bool is_active = ds_is_play ? ds_own()->is_front : ds_own()->top.is_active;
+    p->title = strdup(ds_own()->title);
+    at_clean(&p->title);
+    p->node = at_add(t, 0, (at_node){ .id = at_own(WHAT_WINDOW, 0, kw_on->number), .what = WHAT_WINDOW, .role = ROLE_FRAME, .name = p->title, .states = ST(ENABLED) | ST(SENSITIVE) | ST(SHOWING) | (kw_on->how.can_resize ? ST(RESIZABLE) : 0), .box = { 0, -above, p->w, p->h + above } });
+    int last = t->focus, bar = ds_has_bar() ? at_add_bar(t) : -1;
+    t->focus = -1;
     at_add_items(t);
     if (ds_has_buttons()) at_add_buttons(t);
-    if (ds_level_count && ds_bar_open >= 0 && bar >= 0) { t->focus = bar + (int)ds_bar_open; at_place_levels(t, bar, -1); }
-    else if (ds_level_count) at_add_menu(t);
-    if (ds_asked) at_add_question(t);
+    if (ds_level_count && ds_menu_of == kw_on) {
+        if (ds_bar_open >= 0 && bar >= 0) { t->focus = bar + (int)ds_bar_open; at_place_levels(t, bar, -1); }
+        else at_add_menu(t);
+    }
+    if (ds_own()->asked) at_add_question(t);
+    /* One that is new is active before the other one has heard that it is not any more. */
+    if (is_active) t->active = (int)t->part_count - 1; else t->focus = last;
+}
+/* If there is something new, makes a tree of it and tells the others. */
+static void at_take(void) {
+    bool has_panels = atomic_exchange(&at_has_panels, false), has_items = false;
+    at_tree* old = at_now, *t = old == at_trees ? at_trees + 1 : at_trees;
+    pthread_mutex_lock(&kw_lock);
+    for (size_t i = 0; i < ds_all_count; i++) has_items |= ds_all[i]->has_fresh_items;
+    for (size_t i = 0; (has_items || has_panels) && i < ds_all_count; i++) {
+        sys_window* o = ds_all[i];
+        at_window p = { .number = o->of->number, .node = -1, .w = o->of->w, .h = o->of->h };
+        if (o->has_fresh_items) { p.items = o->items; o->items = at_spare; at_spare = (ds_items){ 0 }; }
+        else for (size_t k = 0; k < old->part_count; k++) if (old->parts[k].number == p.number) { p.items = old->parts[k].items; old->parts[k].items = (ds_items){ 0 }; }
+        t->parts = kw_grown(t->parts, i, &t->part_room, sizeof *t->parts);
+        t->parts[i] = p;
+        o->has_fresh_items = false;
+    }
+    size_t count = has_items || has_panels ? ds_all_count : 0;
+    pthread_mutex_unlock(&kw_lock);
+    if (!count) return;
+    for (size_t p = 0; p < count; p++) for (size_t i = 0; i < t->parts[p].items.count; i++) for (int k = 0; k < 3; k++) at_clean(&t->parts[p].items.all[i].texts[k]);
+    t->focus = t->selected = t->selected_in = t->active = -1;
+    t->part_count = 0;
+    pthread_mutex_lock(&ds_lock);
+    at_add(t, -1, (at_node){ .id = at_own(WHAT_APP, 0, 0), .what = WHAT_APP, .role = ROLE_APPLICATION, .name = program_invocation_short_name, .states = ST(ENABLED) | ST(SENSITIVE) | ST(SHOWING), .seen = { -1e6, -1e6, 1e6, 1e6 } });
+    for (size_t p = 0; p < count; p++) {
+        t->part_count++;
+        sys_window* o = ds_of(t->parts[p].number);
+        if (!o) continue;
+        kw_on = o->of;
+        at_add_window(t);
+    }
+    kw_on = &kw_first;
     pthread_mutex_unlock(&ds_lock);
-    if (t->focus >= 0 && t->is_active) t->all[t->focus].states |= ST(FOCUSED);
+    if (t->active >= 0) t->all[t->parts[t->active].node].states |= ST(ACTIVE);
+    if (t->active >= 0 && t->focus >= 0) t->all[t->focus].states |= ST(FOCUSED);
     at_index(t);
     at_serial++;
     at_now = t;
@@ -622,22 +670,25 @@ static void at_look(void) { ds_look_again(at_has_wanted); at_has_wanted = false;
 
 /* ---- What others do. */
 static void at_want(const at_node* n, int what, const char* text, int64_t from, int64_t to) {
-    ds_want(at_item(at_now, n), what, text, from, to);
+    ds_want(at_now->parts[n->part].number, at_item(at_now, n), what, text, from, to);
     at_has_wanted = true;
 }
 /* What is not the program's is done by the main thread, if it is still there. */
-typedef struct { int what, i; int64_t number; double opened_at; bool only_lights; } at_act;
+typedef struct { int what, i; int64_t window, number; double opened_at; bool only_lights; } at_act;
 static void at_act_now(void* of) {
     at_act* a = of;
+    sys_window* o = ds_of(a->window);
+    if (!o) { free(a); return; }
+    kw_on = o->of;
     pthread_mutex_lock(&ds_lock);
-    if (a->what == WHAT_ANSWER && ds_asked && ds_asked->number == a->number) ds_answer_ask(a->i == 2);
+    if (a->what == WHAT_ANSWER && ds_own()->asked && ds_own()->asked->number == a->number) ds_answer_ask(a->i == 2);
     if (a->what == WHAT_BUTTON && ds_has_buttons()) ds_press_button(a->i);
     if (a->what == WHAT_ENTRY && a->i < (int)ds_bar.count) {
         const ds_entry* e = &ds_bar.all[a->i];
-        if (e->kind != IT_MENU) { if (!ds_is_off(e)) ds_choose(e); ds_close_menu(); }
+        if (e->kind != IT_MENU) { if (!ds_is_off(e)) ds_choose(e, true); ds_close_menu(); }
         else if (e->around < 0) ds_open_bar(a->i, true);
     }
-    if (a->what == WHAT_LINE && ds_has_menu && ds_opened_at == a->opened_at) {
+    if (a->what == WHAT_LINE && ds_has_menu && ds_menu_of == kw_on && ds_opened_at == a->opened_at) {
         for (int k = 0; k < ds_level_count; k++) for (int row = 0; row < ds_levels[k].count; row++) {
             if (ds_levels[k].rows[row] != a->i || !ds_can_light(&ds_menu.all[a->i])) continue;
             ds_light(k, row);
@@ -652,7 +703,8 @@ static void at_act_now(void* of) {
 static bool at_act_soon(const at_node* n, bool only_lights) {
     at_act* a = malloc(sizeof *a);
     if (!a) abort();
-    *a = (at_act){ n->what, n->of, at_now->asked, at_now->opened_at, only_lights };
+    const at_window* p = &at_now->parts[n->part];
+    *a = (at_act){ n->what, n->of, p->number, p->asked, at_now->opened_at, only_lights };
     ds_do(at_act_now, a);
     return true;
 }
@@ -662,14 +714,16 @@ static bool at_act_soon(const at_node* n, bool only_lights) {
 static void at_box(const at_node* n, const double box[4], uint32_t of, int out[4]) {
     double x = 0, y = 0, by = 1;
     bool is_known = false;
+    const at_window* w = &at_now->parts[n->part];
     if (ds->place) {
         pthread_mutex_lock(&ds_lock);
-        is_known = ds->place(&x, &y);
+        sys_window* o = ds_of(w->number);
+        if (o) { kw_on = o->of; is_known = ds->place(&x, &y); by = kw_scale_now(); }
+        kw_on = &kw_first;
         pthread_mutex_unlock(&ds_lock);
-        by = kw_scale_now();
     }
     double left = box[0], top = box[1];
-    const at_node* p = of == 2 ? n->around > 0 ? &at_now->all[n->around] : NULL : &at_now->all[1];
+    const at_node* p = of == 2 ? n->around > 0 ? &at_now->all[n->around] : NULL : &at_now->all[w->node];
     if (p && (of || !is_known)) { left -= p->box[0]; top -= p->box[1]; x = y = 0; }
     out[0] = (int)lround(x + left * by);
     out[1] = (int)lround(y + top * by);
@@ -678,8 +732,10 @@ static void at_box(const at_node* n, const double box[4], uint32_t of, int out[4
 }
 /* The other way round: a place that they give for a node, in points of the program. */
 static void at_point(const at_node* n, int a, int b, uint32_t of, double out[2]) {
-    int box[4];
-    double by = ds->place ? kw_scale_now() : 1;
+    int box[4], more[4];
+    /* How many of theirs a point has. */
+    at_box(n, (double[4]){ 0, 0, 1000, 0 }, of, more);
+    double by = more[2] / 1000.0;
     at_box(n, n->box, of, box);
     out[0] = n->box[0] + (a - box[0]) / by;
     out[1] = n->box[1] + (b - box[1]) / by;
@@ -855,7 +911,7 @@ static bool at_select(const at_node* n, int64_t from, int64_t to) {
 static bool at_where(const at_node* n, int what, int64_t a, int64_t b, int64_t out[4]) {
     if (!at_has_places(at_now, n)) return false;
     const ds_item* i = at_item(at_now, n);
-    return kw_ask_where(i->node, i->ident, what, a, b, out);
+    return kw_ask_where(at_now->parts[n->part].number, i->node, i->ident, what, a, b, out);
 }
 /* The line that a sign is in, as it is broken to fit. The same one is often asked for several times. */
 static bool at_line(const at_node* n, int64_t offset, int64_t out[2]) {
@@ -1093,7 +1149,11 @@ static void at_has_reader(bool is) {
     bool was = ds_has_reader;
     ds_has_reader = is;
     pthread_mutex_unlock(&kw_lock);
-    if (is && !was) { atomic_store(&at_has_panels, true); kw_push((kw_event){ .kind = EV_READ }); }
+    if (!is || was) return;
+    atomic_store(&at_has_panels, true);
+    pthread_mutex_lock(&ds_lock);
+    for (size_t i = 0; i < ds_all_count; i++) kw_push((kw_event){ .kind = EV_READ, .window = ds_all[i]->of->number });
+    pthread_mutex_unlock(&ds_lock);
 }
 #define REGISTRY "org.a11y.atspi.Registry"
 static bool at_speaks;                          /* the desktop says that there is a screen reader */
@@ -1114,7 +1174,7 @@ static void at_counted(void* c, void* result, void* of) {
    the window. The main thread goes on meanwhile, and keys wait in their order: a reader that says nothing for half a second is not asked
    again until the registry answers. */
 #define KEYS_PATH "/org/a11y/atspi/registry/deviceeventcontroller"
-typedef struct { uint32_t key, sym, held; int64_t mods; bool is_down, is_text; char text[64]; } at_key;
+typedef struct { uint32_t key, sym, held; int64_t window, mods; bool is_down, is_text; char text[64]; } at_key;
 static at_key* at_waiting;                      /* only for the main thread: those that wait, of which the first one was sent */
 static size_t at_key_count, at_key_room;
 static void at_count_keys(void);
@@ -1122,7 +1182,9 @@ static void at_send_key(void);
 static void at_key_done(void* of) {
     at_key k = at_waiting[0];
     memmove(at_waiting, at_waiting + 1, --at_key_count * sizeof *at_waiting);
-    if (of) in_alt_alone = false; else in_key_counts(k.key, k.sym, k.mods, k.is_down);
+    sys_window* o = ds_of(k.window);
+    if (o) kw_on = o->of;
+    if (of) in_alt_alone = false; else if (o) in_key_counts(k.key, k.sym, k.mods, k.is_down);
     if (at_key_count) at_send_key();
 }
 static void at_key_answered(void* c, void* result, void* of) {
@@ -1155,7 +1217,7 @@ static bool at_takes_key(uint32_t key, uint32_t sym, int64_t mods, bool is_down)
     if (!at_key_count && !atomic_load(&at_wants_keys)) return false;
     /* One that is held down comes only as fast as it is answered. */
     if (at_key_count > 1 && is_down && at_waiting[at_key_count - 1].is_down && at_waiting[at_key_count - 1].key == key) return true;
-    at_key k = { .key = key, .sym = sym, .mods = mods, .is_down = is_down, .held = in_x.xkb_state_serialize_mods(in_keys.state, 8) & 255 };
+    at_key k = { .window = kw_on->number, .key = key, .sym = sym, .mods = mods, .is_down = is_down, .held = in_x.xkb_state_serialize_mods(in_keys.state, 8) & 255 };
     in_x.xkb_keysym_to_utf8(sym, k.text, sizeof k.text);
     k.is_text = (unsigned char)k.text[0] > 32 && k.text[0] != 127;
     if (!k.is_text) in_x.xkb_keysym_get_name(sym, k.text, sizeof k.text);
@@ -1207,9 +1269,10 @@ static void at_embedded(void* c, void* result, void* of) {
         snprintf(at_desktop_name, sizeof at_desktop_name, "%s", name);
         snprintf(at_desktop, sizeof at_desktop, "%s", path);
         at_take();
-        if (at_now->is_active) {
-            at_emit(at_now->all[1].id, "Window", "Activate", "", 0, 0, NULL);
-            at_tell_state(at_now->all[1].id, "active", true);
+        if (at_now->active >= 0) {
+            int64_t window = at_now->all[at_now->parts[at_now->active].node].id;
+            at_emit(window, "Window", "Activate", "", 0, 0, NULL);
+            at_tell_state(window, "active", true);
             if (at_now->focus >= 0) at_tell_state(at_now->all[at_now->focus].id, "focused", true);
         }
     }
@@ -1223,7 +1286,7 @@ static void at_stop(void) {
     at_has_reader(false);
     pthread_mutex_lock(&kw_lock);
     ds_asked_at = 0;
-    ds_items_frame = -1;                        /* the next reader needs them all again */
+    for (size_t i = 0; i < ds_all_count; i++) ds_all[i]->items_frame = -1;     /* the next reader needs them all again */
     pthread_mutex_unlock(&kw_lock);
     at_bus = NULL;
     at_is_counting = at_counts_again = at_is_counting_keys = at_counts_keys_again = false;
@@ -1295,6 +1358,17 @@ static void at_watch(void) {
 /* ---- What another program finds in this one, for tests: `read` in a play script. It asks over D-Bus as others do, but without a
    bus between the two, so that a test needs none and nobody else sees its window. It says what it finds in the words that the Mac has for it. */
 static void* at_asker, *at_asker_context;
+static char at_window_path[96];                 /* the window that the test is about */
+static int64_t at_window_is;
+static int at_above(void) {
+    double above = 0;
+    pthread_mutex_lock(&ds_lock);
+    sys_window* o = ds_of(at_window_is);
+    if (o) { kw_on = o->of; above = ds_above(); }
+    kw_on = &kw_first;
+    pthread_mutex_unlock(&ds_lock);
+    return (int)lround(above);
+}
 static char at_last_told[512];                  /* one change can be several events here */
 static void* at_ask(const char* path, const char* interface, const char* what, void* with, const char* type) {
     return ds_g.g_dbus_connection_call_sync(at_asker, NULL, path, interface, what, with, type, 0, 5000, NULL, NULL);
@@ -1342,7 +1416,6 @@ static const char* at_word(int role) {
     }
     return at_role_name(role);
 }
-static const char* const at_window_path = "/org/a11y/atspi/accessible/own2";
 static int at_ask_role(const char* path) { return at_ask_number(path, at_names[0], "GetRole", NULL, "(u)"); }
 static void at_read_one(const char* path, int depth) {
     int role = at_ask_role(path);
@@ -1399,9 +1472,7 @@ static void at_read_one(const char* path, int depth) {
     int box[4] = { 0 };
     if ((v = at_ask(path, at_names[2], "GetExtents", at_g.g_variant_new("(u)", 1), "((iiii))"))) at_g.g_variant_get(v, "((iiii))", &box[0], &box[1], &box[2], &box[3]);
     at_drop(v);
-    pthread_mutex_lock(&ds_lock);
-    int above = (int)lround(ds_above());
-    pthread_mutex_unlock(&ds_lock);
+    int above = at_above();
     printf(" at %d %d %d %d\n", box[0], box[1] - above, box[2], box[3]);
     free(name);
 }
@@ -1498,16 +1569,16 @@ static void at_read_place(const char* path, int from, int to) {
     void* v = at_ask(path, at_names[4], "GetRangeExtents", at_g.g_variant_new("(iiu)", from, to, 1), "(iiii)");
     if (v) at_g.g_variant_get(v, "(iiii)", &box[0], &box[1], &box[2], &box[3]);
     at_drop(v);
-    pthread_mutex_lock(&ds_lock);
-    int above = (int)lround(ds_above());
-    pthread_mutex_unlock(&ds_lock);
+    int above = at_above();
     printf("place %d %d %s", box[1] - above, box[3], box[2] > 0 ? "wide" : "empty");
     /* In a longer one that depends on the font. */
     if (to - from <= 3) printf(", has %d", at_ask_number(path, at_names[4], "GetOffsetAtPoint", at_g.g_variant_new("(iiu)", box[0] + box[2] / 2, box[1] + box[3] / 2, 1), "(i)"));
     printf("\n");
 }
 static int at_read_now(void* of) {
-    char* step = of, *rest = strchr(step, ' '), *with = NULL;
+    char* all = of, *step = strchr(all, ':') + 1, *rest = strchr(step, ' '), *with = NULL;
+    at_window_is = atoll(all);
+    snprintf(at_window_path, sizeof at_window_path, "%s", at_path(at_own(WHAT_WINDOW, 0, at_window_is), (char[96]){ 0 }));
     at_wanted w = { .name = "" };
     at_last_told[0] = 0;
     if (rest) *rest++ = 0; else rest = "";
@@ -1516,9 +1587,7 @@ static int at_read_now(void* of) {
     else if (!strcmp(step, "at")) {
         int x = 0, y = 0;
         sscanf(rest, "%d %d", &x, &y);
-        pthread_mutex_lock(&ds_lock);
-        y += (int)lround(ds_above());
-        pthread_mutex_unlock(&ds_lock);
+        y += at_above();
         void* v = at_ask(at_window_path, at_names[2], "GetAccessibleAtPoint", at_g.g_variant_new("(iiu)", x, y, 1), "((so))");
         const char* name, *path;
         if (v) {
@@ -1549,7 +1618,7 @@ static int at_read_now(void* of) {
             at_drop(at_ask(w.path, at_names[4], "SetSelection", at_g.g_variant_new("(iii)", 0, from, from + count), NULL));
         }
     }
-    free(step);
+    free(all);
     ds_do(at_read_done, NULL);
     return 0;
 }
@@ -1561,7 +1630,7 @@ static void* at_ask_for_tests(void* of) {
     ds_g.g_main_loop_run(ds_g.g_main_loop_new(at_asker_context, 0));
     return NULL;
 }
-static void at_read_done(void* of) { (void)of; ds_after(0.05, ds_play, NULL); }
+static void at_read_done(void* of) { (void)of; ds_play_after(0.05); }
 /* On the main thread, which goes on: the answers may need it. */
 static void at_play(const char* step) {
     if (!at_asker) {
@@ -1574,7 +1643,8 @@ static void at_play(const char* step) {
             || pthread_create(&t, NULL, at_ask_for_tests, (void*)(intptr_t)ends[1]) || pthread_detach(t)) abort();
         for (int i = 0; i < 2; i++) while (sem_wait(&ds_is_asked)) {}
     }
-    char* copy = strdup(step);
+    char* copy = malloc(strlen(step) + 32);
     if (!copy) abort();
+    sprintf(copy, "%lld:%s", (long long)kw_on->number, step);
     ds_g.g_main_context_invoke(at_asker_context, at_read_now, copy);
 }

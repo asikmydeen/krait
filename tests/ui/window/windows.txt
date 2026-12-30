@@ -1,0 +1,67 @@
+windows
+click 100 20
+wait 100
+click 100 60
+wait 100
+windows
+window 1
+click 280 20
+type !
+wait 50
+key 101
+window 2
+type ?
+wait 50
+key 102
+window 0
+key 103
+wait 50
+windows
+window 1
+shot SHOT1.png
+window 2
+shot SHOT2.png
+size 400 260
+wait 100
+shot SHOT3.png
+windows
+window 1
+click 50 60
+wait 50
+click 280 20
+wait 50
+click 50 60
+wait 50
+window 2
+click 380 20
+type +
+wait 50
+window 1
+key 2
+wait 50
+right 100 120
+pick Close it
+wait 100
+windows
+window 1
+click 150 60
+wait 50
+close
+wait 100
+answer yes
+wait 50
+windows
+stroke 8 i
+wait 100
+window 1
+click 20 20
+wait 50
+close
+wait 50
+windows
+click 20 20
+wait 50
+close
+wait 100
+windows
+close

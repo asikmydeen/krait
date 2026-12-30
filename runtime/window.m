@@ -1,4 +1,4 @@
-/* A window on macOS for `std::ui`: AppKit for the window and its events, Core Text for letters, Core
+/* Windows on macOS for `std::ui`: AppKit for the window and its events, Core Text for letters, Core
    Graphics for icons and ImageIO for pictures. AppKit wants the main thread, so the program has one
    of its own, and the two meet in a queue of events and at the end of a frame. What is not of the
    Mac is in the files of `window/`, and all of it is compiled as one. */
@@ -11,15 +11,49 @@
 #include "window/draw.c"
 #include "window/metal.m"
 
-/* With the lock: */
-static bool kw_opened;
-static NSRect kw_caret;
+static bool kw_opened;                          /* with the lock */
 /* Only for the main thread. */
 static char* kw_title;
 static CGSize kw_first_size;                    /* what the program wants */
-@class KWView;
-static NSWindow* kw_window;
-static KWView* kw_view;
+@class KWView, KWItem, KWElement;
+/* What the system has of one window. All is of the main thread, unless it says something else. */
+@interface KWOwn : NSObject { @public
+    int64_t number;
+    kw_win* of;                                 /* NULL once the window is closed: something of the system can still hold this */
+    MTScreen* screen;
+    NSWindow* window;
+    KWView* view;
+    NSEvent* last_down;
+    CADisplayLink* link;
+    NSTimer* timer, *blink;
+    int64_t cursor;                             /* what the pointer looks like over it, or -1 */
+    NSMenu* popup;                              /* the menu that is open in it */
+    NSMutableArray<NSNumber*>* asks;            /* the numbers of its questions that have no answer yet */
+    /* With the lock: */
+    NSRect caret;
+    NSArray<KWItem*>* items;                    /* for screen readers: the last ones, until the main thread takes them */
+    int64_t items_anchor, items_caret;          /* what is selected in the input with the focus, in bytes */
+    int64_t items_frame;                        /* how many frames there were then */
+    bool is_asked;                              /* the program knows that it has to */
+    /* What was made of these: */
+    NSMutableDictionary<NSNumber*, KWElement*>* elements;
+    NSMutableArray<KWElement*>* outer;
+    KWElement* focused;
+    /* Only for the program: */
+    bool ticks;
+    int64_t cursor_said;
+}
+@end
+@implementation KWOwn
+@end
+struct sys_window { KWOwn* it; };
+static KWOwn* kw_own(void) { return kw_on->sys->it; }     /* that of the window that the program has chosen */
+static NSMutableArray<KWOwn*>* kw_owns;         /* all, the main one first */
+static KWOwn* kw_pointed;                       /* the one that the pointer is over */
+static KWOwn* kw_own_of(NSWindow* w) {
+    for (KWOwn* o in kw_owns) if (o->window == w) return o;
+    return nil;
+}
 
 /* All that `kw_next` and frames need of a system is in the layer and in AppKit. */
 static void sys_own(kw_event* e) {}
@@ -46,20 +80,12 @@ enum { DO_PRESS = 1, DO_FOCUS, DO_LEAVE, DO_SHOW, DO_WRITE, DO_SELECT, DO_MENU }
 @end
 @implementation KWItem
 @end
-@interface KWElement : NSAccessibilityElement { @public KWItem* item; NSMutableArray<KWElement*>* kids; __weak KWElement* around; NSRange selected; NSUInteger caret; }
+@interface KWElement : NSAccessibilityElement { @public KWOwn* own; KWItem* item; NSMutableArray<KWElement*>* kids; __weak KWElement* around; NSRange selected; NSUInteger caret; }
 @end
 
 /* With the lock: */
-static NSArray<KWItem*>* kw_items;              /* the last ones, until the main thread takes them */
-static int64_t kw_items_anchor, kw_items_caret; /* what is selected in the input with the focus, in bytes */
-static int64_t kw_items_frame = -1;             /* how many frames there were then */
 static double kw_asked_at = -1e9;
-static bool kw_is_asked;                        /* the program knows that it has to */
 static bool kw_has_reader;                      /* VoiceOver or Switch Control is on */
-/* Only for the main thread: */
-static NSMutableDictionary<NSNumber*, KWElement*>* kw_elements;
-static NSMutableArray<KWElement*>* kw_outer;
-static KWElement* kw_focused_element;
 
 static bool kw_is_read_locked(void) { return kw_has_reader || kw_real_clock() - kw_asked_at < 60; }
 bool kw_is_read(void) {
@@ -82,29 +108,29 @@ static int64_t kw_bytes(NSString* s, NSUInteger chars) {
 }
 
 /* Makes the elements that the others see from what was handed out last, and tells them what is new. */
-static void kw_take_items(void) {
+static void kw_take_items(KWOwn* o) {
     pthread_mutex_lock(&kw_lock);
-    NSArray<KWItem*>* items = kw_items;
-    int64_t anchor = kw_items_anchor, caret = kw_items_caret;
-    kw_items = nil;
+    NSArray<KWItem*>* items = o->items;
+    int64_t anchor = o->items_anchor, caret = o->items_caret;
+    o->items = nil;
     pthread_mutex_unlock(&kw_lock);
-    if (!items) return;
-    NSMutableDictionary<NSNumber*, KWElement*>* old = kw_elements;
+    if (!items || !o->of) return;
+    NSMutableDictionary<NSNumber*, KWElement*>* old = o->elements;
     NSMutableDictionary<NSNumber*, KWElement*>* all = [NSMutableDictionary dictionaryWithCapacity:items.count];
     NSMutableArray<KWElement*>* list = [NSMutableArray arrayWithCapacity:items.count];
     NSMutableArray<KWElement*>* told = [NSMutableArray new], *moved = [NSMutableArray new];
     bool is_new = !old || old.count != items.count;
-    kw_outer = [NSMutableArray new];
+    o->outer = [NSMutableArray new];
     KWElement* focused = nil;
     for (KWItem* i in items) {
         NSNumber* key = @(i->ident);
         KWElement* e = old[key];
-        if (!e) { e = [KWElement new]; is_new = true; }
+        if (!e) { e = [KWElement new]; e->own = o; is_new = true; }
         else if (![e->item->texts[1] isEqualToString:i->texts[1]] || e->item->checked != i->checked || (i->kind == IT_TEXT && ![e->item->texts[0] isEqualToString:i->texts[0]])) [told addObject:e];
         e->item = i;
         e->kids = [NSMutableArray new];
         e->around = i->around < 0 ? nil : list[(NSUInteger)i->around];
-        [(e->around ? e->around->kids : kw_outer) addObject:e];
+        [(e->around ? e->around->kids : o->outer) addObject:e];
         [list addObject:e];
         all[key] = e;
         if (i->focused) focused = e;
@@ -118,39 +144,40 @@ static void kw_take_items(void) {
             selected = NSMakeRange(MIN(a, at), MAX(a, at) - MIN(a, at));
         }
         /* Who hears that a text has the focus now asks what is selected there. */
-        if (!NSEqualRanges(selected, e->selected) && (!is_typed_in || (i->focused && e == kw_focused_element))) [moved addObject:e];
+        if (!NSEqualRanges(selected, e->selected) && (!is_typed_in || (i->focused && e == o->focused))) [moved addObject:e];
         e->selected = selected;
         e->caret = at;
     }
-    kw_elements = all;
-    if (!old) { kw_focused_element = focused; }
+    o->elements = all;
+    if (!old) { o->focused = focused; }
     if (!old) return;
     for (NSNumber* key in old) if (!all[key]) NSAccessibilityPostNotification(old[key], NSAccessibilityUIElementDestroyedNotification);
-    if (is_new) NSAccessibilityPostNotification(kw_window, NSAccessibilityLayoutChangedNotification);
+    if (is_new) NSAccessibilityPostNotification(o->window, NSAccessibilityLayoutChangedNotification);
     for (KWElement* e in told) NSAccessibilityPostNotification(e, NSAccessibilityValueChangedNotification);
-    if (focused != kw_focused_element) {
-        kw_focused_element = focused;
-        NSAccessibilityPostNotification(focused ? (id)focused : (id)kw_view, NSAccessibilityFocusedUIElementChangedNotification);
+    if (focused != o->focused) {
+        o->focused = focused;
+        NSAccessibilityPostNotification(focused ? (id)focused : (id)o->view, NSAccessibilityFocusedUIElementChangedNotification);
     }
     for (KWElement* e in moved) NSAccessibilityPostNotification(e, NSAccessibilitySelectedTextChangedNotification);
 }
 
 /* Somebody asks. If nobody did for a while, the program first has to say what is there now. */
-static void kw_look_again(void) {
+static void kw_look_again(KWOwn* o) {
+    if (!o || !o->of) return;
     pthread_mutex_lock(&kw_lock);
     kw_asked_at = kw_real_clock();
     /* A program that is too slow is asked once, and waited for once. */
-    bool is_old = kw_items_frame < kw_frames_drawn && !kw_is_asked;
-    kw_is_asked |= is_old;
+    bool is_old = o->items_frame < o->of->frames_drawn && !o->is_asked;
+    o->is_asked |= is_old;
     pthread_mutex_unlock(&kw_lock);
     if (is_old) {
-        kw_push((kw_event){ .kind = EV_READ });
+        kw_push((kw_event){ .kind = EV_READ, .window = o->number });
         struct timespec until = kw_until(0.2);
         pthread_mutex_lock(&kw_lock);
-        while (kw_items_frame < kw_frames_drawn) if (pthread_cond_timedwait(&kw_drawn, &kw_lock, &until)) break;
+        while (o->items_frame < o->of->frames_drawn) if (pthread_cond_timedwait(&kw_drawn, &kw_lock, &until)) break;
         pthread_mutex_unlock(&kw_lock);
     }
-    kw_take_items();
+    kw_take_items(o);
 }
 
 /* The program hands out one after the other. */
@@ -168,20 +195,21 @@ void kw_item_row(int64_t row, int64_t rows) { KWItem* i = kw_next_items.lastObje
 void kw_item_marks(int64_t anchor, int64_t caret) { KWItem* i = kw_next_items.lastObject; i->anchor = anchor; i->caret = caret; }
 void kw_items_end(int64_t anchor, int64_t caret) {
     @autoreleasepool {
+        KWOwn* o = kw_own();
         pthread_mutex_lock(&kw_lock);
-        kw_items = kw_next_items ?: @[];
-        kw_items_anchor = anchor;
-        kw_items_caret = caret;
-        kw_items_frame = kw_frames_drawn;
-        kw_is_asked = false;
+        o->items = kw_next_items ?: @[];
+        o->items_anchor = anchor;
+        o->items_caret = caret;
+        o->items_frame = kw_on->frames_drawn;
+        o->is_asked = false;
         pthread_cond_broadcast(&kw_drawn);
         pthread_mutex_unlock(&kw_lock);
         kw_next_items = nil;
-        dispatch_async(dispatch_get_main_queue(), ^{ kw_take_items(); });
+        kw_later(^{ kw_take_items(o); });
     }
 }
 
-static NSRect kw_on_screen(NSRect r) { return [kw_window convertRectToScreen:[(NSView*)kw_view convertRect:r toView:nil]]; }
+static NSRect kw_on_screen(KWOwn* o, NSRect r) { return o && o->of ? [o->window convertRectToScreen:[(NSView*)o->view convertRect:r toView:nil]] : NSZeroRect; }
 /* The innermost element at a place. What a `scroll` cuts off is not there. */
 static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     for (KWElement* e in all.reverseObjectEnumerator) {
@@ -196,7 +224,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 @implementation KWElement
 - (void)want:(int)what { [self want:what text:nil from:0 to:0]; }
 - (void)want:(int)what text:(NSString*)s from:(int64_t)a to:(int64_t)b {
-    kw_push((kw_event){ .kind = EV_DO, .key = item->node, .mods = item->ident, .clicks = what, .x = (double)a / 64, .y = (double)b / 64, .text = s ? strdup(s.UTF8String ?: "") : NULL });
+    if (own) kw_push((kw_event){ .kind = EV_DO, .window = own->number, .key = item->node, .mods = item->ident, .clicks = what, .x = (double)a / 64, .y = (double)b / 64, .text = s ? strdup(s.UTF8String ?: "") : NULL });
 }
 - (bool)controls { return item->kind == IT_BUTTON || item->kind == IT_CHECKBOX || item->kind == IT_SELECT || kw_is_typed_in(item->kind); }
 - (BOOL)isAccessibilityElement { return YES; }
@@ -215,23 +243,23 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     return NSAccessibilityGroupRole;
 }
 - (NSString*)accessibilityRoleDescription { return NSAccessibilityRoleDescription(self.accessibilityRole, nil); }
-- (NSString*)accessibilityLabel { kw_look_again(); return item->kind == IT_TEXT ? nil : item->texts[0]; }
+- (NSString*)accessibilityLabel { kw_look_again(own); return item->kind == IT_TEXT ? nil : item->texts[0]; }
 - (id)accessibilityValue {
-    kw_look_again();
+    kw_look_again(own);
     return item->kind == IT_TEXT ? item->texts[0] : kw_is_typed_in(item->kind) || item->kind == IT_SELECT ? item->texts[1] : item->kind == IT_CHECKBOX ? @(item->checked ? 1 : 0) : nil;
 }
 - (NSString*)accessibilityPlaceholderValue { return item->texts[2].length ? item->texts[2] : nil; }
 - (BOOL)isAccessibilityEnabled { return !item->disabled; }
-- (BOOL)isAccessibilityFocused { kw_look_again(); return item->focused; }
-- (NSRect)accessibilityFrame { kw_look_again(); return kw_on_screen(item->box); }
-- (id)accessibilityParent { return around ?: NSAccessibilityUnignoredAncestor(kw_view); }
-- (NSArray*)accessibilityChildren { kw_look_again(); return kids; }
+- (BOOL)isAccessibilityFocused { kw_look_again(own); return item->focused; }
+- (NSRect)accessibilityFrame { kw_look_again(own); return kw_on_screen(own, item->box); }
+- (id)accessibilityParent { return around ?: NSAccessibilityUnignoredAncestor(own ? own->view : nil); }
+- (NSArray*)accessibilityChildren { kw_look_again(own); return kids; }
 - (NSArray*)accessibilityVisibleChildren {
-    kw_look_again();
+    kw_look_again(own);
     return [kids filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^(KWElement* e, NSDictionary* d) { return (BOOL)NSIntersectsRect(e->item->box, self->item->box); }]];
 }
-- (id)accessibilityWindow { return kw_window; }
-- (id)accessibilityTopLevelUIElement { return kw_window; }
+- (id)accessibilityWindow { return own ? own->window : nil; }
+- (id)accessibilityTopLevelUIElement { return own ? own->window : nil; }
 - (BOOL)accessibilityPerformPress { [self want:DO_PRESS]; return YES; }
 - (BOOL)accessibilityPerformShowMenu { [self want:DO_MENU]; return YES; }
 - (void)setAccessibilityFocused:(BOOL)on { [self want:on ? DO_FOCUS : DO_LEAVE]; }
@@ -239,7 +267,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 /* Of an input, and of a text as it is shown. In an input nothing is selected without the focus. */
 - (NSString*)words { return item->texts[item->kind == IT_TEXT ? 0 : 1]; }
 - (NSInteger)accessibilityNumberOfCharacters { return (NSInteger)self.words.length; }
-- (NSRange)accessibilitySelectedTextRange { kw_look_again(); return selected; }
+- (NSRange)accessibilitySelectedTextRange { kw_look_again(own); return selected; }
 - (NSString*)accessibilitySelectedText { return [self accessibilityStringForRange:self.accessibilitySelectedTextRange]; }
 - (void)setAccessibilitySelectedTextRange:(NSRange)r {
     NSString* s = self.words;
@@ -251,9 +279,9 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 }
 - (NSRange)accessibilityVisibleCharacterRange { return NSMakeRange(0, self.words.length); }
 /* Lines and places are known to the program, and only if it is asked. */
-- (bool)where:(int)what of:(int64_t)a and:(int64_t)b is:(int64_t[4])out { return kw_ask_where(item->node, item->ident, what, a, b, out); }
+- (bool)where:(int)what of:(int64_t)a and:(int64_t)b is:(int64_t[4])out { return own && own->of && kw_ask_where(own->number, item->node, item->ident, what, a, b, out); }
 - (NSRange)chars:(const int64_t[4])w { NSUInteger from = kw_chars(self.words, w[0]); return NSMakeRange(from, kw_chars(self.words, w[1]) - from); }
-- (NSInteger)accessibilityInsertionPointLineNumber { kw_look_again(); return [self accessibilityLineForIndex:(NSInteger)caret]; }
+- (NSInteger)accessibilityInsertionPointLineNumber { kw_look_again(own); return [self accessibilityLineForIndex:(NSInteger)caret]; }
 - (NSInteger)accessibilityLineForIndex:(NSInteger)i {
     int64_t w[4];
     return [self where:WHERE_LINE of:kw_bytes(self.words, (NSUInteger)MAX(i, 0)) and:0 is:w] ? w[2] : 0;
@@ -265,7 +293,8 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 /* The letter at a place on the screen. */
 - (NSRange)accessibilityRangeForPosition:(NSPoint)p {
     int64_t w[4];
-    NSPoint q = [(NSView*)kw_view convertPoint:[kw_window convertPointFromScreen:p] fromView:nil];
+    if (!own || !own->of) return NSMakeRange(NSNotFound, 0);
+    NSPoint q = [(NSView*)own->view convertPoint:[own->window convertPointFromScreen:p] fromView:nil];
     return [self where:WHERE_LETTER of:llround(q.x * 64) and:llround(q.y * 64) is:w] ? [self accessibilityRangeForIndex:(NSInteger)kw_chars(self.words, w[0])] : NSMakeRange(NSNotFound, 0);
 }
 - (NSRange)accessibilityRangeForIndex:(NSInteger)i {
@@ -280,7 +309,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (NSRect)accessibilityFrameForRange:(NSRange)r {
     int64_t w[4];
     bool is_known = r.location <= self.words.length && [self where:WHERE_BOX of:kw_bytes(self.words, r.location) and:kw_bytes(self.words, NSMaxRange(r)) is:w];
-    return kw_on_screen(is_known ? NSMakeRect((double)w[0] / 64, (double)w[1] / 64, (double)w[2] / 64, (double)w[3] / 64) : item->box);
+    return kw_on_screen(own, is_known ? NSMakeRect((double)w[0] / 64, (double)w[1] / 64, (double)w[2] / 64, (double)w[3] / 64) : item->box);
 }
 /* Which row of a list it is in. There is no method for that, but these are what Safari has for it. */
 - (NSArray*)accessibilityAttributeNames {
@@ -288,8 +317,8 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     return item->rows ? [all arrayByAddingObjectsFromArray:@[ @"AXARIAPosInSet", @"AXARIASetSize" ]] : all;
 }
 - (id)accessibilityAttributeValue:(NSString*)a {
-    if (item->rows && [a isEqualToString:@"AXARIAPosInSet"]) { kw_look_again(); return @(item->row); }
-    if (item->rows && [a isEqualToString:@"AXARIASetSize"]) { kw_look_again(); return @(item->rows); }
+    if (item->rows && [a isEqualToString:@"AXARIAPosInSet"]) { kw_look_again(own); return @(item->row); }
+    if (item->rows && [a isEqualToString:@"AXARIASetSize"]) { kw_look_again(own); return @(item->rows); }
     return [super accessibilityAttributeValue:a];
 }
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)s {
@@ -326,8 +355,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 @end
 
 /* ---- The view. */
-static NSEvent* kw_last_down;
-@interface KWView : NSView <NSTextInputClient, NSMenuItemValidation, CALayerDelegate>
+@interface KWView : NSView <NSTextInputClient, NSMenuItemValidation, CALayerDelegate> { @public KWOwn* own; }
 @end
 
 @implementation KWView {
@@ -338,17 +366,23 @@ static NSEvent* kw_last_down;
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent*)e { return YES; }
 - (BOOL)wantsUpdateLayer { return YES; }
-- (BOOL)isOpaque { return !kw_how.glass; }
+- (BOOL)isOpaque { return !(own && own->of && own->of->how.glass); }
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (BOOL)isAccessibilityElement { return NO; }
-- (NSArray*)accessibilityChildren { kw_look_again(); return kw_outer; }
-- (id)accessibilityFocusedUIElement { kw_look_again(); return kw_focused_element ?: (id)self; }
-- (id)accessibilityHitTest:(NSPoint)p {
-    kw_look_again();
-    NSPoint q = [self convertPoint:[self.window convertPointFromScreen:p] fromView:nil];
-    return kw_element_at(kw_outer, q) ?: NSAccessibilityUnignoredAncestor(self);
+/* What a user does here, unless the window is closed already. */
+- (void)push:(kw_event)e {
+    if (!own || !own->of) { free(e.text); return; }
+    e.window = own->number;
+    kw_push(e);
 }
-- (CALayer*)makeBackingLayer { return mt_layer; }
+- (NSArray*)accessibilityChildren { kw_look_again(own); return own ? own->outer : nil; }
+- (id)accessibilityFocusedUIElement { kw_look_again(own); return own && own->focused ? own->focused : (id)self; }
+- (id)accessibilityHitTest:(NSPoint)p {
+    kw_look_again(own);
+    NSPoint q = [self convertPoint:[self.window convertPointFromScreen:p] fromView:nil];
+    return kw_element_at(own ? own->outer : nil, q) ?: NSAccessibilityUnignoredAncestor(self);
+}
+- (CALayer*)makeBackingLayer { return own->screen->layer; }
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (area) [self removeTrackingArea:area];
@@ -357,27 +391,27 @@ static NSEvent* kw_last_down;
 }
 - (void)tell:(int)kind with:(NSEvent*)e {
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
-    kw_push((kw_event){ .kind = kind, .x = p.x, .y = p.y, .mods = [self mods:e], .clicks = kind == EV_DOWN ? e.clickCount : 0 });
+    [self push:(kw_event){ .kind = kind, .x = p.x, .y = p.y, .mods = [self mods:e], .clicks = kind == EV_DOWN ? e.clickCount : 0 }];
 }
 - (int64_t)mods:(NSEvent*)e {
     NSEventModifierFlags f = e.modifierFlags;
     return (f & NSEventModifierFlagShift ? 1 : 0) | (f & NSEventModifierFlagControl ? 2 : 0) | (f & NSEventModifierFlagOption ? 4 : 0) | (f & NSEventModifierFlagCommand ? 8 : 0);
 }
-- (void)mouseMoved:(NSEvent*)e { [self tell:EV_MOVE with:e]; }
+- (void)mouseMoved:(NSEvent*)e { kw_pointed = own; [self tell:EV_MOVE with:e]; }
 - (void)mouseDragged:(NSEvent*)e { [self tell:EV_MOVE with:e]; }
-- (void)mouseEntered:(NSEvent*)e { [self tell:EV_MOVE with:e]; }
-- (void)mouseExited:(NSEvent*)e { [self tell:EV_LEAVE with:e]; }
-- (void)mouseDown:(NSEvent*)e { kw_last_down = e; [self tell:EV_DOWN with:e]; }
+- (void)mouseEntered:(NSEvent*)e { kw_pointed = own; [self tell:EV_MOVE with:e]; }
+- (void)mouseExited:(NSEvent*)e { if (kw_pointed == own) kw_pointed = nil; [self tell:EV_LEAVE with:e]; }
+- (void)mouseDown:(NSEvent*)e { own->last_down = e; [self tell:EV_DOWN with:e]; }
 - (void)mouseUp:(NSEvent*)e { [self tell:EV_UP with:e]; }
 /* The program knows what menu is there. With Control and the left button it is the same. */
 - (void)rightMouseDown:(NSEvent*)e {
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
-    kw_push((kw_event){ .kind = EV_DOWN, .x = p.x, .y = p.y, .key = 1 });
+    [self push:(kw_event){ .kind = EV_DOWN, .x = p.x, .y = p.y, .key = 1 }];
 }
 - (void)scrollWheel:(NSEvent*)e {
     double by = e.hasPreciseScrollingDeltas ? 1 : 24;
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
-    kw_push((kw_event){ .kind = EV_SCROLL, .x = p.x, .y = p.y, .key = (int64_t)llround(-e.scrollingDeltaX * by * 64), .mods = (int64_t)llround(-e.scrollingDeltaY * by * 64) });
+    [self push:(kw_event){ .kind = EV_SCROLL, .x = p.x, .y = p.y, .key = (int64_t)llround(-e.scrollingDeltaX * by * 64), .mods = (int64_t)llround(-e.scrollingDeltaY * by * 64) }];
 }
 /* Which `KeyCode` of `std::ui` it is, from 1 on in their order, or 0. */
 - (int64_t)code:(NSEvent*)e {
@@ -405,7 +439,8 @@ static NSEvent* kw_last_down;
    in std/ui/menu.kr. */
 - (bool)isForText:(NSEvent*)e {
     pthread_mutex_lock(&kw_lock);
-    bool is_typing = kw_can_do & 8, can_copy = kw_can_do & 16;
+    int64_t can = own && own->of ? own->of->can_do : 0;
+    bool is_typing = can & 8, can_copy = can & 16;
     pthread_mutex_unlock(&kw_lock);
     int64_t code = [self code:e], mods = [self mods:e];
     if (!is_typing) return can_copy && mods == 8 && [e.charactersIgnoringModifiers.lowercaseString isEqualToString:@"c"];
@@ -421,7 +456,7 @@ static NSEvent* kw_last_down;
     if (!marked.length && !(mods & 8) && ![self isForText:e] && [NSApp.mainMenu performKeyEquivalent:e]) return;
     /* While an input method is at work, it gets everything. */
     if (marked.length || (!code && !(mods & (2 | 8)))) { [self interpretKeyEvents:@[ e ]]; return; }
-    kw_push((kw_event){ .kind = EV_KEY, .key = code, .mods = mods, .text = strdup(code ? "" : e.charactersIgnoringModifiers.UTF8String ?: "") });
+    [self push:(kw_event){ .kind = EV_KEY, .key = code, .mods = mods, .text = strdup(code ? "" : e.charactersIgnoringModifiers.UTF8String ?: "") }];
 }
 /* With Command keys come here first. The menu has had its chance when this says no. */
 - (BOOL)performKeyEquivalent:(NSEvent*)e {
@@ -433,14 +468,14 @@ static NSEvent* kw_last_down;
 - (void)insertText:(id)s replacementRange:(NSRange)r {
     NSString* text = [s isKindOfClass:NSAttributedString.class] ? [s string] : s;
     marked = nil;
-    kw_push((kw_event){ .kind = EV_TEXT, .text = strdup(text.UTF8String ?: "") });
+    [self push:(kw_event){ .kind = EV_TEXT, .text = strdup(text.UTF8String ?: "") }];
 }
 - (void)setMarkedText:(id)s selectedRange:(NSRange)sel replacementRange:(NSRange)r {
     marked = [s isKindOfClass:NSAttributedString.class] ? [s string] : s;
-    kw_push((kw_event){ .kind = EV_MARK, .text = strdup(marked.UTF8String ?: "") });
+    [self push:(kw_event){ .kind = EV_MARK, .text = strdup(marked.UTF8String ?: "") }];
 }
 /* What the Edit menu does is the key that does the same. */
-- (void)press:(const char*)key with:(int64_t)mods { kw_push((kw_event){ .kind = EV_KEY, .mods = mods, .text = strdup(key) }); }
+- (void)press:(const char*)key with:(int64_t)mods { [self push:(kw_event){ .kind = EV_KEY, .mods = mods, .text = strdup(key) }]; }
 - (void)undo:(id)s { [self press:"z" with:8]; }
 - (void)redo:(id)s { [self press:"z" with:9]; }
 - (void)cut:(id)s { [self press:"x" with:8]; }
@@ -449,7 +484,7 @@ static NSEvent* kw_last_down;
 - (void)selectAll:(id)s { [self press:"a" with:8]; }
 - (BOOL)validateMenuItem:(NSMenuItem*)i {
     pthread_mutex_lock(&kw_lock);
-    int64_t can = kw_can_do;
+    int64_t can = own && own->of ? own->of->can_do : 0;
     pthread_mutex_unlock(&kw_lock);
     SEL a = i.action;
     if (a == @selector(undo:)) return can & 1;
@@ -470,17 +505,19 @@ static NSEvent* kw_last_down;
 - (NSUInteger)characterIndexForPoint:(NSPoint)p { return NSNotFound; }
 - (NSRect)firstRectForCharacterRange:(NSRange)r actualRange:(NSRangePointer)a {
     pthread_mutex_lock(&kw_lock);
-    NSRect c = kw_caret;
+    NSRect c = own ? own->caret : NSZeroRect;
     pthread_mutex_unlock(&kw_lock);
     return [self.window convertRectToScreen:[self convertRect:c toView:nil]];
 }
 - (void)viewDidChangeEffectiveAppearance { [self look]; }
+/* All windows are dark or light together. */
 - (void)look {
+    if (!own || own->number) return;
     pthread_mutex_lock(&kw_lock);
     kw_is_dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
     kw_less_motion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     pthread_mutex_unlock(&kw_lock);
-    kw_push((kw_event){ .kind = EV_LOOK });
+    [self push:(kw_event){ .kind = EV_LOOK }];
 }
 - (void)viewDidChangeBackingProperties { [self measure]; }
 - (void)setFrameSize:(NSSize)size {
@@ -490,28 +527,29 @@ static NSEvent* kw_last_down;
 /* The window gets its new size together with what is drawn for it: this waits for the program,
    but not for long. */
 - (void)measure {
-    double scale = self.window ? self.window.backingScaleFactor : kw_scale;
+    kw_win* w = own ? own->of : NULL;
     NSSize s = self.bounds.size;
-    if (s.width < 1 || s.height < 1) return;
+    if (!w || s.width < 1 || s.height < 1) return;
+    double scale = self.window ? self.window.backingScaleFactor : w->scale;
     pthread_mutex_lock(&kw_lock);
-    if (s.width == kw_w && s.height == kw_h && scale == kw_scale) { pthread_mutex_unlock(&kw_lock); return; }
-    kw_w = s.width; kw_h = s.height; kw_scale = scale;
-    int64_t mine = ++kw_asked_size;
-    bool is_open = kw_opened;
+    if (s.width == w->w && s.height == w->h && scale == w->scale) { pthread_mutex_unlock(&kw_lock); return; }
+    w->w = s.width; w->h = s.height; w->scale = scale;
+    int64_t mine = ++w->asked_size;
+    bool is_open = kw_opened && w->frames_drawn;
     pthread_mutex_unlock(&kw_lock);
-    mt_resize(s.width, s.height, scale);
-    kw_push((kw_event){ .kind = EV_SIZE });
+    mt_resize(own->screen, s.width, s.height, scale);
+    [self push:(kw_event){ .kind = EV_SIZE }];
     if (!is_open) return;
     struct timespec until = kw_until(0.2);
     pthread_mutex_lock(&kw_lock);
-    while (kw_shown_size < mine) if (pthread_cond_timedwait(&kw_drawn, &kw_lock, &until)) break;
+    while (w->shown_size < mine) if (pthread_cond_timedwait(&kw_drawn, &kw_lock, &until)) break;
     pthread_mutex_unlock(&kw_lock);
-    mt_show_waiting();
+    mt_show_waiting(own->screen);
 }
 @end
 
 /* A line of a menu, as the program has it. */
-@interface KWEntry : NSObject { @public int64_t node, ident, around, kind, key, held, icon; bool checked, disabled; NSString* title; }
+@interface KWEntry : NSObject { @public int64_t window, node, ident, around, kind, key, held, icon; bool checked, disabled; NSString* title; }
 @end
 @implementation KWEntry
 @end
@@ -519,20 +557,23 @@ static NSEvent* kw_last_down;
 @interface KWDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
 @end
 @implementation KWDelegate
-- (void)chose:(NSMenuItem*)i { KWEntry* e = i.representedObject; kw_push((kw_event){ .kind = EV_MENU, .key = e->node, .mods = e->ident }); }
+- (void)chose:(NSMenuItem*)i { KWEntry* e = i.representedObject; kw_push((kw_event){ .kind = EV_MENU, .window = e->window, .key = e->node, .mods = e->ident }); }
 - (BOOL)validateMenuItem:(NSMenuItem*)i { KWEntry* e = i.representedObject; return !e || !e->disabled; }
-- (BOOL)windowShouldClose:(NSWindow*)w { kw_push((kw_event){ .kind = EV_CLOSE }); return NO; }
+- (BOOL)windowShouldClose:(NSWindow*)w { KWOwn* o = kw_own_of(w); if (o) kw_push((kw_event){ .kind = EV_CLOSE, .window = o->number }); return NO; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)a { kw_push((kw_event){ .kind = EV_CLOSE }); return NSTerminateCancel; }
-- (void)windowDidBecomeKey:(NSNotification*)n { kw_push((kw_event){ .kind = EV_FOCUS, .key = 1 }); }
-- (void)windowDidResignKey:(NSNotification*)n { kw_push((kw_event){ .kind = EV_FOCUS }); }
-- (void)windowDidChangeOcclusionState:(NSNotification*)n {
+- (void)has:(NSNotification*)n keys:(bool)on { KWOwn* o = kw_own_of(n.object); if (o) kw_push((kw_event){ .kind = EV_FOCUS, .window = o->number, .key = on }); }
+- (void)windowDidBecomeKey:(NSNotification*)n { [self has:n keys:true]; }
+- (void)windowDidResignKey:(NSNotification*)n { [self has:n keys:false]; }
+- (void)windowDidChangeOcclusionState:(NSNotification*)n { [self see:kw_own_of(n.object)]; }
+- (void)see:(KWOwn*)o {
+    if (!o || !o->of) return;
     /* In a test, pictures move all the same. */
-    bool is_hidden = !(kw_window.occlusionState & NSWindowOcclusionStateVisible) && !getenv("KRAIT_UI_PLAY");
+    bool is_hidden = !(o->window.occlusionState & NSWindowOcclusionStateVisible) && !getenv("KRAIT_UI_PLAY");
     pthread_mutex_lock(&kw_lock);
-    bool is_new = is_hidden != kw_is_hidden;
-    kw_is_hidden = is_hidden;
+    bool is_new = is_hidden != o->of->is_hidden;
+    o->of->is_hidden = is_hidden;
     pthread_mutex_unlock(&kw_lock);
-    if (is_new && !is_hidden) kw_push((kw_event){ .kind = EV_AGAIN });
+    if (is_new && !is_hidden) kw_push((kw_event){ .kind = EV_AGAIN, .window = o->number });
 }
 - (void)observeValueForKeyPath:(NSString*)path ofObject:(id)o change:(NSDictionary*)c context:(void*)x {
     NSWorkspace* s = NSWorkspace.sharedWorkspace;
@@ -657,6 +698,7 @@ void kw_entry(int64_t node, int64_t ident, int64_t around, int64_t kind, int64_t
         e->node = node; e->ident = ident; e->around = around; e->kind = kind; e->key = key; e->held = held;
         e->checked = state & 1; e->disabled = state & 2; e->icon = -1;
         e->title = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: @"";
+        e->window = kw_on->number;
         [kw_next_entries addObject:e];
     }
 }
@@ -679,7 +721,7 @@ static void kw_take_bar(void) {
 void kw_bar(void) {
     @autoreleasepool {
         NSArray<KWEntry*>* all = kw_take_entries();
-        dispatch_async(dispatch_get_main_queue(), ^{ kw_new_bar = all; kw_take_bar(); });
+        kw_later(^{ kw_new_bar = all; kw_take_bar(); });
     }
 }
 
@@ -698,8 +740,10 @@ static void kw_say_entries(NSArray<KWEntry*>* all) {
 void kw_pop(int64_t checked, int64_t x, int64_t y, int64_t w, int64_t size, bool is_select) {
     @autoreleasepool {
         NSArray<KWEntry*>* all = kw_take_entries();
+        KWOwn* o = kw_own();
         /* Not on the queue of the main thread, which would do nothing else until the menu is closed. */
         CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+            if (!o->of) return;
             if (getenv("KRAIT_UI_PLAY")) { printf("opens\n"); kw_say_entries(all); kw_open_menu = all; return; }
             NSMenu* m = [NSMenu new];
             NSPoint at = NSMakePoint((double)x / 64, (double)y / 64);
@@ -711,9 +755,13 @@ void kw_pop(int64_t checked, int64_t x, int64_t y, int64_t w, int64_t size, bool
                 at.x -= 18 + 0.875 * m.font.pointSize;
                 at.y -= over ? ceil(m.font.ascender - m.font.descender + m.font.leading + 6) / 2 : 0;
             }
-            [m popUpMenuPositioningItem:over ?: (is_select ? m.itemArray.firstObject : nil) atLocation:at inView:kw_view];
-            NSPoint p = [kw_view convertPoint:kw_window.mouseLocationOutsideOfEventStream fromView:nil];
-            kw_push((kw_event){ .kind = NSPointInRect(p, kw_view.bounds) ? EV_MOVE : EV_LEAVE, .x = p.x, .y = p.y });
+            o->popup = m;
+            [m popUpMenuPositioningItem:over ?: (is_select ? m.itemArray.firstObject : nil) atLocation:at inView:o->view];
+            o->popup = nil;
+            /* The window can be closed by now. */
+            if (!o->of) return;
+            NSPoint p = [o->view convertPoint:o->window.mouseLocationOutsideOfEventStream fromView:nil];
+            kw_push((kw_event){ .kind = NSPointInRect(p, o->view.bounds) ? EV_MOVE : EV_LEAVE, .window = o->number, .x = p.x, .y = p.y });
         });
         CFRunLoopWakeUp(CFRunLoopGetMain());
     }
@@ -740,6 +788,9 @@ static void kw_say_bar(NSMenu* m, int depth) {
         if (i.submenu) kw_say_bar(i.submenu, depth + 1);
     }
 }
+
+/* The window that the steps of a test are about, and the one that would have the focus: none has it really. */
+static KWOwn* kw_chosen, *kw_front;
 
 /* What another program finds in this one, in the words of the system: for tests. */
 static id kw_read(AXUIElementRef e, NSString* what) {
@@ -776,7 +827,7 @@ static void kw_read_out(AXUIElementRef e, int depth, NSMutableString* out) {
         id at = kw_read(e, @"AXPosition"), size = kw_read(e, @"AXSize");
         if (at) AXValueGetValue((__bridge AXValueRef)at, kAXValueTypeCGPoint, &p);
         if (size) AXValueGetValue((__bridge AXValueRef)size, kAXValueTypeCGSize, &s);
-        NSRect v = kw_on_screen(((NSView*)kw_view).bounds);
+        NSRect v = kw_on_screen(kw_chosen, kw_chosen->view.bounds);
         v.origin.y = NSMaxY(NSScreen.screens[0].frame) - NSMaxY(v);
         /* That is the title of the window. */
         if (p.y < v.origin.y && depth == 1) { [out setString:[out substringToIndex:start]]; return; }
@@ -826,7 +877,7 @@ static void kw_read_place(AXUIElementRef x, CFRange r) {
     CGPoint middle = { CGRectGetMidX(box), CGRectGetMidY(box) };
     id l = kw_read_with(x, @"AXRangeForPosition", CFBridgingRelease(AXValueCreate(kAXValueTypeCGPoint, &middle)));
     if (l) AXValueGetValue((__bridge AXValueRef)l, kAXValueTypeCFRange, &letter);
-    double top = NSMaxY(NSScreen.screens[0].frame) - NSMaxY(kw_on_screen(((NSView*)kw_view).bounds));
+    double top = NSMaxY(NSScreen.screens[0].frame) - NSMaxY(kw_on_screen(kw_chosen, kw_chosen->view.bounds));
     printf("place %g %g %s", box.origin.y - top, box.size.height, box.size.width > 0 ? "wide" : "empty");
     /* In a longer one that depends on the font. */
     if (r.length <= 3) printf(", has %ld", letter.location == NSNotFound ? -1 : letter.location);
@@ -836,13 +887,14 @@ static void kw_read_place(AXUIElementRef x, CFRange r) {
    `read lines Name`, `read place Name=1+2`. */
 static void kw_play_reader(NSArray<NSString*>* w, void (^then)(void)) {
     /* On the main thread, where the questions of other programs come too: the system answers those of a program to itself on the thread that asks. */
-    dispatch_async(dispatch_get_main_queue(), ^{
+    kw_later(^{
         id app = CFBridgingRelease(AXUIElementCreateApplication(getpid()));
-        id window = [kw_read((__bridge AXUIElementRef)app, @"AXWindows") firstObject];
+        id window = nil;
+        for (id one in kw_read((__bridge AXUIElementRef)app, @"AXWindows")) if (!window && (kw_owns.count == 1 || [kw_read((__bridge AXUIElementRef)one, @"AXTitle") isEqual:kw_chosen->window.title])) window = one;
         AXUIElementRef root = (__bridge AXUIElementRef)window;
         AXError e = window ? kAXErrorSuccess : kAXErrorCannotComplete;
         /* The system tells of no window while another Space is in front, as that of a program in full screen. */
-        if (!kw_window.onActiveSpace) printf("read: another Space is in front\n");
+        if (!kw_chosen->window.onActiveSpace) printf("read: another Space is in front\n");
         if (w.count < 2) {
             NSMutableString* out = [NSMutableString new];
             if (root) kw_read_out(root, 0, out);
@@ -853,7 +905,7 @@ static void kw_play_reader(NSArray<NSString*>* w, void (^then)(void)) {
             for (NSString* what in @[ @"AXFocusedUIElementChanged", @"AXValueChanged", @"AXSelectedTextChanged", @"AXLayoutChanged" ]) if (!e) e = AXObserverAddNotification(o, (__bridge AXUIElementRef)app, (__bridge CFStringRef)what, NULL);
             if (o) CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), kCFRunLoopCommonModes);
         } else if (root && [w[1] isEqualToString:@"at"]) {
-            NSRect r = kw_on_screen(NSMakeRect(w[2].doubleValue, w[3].doubleValue, 0, 0));
+            NSRect r = kw_on_screen(kw_chosen, NSMakeRect(w[2].doubleValue, w[3].doubleValue, 0, 0));
             r.origin.y = NSMaxY(NSScreen.screens[0].frame) - r.origin.y;
             AXUIElementRef x = NULL;
             e = AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)app, (float)r.origin.x, (float)r.origin.y, &x);
@@ -884,51 +936,65 @@ static void kw_play_reader(NSArray<NSString*>* w, void (^then)(void)) {
 
 static bool kw_can_blink = true;
 static int64_t kw_open_question = -1;           /* where nothing is shown */
-static void kw_answer(int64_t number, bool is_yes, NSString* text);
+static void kw_answer(KWOwn* o, int64_t number, bool is_yes, NSString* text);
+static KWOwn* kw_asker(int64_t number) { for (KWOwn* o in kw_owns) if ([o->asks containsObject:@(number)]) return o; return nil; }
+/* The window that the step is about has the focus now, as it would when a user does something there. */
+static void kw_play_focus(KWOwn* o) {
+    if (o == kw_front) return;
+    if (kw_front && kw_front->of) kw_push((kw_event){ .kind = EV_FOCUS, .window = kw_front->number });
+    kw_front = o;
+    kw_push((kw_event){ .kind = EV_FOCUS, .window = o->number, .key = 1 });
+}
 /* Events for tests, as if a user had made them: `click 20 40;type tea;key 1;wait 100;shot a.png;quit`.
-   `type` alone is a space, and `settle` waits until all pictures are there. */
-static int64_t kw_cursor_now = -1;              /* what the pointer looks like, only for the main thread */
+   `type` alone is a space, and `settle` waits until all pictures are there. `window 1` chooses the first window beside the main one, in the
+   order in which they were opened, for the steps after it, and `window 0` that again. `windows` says which there are, and `close` presses the button that
+   closes the one that is chosen. */
 static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     if (i >= steps.count) return;
     NSArray<NSString*>* w = [[steps[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] componentsSeparatedByString:@" "];
     NSString* what = w[0];
+    if (!kw_chosen->of) kw_chosen = kw_owns[0];
+    NSWindow* window = kw_chosen->window;
+    KWView* view = kw_chosen->view;
+    int64_t number = kw_chosen->number;
+    if ([@[ @"click", @"clicks", @"down", @"right", @"middle", @"type", @"mark", @"key", @"stroke" ] containsObject:what]) kw_play_focus(kw_chosen);
     double wait = 0.03;
-    NSPoint p = w.count > 2 ? [kw_view convertPoint:NSMakePoint(w[1].doubleValue, w[2].doubleValue) toView:nil] : NSZeroPoint;
+    NSPoint p = w.count > 2 ? [view convertPoint:NSMakePoint(w[1].doubleValue, w[2].doubleValue) toView:nil] : NSZeroPoint;
     /* `clicks 20 40 2`: the second click of a double one. */
     NSInteger clicks = [what isEqualToString:@"clicks"] && w.count > 3 ? w[3].integerValue : 1;
     NSEvent* (^mouse)(NSEventType) = ^(NSEventType t) {
-        return [NSEvent mouseEventWithType:t location:p modifierFlags:w.count > 3 && clicks == 1 && t != NSEventTypeMouseMoved ? NSEventModifierFlagShift : 0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:kw_window.windowNumber context:nil eventNumber:0 clickCount:clicks pressure:1];
+        return [NSEvent mouseEventWithType:t location:p modifierFlags:w.count > 3 && clicks == 1 && t != NSEventTypeMouseMoved ? NSEventModifierFlagShift : 0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:clicks pressure:1];
     };
     if ([what isEqualToString:@"click"] || [what isEqualToString:@"clicks"]) {
-        [kw_view mouseMoved:mouse(NSEventTypeMouseMoved)];
-        [kw_window sendEvent:mouse(NSEventTypeLeftMouseDown)];
-        [kw_window sendEvent:mouse(NSEventTypeLeftMouseUp)];
-    } else if ([what isEqualToString:@"down"]) { [kw_window sendEvent:mouse(NSEventTypeLeftMouseDown)];
-    } else if ([what isEqualToString:@"drag"]) { [kw_view mouseDragged:mouse(NSEventTypeLeftMouseDragged)];
-    } else if ([what isEqualToString:@"up"]) { [kw_window sendEvent:mouse(NSEventTypeLeftMouseUp)];
-    } else if ([what isEqualToString:@"move"]) { [kw_view mouseMoved:mouse(NSEventTypeMouseMoved)];
-    } else if ([what isEqualToString:@"scroll"]) { kw_push((kw_event){ .kind = EV_SCROLL, .x = w[1].doubleValue, .y = w[2].doubleValue, .key = w.count > 4 ? (int64_t)(w[4].doubleValue * 64) : 0, .mods = (int64_t)(w[3].doubleValue * 64) });
+        [view mouseMoved:mouse(NSEventTypeMouseMoved)];
+        [window sendEvent:mouse(NSEventTypeLeftMouseDown)];
+        [window sendEvent:mouse(NSEventTypeLeftMouseUp)];
+    } else if ([what isEqualToString:@"down"]) { [window sendEvent:mouse(NSEventTypeLeftMouseDown)];
+    } else if ([what isEqualToString:@"drag"]) { [view mouseDragged:mouse(NSEventTypeLeftMouseDragged)];
+    } else if ([what isEqualToString:@"up"]) { [window sendEvent:mouse(NSEventTypeLeftMouseUp)];
+    } else if ([what isEqualToString:@"move"]) { [view mouseMoved:mouse(NSEventTypeMouseMoved)];
+    } else if ([what isEqualToString:@"scroll"]) { kw_push((kw_event){ .kind = EV_SCROLL, .window = number, .x = w[1].doubleValue, .y = w[2].doubleValue, .key = w.count > 4 ? (int64_t)(w[4].doubleValue * 64) : 0, .mods = (int64_t)(w[3].doubleValue * 64) });
     } else if ([what isEqualToString:@"glide"]) {
         /* `glide x y by times`, 120 in a second. */
         int64_t left = w[4].longLongValue;
-        kw_push((kw_event){ .kind = EV_SCROLL, .x = w[1].doubleValue, .y = w[2].doubleValue, .mods = (int64_t)(w[3].doubleValue * 64) });
+        kw_push((kw_event){ .kind = EV_SCROLL, .window = number, .x = w[1].doubleValue, .y = w[2].doubleValue, .mods = (int64_t)(w[3].doubleValue * 64) });
         if (left > 1) {
             NSMutableArray* more = [steps mutableCopy];
             more[i] = [NSString stringWithFormat:@"glide %@ %@ %@ %lld", w[1], w[2], w[3], left - 1];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 120), dispatch_get_main_queue(), ^{ kw_play(more, i); });
             return;
         }
-    } else if ([what isEqualToString:@"type"]) { [kw_view insertText:w.count == 1 ? @" " : [[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "] replacementRange:NSMakeRange(NSNotFound, 0)];
-    } else if ([what isEqualToString:@"mark"]) { [kw_view setMarkedText:w[1] selectedRange:NSMakeRange(0, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
-    } else if ([what isEqualToString:@"key"]) { kw_push((kw_event){ .kind = EV_KEY, .key = w[1].longLongValue, .mods = w.count > 2 ? w[2].longLongValue : 0, .text = strdup(w.count > 3 ? w[3].UTF8String : "") });
+    } else if ([what isEqualToString:@"type"]) { [view insertText:w.count == 1 ? @" " : [[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "] replacementRange:NSMakeRange(NSNotFound, 0)];
+    } else if ([what isEqualToString:@"mark"]) { [view setMarkedText:w[1] selectedRange:NSMakeRange(0, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+    } else if ([what isEqualToString:@"key"]) { kw_push((kw_event){ .kind = EV_KEY, .window = number, .key = w[1].longLongValue, .mods = w.count > 2 ? w[2].longLongValue : 0, .text = strdup(w.count > 3 ? w[3].UTF8String : "") });
     } else if ([what isEqualToString:@"stroke"]) {
         /* `stroke 8 n`, or `stroke 4 #6` for a key with a number: as the keyboard sends it, so that the menu bar gets it first. */
         NSString* key = [w[2] hasPrefix:@"#"] ? kw_key_of([w[2] substringFromIndex:1].longLongValue) : w[2];
         int64_t held = w[1].longLongValue;
         NSEventModifierFlags flags = (held & 1 ? NSEventModifierFlagShift : 0) | (held & 2 ? NSEventModifierFlagControl : 0) | (held & 4 ? NSEventModifierFlagOption : 0) | (held & 8 ? NSEventModifierFlagCommand : 0);
-        NSEvent* e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:kw_window.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:0];
-        if (!(held & 8) || ![kw_window performKeyEquivalent:e]) [kw_view keyDown:e];
-    } else if ([what isEqualToString:@"size"]) { [kw_window setContentSize:NSMakeSize(w[1].doubleValue, w[2].doubleValue)];
+        NSEvent* e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:0];
+        if (!(held & 8) || ![window performKeyEquivalent:e]) [view keyDown:e];
+    } else if ([what isEqualToString:@"size"]) { [window setContentSize:NSMakeSize(w[1].doubleValue, w[2].doubleValue)];
     } else if ([what isEqualToString:@"dark"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     } else if ([what isEqualToString:@"light"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     } else if ([what isEqualToString:@"calm"]) {
@@ -943,10 +1009,10 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     } else if ([what isEqualToString:@"stop"] || [what isEqualToString:@"pass"]) {
         /* `stop`: the time stands still. `pass 100`: so many milliseconds go by at once. */
         kw_stop_clock(kw_clock() + (w.count > 1 ? w[1].doubleValue / 1000 : 0));
-        kw_push((kw_event){ .kind = EV_TICK });
+        for (KWOwn* o in kw_owns) kw_push((kw_event){ .kind = EV_TICK, .window = o->number });
     } else if ([what isEqualToString:@"answer"]) {
         /* `answer /a/path` or `answer yes`, and `answer` alone for no. */
-        if (kw_open_question >= 0) kw_answer(kw_open_question, w.count > 1, w.count > 1 ? [[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "] : @"");
+        if (kw_open_question >= 0) kw_answer(kw_asker(kw_open_question), kw_open_question, w.count > 1, w.count > 1 ? [[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "] : @"");
         kw_open_question = -1;
     } else if ([what isEqualToString:@"blink"]) { kw_can_blink = true;
     } else if ([what isEqualToString:@"menu"]) {
@@ -954,27 +1020,34 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
         NSString* title = [[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "];
         NSMenuItem* item = title.length ? kw_item_titled(NSApp.mainMenu, title) : nil;
         /* The system would ask the window with the focus, which this one is not. */
-        id to = item.target ?: kw_view;
+        id to = item.target ?: view;
         if (!title.length) kw_say_bar(NSApp.mainMenu, 0);
         else if (!item) printf("menu: no %s\n", title.UTF8String);
         else if ([to validateMenuItem:item]) [NSApp sendAction:item.action to:to from:item]; else printf("menu: disabled\n");
-    } else if ([what isEqualToString:@"middle"]) { kw_push((kw_event){ .kind = EV_DOWN, .x = w[1].doubleValue, .y = w[2].doubleValue, .key = 2, .clicks = 1 });
-    } else if ([what isEqualToString:@"cursor"]) { printf("cursor %lld\n", kw_cursor_now);
+    } else if ([what isEqualToString:@"middle"]) { kw_push((kw_event){ .kind = EV_DOWN, .window = number, .x = w[1].doubleValue, .y = w[2].doubleValue, .key = 2, .clicks = 1 });
+    } else if ([what isEqualToString:@"cursor"]) { printf("cursor %lld\n", kw_chosen->cursor);
     } else if ([what isEqualToString:@"copied"]) { printf("copied %s\n", ([kw_board() stringForType:NSPasteboardTypeString] ?: @"").UTF8String);
-    } else if ([what isEqualToString:@"right"]) { [kw_view rightMouseDown:mouse(NSEventTypeRightMouseDown)];
+    } else if ([what isEqualToString:@"right"]) { [view rightMouseDown:mouse(NSEventTypeRightMouseDown)];
     } else if ([what isEqualToString:@"pick"]) {
         /* `pick Large`: chooses it in the menu that is open, and `pick` alone closes that. */
         NSString* title = [[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "];
         KWEntry* found = nil;
         for (KWEntry* e in kw_open_menu) if (!found && e->kind == IT_ITEM && [e->title isEqualToString:title]) found = e;
         if (!kw_open_menu) printf("pick: no menu is open\n");
-        else if (found && !found->disabled) kw_push((kw_event){ .kind = EV_MENU, .key = found->node, .mods = found->ident });
+        else if (found && !found->disabled) kw_push((kw_event){ .kind = EV_MENU, .window = found->window, .key = found->node, .mods = found->ident });
         else if (title.length) printf(found ? "pick: disabled\n" : "pick: no %s\n", title.UTF8String);
         kw_open_menu = nil;
+    } else if ([what isEqualToString:@"window"]) {
+        NSUInteger at = w.count > 1 ? (NSUInteger)w[1].integerValue : 0;
+        if (at < kw_owns.count) kw_chosen = kw_owns[at]; else printf("window: there is no %lu\n", (unsigned long)at);
+    } else if ([what isEqualToString:@"windows"]) {
+        for (NSUInteger k = 0; k < kw_owns.count; k++) { NSSize s = kw_owns[k]->view.bounds.size; printf("window %lu %s, %g x %g%s\n", (unsigned long)k, kw_owns[k]->window.title.UTF8String, s.width, s.height, kw_owns[k] == kw_front ? ", has the focus" : ""); }
+    } else if ([what isEqualToString:@"close"]) {
+        if (window.styleMask & NSWindowStyleMaskClosable) [window performClose:nil]; else printf("close: it has no button for that\n");
     } else if ([what isEqualToString:@"wait"]) { wait = w[1].doubleValue / 1000;
     } else if ([what isEqualToString:@"settle"]) {
         if (!kw_is_settled()) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 50), dispatch_get_main_queue(), ^{ kw_play(steps, i); }); return; }
-    } else if ([what isEqualToString:@"shot"]) { kw_push((kw_event){ .kind = EV_SHOT, .text = strdup(w[1].UTF8String) }); wait = 0.2;
+    } else if ([what isEqualToString:@"shot"]) { kw_push((kw_event){ .kind = EV_SHOT, .window = number, .text = strdup(w[1].UTF8String) }); wait = 0.2;
     } else if ([what isEqualToString:@"quit"]) { kw_push((kw_event){ .kind = EV_CLOSE }); }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ kw_play(steps, i + 1); });
 }
@@ -1525,23 +1598,30 @@ static void sys_icon(uint8_t* pixels, int w, int h, bool has_color, const int64_
 /* ---- What a program says to the window. */
 void kw_caret_is(int64_t x, int64_t y, int64_t w, int64_t h) {
     pthread_mutex_lock(&kw_lock);
-    kw_caret = NSMakeRect((double)x / 64, (double)y / 64, (double)w / 64, (double)h / 64);
+    kw_own()->caret = NSMakeRect((double)x / 64, (double)y / 64, (double)w / 64, (double)h / 64);
     pthread_mutex_unlock(&kw_lock);
 }
 
 /* The window goes with the pointer, which is down on something that does nothing else. */
-void kw_drag(void) { dispatch_async(dispatch_get_main_queue(), ^{ if (kw_last_down && NSEvent.pressedMouseButtons & 1) [kw_window performWindowDragWithEvent:kw_last_down]; }); }
+void kw_drag(void) { KWOwn* o = kw_own(); kw_later(^{ if (o->last_down && NSEvent.pressedMouseButtons & 1) [o->window performWindowDragWithEvent:o->last_down]; }); }
 
 /* ---- Questions for the user that the system asks. The answer is an event with the same `number`. */
 enum { ASK_OPEN = 1, ASK_FOLDER, ASK_SAVE, ASK_CONFIRM };
-static void kw_answer(int64_t number, bool is_yes, NSString* text) { kw_push((kw_event){ .kind = EV_ANSWER, .key = number, .mods = is_yes, .text = strdup(text.UTF8String ?: "") }); }
+/* Each question has one answer, also when its window goes. */
+static void kw_answer(KWOwn* o, int64_t number, bool is_yes, NSString* text) {
+    if (!o || ![o->asks containsObject:@(number)]) return;
+    [o->asks removeObject:@(number)];
+    kw_push((kw_event){ .kind = EV_ANSWER, .window = o->number, .key = number, .mods = is_yes, .text = strdup(text.UTF8String ?: "") });
+}
 static NSString* kw_string(const char* p, int64_t n) { return [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: @""; }
 /* `text` is a name to start with or an explanation, and `yes` and `no` are buttons. For files `yes` has the
    endings that they may have, with commas. */
 void kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int64_t lengths[4]) {
     @autoreleasepool {
         NSString* title = kw_string(parts[0], lengths[0]), *text = kw_string(parts[1], lengths[1]), *yes = kw_string(parts[2], lengths[2]), *no = kw_string(parts[3], lengths[3]);
-        dispatch_async(dispatch_get_main_queue(), ^{
+        KWOwn* o = kw_own();
+        kw_later(^{
+            [o->asks addObject:@(number)];
             if (getenv("KRAIT_UI_PLAY")) {
                 printf("asks %s\n", title.UTF8String);
                 kw_open_question = number;
@@ -1553,7 +1633,7 @@ void kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int6
                 a.informativeText = text;
                 [a addButtonWithTitle:yes];
                 if (no.length) [a addButtonWithTitle:no].keyEquivalent = @"\033";
-                [a beginSheetModalForWindow:kw_window completionHandler:^(NSModalResponse r) { kw_answer(number, r == NSAlertFirstButtonReturn, @""); }];
+                [a beginSheetModalForWindow:o->window completionHandler:^(NSModalResponse r) { kw_answer(o, number, r == NSAlertFirstButtonReturn, @""); }];
                 return;
             }
             NSSavePanel* p = kind == ASK_SAVE ? [NSSavePanel savePanel] : [NSOpenPanel openPanel];
@@ -1571,61 +1651,65 @@ void kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int6
                 ((NSOpenPanel*)p).canChooseDirectories = kind == ASK_FOLDER;
                 p.canCreateDirectories = kind == ASK_FOLDER;
             }
-            [p beginSheetModalForWindow:kw_window completionHandler:^(NSModalResponse r) { kw_answer(number, r == NSModalResponseOK, r == NSModalResponseOK ? p.URL.path : @""); }];
+            [p beginSheetModalForWindow:o->window completionHandler:^(NSModalResponse r) { kw_answer(o, number, r == NSModalResponseOK, r == NSModalResponseOK ? p.URL.path : @""); }];
         });
     }
 }
 
 /* From now on, or no more: an event for each frame that the screen shows. */
-@interface KWTicker : NSObject
+@interface KWTicker : NSObject { @public int64_t number; }
 @end
 @implementation KWTicker
 - (void)tick:(id)link {
-    if (!kw_has_event(EV_TICK)) kw_push((kw_event){ .kind = EV_TICK });
+    if (!kw_has_event(EV_TICK, number)) kw_push((kw_event){ .kind = EV_TICK, .window = number });
 }
 @end
+static void kw_stop_ticks(KWOwn* o) {
+    [o->link invalidate];
+    [o->timer invalidate];
+    o->link = nil;
+    o->timer = nil;
+}
 void kw_tick(bool on) {
-    static bool is_on;
-    if (on == is_on) return;
-    is_on = on;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        static KWTicker* ticker;
-        static CADisplayLink* link;
-        static NSTimer* timer;
-        if (!ticker) ticker = [KWTicker new];
-        [link invalidate];
-        [timer invalidate];
-        link = nil;
-        timer = nil;
-        if (!on) return;
+    KWOwn* o = kw_own();
+    if (on == o->ticks) return;
+    o->ticks = on;
+    kw_later(^{
+        kw_stop_ticks(o);
+        if (!on || !o->of) return;
+        KWTicker* ticker = [KWTicker new];
+        ticker->number = o->number;
         /* A window that nobody can see gets nothing from the screen. In a test it moves all the same. */
-        if (getenv("KRAIT_UI_PLAY")) { if (kw_stopped_at <= 0) { timer = [NSTimer timerWithTimeInterval:1.0 / 120 target:ticker selector:@selector(tick:) userInfo:nil repeats:YES]; [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes]; } return; }
-        link = [(NSView*)kw_view displayLinkWithTarget:ticker selector:@selector(tick:)];
-        [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        if (getenv("KRAIT_UI_PLAY")) { if (kw_stopped_at <= 0) { o->timer = [NSTimer timerWithTimeInterval:1.0 / 120 target:ticker selector:@selector(tick:) userInfo:nil repeats:YES]; [NSRunLoop.mainRunLoop addTimer:o->timer forMode:NSRunLoopCommonModes]; } return; }
+        o->link = [(NSView*)o->view displayLinkWithTarget:ticker selector:@selector(tick:)];
+        [o->link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     });
 }
 
 /* The caret goes and comes from now on, or stays away. Not in a test, whose pictures would differ,
    unless it says `blink`. */
 void kw_blink(bool on) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        static NSTimer* timer;
-        if (timer && on) { timer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.53]; return; }
-        [timer invalidate];
-        timer = nil;
-        if (!on || !kw_can_blink) return;
-        timer = [NSTimer timerWithTimeInterval:0.53 repeats:YES block:^(NSTimer* t) { kw_push((kw_event){ .kind = EV_BLINK }); }];
-        timer.tolerance = 0.05;
-        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+    KWOwn* o = kw_own();
+    kw_later(^{
+        if (o->blink && on) { o->blink.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.53]; return; }
+        [o->blink invalidate];
+        o->blink = nil;
+        if (!on || !kw_can_blink || !o->of) return;
+        int64_t number = o->number;
+        o->blink = [NSTimer timerWithTimeInterval:0.53 repeats:YES block:^(NSTimer* t) { kw_push((kw_event){ .kind = EV_BLINK, .window = number }); }];
+        o->blink.tolerance = 0.05;
+        [NSRunLoop.mainRunLoop addTimer:o->blink forMode:NSRunLoopCommonModes];
     });
 }
 
+/* For when the pointer is over this window. */
 void kw_cursor(int64_t c) {
-    static int64_t last = -1;
-    if (c == last) return;
-    last = c;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        kw_cursor_now = c;
+    KWOwn* o = kw_own();
+    if (c == o->cursor_said) return;
+    o->cursor_said = c;
+    kw_later(^{
+        o->cursor = c;
+        if (kw_pointed && kw_pointed != o) return;
         NSCursor* all[] = { NSCursor.arrowCursor, NSCursor.pointingHandCursor, NSCursor.IBeamCursor, NSCursor.operationNotAllowedCursor, NSCursor.openHandCursor, NSCursor.closedHandCursor, NSCursor.openHandCursor, NSCursor.arrowCursor, NSCursor.resizeLeftRightCursor, NSCursor.resizeUpDownCursor, NSCursor.crosshairCursor };
         [(c >= 0 && c < 11 ? all[c] : NSCursor.arrowCursor) set];
     });
@@ -1674,13 +1758,120 @@ void kw_open(const char* title, int64_t n, int64_t w, int64_t h) {
 
 /* After the first frame. */
 void kw_show(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
+    KWOwn* o = kw_own();
+    kw_later(^{
         const char* play = getenv("KRAIT_UI_PLAY");
+        if (!o->of) return;
         if (play) kw_can_blink = false;
-        if (play) [kw_window orderFront:nil]; else { [kw_window makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; }
-        [kw_window makeFirstResponder:kw_view];
-        if (play) kw_play([@(play) componentsSeparatedByString:@";"], 0);
+        /* The mouse of who sits here stays out of a play, and goes to what is below the window.
+           But `read at` finds only windows that the mouse can meet, and the system needs a while to learn of a change. */
+        if (play) { o->window.ignoresMouseEvents = !strstr(play, "read at"); [o->window orderFront:nil]; } else { [o->window makeKeyAndOrderFront:nil]; if (!o->number) [NSApp activateIgnoringOtherApps:YES]; }
+        [o->window makeFirstResponder:o->view];
+        /* One that opens behind others was never seen, so nobody says that it is not. */
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ [kw_delegate see:o]; });
+        if (play && o->number) kw_play_focus(o);
+        if (play && !o->number) { kw_chosen = kw_front = o; kw_play([@(play) componentsSeparatedByString:@";"], 0); }
     });
+}
+
+/* On the main thread: makes a window, which is not shown yet. */
+static void kw_make(kw_win* w, const char* title, NSSize size) {
+    KWOwn* o = [KWOwn new];
+    o->number = w->number;
+    o->of = w;
+    o->items_frame = -1;
+    o->cursor = o->cursor_said = -1;
+    o->asks = [NSMutableArray new];
+    w->screen = mt_open(w->number);
+    o->screen = w->screen->it;
+    w->sys = calloc(1, sizeof *w->sys);
+    if (!w->sys) abort();
+    w->sys->it = o;
+    NSRect r = NSMakeRect(0, 0, size.width, size.height);
+    NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskMiniaturizable | (w->how.can_close ? NSWindowStyleMaskClosable : 0) | (w->how.can_resize ? NSWindowStyleMaskResizable : 0);
+    NSWindow* window = o->window = [[NSWindow alloc] initWithContentRect:r styleMask:style backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window.title = @(title);
+    window.delegate = kw_delegate;
+    window.contentMinSize = NSMakeSize(w->how.least_w, w->how.least_h);
+    window.acceptsMouseMovedEvents = YES;
+    window.tabbingMode = NSWindowTabbingModeDisallowed;
+    KWView* view = o->view = [[KWView alloc] initWithFrame:r];
+    view->own = o;
+    view.wantsLayer = YES;
+    view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+    if (!w->how.has_bar) {
+        window.styleMask |= NSWindowStyleMaskFullSizeContentView;
+        window.titlebarAppearsTransparent = YES;
+        window.titleVisibility = NSWindowTitleHidden;
+    }
+    if (w->how.glass) {
+        /* The system blurs what is behind the window, and ours lies on that. */
+        window.opaque = NO;
+        window.backgroundColor = NSColor.clearColor;
+        o->screen->layer.opaque = NO;
+        NSView* all = [[NSView alloc] initWithFrame:r];
+        NSView* glass = nil;
+        Class clear = NSClassFromString(@"NSGlassEffectView");
+        if (w->how.glass == 2 && clear) {
+            glass = [[clear alloc] initWithFrame:r];
+            /* 1 is the clear one of its two styles. An older SDK does not know the class. */
+            if ([glass respondsToSelector:NSSelectorFromString(@"setStyle:")]) [glass setValue:@1 forKey:@"style"];
+        } else {
+            NSVisualEffectView* v = [[NSVisualEffectView alloc] initWithFrame:r];
+            v.material = NSVisualEffectMaterialUnderWindowBackground;
+            v.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+            v.state = NSVisualEffectStateFollowsWindowActiveState;
+            glass = v;
+        }
+        for (NSView* v in @[ glass, view ]) { v.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable; [all addSubview:v]; }
+        window.contentView = all;
+        view.frame = all.bounds;
+    } else window.contentView = view;
+    [view measure];
+    /* Each a little below and beside the one that was in front. */
+    if (!kw_owns.count) [window center];
+    else {
+        NSWindow* last = kw_own_of(NSApp.keyWindow) ? NSApp.keyWindow : kw_owns.lastObject->window;
+        [window setFrameTopLeftPoint:[last cascadeTopLeftFromPoint:NSMakePoint(NSMinX(last.frame) + 1, NSMaxY(last.frame) - 1)]];
+    }
+    [kw_owns addObject:o];
+}
+static void sys_open(kw_win* w, const char* title, double wide, double high) { dispatch_sync(dispatch_get_main_queue(), ^{ @autoreleasepool { kw_make(w, title, NSMakeSize(wide, high)); } }); }
+static void sys_title(kw_win* w, const char* title) {
+    KWOwn* o = w->sys->it;
+    NSString* s = @(title);
+    kw_later(^{ o->window.title = s; });
+}
+static void sys_close(kw_win* w) {
+    KWOwn* o = w->sys->it;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            kw_stop_ticks(o);
+            [o->blink invalidate];
+            o->blink = nil;
+            [o->popup cancelTracking];
+            if (kw_open_question >= 0 && kw_asker(kw_open_question) == o) kw_open_question = -1;
+            while (o->window.attachedSheet) { NSWindow* s = o->window.attachedSheet; [o->window endSheet:s returnCode:NSModalResponseCancel]; if (o->window.attachedSheet == s) break; }
+            for (NSNumber* n in [o->asks copy]) kw_answer(o, n.longLongValue, false, @"");
+            [kw_owns removeObject:o];
+            if (kw_pointed == o) kw_pointed = nil;
+            if (kw_chosen == o) kw_chosen = kw_owns[0];
+            if (kw_front == o) { kw_front = nil; kw_play_focus(kw_owns[0]); }
+            o->of = NULL;
+            o->window.delegate = nil;
+            [o->window close];
+            o->window.contentView = nil;
+            o->elements = nil;
+            o->outer = nil;
+            o->focused = nil;
+            o->window = nil;
+            o->view = nil;
+            o->screen = nil;
+        }
+    });
+    w->sys->it = nil;
+    free(w->sys);
 }
 
 static void* kw_program(void* arg) {
@@ -1711,53 +1902,15 @@ int kw_main(int (*run)(void), size_t stack) {
     }
     @autoreleasepool {
         [NSApplication sharedApplication];
-        NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
+        /* A test stays behind the program that the user works with. */
+        NSApp.activationPolicy = getenv("KRAIT_UI_PLAY") ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular;
         kw_delegate = [KWDelegate new];
         NSApp.delegate = kw_delegate;
         kw_menu(@(kw_title), @[]);
-        mt_open();
-        NSRect r = NSMakeRect(0, 0, kw_first_size.width, kw_first_size.height);
-        kw_window = [[NSWindow alloc] initWithContentRect:r styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-        kw_window.releasedWhenClosed = NO;
-        kw_window.title = @(kw_title);
-        kw_window.delegate = kw_delegate;
+        kw_owns = [NSMutableArray new];
         for (NSString* path in @[ @"voiceOverEnabled", @"switchControlEnabled" ]) [NSWorkspace.sharedWorkspace addObserver:kw_delegate forKeyPath:path options:NSKeyValueObservingOptionInitial context:NULL];
-        kw_window.contentMinSize = NSMakeSize(kw_how.least_w, kw_how.least_h);
-        kw_window.acceptsMouseMovedEvents = YES;
-        kw_view = [[KWView alloc] initWithFrame:r];
-        kw_view.wantsLayer = YES;
-        kw_view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
-        if (!kw_how.has_bar) {
-            kw_window.styleMask |= NSWindowStyleMaskFullSizeContentView;
-            kw_window.titlebarAppearsTransparent = YES;
-            kw_window.titleVisibility = NSWindowTitleHidden;
-        }
-        if (kw_how.glass) {
-            /* The system blurs what is behind the window, and ours lies on that. */
-            kw_window.opaque = NO;
-            kw_window.backgroundColor = NSColor.clearColor;
-            mt_layer.opaque = NO;
-            NSView* all = [[NSView alloc] initWithFrame:r];
-            NSView* glass = nil;
-            Class clear = NSClassFromString(@"NSGlassEffectView");
-            if (kw_how.glass == 2 && clear) {
-                glass = [[clear alloc] initWithFrame:r];
-                /* 1 is the clear one of its two styles. An older SDK does not know the class. */
-                if ([glass respondsToSelector:NSSelectorFromString(@"setStyle:")]) [glass setValue:@1 forKey:@"style"];
-            } else {
-                NSVisualEffectView* v = [[NSVisualEffectView alloc] initWithFrame:r];
-                v.material = NSVisualEffectMaterialUnderWindowBackground;
-                v.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-                v.state = NSVisualEffectStateFollowsWindowActiveState;
-                glass = v;
-            }
-            for (NSView* v in @[ glass, kw_view ]) { v.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable; [all addSubview:v]; }
-            kw_window.contentView = all;
-            kw_view.frame = all.bounds;
-        } else kw_window.contentView = kw_view;
-        [kw_view measure];
-        [kw_view look];
-        [kw_window center];
+        kw_make(&kw_first, kw_title, NSSizeFromCGSize(kw_first_size));
+        [kw_owns[0]->view look];
         dispatch_semaphore_signal(kw_ready);
         [NSApp run];
     }

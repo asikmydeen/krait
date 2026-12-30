@@ -1,5 +1,5 @@
 /* What the user does with the pointer, a finger and the keys, once `wayland.c` or `x11.c` has said where: what it means
-   for the program, for what `desktop.c` draws, and for the window. Only for the main thread. */
+   for the program, for what `desktop.c` draws, and for the window. Only for the main thread, with `kw_on` as the window that it is in. */
 
 /* ---- The keyboard as data. */
 #define IN_XKB(X) \
@@ -64,15 +64,17 @@ static int64_t in_mods(void) {
 /* ---- The pointer. */
 enum { ON_NOTHING = -100, ON_WINDOW = -1, ON_EDGE = -2 };      /* or the number of a panel */
 static struct {
-    int on;                                     /* what the pointer is over */
+    kw_win* of;                                 /* the window that has the pointer */
+    int on;                                     /* what it is over there */
     double x, y;                                /* there; at an edge seen from the corner of the window with all that is above the program */
     int down;                                   /* the buttons that are down: 1 left, 2 right, 4 middle */
     int swallowed;                              /* those whose going up is for nobody */
-} in_at = { .on = ON_NOTHING };
+} in_at = { .of = &kw_first, .on = ON_NOTHING };
 
 /* Which edges of the window are under the pointer: 1 top, 2 bottom, 4 left, 8 right. Near a corner it is that. */
 static int in_edges(void) {
-    double wide = ds_top.wide - 2 * ds_top.grip, high = kw_height() + ds_top.above - 2 * ds_top.grip, x = in_at.x - ds_top.grip, y = in_at.y - ds_top.grip;
+    if (!kw_on->how.can_resize) return 0;
+    double wide = ds_own()->top.wide - 2 * ds_own()->top.grip, high = kw_height() + ds_own()->top.above - 2 * ds_own()->top.grip, x = in_at.x - ds_own()->top.grip, y = in_at.y - ds_own()->top.grip;
     bool is_beside = x < 0 || x >= wide, is_above = y < 0 || y >= high;
     int edges = 0;
     if (y < 0 || (is_beside && y < 16)) edges |= 1;
@@ -91,8 +93,8 @@ static const struct { uint8_t shape; const char* names[3]; } in_cursors[] = {
 };
 /* With `ds_lock`. */
 static void in_set_cursor(void) {
-    if (!ds->cursor || in_at.on == ON_NOTHING) return;
-    int64_t c = in_at.on == ON_WINDOW ? ds_cursor_is : in_at.on == ON_EDGE ? 16 + in_edges() : 0;
+    if (!ds->cursor || in_at.on == ON_NOTHING || in_at.of != kw_on) return;
+    int64_t c = in_at.on == ON_WINDOW ? ds_own()->cursor : in_at.on == ON_EDGE ? 16 + in_edges() : 0;
     ds->cursor(c < 0 || c >= (int64_t)(sizeof in_cursors / sizeof *in_cursors) ? 0 : (int)c);
 }
 
@@ -106,21 +108,24 @@ static void in_pointed(void) {
         if (edges != last) { last = edges; in_set_cursor(); }
     }
     pthread_mutex_unlock(&ds_lock);
-    if (in_at.on == ON_WINDOW) kw_push((kw_event){ .kind = EV_MOVE, .x = in_at.x, .y = in_at.y, .mods = in_mods() });
+    if (in_at.on == ON_WINDOW) ds_push((kw_event){ .kind = EV_MOVE, .x = in_at.x, .y = in_at.y, .mods = in_mods() });
 }
 static void in_left(void) {
+    kw_win* was = kw_on;
+    kw_on = in_at.of;
     if (in_at.on == ON_WINDOW) {
         /* The desktop took the pointer away while a button was down, to move the window or for a menu. */
-        if (in_at.down & ~in_at.swallowed & 1) kw_push((kw_event){ .kind = EV_UP, .x = -1, .y = -1 });
-        kw_push((kw_event){ .kind = EV_LEAVE });
+        if (in_at.down & ~in_at.swallowed & 1) ds_push((kw_event){ .kind = EV_UP, .x = -1, .y = -1 });
+        ds_push((kw_event){ .kind = EV_LEAVE });
     } else if (in_at.on >= 0) {
         pthread_mutex_lock(&ds_lock);
         ds_pointer(in_at.on, PT_LEAVE, 0, 0, 0, 0);
-        if (in_at.on == PN_TOP) ds_top.pressed = 0;
+        if (in_at.on == PN_TOP) ds_own()->top.pressed = 0;
         pthread_mutex_unlock(&ds_lock);
     }
     in_at.on = ON_NOTHING;
     in_at.down = in_at.swallowed = 0;
+    kw_on = was;
 }
 /* A button of the mouse, or a finger that stands for it: 0 left, 1 right, 2 middle. */
 static void in_press(int button, bool is_down) {
@@ -133,13 +138,13 @@ static void in_press(int button, bool is_down) {
     bool has_menu = ds_level_count > 0, was_on_window = in_at.on == ON_WINDOW;
     if (in_at.on >= 0) ds_pointer(in_at.on, is_down ? PT_DOWN : PT_UP, in_at.x, in_at.y, button, clicks);
     else if (is_down && has_menu) { ds_close_menu(); in_at.swallowed |= bit; }
-    else if (is_down && in_at.on == ON_EDGE && button == 0) ds->act(DO_RESIZE, in_edges());
+    else if (is_down && in_at.on == ON_EDGE && button == 0 && in_edges()) ds->act(DO_RESIZE, in_edges());
     bool is_ours = !was_on_window || in_at.swallowed & bit;
     if (!is_down) in_at.swallowed &= ~bit;
     pthread_mutex_unlock(&ds_lock);
     if (is_ours) return;
-    if (is_down) kw_push((kw_event){ .kind = EV_DOWN, .x = in_at.x, .y = in_at.y, .key = button, .mods = mods, .clicks = clicks });
-    else if (button == 0) kw_push((kw_event){ .kind = EV_UP, .x = in_at.x, .y = in_at.y, .mods = mods });
+    if (is_down) ds_push((kw_event){ .kind = EV_DOWN, .x = in_at.x, .y = in_at.y, .key = button, .mods = mods, .clicks = clicks });
+    else if (button == 0) ds_push((kw_event){ .kind = EV_UP, .x = in_at.x, .y = in_at.y, .mods = mods });
 }
 /* A wheel or two fingers moved what is under the pointer by so many points. */
 static void in_scroll(double dx, double dy, bool is_wheel) {
@@ -159,10 +164,11 @@ static void in_scroll_ends(void) { if (in_at.on == ON_WINDOW) ds_glide_from(in_a
 
 /* ---- A finger is a pointer that is there only while it is down. If it moves over what the program draws, it scrolls;
    if it stays, it is the right button. */
-static struct { int32_t id; bool is_down, scrolls, is_held; double x, y; int on; } in_finger;
+static struct { kw_win* of; int32_t id; bool is_down, scrolls, is_held; double x, y; int on; } in_finger = { .of = &kw_first };
 static void in_finger_stays(void* of) {
     (void)of;
     in_finger.is_held = true;
+    in_at.of = kw_on;
     in_at.on = in_finger.on;
     in_at.x = in_finger.x;
     in_at.y = in_finger.y;
@@ -171,6 +177,7 @@ static void in_finger_stays(void* of) {
 }
 static void in_finger_down(int32_t id, int on, double x, double y) {
     if (in_finger.is_down) return;
+    in_finger.of = kw_on;
     in_finger.on = on;
     in_finger.id = id;
     in_finger.is_down = true;
@@ -179,6 +186,7 @@ static void in_finger_down(int32_t id, int on, double x, double y) {
     in_finger.y = y;
     ds_glide_stop();
     if (on == ON_WINDOW) { ds_after(0.5, in_finger_stays, NULL); return; }
+    in_at.of = kw_on;
     in_at.on = on;
     in_at.x = x;
     in_at.y = y;
@@ -188,9 +196,11 @@ static void in_finger_down(int32_t id, int on, double x, double y) {
 static void in_finger_up(int32_t id) {
     if (!in_finger.is_down || id != in_finger.id) return;
     in_finger.is_down = false;
+    kw_on = in_finger.of;
     ds_stop(in_finger_stays);
     if (in_finger.scrolls) { ds_glide_from(in_finger.x, in_finger.y); return; }
     if (in_finger.is_held) return;
+    in_at.of = kw_on;
     in_at.on = in_finger.on;
     if (in_finger.on == ON_WINDOW) {
         in_at.x = in_finger.x;
@@ -204,6 +214,7 @@ static void in_finger_up(int32_t id) {
 /* `x` and `y` are in what it went down on. */
 static void in_finger_moves(int32_t id, double x, double y) {
     if (!in_finger.is_down || id != in_finger.id || in_finger.is_held) return;
+    kw_on = in_finger.of;
     double dx = in_finger.x - x, dy = in_finger.y - y;
     if (in_finger.on != ON_WINDOW) { in_at.x = x; in_at.y = y; in_pointed(); return; }
     if (!in_finger.scrolls && hypot(dx, dy) < 8) return;
@@ -216,7 +227,7 @@ static void in_finger_moves(int32_t id, double x, double y) {
 }
 /* It counts for nothing, since the desktop has it now. */
 static void in_finger_gone(void) {
-    ds_stop(in_finger_stays);
+    ds_stop_all(in_finger_stays);
     if (in_finger.is_down && in_finger.on != ON_WINDOW) in_left();
     in_finger.is_down = false;
 }
@@ -293,14 +304,23 @@ static void in_key(uint32_t key, bool is_down) {
 
 /* ---- What an input method writes. */
 static bool in_has_mark;                        /* the program shows something that is not yet a text */
+static kw_win* in_mark_of;                      /* there */
 /* Takes the text, which can be NULL for none. */
 static void in_marks(char* text) {
     bool has = text && *text;
-    if (has || in_has_mark) { kw_push((kw_event){ .kind = EV_MARK, .text = has ? text : strdup("") }); if (!has) free(text); } else free(text);
+    if (has || in_has_mark) { ds_push((kw_event){ .kind = EV_MARK, .text = has ? text : strdup("") }); if (!has) free(text); } else free(text);
     in_has_mark = has;
+    in_mark_of = kw_on;
 }
 static void in_writes(char* text) {
     if (!text || !*text) { free(text); return; }
-    kw_push((kw_event){ .kind = EV_TEXT, .text = text });
+    ds_push((kw_event){ .kind = EV_TEXT, .text = text });
     in_has_mark = false;
+}
+/* The window goes, and nothing of the above is in it any more. */
+static void in_forget_window(void) {
+    in_alt_alone = false;
+    if (in_at.of == kw_on) { in_at.of = &kw_first; in_at.on = ON_NOTHING; in_at.down = in_at.swallowed = 0; }
+    if (in_finger.of == kw_on) { in_finger.of = &kw_first; in_finger.is_down = false; }
+    if (in_mark_of == kw_on) in_has_mark = false;
 }

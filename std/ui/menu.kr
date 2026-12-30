@@ -81,7 +81,10 @@ fn with_box<M>(f: &mut Frame<M>, n: i64, all: Vec<i64>) -> Vec<i64> {
 fn fit<M>(f: &mut Frame<M>) {
     let selects = f.new_selects;
     f.new_selects = Vec::new();
+    let mut others: Vec<i64> = Vec::new();
     for n in selects {
+        // Its look is for the size of its own window.
+        if !f.is_here(n) { others.push(n); continue; }
         let all = choices(f, n);
         let mut texts: Vec<String> = Vec::new();
         let mut has_icons = false;
@@ -98,7 +101,7 @@ fn fit<M>(f: &mut Frame<M>) {
         }
     }
     // Those that got another style are in there again.
-    f.new_selects.clear();
+    f.new_selects = others;
 }
 
 /// `columns` of a `select` of which an item has an icon.
@@ -117,11 +120,11 @@ fn icon_room(font_size: i64) -> i64 { font_size * 3 / 2 }
 
 // --- what is in a menu -------------------------------------------------------
 
-/// The menus of the program in the menu bar.
+/// The menus of the program in the menu bar: those of the main window, for all.
 fn bar<M>(f: &Frame<M>) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
     let mut level: Vec<i64> = Vec::new();
-    for n in f.roots() { if f.kind[n] == std::ui::MENU { level.push(n); } }
+    for n in f.main_roots() { if f.kind[n] == std::ui::MENU { level.push(n); } }
     add(f, &level, -1, &mut out);
     out
 }

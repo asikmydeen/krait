@@ -1102,6 +1102,9 @@ if [ "$windows" = yes ]; then
     seen "pictures of looks" [ -s "$TMP/shot3.png" ]
     # A dialog, a window on glass without a title, and questions of the system.
     window "dialog in a window" dialog dialog
+    # Several windows: each with its own size, focus, dialog, menu and question, and closed while something is open in it.
+    window "several windows" windows windows
+    seen "pictures of several windows" python3 -B "$W/windows.py" "$TMP/shot1.png" "$TMP/shot2.png" "$TMP/shot3.png"
     # The menu bar, context menus, dropdowns and shortcuts. No menu is shown, only what would be in it.
     window "menus of a window" menu menu
     # Words that are selected, and the menu of a field. Then with the keys of Linux.
@@ -1126,6 +1129,7 @@ if [ "$windows" = yes ]; then
         window "window for a screen reader" reader reader
     fi
     seen "example with a window" sh -c "cd examples/ui/tasks && '$FULL' test"
+    seen "example with several windows" sh -c "cd examples/ui/notes && '$FULL' test"
     seen "example with covers" sh -c "cd examples/ui/covers && '$FULL' test"
 fi
 unset KRAIT_UI_FONT KRAIT_UI_MONO KRAIT_UI_KEYS

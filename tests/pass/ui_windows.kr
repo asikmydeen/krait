@@ -1,0 +1,163 @@
+// `window`: a program with several. Each is there as long as the view has it, and has its own focus, `dialog`s, context menus,
+// keys and size. The main window has the menu bar for all.
+mod std;
+use std::result::Maybe;
+use std::ui::{Glass, Inbox, Key, KeyCode, Ui};
+use std::vec::Vec;
+
+struct Note { id: i64, title: String, text: String }
+struct Model { notes: Vec<Note>, opened: Vec<i64>, has_inspector: bool, is_fixed: bool, is_asking: bool, log: Vec<String> }
+enum Msg { Open(i64), Close(i64), Text(i64, String), Title(i64, String), Turn, Inspect, Hide, Fix, Ask, Answer(bool), Key(String), Log(String), Fill }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Open(id) => { if !m.opened.contains(id) { m.opened.push(id); } }
+        Msg::Close(id) => { let i = m.opened.index_of(id); if i >= 0 { m.opened.remove(i); } }
+        Msg::Text(id, s) => { for i in 0..m.notes.len() { if m.notes[i].id == id { m.notes[i].text = s.clone(); } } }
+        Msg::Title(id, s) => { for i in 0..m.notes.len() { if m.notes[i].id == id { m.notes[i].title = s.clone(); } } }
+        Msg::Turn => { let first = m.opened.remove(0); m.opened.push(first); }
+        Msg::Inspect => { m.has_inspector = true; }
+        // What is fixed stays, whatever the user does.
+        Msg::Hide => { if m.is_fixed { m.log.push(str_from("stays")); } else { m.has_inspector = false; } }
+        Msg::Fix => { m.is_fixed = !m.is_fixed; }
+        Msg::Ask => { m.is_asking = true; }
+        Msg::Answer(yes) => { m.is_asking = false; if yes { m.opened.clear(); } }
+        Msg::Key(s) => { m.log.push(s); }
+        Msg::Log(s) => { m.log.push(s); }
+        Msg::Fill => inbox.confirm("Fill?", "", "Yes", "No", |yes: bool| -> Msg { Msg::Log(str_from(if yes { "filled" } else { "empty" })) }),
+    }
+}
+
+fn place(m: &Model, id: i64) -> i64 {
+    for i in 0..m.notes.len() { if m.notes[i].id == id { return i; } }
+    0
+}
+
+fn heard(where: str, k: Key) -> Maybe<Msg> {
+    match k.code { KeyCode::Function(n) => Maybe::Yes(Msg::Key(format("{} f{}", [str_from(where), int_to_str(n)]))), _ => Maybe::No }
+}
+
+// A component that has a window beside what it shows.
+fn inspector(m: &Model) -> Ui<Msg> {
+    ui {
+        text("Inspector is open")
+        window("Inspector", width = 320, height = 200, min_width = 100, min_height = 50, glass = Glass::Frosted, has_title_bar = false, resizable = false, on_close = Msg::Hide, padding = 10, gap = 4) {
+            checkbox(label = "Fixed", checked = m.is_fixed, on_change = |on: bool| -> Msg { Msg::Fix })
+            text(format("{} notes", [int_to_str(m.notes.len())]))
+        }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        menu("File") {
+            item("Inspector", shortcut = "cmd+i", on_click = Msg::Inspect)
+            item("Turn", shortcut = "cmd+t", disabled = m.opened.len() == 0, on_click = Msg::Turn)
+        }
+        column(on_key = |k: Key| -> Maybe<Msg> { heard("main", k) }) {
+            for n in m.notes key n.id {
+                row { text(n.title) button(label = format("Open {}", [int_to_str(n.id)]), on_click = Msg::Open(n.id)) { text("Open") } }
+            }
+            button(on_click = Msg::Fill) { text("Fill") }
+        }
+        if m.has_inspector { inspector(m) }
+        for id in m.opened key id {
+            window(m.notes[place(m, id)].title, width = 100 * id, height = 300, on_close = Msg::Close(id), on_key = |k: Key| -> Maybe<Msg> { heard("note", k) }) {
+                input(label = format("Title {}", [int_to_str(id)]), value = m.notes[place(m, id)].title, on_input = |s: String| -> Msg { Msg::Title(id, s) })
+                textarea(label = format("Text {}", [int_to_str(id)]), value = m.notes[place(m, id)].text, on_input = |s: String| -> Msg { Msg::Text(id, s) }, width = percent(100))
+                row(flex_wrap = "wrap") { text("a", width = 120) text("b", width = 120) }
+                button(on_click = Msg::Ask) { text(format("Close all {}", [int_to_str(id)])) }
+                menu("Note") { item("Close note", shortcut = "cmd+e", on_click = Msg::Close(id)) }
+                if m.is_asking && id == 3 {
+                    dialog(label = "Close all?", on_close = Msg::Answer(false)) { column(width = 100, height = 40) { button(on_click = Msg::Answer(true)) { text("Yes") } } }
+                }
+            }
+        }
+        // One that nobody but the program can close.
+        if m.notes.len() == 0 { window("Empty") { text("nothing") } }
+    }
+}
+
+fn held(sign: str) -> Key { let mut k = std::ui::key(KeyCode::Text(str_from(sign))); k.command = true; k }
+
+fn main() {
+    let mut notes: Vec<Note> = Vec::new();
+    for i in 1..4 { notes.push(Note { id: i, title: format("Note {}", [int_to_str(i)]), text: str_from("") }); }
+    let mut w = std::ui::test::open_with(Model { notes: notes, opened: Vec::new(), has_inspector: false, is_fixed: false, is_asking: false, log: Vec::new() }, Inbox::new<Msg>(), update, view);
+    println(w.windows().len());
+    // Opening, by the model.
+    w.click("Open 3");
+    w.click("Open 2");
+    w.click("Open 3");
+    println(w.windows().join(", "));
+    print(w.show());
+    print(w.places());
+    print(w.spoken());
+    // Its own size is its start, and then the user has it. What asks for the width of a window means its own.
+    w.in_window("Note 3");
+    w.resize(500, 200);
+    println(w.place("a").y == w.place("b").y);
+    w.in_window("Note 2");
+    println(w.place("a").y == w.place("b").y);
+    w.in_window("");
+    // Each has a focus, and what one types in one is there in all.
+    w.focus("Title 3");
+    w.focus("Text 2");
+    w.focus("Open 1");
+    println(w.look("Title 3"));
+    w.type_into("Title 3", "Third");
+    w.type_into("Text 2", "two\nlines");
+    println(w.windows().join(", "), w.has_text("Third"), w.value("Text 2").len());
+    print(w.spoken());
+    // Another order moves no window.
+    let id = w.frame.id_of(w.find("Title 3"));
+    w.press("Title 3", held("t"));
+    println(w.windows().join(", "), w.frame.id_of(w.find("Title 3")) == id);
+    // Keys of what is outermost: those of the main window, and those of the one that is chosen.
+    w.press("", std::ui::key(KeyCode::Function(1)));
+    w.press("Text 2", std::ui::key(KeyCode::Function(2)));
+    w.in_window("Note 2");
+    w.press("", std::ui::key(KeyCode::Function(3)));
+    w.in_window("");
+    println(w.model.log.join(", "));
+    // A `dialog` stops only its own window.
+    w.click("Close all 3");
+    println(w.frame.is_usable(w.find("Title 3")), w.frame.is_usable(w.find("Yes")), w.frame.is_usable(w.find("Title 2")), w.frame.is_usable(w.find("Open 1")));
+    print(w.places());
+    w.type_into("Title 2", "Second");
+    w.close("Close all?");
+    // The user closes one, with its button and with an item of its own menu.
+    w.close_window("Third");
+    println(w.windows().join(", "));
+    w.open_menu("Text 2", "Close note");
+    println(w.windows().len());
+    w.click("Open 1");
+    w.press("Title 1", held("e"));
+    println(w.windows().len());
+    // One that does not go when the user wants that.
+    w.press("", held("i"));
+    w.click("Fixed");
+    w.close_window("Inspector");
+    println(w.windows().join(", "), w.model.log.join(", "));
+    w.click("Fixed");
+    w.close_window("Inspector");
+    println(w.windows().len(), w.has_text("Inspector is open"));
+    // The answer comes when the window that asked is gone.
+    w.click("Open 1");
+    w.click("Fill");
+    w.close_window("Note 1");
+    w.answer(true);
+    println(w.model.log.join(", "));
+    // All at once.
+    w.click("Open 1");
+    w.click("Open 2");
+    w.click("Open 3");
+    w.click("Close all 1");
+    w.click("Yes");
+    println(w.windows().len());
+    w.model.notes.clear();
+    w.refresh();
+    println(w.windows().join(", "), w.has_text("nothing"));
+    w.in_main_window();
+    println(w.has_text("nothing"));
+}

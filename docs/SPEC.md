@@ -573,7 +573,7 @@ open one in a [test](STDLIB.md#stdui).
 
 - `ui { }` is the result of a function or closure that returns a `std::ui::Ui<M>`, where `M` is the type of its messages.
   In the header of an `if`, `while`, `for` or `match`, `ui` is a variable.
-- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item` and `separator`. A function of the program with such a name
+- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `window`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item` and `separator`. A function of the program with such a name
   comes first. Properties are `name = value`, behind what has no name. There is no `;` between elements.
 - A function that returns a `Ui<M>` is a component. It can stand between elements and take a block, which goes to its last
   parameter of the type `Ui<M>`. Its arguments can have names, and one of the type `Maybe<T>` can be left out.
@@ -594,6 +594,10 @@ open one in a [test](STDLIB.md#stdui).
 - In a `menu` and a `select` are only `item`, `menu` and `separator`, also from `if`, `match`, `for` and components, and `item` and `separator` are
   nowhere else. Where a component hides that from the compiler, the running program stops. They have no box and take no room. An
   `item` whose `shortcut` is pressed is chosen, and the key does not go to `on_key`.
+- A `window` is another window of the program, and there as long as the view has it. It can only stand at the outermost level of what `view` gives, also in an `if`,
+  `match` or `for` there, or in a component that is used there. Elsewhere it is an error, and where a component hides that from the compiler, the running program
+  stops. Its first argument is its title. `width`, `height`, `min_width` and `min_height` are whole numbers of pixels, and count, with `glass`, `has_title_bar` and `resizable`, only
+  when it opens. It has no `label` and no `hidden`. [STDLIB](STDLIB.md#more-windows) says what belongs to each window.
 - What a block or a handler uses stays where it is: the code around it can still use it.
 - How often such a function runs is not specified, so it and all it calls must do nothing but compute: no printing, files,
   clock, random numbers, threads, tasks or code of other languages. A function that is handed on as a value counts as

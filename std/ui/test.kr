@@ -23,13 +23,17 @@ struct Window<S, M> {
     inbox: Inbox<M>,
     update: fn(&mut S, M, &Inbox<M>),
     view: fn(&S) -> Ui<M>,
+    /// Which window is looked in, by the number of its element: 0 for the main one, and `EVERYWHERE` for all.
+    inside: i64,
     /// Whether two rows of one `for` can have the same key, which is an error else.
     allow_equal_keys: bool,
-    /// The size of the window in pixels.
+    /// The size of the main window in pixels.
     width: i64,
     height: i64,
     picked: Selection,
 }
+
+const EVERYWHERE: i64 = -1;
 
 /// Where an element is in the window, in pixels.
 struct Place { x: f64, y: f64, width: f64, height: f64 }
@@ -40,13 +44,67 @@ fn open<S, M>(model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) -> Window<
 
 /// The same for `std::ui::run_with`.
 fn open_with<S, M>(model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) -> Window<S, M> {
-    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, allow_equal_keys: false, width: 800, height: 600, picked: std::ui::select::selection() };
+    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, inside: EVERYWHERE, allow_equal_keys: false, width: 800, height: 600, picked: std::ui::select::selection() };
     w.receive();
     w.refresh();
     w
 }
 
 impl<S, M> Window<S, M> {
+    /// The titles of the windows that are open besides the main one, in the order of the program.
+    fn windows(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for i in self.frame.windows() { if i > 0 { out.push(self.frame.text[self.frame.panes[i].node].clone()); } }
+        out
+    }
+
+    /// From now on elements are only looked for in the window with this title, and `press` with `""`, `focus` with `""`, `resize`, `select` and
+    /// `select_all` are about it. With `""` elements are found in all windows again, and these are about the main one.
+    fn in_window(&mut self, title: str) { self.look_in(if title == "" { EVERYWHERE } else { self.frame.id_of(self.titled(title)) }); }
+
+    /// The same for the main window alone.
+    fn in_main_window(&mut self) { self.look_in(0); }
+
+    fn look_in(&mut self, id: i64) {
+        self.inside = id;
+        self.picked = std::ui::select::selection();
+    }
+
+    /// Closes the window with this title, as its button and `cmd+w` do. Whether it goes is up to `update`.
+    fn close_window(&mut self, title: str) {
+        let n = self.titled(title);
+        assert(self.frame.panes[self.frame.pane_of(n)].can_close, format("the user cannot close the window `{}`, which has no `on_close`", [str_from(title)]));
+        self.send(n, std::ui::CLOSE, "", false);
+    }
+
+    fn titled(&self, title: str) -> i64 {
+        let mut found: Vec<i64> = Vec::new();
+        let mut titles: Vec<String> = Vec::new();
+        for i in self.frame.windows() {
+            if i == 0 { continue; }
+            let n = self.frame.panes[i].node;
+            titles.push(format("`{}`", [self.frame.text[n].clone()]));
+            if self.frame.text[n] == title { found.push(n); }
+        }
+        assert(found.len() == 1, format("{} windows have the title `{}`; there are: {}", [int_to_str(found.len()), str_from(title), if titles.len() == 0 { str_from("none") } else { titles.join(", ") }]));
+        found[0]
+    }
+
+    /// The place of the window that is looked in, or of the main one for all.
+    fn pane(&self) -> i64 {
+        if self.inside == EVERYWHERE { return 0; }
+        for i in 0..self.frame.panes.len() { if self.frame.panes[i].id == self.inside { return i; } }
+        assert(false, "the window that `in_window` was about is closed; `in_window(\"\")` looks in all again");
+        0
+    }
+
+    /// All elements that are not hidden, each before those in it, where they are looked for.
+    fn visible(&self) -> Vec<i64> {
+        let mut out: Vec<i64> = Vec::new();
+        collect(&self.frame, if self.inside == EVERYWHERE { self.frame.all_roots() } else { self.frame.roots_in(self.frame.panes[self.pane()].node) }, &mut out);
+        out
+    }
+
     /// Clicks the button or checkbox with this name. There has to be one.
     fn click(&mut self, name: str) {
         let all = self.named(name, true);
@@ -114,7 +172,7 @@ impl<S, M> Window<S, M> {
 
     fn dropdown(&self, name: str) -> i64 {
         let mut found: Vec<i64> = Vec::new();
-        for n in visible(&self.frame) { if self.frame.kind[n] == std::ui::SELECT && self.frame.label[n] == name { found.push(n); } }
+        for n in self.visible() { if self.frame.kind[n] == std::ui::SELECT && self.frame.label[n] == name { found.push(n); } }
         assert(found.len() == 1, format("{} `select`s are called `{}`", [int_to_str(found.len()), str_from(name)]));
         found[0]
     }
@@ -126,6 +184,7 @@ impl<S, M> Window<S, M> {
         self.frame.key_path.clear();
         let mut focused = -1;
         if name == "" {
+            self.frame.choose(self.pane());
             for n in self.frame.roots() { if !self.frame.is_hidden[n] { self.frame.key_path.push(n); } }
         } else {
             let mut all = self.named(name, true);
@@ -237,7 +296,7 @@ impl<S, M> Window<S, M> {
 
     fn scroller(&self, name: str) -> i64 {
         let mut found: Vec<i64> = Vec::new();
-        for n in visible(&self.frame) {
+        for n in self.visible() {
             if self.frame.label[n] == name && self.frame.can_scroll(n) { found.push(n); }
         }
         assert(found.len() == 1, format("{} elements that can be scrolled have the `label` `{}`", [int_to_str(found.len()), str_from(name)]));
@@ -255,21 +314,31 @@ impl<S, M> Window<S, M> {
         for i in 0..8 {
             (self.view)(&mut self.frame, 0, &self.model);
             look_at_pictures(&mut self.frame, false);
-            self.frame.arrange(self.width, self.height);
+            self.settle();
             if !self.frame.wants_rows { return; }
         }
         give_up();
     }
 
-    /// The same for a new window.
+    /// The same for new windows, each as large as the one that is there.
     fn fill(&self, f: &mut Frame<M>) {
         for i in 0..8 {
             (self.view)(f, 0, &self.model);
             look_at_pictures(f, false);
-            f.arrange(self.width, self.height);
+            arrange_all(f, &self.sizes());
             if !f.wants_rows { return; }
         }
         give_up();
+    }
+
+    /// How large each window is, in the order of the program.
+    fn sizes(&self) -> Vec<(i64, i64)> {
+        let mut out: Vec<(i64, i64)> = Vec::new();
+        for i in self.frame.windows() {
+            let is_new = self.frame.panes[i].width == 0;
+            out.push(if i == 0 { (self.width, self.height) } else if is_new { (self.frame.panes[i].size[0], self.frame.panes[i].size[1]) } else { (self.frame.panes[i].width, self.frame.panes[i].height) });
+        }
+        out
     }
 
     /// Brings the elements up to date after a change of `model` that no message made.
@@ -308,11 +377,16 @@ impl<S, M> Window<S, M> {
         let nodes = every(&self.frame);
         let others = every(&again);
         for i in 0..nodes.len() {
+            // Only an element with states is one of these.
+            if self.frame.states[nodes[i]] == 0 { continue; }
+            self.frame.choose_for(nodes[i]);
+            again.choose_for(others[i]);
             if self.frame.hovered == nodes[i] { again.point_at(others[i]); }
             if self.frame.pressed_on == nodes[i] { again.press_on(others[i]); }
             if self.frame.focused == nodes[i] { again.focus_on(others[i], true); }
         }
-        again.arrange(self.width, self.height);
+        self.frame.choose(0);
+        arrange_all(&mut again, &self.sizes());
         // What is on its way is where no new window has it.
         if self.frame.movers.len() > 0 { return; }
         let places = placed(&self.frame);
@@ -343,7 +417,7 @@ impl<S, M> Window<S, M> {
     /// Selects with the mouse from the start of one `text` to the end of another one, or of the same.
     /// Each is all of a text, or a part that only one has. They have to be in sight.
     fn select(&mut self, from: str, to: str) {
-        self.picked.learn(&self.frame);
+        self.learn();
         let (r, a, was) = self.selectable(from);
         let (q, start, b) = self.selectable(to);
         self.picked.select(&self.frame, r, a, q, b, false);
@@ -368,18 +442,24 @@ impl<S, M> Window<S, M> {
         (r, at, at + part.len())
     }
 
+    /// What is selected is of one window.
+    fn learn(&mut self) {
+        self.frame.choose(self.pane());
+        self.picked.learn(&self.frame);
+    }
+
     /// Selects all texts, as `cmd+a` does while nobody types.
-    fn select_all(&mut self) { self.picked.learn(&self.frame); self.picked.select_all(&self.frame); }
+    fn select_all(&mut self) { self.learn(); self.picked.select_all(&self.frame); }
 
     /// What `cmd+c` copies of what is selected, or `""`.
     fn selected(&mut self) -> String {
-        self.picked.learn(&self.frame);
+        self.learn();
         std::ui::select::copied(&self.frame, &self.picked, |f: &mut Frame<M>| { (self.view)(f, 0, &self.model); })
     }
 
     /// Whether some text on the window is exactly this.
     fn has_text(&self, text: str) -> bool {
-        let all = visible(&self.frame);
+        let all = self.visible();
         for n in all {
             if self.frame.kind[n] == std::ui::TEXT && self.frame.text[n] == text { return true; }
         }
@@ -407,10 +487,12 @@ impl<S, M> Window<S, M> {
     /// A line for each element: what it is, its name or text, and its properties.
     fn show(&self) -> String { shown(&self.frame) }
 
-    /// Gives the window another size, in pixels. It has 800 x 600 at first.
+    /// Gives the window another size, in pixels. The main one has 800 x 600 at first, and a `window` the size that it says.
     fn resize(&mut self, width: i64, height: i64) {
-        self.width = width;
-        self.height = height;
+        let i = self.pane();
+        self.frame.choose(i);
+        if i == 0 { self.width = width; self.height = height; } else { self.frame.arrange(width, height); }
+        self.frame.choose(0);
         self.refresh();
     }
 
@@ -422,7 +504,7 @@ impl<S, M> Window<S, M> {
 
     fn find(&self, name: str) -> i64 {
         let mut found: Vec<i64> = Vec::new();
-        let all = visible(&self.frame);
+        let all = self.visible();
         for n in all {
             let kind = self.frame.kind[n];
             if self.frame.label[n] == name || kind == std::ui::TEXT && self.frame.text[n] == name || kind == std::ui::BUTTON && name_of(&self.frame, n) == name || self.frame.label[n] == "" && drawn(&self.frame, n) == name { found.push(n); }
@@ -442,7 +524,8 @@ impl<S, M> Window<S, M> {
     fn hover(&mut self, name: str) {
         let n = self.target(name);
         self.frame.changed.clear();
-        self.frame.point_at(n);
+        // There is one pointer.
+        for i in 0..self.frame.panes.len() { self.frame.choose(i); self.frame.point_at(if n >= 0 && self.frame.is_here(n) { n } else { -1 }); }
         self.settle();
     }
 
@@ -450,6 +533,7 @@ impl<S, M> Window<S, M> {
     fn focus(&mut self, name: str) {
         let n = self.target(name);
         self.frame.changed.clear();
+        if n < 0 { self.frame.choose(self.pane()); } else { self.frame.choose_for(n); }
         self.frame.focus_on(n, true);
         self.settle();
     }
@@ -458,7 +542,7 @@ impl<S, M> Window<S, M> {
     fn hold(&mut self, name: str) {
         let n = self.target(name);
         self.frame.changed.clear();
-        self.frame.press_on(n);
+        for i in 0..self.frame.panes.len() { self.frame.choose(i); self.frame.press_on(if n >= 0 && self.frame.is_here(n) { n } else { -1 }); }
         self.settle();
     }
 
@@ -468,7 +552,11 @@ impl<S, M> Window<S, M> {
         self.refresh();
     }
 
-    fn settle(&mut self) { self.frame.arrange(self.width, self.height); }
+    fn settle(&mut self) {
+        self.frame.choose(0);
+        let sizes = self.sizes();
+        arrange_all(&mut self.frame, &sizes);
+    }
 
     fn target(&self, name: str) -> i64 {
         if name == "" { return -1; }
@@ -509,17 +597,26 @@ impl<S, M> Window<S, M> {
     /// A line for each element that is not hidden: what it is, its name, and how it looks.
     fn looks(&self) -> String {
         let mut out = str_from("");
-        look_lines(&self.frame, self.frame.roots(), 0, &mut out);
+        look_lines(&self.frame, self.frame.all_roots(), 0, &mut out);
         out
     }
 
     /// What a screen reader finds: a line for each element that says something, with its name and
     /// its state. Those in a `scroll`, a `list` or something with a `label` are in there.
-    fn spoken(&self) -> String { std::ui::reader::written(&std::ui::reader::items(&self.frame)) }
+    fn spoken(&self) -> String {
+        let mut out = str_from("");
+        for i in self.frame.windows() {
+            if self.inside != EVERYWHERE && self.frame.panes[i].id != self.inside { continue; }
+            let n = self.frame.panes[i].node;
+            if n >= 0 { str_push(out, format("window {}\n", [std::json::quote(self.frame.text[n])])); }
+            str_push(out, std::ui::reader::written(&std::ui::reader::items_in(&self.frame, n), if n < 0 { 0 } else { 1 }));
+        }
+        out
+    }
 
     fn named(&self, name: str, buttons: bool) -> Vec<i64> {
         let mut out: Vec<i64> = Vec::new();
-        let all = visible(&self.frame);
+        let all = self.visible();
         for n in all {
             if is_wanted(&self.frame, n, buttons) && name_of(&self.frame, n) == name { out.push(n); }
         }
@@ -528,7 +625,7 @@ impl<S, M> Window<S, M> {
 
     fn names(&self, buttons: bool) -> String {
         let mut out: Vec<String> = Vec::new();
-        let all = visible(&self.frame);
+        let all = self.visible();
         for n in all {
             if is_wanted(&self.frame, n, buttons) { out.push(format("`{}`", [name_of(&self.frame, n)])); }
         }
@@ -545,19 +642,24 @@ fn look_at_pictures<M>(f: &mut Frame<M>, all: bool) {
     }
 }
 
+/// Lays out all windows, which have these sizes in the order of the program.
+fn arrange_all<M>(f: &mut Frame<M>, sizes: &Vec<(i64, i64)>) {
+    let all = f.windows();
+    for i in 0..all.len() {
+        f.choose(all[i]);
+        let (w, h) = sizes[i];
+        f.arrange(w, h);
+    }
+    f.relinked.clear();
+    f.choose(0);
+}
+
 fn give_up() {
     assert(false, "a `list` is higher or lower with each run of the view; give it a `height`, or `flex_grow` in something with a height");
 }
 
 fn is_wanted<M>(f: &Frame<M>, n: i64, buttons: bool) -> bool {
     if buttons { f.kind[n] == std::ui::BUTTON || f.kind[n] == std::ui::CHECKBOX } else { f.kind[n] == std::ui::SELECT || std::ui::is_typed_in(f.kind[n]) }
-}
-
-/// All elements that are not hidden, each before those in it.
-fn visible<M>(f: &Frame<M>) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec::new();
-    collect(f, f.roots(), &mut out);
-    out
 }
 
 fn collect<M>(f: &Frame<M>, level: Vec<i64>, out: &mut Vec<i64>) {
@@ -591,12 +693,12 @@ fn drawn<M>(f: &Frame<M>, n: i64) -> String {
 
 /// The name of an element in a list of all: the text, the `label`, or what it shows.
 fn called<M>(f: &Frame<M>, n: i64) -> String {
-    if f.kind[n] == std::ui::TEXT { f.text[n].clone() } else if f.label[n] == "" { drawn(f, n) } else { f.label[n].clone() }
+    if f.kind[n] == std::ui::TEXT || f.kind[n] == std::ui::WINDOW { f.text[n].clone() } else if f.label[n] == "" { drawn(f, n) } else { f.label[n].clone() }
 }
 
 fn shown<M>(f: &Frame<M>) -> String {
     let mut out = str_from("");
-    lines(f, f.roots(), 0, &mut out);
+    lines(f, f.all_roots(), 0, &mut out);
     out
 }
 
@@ -611,7 +713,7 @@ fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
             continue;
         }
         str_push(out, kind_name(kind));
-        if kind == std::ui::TEXT { str_push(out, format(" {}", [std::json::quote(f.text[n])])); }
+        if kind == std::ui::TEXT || kind == std::ui::WINDOW { str_push(out, format(" {}", [std::json::quote(f.text[n])])); }
         if kind == std::ui::ICON || kind == std::ui::IMAGE { str_push(out, format(" {}", [std::json::quote(drawn(f, n))])); }
         if f.label[n] != "" { str_push(out, format(" label={}", [std::json::quote(f.label[n])])); }
         if std::ui::is_typed_in(kind) || kind == std::ui::SELECT { str_push(out, format(" value={}", [std::json::quote(f.text[n])])); }
@@ -630,7 +732,7 @@ fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
 
 fn placed<M>(f: &Frame<M>) -> String {
     let mut out = str_from("");
-    place_lines(f, f.roots(), 0, &mut out);
+    place_lines(f, f.all_roots(), 0, &mut out);
     out
 }
 
@@ -651,7 +753,7 @@ fn place_lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
 /// All elements that have a box, also those that are hidden.
 fn every<M>(f: &Frame<M>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::new();
-    collect_all(f, f.roots(), &mut out);
+    collect_all(f, f.all_roots(), &mut out);
     out
 }
 
@@ -717,6 +819,7 @@ fn kind_name(kind: i64) -> str {
         18 => "item",
         19 => "separator",
         20 => "dialog",
+        21 => "window",
         _ => "?",
     }
 }

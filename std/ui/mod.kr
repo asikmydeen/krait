@@ -71,6 +71,8 @@ const ROLL: i64 = 11;
 const AREA: i64 = 14;
 /// `dialog`: it lies over the whole window, and nothing else can be used while it is there.
 const DIALOG: i64 = 20;
+/// `window`: another window, with all that is in it. It is always one of the outermost elements.
+const WINDOW: i64 = 21;
 const ICON: i64 = 12;
 const IMAGE: i64 = 13;
 const SELECT: i64 = 15;
@@ -119,6 +121,8 @@ fn key(code: KeyCode) -> Key { Key { code: code, shift: false, control: false, a
 /// What one sees through the window where nothing is drawn: a color, the frosted glass of the system,
 /// or its clear glass, which it has from macOS 26 on.
 enum Glass { None, Frosted, Clear }
+
+fn glass_number(glass: &Glass) -> i64 { match glass { Glass::None => 0, Glass::Frosted => 1, Glass::Clear => 2 } }
 
 /// How a window is, for `run_as`: `let mut o = std::ui::options("Notes"); o.width = 600;`.
 struct Options {
@@ -227,6 +231,34 @@ impl<M> Inbox<M> {
     }
 }
 
+/// What belongs to one window: how large it is, in pixels, what the pointer and the focus are on there, and whether something in it
+/// is on its way. The first is the main one, for which `node` is -1 and `id` 0.
+struct Pane {
+    node: i64,
+    id: i64,
+    width: i64,
+    height: i64,
+    hovered: i64,
+    focused: i64,
+    pressed_on: i64,
+    then: i64,
+    is_moving: bool,
+    /// How it opens: its size, and that which it has at least.
+    size: [i64; 2],
+    least: [i64; 2],
+    /// 0, or 1 for frosted and 2 for clear glass.
+    glass: i64,
+    has_bar: bool,
+    can_resize: bool,
+    /// Whether the program wants to know when the user closes it. Else nobody can.
+    can_close: bool,
+}
+
+fn pane(node: i64, id: i64) -> Pane {
+    let o = options("");
+    Pane { node: node, id: id, width: 0, height: 0, hovered: -1, focused: -1, pressed_on: -1, then: 0, is_moving: false, size: [o.width, o.height], least: [o.least_width, o.least_height], glass: 0, has_bar: true, can_resize: true, can_close: false }
+}
+
 /// The rows of one `for`: their keys, and the block of each.
 struct Rows {
     keys: Vec<i64>,
@@ -241,7 +273,7 @@ struct Rows {
     slot: i64,
 }
 
-/// The elements of a window. A node is an element, and a column holds one property of all.
+/// The elements of all windows. A node is an element, and a column holds one property of all.
 /// A block is what one `{ }` of the program made: nodes that follow each other, and slots,
 /// each for something in there that can change.
 struct Frame<M> {
@@ -316,7 +348,13 @@ struct Frame<M> {
     made: i64,
     was_made: bool,
 
-    // Where everything is, once somebody asked: a box for each node, behind that of the window.
+    /// The windows, the main one first, and which of them is meant now: `window` is its element, or -1. What it has in there is out here
+    /// meanwhile, in the fields with these names. `choose` takes another one.
+    panes: Vec<Pane>,
+    pane: i64,
+    window: i64,
+
+    // Where everything is, once somebody asked: a box for each node, behind that of the main window.
     boxes: Boxes,
     has_boxes: bool,
     width: i64,
@@ -324,7 +362,7 @@ struct Frame<M> {
     table: Table,
     /// `DARK` and `LESS_MOTION`, for all elements.
     settings: i64,
-    /// The elements under the pointer, that has the focus, and that is pressed, or -1.
+    /// The elements of this window that are under the pointer, that has the focus, and that is pressed, or -1.
     hovered: i64,
     focused: i64,
     pressed_on: i64,
@@ -345,7 +383,7 @@ struct Frame<M> {
     now: i64,
     then: i64,
     is_timed: bool,
-    /// Whether the next frame will be another one by itself.
+    /// Whether the next frame of this window will be another one by itself.
     is_moving: bool,
     /// Whether there was ever something with a `transform` or a `perspective`.
     has_moves: bool,
@@ -408,6 +446,8 @@ fn frame<M>() -> Frame<M> {
     held.push(-1);
     let mut holder: Vec<i64> = Vec::new();
     holder.push(-1);
+    let mut panes: Vec<Pane> = Vec::new();
+    panes.push(pane(-1, 0));
     Frame<M> {
         kind: Vec::new(), first: Vec::new(), last: Vec::new(), next: Vec::new(), parent: Vec::new(), block_of: Vec::new(), hole_slot: Vec::new(),
         text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(), columns: Vec::new(), row_height: Vec::new(), total: Vec::new(), row_from: Vec::new(), row_to: Vec::new(), top: Vec::new(), left: Vec::new(), class: Vec::new(), style: Vec::new(), look: Vec::new(), own: Vec::new(), states: Vec::new(),
@@ -415,7 +455,7 @@ fn frame<M>() -> Frame<M> {
         site: Vec::new(), base: Vec::new(), count: Vec::new(), slots: Vec::new(), home: Vec::new(), born: Vec::new(), births: 1, tail: Vec::new(),
         spare: Vec::new(),
         held: held, holder: holder, lists: Vec::new(), spare_lists: Vec::new(),
-        changed: Vec::new(), made: -1, was_made: false,
+        changed: Vec::new(), made: -1, was_made: false, panes: panes, pane: 0, window: -1,
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false, has_blends: false,
@@ -516,7 +556,8 @@ impl<M> Frame<M> {
         self.kind[n] = kind;
         self.parent[n] = parent;
         if kind == ROLL { self.rolls.push(n); }
-        if kind == DIALOG { self.dialogs.push(n); self.relinked.push(-1); }
+        if kind == DIALOG { self.dialogs.push(n); self.relinked.push(self.window_of(n)); }
+        if kind == WINDOW { self.add_window(n); }
         if kind == SELECT || std::ui::menu::is_part(kind) { self.has_menus = true; }
         if kind == AREA { self.columns[n] = 3; self.areas.push(n); self.papers.push(std::ui::edit::paper()); }
         if kind == IMAGE { self.has_images = true; }
@@ -559,10 +600,7 @@ impl<M> Frame<M> {
         let base = self.base[b];
         for n in base..base + self.count[b] {
             if self.states[n] != 0 {
-                // What is around it is not under the pointer any more either.
-                if self.hovered == n { self.point_at(-1); }
-                if self.focused == n { self.focus_on(-1, false); }
-                if self.pressed_on == n { self.press_on(-1); }
+                self.leave(n);
                 self.states[n] = 0;
             }
             self.top[n] = 0;
@@ -575,7 +613,8 @@ impl<M> Frame<M> {
                 self.areas.remove(i);
                 self.papers.remove(i);
             }
-            if self.kind[n] == DIALOG { self.dialogs.remove(self.dialogs.index_of(n)); self.relinked.push(-1); }
+            if self.kind[n] == DIALOG { self.dialogs.remove(self.dialogs.index_of(n)); self.relinked.push(self.window_of(n)); }
+            if self.kind[n] == WINDOW { self.drop_window(n); }
             if self.kind[n] == ROLL {
                 self.rolls.remove(self.rolls.index_of(n));
                 self.total[n] = 0;
@@ -587,6 +626,18 @@ impl<M> Frame<M> {
         }
         let site = self.site[b];
         self.spare[site].push(b);
+    }
+
+    /// `n` is gone, so what is around it is not under the pointer any more either.
+    fn leave(&mut self, n: i64) {
+        let now = self.pane;
+        for i in 0..self.panes.len() {
+            if self.panes.len() > 1 { self.choose(i); }
+            if self.hovered == n { self.point_at(-1); }
+            if self.focused == n { self.focus_on(-1, false); }
+            if self.pressed_on == n { self.press_on(-1); }
+        }
+        self.choose(now);
     }
 
     fn drop_list(&mut self, slot: i64) {
@@ -630,6 +681,95 @@ impl<M> Frame<M> {
 
     fn rows_to(&self, n: i64) -> i64 { self.row_to[n] }
 
+    // The windows of the program. With only the main one, nothing here goes through anything.
+
+    fn add_window(&mut self, n: i64) {
+        let up = self.around(n);
+        if up >= 0 { assert(false, format("a `window` is in a `{}`, and can only stand at the outermost level of what `view` gives", [str_from(std::ui::test::kind_name(self.kind[up]))])); }
+        let mut p = pane(n, self.id_of(n));
+        p.then = self.now;
+        self.panes.push(p);
+    }
+
+    fn drop_window(&mut self, n: i64) {
+        let i = self.pane_of(n);
+        if i == self.pane { self.choose(0); }
+        self.panes.remove(i);
+        if self.pane > i { self.pane -= 1; }
+    }
+
+    /// The place of the window `n` among all.
+    fn pane_of(&self, n: i64) -> i64 {
+        for i in 0..self.panes.len() { if self.panes[i].node == n { return i; } }
+        -1
+    }
+
+    /// The `window` that `n` is in, or -1 for the main one.
+    fn window_of(&self, n: i64) -> i64 {
+        if self.panes.len() == 1 { return -1; }
+        let mut at = n;
+        while at >= 0 && self.kind[at] != WINDOW { at = self.around(at); }
+        at
+    }
+
+    /// Whether `n` is in the window that is meant now.
+    fn is_here(&self, n: i64) -> bool { self.panes.len() == 1 || self.window_of(n) == self.window }
+
+    /// From now on the window at this place is meant, by all that is about one of them.
+    fn choose(&mut self, to: i64) {
+        let i = self.pane;
+        if i == to { return; }
+        self.panes[i].width = self.width;
+        self.panes[i].height = self.height;
+        self.panes[i].hovered = self.hovered;
+        self.panes[i].focused = self.focused;
+        self.panes[i].pressed_on = self.pressed_on;
+        self.panes[i].then = self.then;
+        self.panes[i].is_moving = self.is_moving;
+        self.pane = to;
+        self.window = self.panes[to].node;
+        self.width = self.panes[to].width;
+        self.height = self.panes[to].height;
+        self.hovered = self.panes[to].hovered;
+        self.focused = self.panes[to].focused;
+        self.pressed_on = self.panes[to].pressed_on;
+        self.then = self.panes[to].then;
+        self.is_moving = self.panes[to].is_moving;
+    }
+
+    /// Chooses the window that `n` is in.
+    fn choose_for(&mut self, n: i64) { if self.panes.len() > 1 { self.choose(self.pane_of(self.window_of(n))); } }
+
+    /// The places of all windows in the order of the program, the main one first.
+    fn windows(&self) -> Vec<i64> {
+        let mut out: Vec<i64> = Vec::new();
+        out.push(0);
+        if self.panes.len() > 1 { for n in self.all_roots() { if self.kind[n] == WINDOW { out.push(self.pane_of(n)); } } }
+        out
+    }
+
+    /// Which windows have something that is new, by their places. Whoever has arranged all of these says so with `settled`.
+    fn touched(&self) -> Vec<bool> {
+        let mut out: Vec<bool> = Vec::new();
+        for i in 0..self.panes.len() { out.push(false); }
+        if self.panes.len() == 1 { out[0] = self.changed.len() + self.relinked.len() > 0; return out; }
+        for n in self.changed { let i = self.pane_of(self.window_of(n)); if i >= 0 { out[i] = true; } }
+        for n in self.relinked { let i = self.pane_of(self.window_of(n)); if i >= 0 { out[i] = true; } }
+        out
+    }
+
+    fn settled(&mut self) {
+        self.changed.clear();
+        self.relinked.clear();
+    }
+
+    /// How high the window of `n` is, whichever is meant now.
+    fn height_of(&self, n: i64) -> i64 {
+        if self.panes.len() == 1 { return self.height; }
+        let i = self.pane_of(self.window_of(n));
+        if i == self.pane || i < 0 { self.height } else { self.panes[i].height }
+    }
+
     /// The rows of `list` `n` that can be seen where it was the last time. Before that it could
     /// be as high as the window.
     fn rows_in_sight(&self, n: i64) -> (i64, i64) {
@@ -639,8 +779,9 @@ impl<M> Frame<M> {
             return if at >= 0 { (0, self.total[n]) } else { (min(self.rows_only[0], self.total[n]), min(self.rows_only[1], self.total[n])) };
         }
         let high = max(self.row_height[n], 1) * std::ui::layout::PIXEL;
+        let window = self.height_of(n) * std::ui::layout::PIXEL;
         let mut from = 0;
-        let mut to = self.height * std::ui::layout::PIXEL;
+        let mut to = window;
         if self.has_boxes && n + 1 < self.boxes.first.len() && self.boxes.placed[n + 1].is_known {
             let e = self.edges(n);
             from = 0;
@@ -648,7 +789,7 @@ impl<M> Frame<M> {
             // What is cut off by the window, or by something around it that scrolls.
             let mut at = self.around(n);
             let mut above = 0;
-            let mut below = self.height * std::ui::layout::PIXEL;
+            let mut below = window;
             while at >= 0 && self.kind[at] != DIALOG {
                 if self.can_scroll(at) {
                     let o = self.edges(at);
@@ -825,6 +966,27 @@ impl<M> Frame<M> {
     /// What is in an `input`.
     fn set_value(&mut self, n: i64, text: str) { self.set_text(n, text); }
 
+    /// The title of a `window`.
+    fn set_title(&mut self, n: i64, text: str) { self.set_text(n, text); }
+
+    // How a `window` opens. Later the user has it, so none of these notes a change.
+
+    fn set_window_width(&mut self, n: i64, pixels: i64) { let i = self.pane_of(n); self.panes[i].size[0] = max(pixels, 1); }
+
+    fn set_window_height(&mut self, n: i64, pixels: i64) { let i = self.pane_of(n); self.panes[i].size[1] = max(pixels, 1); }
+
+    fn set_window_min_width(&mut self, n: i64, pixels: i64) { let i = self.pane_of(n); self.panes[i].least[0] = max(pixels, 1); }
+
+    fn set_window_min_height(&mut self, n: i64, pixels: i64) { let i = self.pane_of(n); self.panes[i].least[1] = max(pixels, 1); }
+
+    fn set_window_glass(&mut self, n: i64, glass: Glass) { let i = self.pane_of(n); self.panes[i].glass = glass_number(&glass); }
+
+    fn set_window_has_title_bar(&mut self, n: i64, on: bool) { let i = self.pane_of(n); self.panes[i].has_bar = on; }
+
+    fn set_window_resizable(&mut self, n: i64, on: bool) { let i = self.pane_of(n); self.panes[i].can_resize = on; }
+
+    fn can_close(&mut self, n: i64) { let i = self.pane_of(n); self.panes[i].can_close = true; }
+
     fn set_label(&mut self, n: i64, text: str) {
         if self.label[n] != text { self.label[n] = str_from(text); self.changed.push(n); }
     }
@@ -958,7 +1120,8 @@ impl<M> Frame<M> {
 
     // Where it is.
 
-    /// Lays out the window with this size, in pixels, after everything in `changed`.
+    /// Lays out the window that is meant now with this size, in pixels, after everything in `changed` that is in there. With several windows that
+    /// stays, as the others need it too, until `settled`.
     fn arrange(&mut self, w: i64, h: i64) {
         let is_first = !self.has_boxes;
         if is_first {
@@ -971,6 +1134,7 @@ impl<M> Frame<M> {
             self.is_linked.push(false);
             self.relinked.push(-1);
         }
+        let is_alone = self.panes.len() == 1;
         while self.boxes.first.len() <= self.kind.len() {
             let n = self.boxes.add(0);
             self.font_of.push(-1);
@@ -982,12 +1146,11 @@ impl<M> Frame<M> {
         self.width = w;
         self.height = h;
         if is_resized && !is_first && (self.table.has_widths || self.table.has_window) {
-            if self.table.has_window { self.forget(); }
             self.dress_all();
         } else {
             for i in 0..self.changed.len() {
                 let n = self.changed[i];
-                if self.kind[n] != HOLE && self.kind[n] != LIST { self.dress(n); }
+                if self.kind[n] != HOLE && self.kind[n] != LIST && (is_alone || self.window_of(n) == self.window) { self.dress(n); }
             }
         }
         let passed = self.now - self.then;
@@ -996,14 +1159,15 @@ impl<M> Frame<M> {
         for i in 0..self.relinked.len() {
             let mut n = self.relinked[i];
             if n >= 0 && (self.kind[n] == HOLE || self.kind[n] == LIST) { n = self.around(n); }
+            if !is_alone && self.window_of(n) != self.window { continue; }
             // Many rows are in one element.
             if !self.is_linked[n + 1] { self.is_linked[n + 1] = true; self.relink(n); }
             self.relinked[i] = n;
         }
         for i in 0..self.relinked.len() { self.is_linked[self.relinked[i] + 1] = false; }
-        self.relinked.clear();
+        if is_alone { self.relinked.clear(); }
         if self.new_selects.len() > 0 { std::ui::menu::fit(self); }
-        self.boxes.arrange(0, w * std::ui::layout::PIXEL, h * std::ui::layout::PIXEL);
+        self.boxes.arrange(self.window + 1, w * std::ui::layout::PIXEL, h * std::ui::layout::PIXEL);
         let mut there = 0;
         while there < self.scrollers.len() {
             if self.can_scroll(self.scrollers[there]) { there += 1; } else { self.forget_scroller(there); }
@@ -1021,11 +1185,8 @@ impl<M> Frame<M> {
         self.look_for_rows();
     }
 
-    /// Lengths that are a part of the window are in what was made for the old size.
-    fn forget(&mut self) {
-        self.style_ids = Map::new();
-        self.look_ids = Map::new();
-    }
+    /// Lengths can be a part of the window. Then what is made for one size of it is for no other: this tells them apart.
+    fn sized(&self) -> i64 { if self.table.has_window { (self.width % 32768 * 32768 + self.height % 32768) * 4294967296 } else { 0 } }
 
     fn dress_all(&mut self) {
         let all = self.roots();
@@ -1116,7 +1277,7 @@ impl<M> Frame<M> {
         self.font_of[n] = font;
 
         let color = self.fonts[font].color;
-        let look_key = ((kind * 2 + (if has_class { 1 } else { 0 })) * 2048 + start, rows[2], rows[5], rows[8], own, color);
+        let look_key = ((kind * 2 + (if has_class { 1 } else { 0 })) * 2048 + start, rows[2], rows[5], rows[8], own + self.sized(), color);
         let mut look = self.look_ids.get_or(look_key, -1);
         if look < 0 {
             let mut l = base_look(if has_class { 0 } else { kind }, start, color);
@@ -1135,7 +1296,7 @@ impl<M> Frame<M> {
         self.shown[n] = look;
 
         let has_font = kind == TEXT || is_typed_in(kind) || kind == ICON || kind == SELECT;
-        let key = (kind * 2 + (if has_class { 1 } else { 0 }), self.gap[n], self.padding[n], if kind == IMAGE { self.natural[n][0] * 2 * MOST_WIDE + self.natural[n][1] } else { self.columns[n] }, rows[0], rows[3], rows[6], own, if has_font { font } else { 0 });
+        let key = (kind * 2 + (if has_class { 1 } else { 0 }), self.gap[n], self.padding[n], if kind == IMAGE { self.natural[n][0] * 2 * MOST_WIDE + self.natural[n][1] } else { self.columns[n] }, rows[0], rows[3], rows[6], own + self.sized(), if has_font { font } else { 0 });
         let mut s = self.style_ids.get_or(key, -1);
         if s < 0 {
             let h = self.height * std::ui::layout::PIXEL;
@@ -1174,7 +1335,7 @@ impl<M> Frame<M> {
         }
         // A `select` gets its text once all its items are known.
         let is_text = kind == TEXT || kind == SELECT;
-        let is_gone = self.is_hidden[n] || !self.is_there[s];
+        let is_gone = (self.is_hidden[n] || !self.is_there[s]) && kind != WINDOW;
         if self.boxes.style[b] != s || self.boxes.is_text[b] != is_text || self.boxes.is_gone[b] != is_gone || kind == TEXT && self.boxes.text[b] != self.text[n] {
             self.boxes.style[b] = s;
             self.boxes.is_text[b] = is_text;
@@ -1218,7 +1379,7 @@ impl<M> Frame<M> {
         let mut out: Vec<i64> = Vec::new();
         if !self.has_images { return out; }
         if all {
-            self.images_in(&self.roots(), &mut out);
+            self.images_in(&self.all_roots(), &mut out);
         } else {
             for n in self.changed { if self.kind[n] == IMAGE { out.push(n); } }
         }
@@ -1288,7 +1449,10 @@ impl<M> Frame<M> {
         if settings == self.settings { return; }
         self.settings = settings;
         self.font_ids = Map::new();
-        if self.has_boxes { self.dress_all(); }
+        if !self.has_boxes { return; }
+        let now = self.pane;
+        for i in 0..self.panes.len() { self.choose(i); self.dress_all(); }
+        self.choose(now);
     }
 
     /// Whether it is not hidden, neither by `hidden` nor by its classes.
@@ -1297,6 +1461,7 @@ impl<M> Frame<M> {
     /// Puts the boxes of what is in `n` behind each other, or those of the outermost elements.
     fn relink(&mut self, n: i64) {
         let mut all = if n < 0 { self.on_top() } else { self.without_dialogs(self.inside(n)) };
+        if n >= 0 && self.kind[n] == WINDOW { all.extend(&self.dialogs_in(n)); }
         if self.has_menus { all = std::ui::menu::with_box(self, n, all); }
         let b = n + 1;
         let mut before = -1;
@@ -1362,35 +1527,57 @@ impl<M> Frame<M> {
         all
     }
 
-    /// What is directly in the window: a `dialog` is that, wherever the program has it.
+    /// What is directly in the window that is meant: a `dialog` is that, wherever the program has it. Of a `window` it is that itself, which
+    /// has its dialogs in it.
     fn on_top(&self) -> Vec<i64> {
+        if self.window >= 0 { return self.roots(); }
         let mut all = self.without_dialogs(self.roots());
-        all.extend(&self.dialogs);
+        if self.panes.len() == 1 { all.extend(&self.dialogs); } else { all.extend(&self.dialogs_in(-1)); }
         all
     }
+
+    /// The `dialog`s of a `window`, or with -1 of the main one.
+    fn dialogs_in(&self, window: i64) -> Vec<i64> { self.dialogs.filter(|n: i64| -> bool { self.window_of(n) == window }) }
 
     fn without_dialogs(&self, all: Vec<i64>) -> Vec<i64> {
         if self.dialogs.len() == 0 { return all; }
         all.filter(|n: i64| -> bool { self.kind[n] != DIALOG })
     }
 
-    /// The `dialog` that has to be closed before anything else can be used, or -1.
-    fn modal(&self) -> i64 {
+    /// The `dialog` that has to be closed before anything else in this window can be used, or -1.
+    fn modal(&self) -> i64 { self.modal_in(self.window) }
+
+    fn modal_in(&self, window: i64) -> i64 {
         let mut i = self.dialogs.len() - 1;
-        while i >= 0 { if self.is_shown(self.dialogs[i]) { return self.dialogs[i]; } i -= 1; }
+        while i >= 0 { if self.is_shown(self.dialogs[i]) && (self.panes.len() == 1 || self.window_of(self.dialogs[i]) == window) { return self.dialogs[i]; } i -= 1; }
         -1
     }
 
-    /// Whether `n` can be used: it is in the `dialog` that is open.
+    /// Whether `n` can be used: it is in the `dialog` that is open in its window.
     fn is_usable(&self, n: i64) -> bool {
-        let m = self.modal();
+        let m = self.modal_in(self.window_of(n));
         let mut at = n;
         while at >= 0 && at != m { at = self.around(at); }
         at == m
     }
 
-    /// The outermost elements.
-    fn roots(&self) -> Vec<i64> {
+    /// The outermost elements of the window that is meant. A `window` is the only one of its own.
+    fn roots(&self) -> Vec<i64> { self.roots_in(self.window) }
+
+    fn roots_in(&self, window: i64) -> Vec<i64> {
+        if window < 0 { return self.main_roots(); }
+        let mut all: Vec<i64> = Vec::new();
+        all.push(window);
+        all
+    }
+
+    fn main_roots(&self) -> Vec<i64> {
+        let all = self.all_roots();
+        if self.panes.len() == 1 { all } else { all.filter(|n: i64| -> bool { self.kind[n] != WINDOW }) }
+    }
+
+    /// The outermost elements of the program, with each `window`.
+    fn all_roots(&self) -> Vec<i64> {
         let mut all: Vec<i64> = Vec::new();
         self.level_of(self.held[0], &mut all);
         all

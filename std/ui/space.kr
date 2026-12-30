@@ -74,9 +74,10 @@ fn has_blend_in<M>(f: &Frame<M>, n: i64) -> bool {
 /// those with a `z-index` above 0. Only the boxes of one element are compared.
 fn level_of<M>(f: &Frame<M>, c: i64) -> i64 {
     let l = f.shown[c - 1];
-    if f.looks[l].has_level && f.looks[l].level != 0 { return if f.looks[l].level < 0 { f.looks[l].level } else { f.looks[l].level + 1 }; }
+    if f.looks[l].has_level && f.looks[l].level != 0 && f.kind[c - 1] != std::ui::DIALOG { return if f.looks[l].level < 0 { f.looks[l].level } else { f.looks[l].level + 1 }; }
     let s = f.boxes.style[c];
-    if f.boxes.styles[s].is_absolute || f.boxes.styles[s].is_relative { return 1; }
+    // In a `window` too, a `dialog` is above everything.
+    if f.boxes.styles[s].is_absolute || f.boxes.styles[s].is_relative { return if f.kind[c - 1] == std::ui::DIALOG { NO_LEVEL - 1 } else { 1 }; }
     if is_context(f, c - 1) { 1 } else { 0 }
 }
 
@@ -98,7 +99,7 @@ fn next_level<M>(f: &Frame<M>, n: i64, past: i64) -> i64 {
 fn upto<M>(f: &Frame<M>, n: i64) -> Space {
     if !f.has_moves { return same(); }
     let e = f.edges(n);
-    let up = if f.kind[n] == std::ui::DIALOG { -1 } else { f.around(n) };
+    let up = if f.kind[n] == std::ui::DIALOG { f.window_of(n) } else { f.around(n) };
     if up < 0 { return of(f, n, e[0], e[1], &same()); }
     let own = upto(f, up);
     let o = f.edges(up);

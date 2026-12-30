@@ -174,6 +174,7 @@ static film_of* film_open(uint8_t* bytes, size_t n) {
 }
 
 static void film_put(film_bytes* b, const void* p, size_t n) {
+    if (!n) return;
     if (b->n + n > b->room) {
         b->room = (b->n + n) * 2;
         b->p = realloc(b->p, b->room);

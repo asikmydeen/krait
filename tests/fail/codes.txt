@@ -205,6 +205,7 @@ ui_select E_UI E_UI_STYLE
 ui_syntax E_SYNTAX
 ui_types E_CHECK E_TYPE_MISMATCH
 ui_unnamed_type E_UI
+ui_window E_UI
 unit_as_int E_TYPE_MISMATCH
 unit_order E_CHECK
 unit_pattern E_SYNTAX

@@ -1,0 +1,36 @@
+window 0 Notes, 900 x 640, has the focus
+open 0
+open 1
+window 0 Notes, 900 x 640
+window 1 One, 300 x 160
+window 2 Two, 300 x 180, has the focus
+note 0 One!
+key One! f1
+key Two f2
+key main f3
+window 0 Notes, 900 x 640, has the focus
+window 1 One!, 300 x 160
+window 2 Two, 300 x 180
+window 0 Notes, 900 x 640, has the focus
+window 1 One!, 300 x 160
+window 2 Two, 400 x 260
+answer false
+note 1 Two+
+answer false
+opens
+  Close it
+close 0
+window 0 Notes, 900 x 640, has the focus
+window 1 Two+, 400 x 260
+asks Sure?
+close 1
+sure false
+window 0 Notes, 900 x 640, has the focus
+stubborn true
+hide
+window 0 Notes, 900 x 640
+window 1 Inspector, 240 x 120, has the focus
+stubborn false
+hide
+window 0 Notes, 900 x 640, has the focus
+end

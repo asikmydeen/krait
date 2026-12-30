@@ -503,6 +503,7 @@ text "saved 1 times"
 | `scroll` | | `horizontal`, `gap`, `padding`; may be smaller than what is in it, which keeps its size. With `horizontal = true` things are next to each other, as in a `row` |
 | `list` | | `row_height`, `padding`; one `for` with rows of that height in pixels, which can be a million, see below |
 | `dialog` | | `gap`, `padding`, `on_close`; needs a `label`. It lies over the whole window, wherever the view has it, with what is in it in the middle, and nothing else can be used until it goes. See below |
+| `window` | the title | `width`, `height`, `min_width`, `min_height`, `glass`, `has_title_bar`, `resizable`, `gap`, `padding`, `on_close`. Another window, [see below](#more-windows) |
 | `text` | the text | |
 | `button` | | `disabled`, `on_click`; needs a `text` in it or a `label` |
 | `input` | | `value`, `placeholder`, `disabled`, `on_input`, `on_submit`; needs a `label` |
@@ -595,6 +596,70 @@ A `dialog` is there as long as the view has it: `if m.is_asking { dialog(label =
 its content send `on_close`. It takes the focus, and gives it back when it goes. Without classes the window behind it is darker; with
 `class` that is up to them, as in `"bg-black/30 backdrop-blur-sm"`.
 
+#### More windows
+
+A `window` is an element of `view` as others are, at the outermost level. The model says which there are:
+
+```krait
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { notes: Vec<String>, open: Vec<i64>, has_help: bool }
+enum Msg { Open(i64), Close(i64), Write(i64, String), Help(bool) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Open(i) => { if !m.open.contains(i) { m.open.push(i); } }
+        Msg::Close(i) => { m.open.remove(m.open.index_of(i)); }
+        Msg::Write(i, text) => { m.notes[i] = text; }
+        Msg::Help(on) => { m.has_help = on; }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        for i in 0..m.notes.len() { button(on_click = Msg::Open(i)) { text(m.notes[i]) } }
+        for i in m.open key i {
+            window(m.notes[i], width = 320, height = 240, on_close = Msg::Close(i)) {
+                textarea(label = "Note", value = m.notes[i], on_input = |s: String| -> Msg { Msg::Write(i, s) })
+            }
+        }
+        if m.has_help { window("Help", resizable = false, on_close = Msg::Help(false)) { text("Click on a note.") } }
+    }
+}
+
+fn main() {
+    let mut notes: Vec<String> = Vec::new();
+    notes.push(str_from("Tea"));
+    let mut w = std::ui::test::open(Model { notes: notes, open: Vec::new(), has_help: false }, update, view);
+    w.click("Tea");
+    w.type_into("Note", "Green tea");
+    println(w.windows().join(", "));
+    w.close_window("Green tea");
+    println(w.windows().len());
+}
+```
+
+```text
+Green tea
+0
+```
+
+- **It is there as long as the view has it**, as a `dialog` is. Its button and `cmd+w` send `on_close`, and if the model does not react, it stays. Without `on_close` it
+  has no such button. When the user closes the main window, that is the one of `std::ui::run`, the program ends.
+- **There is one model**, one `update` and one `view`. A message from any window brings all of them up to date, and only those with something new are drawn. In a `for` a
+  `key` says which window is which, so give it one: else another window goes than the one that was closed.
+- **How it opens**: with `width` and `height`, by default 900 x 640, and never smaller than `min_width` and `min_height`, 200 x 120. `glass` and `has_title_bar` are what
+  `std::ui::Options` has for the main window. With `resizable = false` it keeps its size. What the program says of these later changes nothing, since the user has the window. The title
+  can change at any time. The system decides where a window opens, and it gets the focus.
+- **What belongs to one window**: the focus, what the pointer is on, the caret, what is selected, how far things are scrolled, a `dialog`, which stops only that window, and the width that
+  `sm:` and `@media` ask for. The Tab key stays in it. A question of the `Inbox` belongs to the window with the focus. When that goes before there is an answer, the answer is no.
+- **Keys**: `on_key` of a `window` gets keys while nothing in it has the focus. Those of the outermost elements are for the main window.
+- **Menus**: a `menu` directly in a `window` is its context menu. The menu bar is that of the main window, and its shortcuts work in every one. On a Mac it is there for all, on
+  Linux it is shown in the main window only.
+- It takes `class`, `style` and properties of CSS for how what is in it is laid out and what is behind it, such as `padding` and `background`.
+
 Of a `list` only the rows exist that can be seen, and up to seven more on each side. It has to be limited in height, by its own
 `height` or by `flex_grow = 1.0` in something with a height, or be in a `scroll`. What is in a row fills it. Its width does not
 come from its rows. A row that is scrolled away is gone, with the focus in it; what is in the model stays.
@@ -659,7 +724,7 @@ fn main() {
 - Tests know the size of a PNG, JPEG, GIF or WebP. For others, and for a file that is not there, it is 0.
 
 `std::ui::run(title, model, update, view)` shows the window until the user closes it, and then returns. It works in native code on
-macOS and [Linux](INSTALL.md#windows-of-a-program-on-linux). Screen readers such as VoiceOver, and Orca on Linux, find and use what is in it. What is missing [on macOS](UI_DESIGN.md#the-window-on-macos) and [on Linux](UI_DESIGN.md#the-window-on-linux) is in the design. Examples are in [examples/ui/tasks](../examples/ui/tasks/src/main.kr) and, with glass, icons and covers in 3D, in
+macOS and [Linux](INSTALL.md#windows-of-a-program-on-linux). Screen readers such as VoiceOver, and Orca on Linux, find and use what is in it. What is missing [on macOS](UI_DESIGN.md#the-window-on-macos) and [on Linux](UI_DESIGN.md#the-window-on-linux) is in the design. Examples are in [examples/ui/tasks](../examples/ui/tasks/src/main.kr), with several windows in [examples/ui/notes](../examples/ui/notes/src/main.kr) and, with glass, icons and covers in 3D, in
 [examples/ui/covers](../examples/ui/covers/src/main.kr).
 
 `std::ui::run_as(options, model, inbox, update, view)` shows a window with a size and a look of its own:
@@ -753,13 +818,16 @@ model, give it to the task, and compare it with that in the message.
 | `w.spoken() -> String` | what a screen reader finds: a line for each element that says something, with its name and state |
 | `w.places() -> String` | a line for each element that is not hidden, with its `x y width height` in the window, in pixels |
 | `w.place(name) -> Place` | the same for the one element or text with this name, in `x`, `y`, `width` and `height` |
-| `w.resize(width, height)` | another size for the window, which has 800 x 600 at first |
+| `w.resize(width, height)` | another size for the window. The main one has 800 x 600 at first, a `window` what it says |
 | `w.look(name) -> String` | how the one element or text with this name looks in the end, in the words of CSS: `background-color: #2b7fff; color: #ffffff` |
 | `w.looks() -> String` | a line for each element that is not hidden, with its look |
 | `w.hover(name)`, `w.hold(name)`, `w.focus(name)` | moves the pointer over a button, checkbox or input, presses it without letting go, or gives it the focus; `""` ends that. `view` does not run |
 | `w.set_system(is_dark, has_less_motion)` | what the system says that its user wants, both `false` at first |
 | `w.start_clock()`, `w.advance(ms)`, `w.look_now(name)` | from then on `transition` and `animation` take their time, which passes only with `advance`; and how something looks on its way. Without a clock everything is at once as it is in the end |
 | `w.close(label)` | closes a `dialog` as the Escape key does |
+| `w.windows() -> Vec<String>` | the titles of the windows besides the main one |
+| `w.close_window(title)` | closes the `window` with this title as its button does |
+| `w.in_window(title)`, `w.in_main_window()` | from then on elements are looked for only in this window, and `w.press("", key)`, `w.focus("")`, `w.resize`, `w.select` and `w.select_all` are about it. After `w.in_window("")`, as at first, elements are found in all windows, and these are about the main one |
 | `w.question()`, `w.answer(yes)`, `w.answer_with(path)` | what the system would ask now, or `""`, and what the user says |
 | `w.seen(name)` | where one sees it, after `transform` and `perspective`; `w.place(name)` is where layout put it |
 | `w.scroll(label, y)`, `w.scroll_aside(label, x)` | scrolls a `scroll`, a `list` or another element that can be scrolled to `y` pixels from its start, or as far as it goes. Rows of a `list` that cannot be seen are not found by the other functions |

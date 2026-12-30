@@ -7,7 +7,8 @@ event sends. The program does the same with `std::ui::test`, interpreted and as 
 with AddressSanitizer and UBSan. So it finds an element that is not updated, a branch or a
 row that is taken for another one, an event that reaches the wrong element, and a difference
 between the two backends. Elements also have random classes and properties of CSS, and the
-pointer and the focus move. The window compares all places and looks with those in a new window after
+pointer and the focus move. Some elements are in windows of their own, which come and go with the model, and which the
+user closes and makes larger. The window compares all places and looks with those in a new window after
 each event, and both backends have to give the same ones at the end. An event that leaves the model as it was must change no element.
 
 usage: python3 tests/ui_fuzz.py [--runs N] [--seed S] [--keep DIR] [--krait FILE]
@@ -124,7 +125,7 @@ class Node:
     def lines(self, depth, out):
         p = self.props
         line = "  " * depth + self.kind
-        if self.kind == "text":
+        if self.kind in ("text", "window"):
             line += " " + quote(p["text"])
         if p.get("label"):
             line += " label=" + quote(p["label"])
@@ -261,9 +262,9 @@ class Gen:
         text = 'format("e%d%s", [%s])' % (u, " {}" * len(ids), ", ".join("int_to_str(%s)" % (v if t == "at" else v + ".id") for v, t in ids))
         return text, lambda e: "e%d" % u + "".join(" %d" % (e[v] if t == "at" else e[v]["id"]) for v, t in ids)
 
-    def element(self, scope, depth):
+    def element(self, scope, depth, outer=False):
         r = self.rng
-        kind = r.choice(["text", "text", "button", "button", "input", "checkbox"] + ["column", "row", "column", "row", "grid", "stack", "scroll"] * bool(depth))
+        kind = "window" if outer and r.random() < 0.3 else r.choice(["text", "text", "button", "button", "input", "checkbox"] + ["column", "row", "column", "row", "grid", "stack", "scroll"] * bool(depth))
         props, events, args, children = {}, {}, [], None
 
         def prop(name, value):
@@ -274,6 +275,21 @@ class Gen:
             t = self.str(scope)
             props["text"] = t
             args.append(t[0])
+        elif kind == "window":
+            t = self.label(scope)
+            props["text"] = t
+            args.append(t[0])
+            for n in ("width", "height"):
+                if r.random() < 0.5:
+                    args.append("%s = 50 + %s * 40" % (n, self.int(scope, 1)[0]))
+            for n in ("gap", "padding"):
+                if r.random() < 0.3:
+                    prop(n, self.int(scope, 1))
+            if r.random() < 0.8:
+                m = self.message(scope)
+                args.append("on_close = " + m[0])
+                events["close"] = m[1]
+            children = self.block(scope, depth - 1)
         elif kind in ("column", "row", "grid", "stack", "scroll"):
             if kind == "grid" and r.random() < 0.8:
                 prop("columns", self.int(scope, 1))
@@ -332,15 +348,15 @@ class Gen:
             some = lambda: '"%s"' % " ".join(r.sample(LETTERS, r.randrange(4)))
             args.append("class = " + (some() if r.random() < 0.5 else "if %s { %s } else { %s }" % (self.bool(scope, 1)[0], some(), some())))
         for text in ("width = %s * 10", "opacity = %s as f64 / 9.0", "color = rgb(%s * 1000)", "margin_left = percent(%s)", 'font_size = 12', 'text_align = if %s > 2 { "center" } else { "right" }'):
-            if r.random() < 0.05:
+            if r.random() < 0.05 and not (kind == "window" and text.startswith("width")):
                 args.append(text % self.int(scope, 1)[0] if "%s" in text else text)
-        if r.random() < 0.12:
+        if r.random() < 0.12 and kind != "window":
             prop("hidden", self.bool(scope))
         if kind != "text" and r.random() < 0.3:
             m, k = self.message(scope), r.randrange(3)
             args.append("on_key = |k: Key| -> Maybe<Msg> { if k.code == KeyCode::Function(%d) { Maybe::Yes(%s) } else { Maybe::No } }" % (k, m[0]))
             events["key"] = lambda e: (k, m[1](e))
-        r.shuffle(args) if kind != "text" else None
+        r.shuffle(args) if kind not in ("text", "window") else None
         head = kind + ("(%s)" % ", ".join(args) if args or children is None else "")
         lines = [head] if children is None else [head + " {"] + ["    " + x for x in children[0]] + ["}"]
 
@@ -349,24 +365,24 @@ class Gen:
 
         return lines, build
 
-    def branch(self, scope, depth):
+    def branch(self, scope, depth, outer=False):
         r = self.rng
         pick = r.randrange(3)
         if pick == 0:
-            c, a, b = self.bool(scope), self.block(scope, depth - 1), self.block(scope, depth - 1)
+            c, a, b = self.bool(scope), self.block(scope, depth - 1, outer=outer), self.block(scope, depth - 1, outer=outer)
             lines = ["if %s {" % c[0]] + ["    " + x for x in a[0]]
             if r.random() < 0.6:
                 return lines + ["} else {"] + ["    " + x for x in b[0]] + ["}"], lambda e: a[1](e) if c[1](e) else b[1](e)
             return lines + ["}"], lambda e: a[1](e) if c[1](e) else []
         if pick == 1:
             v = "t%d" % self.fresh()
-            a = self.block(scope + [(v, "str")], depth - 1)
+            a = self.block(scope + [(v, "str")], depth - 1, outer=outer)
             return (["if let Maybe::Yes(%s) = m.note {" % v] + ["    " + x for x in a[0]] + ["}"],
                     lambda e: a[1]({**e, v: e["m"]["note"]}) if e["m"]["note"] is not None else [])
         n, s = "x%d" % self.fresh(), "t%d" % self.fresh()
-        arms = {"First": ("Page::First", None, self.block(scope, depth - 1)),
-                "Second": ("Page::Second(%s)" % n, n, self.block(scope + [(n, "int")], depth - 1)),
-                "Third": ("Page::Third(%s)" % s, s, self.block(scope + [(s, "str")], depth - 1))}
+        arms = {"First": ("Page::First", None, self.block(scope, depth - 1, outer=outer)),
+                "Second": ("Page::Second(%s)" % n, n, self.block(scope + [(n, "int")], depth - 1, outer=outer)),
+                "Third": ("Page::Third(%s)" % s, s, self.block(scope + [(s, "str")], depth - 1, outer=outer))}
         lines = ["match m.page {"]
         for pattern, _, body in arms.values():
             lines += ["    %s => {" % pattern] + ["        " + x for x in body[0]] + ["    }"]
@@ -378,7 +394,7 @@ class Gen:
 
         return lines + ["}"], build
 
-    def loop(self, scope, depth):
+    def loop(self, scope, depth, outer=False):
         r = self.rng
         pick = r.randrange(4)
         v = "r%d" % self.fresh()
@@ -389,16 +405,16 @@ class Gen:
             return ["for %s in %s.tags {" % (v, of)] + ["    " + x for x in t[0]] + ["}"], lambda e: [n for tag in e[of]["tags"] for n in t[1]({**e, v: tag})]
         if pick == 2:
             n = self.int(scope, 1)
-            body = self.block(scope + [(v, "int"), (v, "at")], depth - 1)
+            body = self.block(scope + [(v, "int"), (v, "at")], depth - 1, outer=outer)
             return (["for %s in 0..(%s %% 4) {" % (v, n[0])] + ["    " + x for x in body[0]] + ["}"],
                     lambda e: [x for i in range(n[1](e) % 4) for x in body[1]({**e, v: i})])
-        body = self.block(scope + [(v, "item")], depth - 1)
+        body = self.block(scope + [(v, "item")], depth - 1, outer=outer)
         key = r.choice([" key %s.id" % v] * 4 + ["", " key %s.id %% 2" % v])
         self.equal_keys |= key.endswith("2")
         return (["for %s in m.items%s {" % (v, key)] + ["    " + x for x in body[0]] + ["}"],
                 lambda e: [n for item in e["m"]["items"] for n in body[1]({**e, v: item})])
 
-    def call(self, scope, depth):
+    def call(self, scope, depth, outer=False):
         """A function with a `ui { }`, some with a block for it."""
         r = self.rng
         name = "part%d" % self.fresh()
@@ -410,8 +426,8 @@ class Gen:
             value = (lambda f, v, t: lambda e: f(e) * 10 + (e[v] if t == "at" else e[v]["id"]))(value, v, t)
         inner = [("at", "int"), ("at", "at"), ("given", "str")]
         given = self.str(scope)
-        block = self.block(scope, depth - 1) if r.random() < 0.6 else None
-        body = self.body(inner, depth - 1, "inside" if block else None)
+        block = self.block(scope, depth - 1, outer=outer) if r.random() < 0.6 else None
+        body = self.body(inner, depth - 1, "inside" if block else None, outer)
         self.functions.append(["fn %s(m: &Model, at: i64, given: str%s) -> Ui<Msg> {" % (name, ", inside: Ui<Msg>" if block else "")]
                               + ["    " + x for x in body[0]] + ["}"])
         head = "%s(m, %s, %s" % (name, text, given[0])
@@ -423,7 +439,7 @@ class Gen:
             lines = [head + ", inside = ui {"] + ["    " + x for x in block[0]] + ["})"]
         return lines, lambda e: body[1]({"m": e["m"], "at": value(e), "given": given[1](e), "inside": (lambda: block[1](e)) if block else None})
 
-    def block(self, scope, depth, named=True, inside=None):
+    def block(self, scope, depth, named=True, inside=None, outer=False):
         r = self.rng
         parts = []
         scope = list(scope)
@@ -438,13 +454,13 @@ class Gen:
                 scope.append((v, "int"))
                 parts.append((["let %s = %s;" % (v, x[0])], (v, x[1])))
             elif depth > 0 and pick < 3:
-                parts.append(self.branch(scope, depth))
+                parts.append(self.branch(scope, depth, outer))
             elif depth > 0 and pick < 5:
-                parts.append(self.loop(scope, depth))
+                parts.append(self.loop(scope, depth, outer))
             elif depth > 0 and pick == 5:
-                parts.append(self.call(scope, depth))
+                parts.append(self.call(scope, depth, outer))
             else:
-                parts.append(self.element(scope, depth))
+                parts.append(self.element(scope, depth, outer and depth > 0))
         if inside:
             parts.insert(r.randrange(len(parts) + 1), ([inside], lambda e: e[inside]()))
 
@@ -460,13 +476,13 @@ class Gen:
 
         return [x for p, _ in parts for x in p], build
 
-    def body(self, scope, depth, inside=None):
+    def body(self, scope, depth, inside=None, outer=False):
         """What a function does: one `ui { }`, or one of two."""
-        a = self.block(scope, depth, inside=inside)
+        a = self.block(scope, depth, inside=inside, outer=outer)
         ui = lambda b: ["ui {"] + ["    " + x for x in b[0]] + ["}"]
         if self.rng.random() < 0.75:
             return ui(a), a[1]
-        c, b = self.bool(scope), self.block(scope, max(depth - 1, 0))
+        c, b = self.bool(scope), self.block(scope, max(depth - 1, 0), outer=outer)
         early = ui(b)
         early[0], early[-1] = "return " + early[0], "};"
         return ["if %s {" % c[0]] + ["    " + x for x in early] + ["}"] + ui(a), lambda e: b[1](e) if c[1](e) else a[1](e)
@@ -488,7 +504,7 @@ def program(seed, steps):
 
 def attempt(rng, steps):
     g = Gen(rng)
-    view = g.body([], 4)
+    view = g.body([], 4, outer=True)
     m = {"n0": rng.randrange(7), "n1": rng.randrange(5), "b0": rng.random() < 0.5, "b1": rng.random() < 0.5, "s0": "one", "s1": "", "note": None,
          "page": ("First",), "items": [{"id": i, "name": "i%d" % i, "tags": []} for i in range(rng.randrange(4))]}
     flag = lambda b: "true" if b else "false"
@@ -529,7 +545,23 @@ def attempt(rng, steps):
             lines.append(rng.choice(["w.hover(%s);", "w.focus(%s);", "w.hold(%s);"]) % name)
         if rng.random() < 0.05:
             lines.append("w.set_system(%s, false);" % rng.choice(["true", "false"]))
-        if has_places and rng.random() < 0.1:
+        windows = [n for n in nodes if n.kind == "window" and [x.props["text"] for x in nodes if x.kind == "window"].count(n.props["text"]) == 1]
+        if windows and rng.random() < 0.25:
+            # What the user does with a window itself.
+            n = rng.choice(windows)
+            title = quote(n.props["text"])
+            what = rng.randrange(3)
+            if what == 0 and "close" in n.events:
+                lines.append("w.close_window(%s);" % title)
+                msg = n.events["close"]
+            elif what == 1 and has_places:
+                lines.append("w.in_window(%s); w.resize(%d, 300); w.in_window(\"\");" % (title, rng.choice([30, 150, 250, 700])))
+            else:
+                k = rng.randrange(3)
+                lines.append("w.in_window(%s); w.press(\"\", std::ui::key(KeyCode::Function(%d))); w.in_window(\"\");" % (title, k))
+                if "key" in n.events and n.events["key"][0] == k:
+                    msg = n.events["key"][1]
+        elif has_places and rng.random() < 0.1:
             lines.append("w.resize(%d, 600);" % rng.choice([0, 50, 300, 800]))
         elif pick < 2 or not usable:
             # A change that no element asks for.
@@ -545,7 +577,7 @@ def attempt(rng, steps):
                     k = rng.choice(taken)
                 lines.append("w.press(%s, std::ui::key(KeyCode::Function(%d)));" % (quote(n.name()), k))
             else:
-                path = [n for n in nodes if not n.props.get("hidden")]
+                path = [n for n in nodes if n.kind != "window" and not n.props.get("hidden")]
                 lines.append("w.press(\"\", std::ui::key(KeyCode::Function(%d)));" % k)
             for n in path:
                 if "key" in n.events and n.events["key"][0] == k:

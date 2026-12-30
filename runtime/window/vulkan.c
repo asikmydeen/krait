@@ -157,7 +157,6 @@ typedef struct { VkStructureType sType; const void* pNext; VkFlags flags; void* 
 #define VK_FIRST(X) \
     X(VkResult, CreateInstance, (const VkInstanceCreateInfo*, const VkAllocationCallbacks*, VkInstance*))
 #define VK_OF_INSTANCE(X) \
-    X(void, DestroyInstance, (VkInstance, const VkAllocationCallbacks*)) \
     X(VkResult, EnumeratePhysicalDevices, (VkInstance, uint32_t*, VkPhysicalDevice*)) \
     X(void, GetPhysicalDeviceProperties, (VkPhysicalDevice, VkPhysicalDeviceProperties*)) \
     X(void, GetPhysicalDeviceFeatures, (VkPhysicalDevice, VkPhysicalDeviceFeatures*)) \
@@ -181,7 +180,6 @@ typedef struct { VkStructureType sType; const void* pNext; VkFlags flags; void* 
     X(VkResult, AcquireNextImageKHR, (VkDevice, VkSwapchainKHR, uint64_t, VkSemaphore, VkFence, uint32_t*)) \
     X(VkResult, QueuePresentKHR, (VkQueue, const VkPresentInfoKHR*))
 #define VK_OF_DEVICE(X) \
-    X(void, DestroyDevice, (VkDevice, const VkAllocationCallbacks*)) \
     X(void, GetDeviceQueue, (VkDevice, uint32_t, uint32_t, VkQueue*)) \
     X(VkResult, QueueSubmit, (VkQueue, uint32_t, const VkSubmitInfo*, VkFence)) \
     X(VkResult, DeviceWaitIdle, (VkDevice)) \
@@ -193,14 +191,12 @@ typedef struct { VkStructureType sType; const void* pNext; VkFlags flags; void* 
     X(void, GetBufferMemoryRequirements, (VkDevice, VkBuffer, VkMemoryRequirements*)) \
     X(void, GetImageMemoryRequirements, (VkDevice, VkImage, VkMemoryRequirements*)) \
     X(VkResult, CreateFence, (VkDevice, const VkFenceCreateInfo*, const VkAllocationCallbacks*, VkFence*)) \
-    X(void, DestroyFence, (VkDevice, VkFence, const VkAllocationCallbacks*)) \
     X(VkResult, ResetFences, (VkDevice, uint32_t, const VkFence*)) \
     X(VkResult, GetFenceStatus, (VkDevice, VkFence)) \
     X(VkResult, WaitForFences, (VkDevice, uint32_t, const VkFence*, VkBool32, uint64_t)) \
     X(VkResult, CreateSemaphore, (VkDevice, const VkSemaphoreCreateInfo*, const VkAllocationCallbacks*, VkSemaphore*)) \
     X(void, DestroySemaphore, (VkDevice, VkSemaphore, const VkAllocationCallbacks*)) \
     X(VkResult, CreateQueryPool, (VkDevice, const VkQueryPoolCreateInfo*, const VkAllocationCallbacks*, VkQueryPool*)) \
-    X(void, DestroyQueryPool, (VkDevice, VkQueryPool, const VkAllocationCallbacks*)) \
     X(VkResult, GetQueryPoolResults, (VkDevice, VkQueryPool, uint32_t, uint32_t, size_t, void*, VkDeviceSize, VkFlags)) \
     X(VkResult, CreateBuffer, (VkDevice, const VkBufferCreateInfo*, const VkAllocationCallbacks*, VkBuffer*)) \
     X(void, DestroyBuffer, (VkDevice, VkBuffer, const VkAllocationCallbacks*)) \
@@ -211,23 +207,16 @@ typedef struct { VkStructureType sType; const void* pNext; VkFlags flags; void* 
     X(VkResult, CreateShaderModule, (VkDevice, const VkShaderModuleCreateInfo*, const VkAllocationCallbacks*, VkShaderModule*)) \
     X(void, DestroyShaderModule, (VkDevice, VkShaderModule, const VkAllocationCallbacks*)) \
     X(VkResult, CreateGraphicsPipelines, (VkDevice, VkPipelineCache, uint32_t, const VkGraphicsPipelineCreateInfo*, const VkAllocationCallbacks*, VkPipeline*)) \
-    X(void, DestroyPipeline, (VkDevice, VkPipeline, const VkAllocationCallbacks*)) \
     X(VkResult, CreatePipelineLayout, (VkDevice, const VkPipelineLayoutCreateInfo*, const VkAllocationCallbacks*, VkPipelineLayout*)) \
-    X(void, DestroyPipelineLayout, (VkDevice, VkPipelineLayout, const VkAllocationCallbacks*)) \
     X(VkResult, CreateSampler, (VkDevice, const VkSamplerCreateInfo*, const VkAllocationCallbacks*, VkSampler*)) \
-    X(void, DestroySampler, (VkDevice, VkSampler, const VkAllocationCallbacks*)) \
     X(VkResult, CreateDescriptorSetLayout, (VkDevice, const VkDescriptorSetLayoutCreateInfo*, const VkAllocationCallbacks*, VkDescriptorSetLayout*)) \
-    X(void, DestroyDescriptorSetLayout, (VkDevice, VkDescriptorSetLayout, const VkAllocationCallbacks*)) \
     X(VkResult, CreateDescriptorPool, (VkDevice, const VkDescriptorPoolCreateInfo*, const VkAllocationCallbacks*, VkDescriptorPool*)) \
-    X(void, DestroyDescriptorPool, (VkDevice, VkDescriptorPool, const VkAllocationCallbacks*)) \
     X(VkResult, AllocateDescriptorSets, (VkDevice, const VkDescriptorSetAllocateInfo*, VkDescriptorSet*)) \
     X(void, UpdateDescriptorSets, (VkDevice, uint32_t, const VkWriteDescriptorSet*, uint32_t, const VkCopyDescriptorSet*)) \
     X(VkResult, CreateFramebuffer, (VkDevice, const VkFramebufferCreateInfo*, const VkAllocationCallbacks*, VkFramebuffer*)) \
     X(void, DestroyFramebuffer, (VkDevice, VkFramebuffer, const VkAllocationCallbacks*)) \
     X(VkResult, CreateRenderPass, (VkDevice, const VkRenderPassCreateInfo*, const VkAllocationCallbacks*, VkRenderPass*)) \
-    X(void, DestroyRenderPass, (VkDevice, VkRenderPass, const VkAllocationCallbacks*)) \
     X(VkResult, CreateCommandPool, (VkDevice, const VkCommandPoolCreateInfo*, const VkAllocationCallbacks*, VkCommandPool*)) \
-    X(void, DestroyCommandPool, (VkDevice, VkCommandPool, const VkAllocationCallbacks*)) \
     X(VkResult, ResetCommandPool, (VkDevice, VkCommandPool, VkFlags)) \
     X(VkResult, AllocateCommandBuffers, (VkDevice, const VkCommandBufferAllocateInfo*, VkCommandBuffer*)) \
     X(VkResult, BeginCommandBuffer, (VkCommandBuffer, const VkCommandBufferBeginInfo*)) \
@@ -292,7 +281,19 @@ typedef struct {
     VkQueryPool times;
     bool is_timed;
 } vk_frame;
-typedef struct { VkSwapchainKHR chain; gpu_texture* images; VkSemaphore* drawn; uint32_t count; uint64_t gone; } vk_screen;
+typedef struct { VkSurfaceKHR surface; VkSwapchainKHR chain; gpu_texture* images; VkSemaphore* drawn; uint32_t count; uint64_t gone; } vk_images;
+/* Of each window, only for the program. */
+struct gpu_screen {
+    VkSurfaceKHR surface;               /* 0 where there is no screen: then only shots are seen */
+    VkPresentModeKHR mode;
+    vk_images now;
+    int asked_w, asked_h, age;          /* what these were made for, and how many frames ago */
+    bool is_stale, is_held;
+    uint32_t image;                     /* the one that is held: it will be shown next */
+    struct { VkSemaphore semaphore; uint64_t number; } got[VK_FRAMES + 1];     /* says when that can be drawn into */
+    int turn;                           /* which of these is next */
+    gpu_texture* own;                   /* for shots and without a screen */
+};
 
 /* The same from `gpu_open` on: */
 static VkInstance vk_instance;
@@ -301,8 +302,7 @@ static VkPhysicalDeviceMemoryProperties vk_kinds;
 static VkDevice vk_device;
 static VkQueue vk_queue;                        /* used only with the lock */
 static uint32_t vk_family;
-static VkSurfaceKHR vk_surface;
-static VkPresentModeKHR vk_mode;
+static bool vk_can_show;                        /* there is a screen */
 static VkRenderPass vk_passes[VK_TARGETS][2];   /* the second keeps what was there */
 static VkSampler vk_samplers[3];
 static VkDescriptorSetLayout vk_data_layout, vk_texture_layout;
@@ -324,7 +324,7 @@ static size_t vk_piece_count, vk_piece_room;
 static vk_block** vk_blocks;
 static size_t vk_block_count, vk_block_room;
 static gpu_texture *vk_alive, *vk_garbage;
-static vk_screen* vk_old_screens;
+static vk_images* vk_old_screens;
 static size_t vk_old_count, vk_old_room;
 static VkDescriptorPool* vk_pools;
 static size_t vk_pool_count, vk_pool_room;
@@ -340,13 +340,8 @@ static vk_memory vk_back;
 static VkPipeline vk_pipelines[GPU_FINE + 1][VK_KINDS];
 static vk_frame vk_frames[VK_FRAMES], *vk_f;
 static int vk_turn;
-static vk_screen vk_window;
-static int vk_asked_w, vk_asked_h, vk_age;      /* what the images of the window were made for, and how many frames ago */
-static bool vk_is_stale, vk_is_held, vk_is_shot;
-static uint32_t vk_image;                       /* the one that is held: it will be shown next */
-static struct { VkSemaphore semaphore; uint64_t number; } vk_got[VK_FRAMES + 1];    /* says when that can be drawn into */
-static int vk_got_turn;
-static gpu_texture *vk_own, *vk_target;         /* for shots and without a screen; and what this frame is drawn into */
+static bool vk_is_shot;
+static gpu_texture* vk_target;                  /* what this frame is drawn into */
 static VkDescriptorSet vk_bound[4];
 static VkPipeline vk_bound_pipeline;
 static int vk_pass_format;
@@ -498,7 +493,7 @@ static void vk_texture_end(gpu_texture* t) {
     vk_free_sets[vk_free_count++] = t->set;
     free(t);
 }
-static void vk_screen_end(vk_screen* s) {
+static void vk_screen_end(vk_images* s) {
     for (uint32_t i = 0; i < s->count; i++) { vk_texture_end(&s->images[i]); vk.DestroySemaphore(vk_device, s->drawn[i], NULL); }
     vk.DestroySwapchainKHR(vk_device, s->chain, NULL);
     free(s->images);
@@ -864,8 +859,8 @@ static bool vk_has_in(const char* text, const char* part) {
 }
 
 /* The queue of this card that can draw, and show what it drew, or -1. */
-static int vk_family_of(VkPhysicalDevice card, uint64_t* time_mask) {
-    if (vk_surface) {
+static int vk_family_of(VkPhysicalDevice card, VkSurfaceKHR surface, uint64_t* time_mask) {
+    if (surface) {
         uint32_t n = 0;
         bool has = false;
         VK_MUST(EnumerateDeviceExtensionProperties, (card, NULL, &n, NULL));
@@ -881,7 +876,7 @@ static int vk_family_of(VkPhysicalDevice card, uint64_t* time_mask) {
     vk.GetPhysicalDeviceQueueFamilyProperties(card, &n, f);
     for (uint32_t i = 0; i < n; i++) {
         VkBool32 shows = 1;
-        if (vk_surface) VK_MUST(GetPhysicalDeviceSurfaceSupportKHR, (card, i, vk_surface, &shows));
+        if (surface) VK_MUST(GetPhysicalDeviceSurfaceSupportKHR, (card, i, surface, &shows));
         if (!(f[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) || !f[i].queueCount || !shows) continue;
         *time_mask = f[i].timestampValidBits > 63 ? UINT64_MAX : (1ull << f[i].timestampValidBits) - 1;
         return (int)i;
@@ -890,7 +885,7 @@ static int vk_family_of(VkPhysicalDevice card, uint64_t* time_mask) {
 }
 
 /* The first that is no CPU: the system puts the one that has the screen first. `KRAIT_VULKAN_DEVICE` is a part of the name of another one. */
-static void vk_choose(void) {
+static void vk_choose(VkSurfaceKHR surface) {
     VkPhysicalDevice cards[16];
     uint32_t n = 16;
     VK_MUST(EnumeratePhysicalDevices, (vk_instance, &n, cards));
@@ -900,7 +895,7 @@ static void vk_choose(void) {
     for (uint32_t i = 0; i < n; i++) {
         vk.GetPhysicalDeviceProperties(cards[i], &p);
         uint64_t mask = 0;
-        int family = vk_family_of(cards[i], &mask);
+        int family = vk_family_of(cards[i], surface, &mask);
         int worth = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU || p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : p.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU;
         if (family < 0 || worth <= best || (wish && !vk_has_in(p.deviceName, wish))) continue;
         best = worth;
@@ -918,32 +913,40 @@ static void vk_choose(void) {
     }
     if (wish && n) {
         fprintf(stderr, "error: KRAIT_VULKAN_DEVICE is `%s`, but the graphics cards that can show windows are:", wish);
-        for (uint32_t i = 0; i < n; i++) { uint64_t mask; vk.GetPhysicalDeviceProperties(cards[i], &p); if (vk_family_of(cards[i], &mask) >= 0) fprintf(stderr, " `%s`", p.deviceName); }
+        for (uint32_t i = 0; i < n; i++) { uint64_t mask; vk.GetPhysicalDeviceProperties(cards[i], &p); if (vk_family_of(cards[i], surface, &mask) >= 0) fprintf(stderr, " `%s`", p.deviceName); }
         fprintf(stderr, "\n");
     } else fprintf(stderr, "error: a window needs a graphics card with Vulkan, and no driver for one can show windows here; install one with `apt install mesa-vulkan-drivers`, `dnf install mesa-vulkan-drivers` or that of the maker of the card\n");
     exit(2);
 }
 
 /* What the window can show, and how. */
-static void vk_choose_screen(bool is_told) {
+static void vk_choose_screen(gpu_screen* s, bool is_told) {
     VkSurfaceFormatKHR formats[64];
     uint32_t n = 64;
-    VK_MUST(GetPhysicalDeviceSurfaceFormatsKHR, (vk_card, vk_surface, &n, formats));
+    VK_MUST(GetPhysicalDeviceSurfaceFormatsKHR, (vk_card, s->surface, &n, formats));
     /* Never one with SRGB in its name: colors are blended as they are. */
     bool has = n == 1 && formats[0].format == VK_FORMAT_UNDEFINED;
     for (uint32_t i = 0; i < n; i++) has |= formats[i].format == VK_FORMAT_B8G8R8A8_UNORM && formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     if (!has) { fprintf(stderr, "error: the window cannot draw: the screen does not take colors as BGRA with 8 bits\n"); exit(2); }
     /* With FIFO, Mesa waits for the last frame to be seen, which for a hidden window can be for ever. If the system says when a
        frame is there, the window asks that when to draw, and so MAILBOX draws nothing in vain. If not, FIFO has to wait. */
-    vk_mode = VK_PRESENT_MODE_FIFO_KHR;
+    s->mode = VK_PRESENT_MODE_FIFO_KHR;
     VkPresentModeKHR modes[16];
     n = 16;
-    VK_MUST(GetPhysicalDeviceSurfacePresentModesKHR, (vk_card, vk_surface, &n, modes));
-    for (uint32_t i = 0; i < n; i++) if (is_told && modes[i] == VK_PRESENT_MODE_MAILBOX_KHR) vk_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+    VK_MUST(GetPhysicalDeviceSurfacePresentModesKHR, (vk_card, s->surface, &n, modes));
+    for (uint32_t i = 0; i < n; i++) if (is_told && modes[i] == VK_PRESENT_MODE_MAILBOX_KHR) s->mode = VK_PRESENT_MODE_MAILBOX_KHR;
 }
 
 static void vk_page_new(vk_frame* f);
-static void vk_open(void* display, void* surface, unsigned long window, bool is_told) {
+/* What shows pictures in the window. */
+static VkSurfaceKHR vk_new_surface(void* display, void* surface, unsigned long window) {
+    VkSurfaceKHR s = 0;
+    if (surface) VK_MUST(CreateWaylandSurfaceKHR, (vk_instance, &(VkWaylandSurfaceCreateInfoKHR){ .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR, .display = display, .surface = surface }, NULL, &s));
+    else if (window) VK_MUST(CreateXlibSurfaceKHR, (vk_instance, &(VkXlibSurfaceCreateInfoKHR){ .sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR, .dpy = display, .window = window }, NULL, &s));
+    return s;
+}
+/* For the first window: what all of them share. Returns what shows it. */
+static VkSurfaceKHR vk_open(void* display, void* surface, unsigned long window) {
     bool is_wayland = surface != NULL, is_x11 = window != 0;
     void* lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
     PFN_vkVoidFunction (*get)(VkInstance, const char*) = NULL;
@@ -963,16 +966,13 @@ static void vk_open(void* display, void* surface, unsigned long window, bool is_
     }
     if (r < 0) vk_fail("vkCreateInstance", r);
     VK_OF_INSTANCE(VK_LOAD)
-    if (is_wayland || is_x11) { VK_OF_SURFACE(VK_LOAD) }
-    if (is_wayland) {
-        VK_OF_WAYLAND(VK_LOAD)
-        VK_MUST(CreateWaylandSurfaceKHR, (vk_instance, &(VkWaylandSurfaceCreateInfoKHR){ .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR, .display = display, .surface = surface }, NULL, &vk_surface));
-    } else if (is_x11) {
-        VK_OF_XLIB(VK_LOAD)
-        VK_MUST(CreateXlibSurfaceKHR, (vk_instance, &(VkXlibSurfaceCreateInfoKHR){ .sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR, .dpy = display, .window = window }, NULL, &vk_surface));
-    }
+    vk_can_show = is_wayland || is_x11;
+    if (vk_can_show) { VK_OF_SURFACE(VK_LOAD) }
+    if (is_wayland) { VK_OF_WAYLAND(VK_LOAD) }
+    if (is_x11) { VK_OF_XLIB(VK_LOAD) }
 #undef VK_LOAD
-    vk_choose();
+    VkSurfaceKHR shows = vk_new_surface(display, surface, window);
+    vk_choose(shows);
     VkPhysicalDeviceFeatures can, wants = { 0 };
     vk.GetPhysicalDeviceFeatures(vk_card, &can);
     wants.dualSrcBlend = can.dualSrcBlend;
@@ -980,16 +980,16 @@ static void vk_open(void* display, void* surface, unsigned long window, bool is_
     vk.GetPhysicalDeviceMemoryProperties(vk_card, &vk_kinds);
     const char* chain = "VK_KHR_swapchain";
     VkDeviceQueueCreateInfo queue = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = vk_family, .queueCount = 1, .pQueuePriorities = &(float){ 1 } };
-    VK_MUST(CreateDevice, (vk_card, &(VkDeviceCreateInfo){ .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue, .enabledExtensionCount = vk_surface ? 1 : 0, .ppEnabledExtensionNames = &chain, .pEnabledFeatures = &wants }, NULL, &vk_device));
+    VK_MUST(CreateDevice, (vk_card, &(VkDeviceCreateInfo){ .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue, .enabledExtensionCount = vk_can_show ? 1 : 0, .ppEnabledExtensionNames = &chain, .pEnabledFeatures = &wants }, NULL, &vk_device));
 #define VK_LOAD(ret, name, args) vk.name = (ret (*) args)vk.GetDeviceProcAddr(vk_device, "vk" #name); if (!vk.name) vk_fail("vk" #name, 0);
     VK_OF_DEVICE(VK_LOAD)
-    if (vk_surface) { VK_OF_SWAPCHAIN(VK_LOAD) vk_choose_screen(is_told); }
+    if (vk_can_show) { VK_OF_SWAPCHAIN(VK_LOAD) }
 #undef VK_LOAD
     vk.GetDeviceQueue(vk_device, vk_family, 0, &vk_queue);
 
     for (int i = 0; i < 4; i++) {
         vk_passes[i / 2][i % 2] = vk_new_pass(vk_formats[i / 2].format, false, i % 2);
-        if (vk_surface && i < 2) vk_passes[VK_SCREEN][i] = vk_new_pass(VK_FORMAT_B8G8R8A8_UNORM, true, i);
+        if (vk_can_show && i < 2) vk_passes[VK_SCREEN][i] = vk_new_pass(VK_FORMAT_B8G8R8A8_UNORM, true, i);
     }
     /* As in shapes.frag and put_frag.glsl: letters as they are, layers a bit between, photos also between two levels. */
     for (int i = 0; i < 3; i++) {
@@ -1016,13 +1016,27 @@ static void vk_open(void* display, void* surface, unsigned long window, bool is_
         vk_page_new(f);
         if (vk_tick > 0) VK_MUST(CreateQueryPool, (vk_device, &(VkQueryPoolCreateInfo){ .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2 }, NULL, &f->times));
     }
-    for (int i = 0; i < VK_FRAMES + 1; i++) VK_MUST(CreateSemaphore, (vk_device, &(VkSemaphoreCreateInfo){ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }, NULL, &vk_got[i].semaphore));
+    return shows;
+}
+static gpu_screen* vk_new_screen(void* display, void* surface, unsigned long window, bool is_told) {
+    gpu_screen* s = calloc(1, sizeof *s);
+    if (!s) abort();
+    if (!vk_device) s->surface = vk_open(display, surface, window);
+    else {
+        s->surface = vk_new_surface(display, surface, window);
+        VkBool32 shows = 1;
+        if (s->surface) VK_MUST(GetPhysicalDeviceSurfaceSupportKHR, (vk_card, vk_family, s->surface, &shows));
+        if (!shows) { fprintf(stderr, "error: the graphics card that shows the first window cannot show another one\n"); exit(2); }
+    }
+    if (s->surface) vk_choose_screen(s, is_told);
+    for (int i = 0; i < VK_FRAMES + 1; i++) VK_MUST(CreateSemaphore, (vk_device, &(VkSemaphoreCreateInfo){ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }, NULL, &s->got[i].semaphore));
+    return s;
 }
 /* The display and the surface of Wayland, or NULL for no screen: then only shots are seen. */
-static void gpu_open(void* display, void* surface) { vk_open(display, surface, 0, true); }
+static gpu_screen* gpu_open(void* display, void* surface) { return vk_new_screen(display, surface, 0, true); }
 /* `is_told`: the system says when a frame is on the screen. If that turns out to be otherwise, `gpu_is_told` says so. */
-static void gpu_open_x11(void* display, unsigned long window, bool is_told) { vk_open(display, NULL, window, is_told); }
-static void gpu_is_told(bool is_told) { vk_choose_screen(is_told); vk_is_stale = true; }
+static gpu_screen* gpu_open_x11(void* display, unsigned long window, bool is_told) { return vk_new_screen(display, NULL, window, is_told); }
+static void gpu_is_told(gpu_screen* s, bool is_told) { vk_choose_screen(s, is_told); s->is_stale = true; }
 
 /* ---- Frames. */
 /* Says to the shaders where this page and the shapes of the frame are. */
@@ -1062,48 +1076,48 @@ static vk_frame* vk_turn_begin(void) {
 }
 
 /* The image that is held will not be shown. Somebody still has to wait for it. */
-static void vk_let_go(void) {
-    if (!vk_is_held) return;
+static void vk_let_go(gpu_screen* s) {
+    if (!s->is_held) return;
     pthread_mutex_lock(&vk_lock);
-    vk_got[vk_got_turn].number = vk_send(0, vk_got[vk_got_turn].semaphore, 0);
+    s->got[s->turn].number = vk_send(0, s->got[s->turn].semaphore, 0);
     pthread_mutex_unlock(&vk_lock);
-    vk_got_turn = (vk_got_turn + 1) % (VK_FRAMES + 1);
-    vk_is_held = false;
+    s->turn = (s->turn + 1) % (VK_FRAMES + 1);
+    s->is_held = false;
 }
 
 /* New images for the window. False if it has no size now. */
-static bool vk_new_screen(int w, int h) {
-    vk_let_go();
+static bool vk_new_images(gpu_screen* s, int w, int h) {
+    vk_let_go(s);
     VkSurfaceCapabilitiesKHR can;
-    VK_MUST(GetPhysicalDeviceSurfaceCapabilitiesKHR, (vk_card, vk_surface, &can));
+    VK_MUST(GetPhysicalDeviceSurfaceCapabilitiesKHR, (vk_card, s->surface, &can));
     /* On Wayland the images say how large the window is, and on X11 the window does. */
     VkExtent2D size = can.currentExtent;
     if (size.width == UINT32_MAX) size = (VkExtent2D){ (uint32_t)(w < vk_most_side ? w : vk_most_side), (uint32_t)(h < vk_most_side ? h : vk_most_side) };
     if (!size.width || !size.height) return false;
     /* With MAILBOX one is on the screen, one is next, one waits and one is drawn, so that nobody ever waits. With FIFO
        each more than needed would show input a frame later. */
-    uint32_t count = vk_mode == VK_PRESENT_MODE_MAILBOX_KHR ? 4 : 3;
+    uint32_t count = s->mode == VK_PRESENT_MODE_MAILBOX_KHR ? 4 : 3;
     if (count < can.minImageCount) count = can.minImageCount;
     if (can.maxImageCount && count > can.maxImageCount) count = can.maxImageCount;
     VkCompositeAlphaFlagBitsKHR alpha = can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR ? VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR : can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR ? VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    vk_screen old = vk_window;
+    vk_images old = s->now;
     VkSwapchainCreateInfoKHR how = {
-        .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = vk_surface, .minImageCount = count, .imageFormat = VK_FORMAT_B8G8R8A8_UNORM, .imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .imageExtent = size, .imageArrayLayers = 1,
-        .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, .preTransform = can.currentTransform, .compositeAlpha = alpha, .presentMode = vk_mode, .clipped = 1, .oldSwapchain = old.chain
+        .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = s->surface, .minImageCount = count, .imageFormat = VK_FORMAT_B8G8R8A8_UNORM, .imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .imageExtent = size, .imageArrayLayers = 1,
+        .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, .preTransform = can.currentTransform, .compositeAlpha = alpha, .presentMode = s->mode, .clipped = 1, .oldSwapchain = old.chain
     };
-    vk_window = (vk_screen){ 0 };
-    VK_MUST(CreateSwapchainKHR, (vk_device, &how, NULL, &vk_window.chain));
-    VK_MUST(GetSwapchainImagesKHR, (vk_device, vk_window.chain, &count, NULL));
+    s->now = (vk_images){ .surface = s->surface };
+    VK_MUST(CreateSwapchainKHR, (vk_device, &how, NULL, &s->now.chain));
+    VK_MUST(GetSwapchainImagesKHR, (vk_device, s->now.chain, &count, NULL));
     VkImage* images = calloc(count, sizeof *images);
-    vk_window.images = calloc(count, sizeof *vk_window.images);
-    vk_window.drawn = calloc(count, sizeof *vk_window.drawn);
-    if (!images || !vk_window.images || !vk_window.drawn) abort();
-    VK_MUST(GetSwapchainImagesKHR, (vk_device, vk_window.chain, &count, images));
-    vk_window.count = count;
+    s->now.images = calloc(count, sizeof *s->now.images);
+    s->now.drawn = calloc(count, sizeof *s->now.drawn);
+    if (!images || !s->now.images || !s->now.drawn) abort();
+    VK_MUST(GetSwapchainImagesKHR, (vk_device, s->now.chain, &count, images));
+    s->now.count = count;
     for (uint32_t i = 0; i < count; i++) {
-        vk_window.images[i] = (gpu_texture){ .image = images[i], .w = (int)size.width, .h = (int)size.height, .format = GPU_COLOR, .levels = 1, .is_screen = true };
-        vk_look_at(&vk_window.images[i], VK_FORMAT_B8G8R8A8_UNORM, vk_passes[VK_SCREEN][0]);
-        VK_MUST(CreateSemaphore, (vk_device, &(VkSemaphoreCreateInfo){ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }, NULL, &vk_window.drawn[i]));
+        s->now.images[i] = (gpu_texture){ .image = images[i], .w = (int)size.width, .h = (int)size.height, .format = GPU_COLOR, .levels = 1, .is_screen = true };
+        vk_look_at(&s->now.images[i], VK_FORMAT_B8G8R8A8_UNORM, vk_passes[VK_SCREEN][0]);
+        VK_MUST(CreateSemaphore, (vk_device, &(VkSemaphoreCreateInfo){ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }, NULL, &s->now.drawn[i]));
     }
     free(images);
     if (old.chain) {
@@ -1114,43 +1128,50 @@ static bool vk_new_screen(int w, int h) {
         vk_old_screens[vk_old_count++] = old;
         pthread_mutex_unlock(&vk_lock);
     }
-    vk_asked_w = w;
-    vk_asked_h = h;
-    vk_age = 0;
-    vk_is_stale = false;
+    s->asked_w = w;
+    s->asked_h = h;
+    s->age = 0;
+    s->is_stale = false;
     return true;
 }
 
-/* Gets the next image of the window, if it has none. */
-static bool vk_hold(int w, int h) {
+/* Gets the next image of the window, if it has none, and waits for it for so many nanoseconds. */
+static bool vk_hold(gpu_screen* s, int w, int h, uint64_t most) {
     for (int i = 0; i < 4; i++) {
-        if ((!vk_window.chain || vk_is_stale || w != vk_asked_w || h != vk_asked_h) && !vk_new_screen(w, h)) return false;
-        if (vk_is_held) return true;
+        if ((!s->now.chain || s->is_stale || w != s->asked_w || h != s->asked_h) && !vk_new_images(s, w, h)) return false;
+        if (s->is_held) return true;
         pthread_mutex_lock(&vk_lock);
-        vk_wait(vk_got[vk_got_turn].number);
+        vk_wait(s->got[s->turn].number);
         pthread_mutex_unlock(&vk_lock);
-        VkResult r = vk.AcquireNextImageKHR(vk_device, vk_window.chain, 1000000000, vk_got[vk_got_turn].semaphore, 0, &vk_image);
-        if (r == VK_ERROR_OUT_OF_DATE_KHR) { vk_is_stale = true; continue; }
+        VkResult r = vk.AcquireNextImageKHR(vk_device, s->now.chain, most, s->got[s->turn].semaphore, 0, &s->image);
+        if (r == VK_ERROR_OUT_OF_DATE_KHR) { s->is_stale = true; continue; }
         if (r == VK_TIMEOUT || r == VK_NOT_READY) return false;
         if (r < 0) vk_fail("vkAcquireNextImageKHR", r);
-        vk_window.images[vk_image].is_new = true;
-        return vk_is_held = true;
+        s->now.images[s->image].is_new = true;
+        return s->is_held = true;
     }
     return false;
 }
+enum { VK_LONG = 1000000000 };
+/* Where nobody says when a frame was seen, only the next image does. Where that would have to be waited for, others go on. */
+static bool gpu_is_free(gpu_screen* s) {
+    if (!s->surface || s->mode != VK_PRESENT_MODE_FIFO_KHR || !s->now.chain || s->is_stale) return true;
+    return vk_hold(s, s->asked_w, s->asked_h, 0) || s->is_stale;
+}
 
 static gpu_texture* gpu_begin(const kw_shape* shapes, size_t shape_count, const kw_stop_of* stops, size_t stop_count, int w, int h, bool is_shot) {
+    gpu_screen* s = kw_on->screen;
     vk_is_shot = is_shot;
     vk_target = NULL;
     if (w < 1 || h < 1) return NULL;
     vk_frame* f = vk_turn_begin();
-    if (is_shot || !vk_surface) {
-        if (!vk_own || vk_own->w != w || vk_own->h != h) {
-            gpu_texture_free(vk_own);
-            vk_own = gpu_texture_new(w, h, GPU_COLOR, GPU_TARGET | GPU_READ);
+    if (is_shot || !s->surface) {
+        if (!s->own || s->own->w != w || s->own->h != h) {
+            gpu_texture_free(s->own);
+            s->own = gpu_texture_new(w, h, GPU_COLOR, GPU_TARGET | GPU_READ);
         }
-        vk_target = vk_own;
-    } else if (vk_hold(w, h)) vk_target = &vk_window.images[vk_image];
+        vk_target = s->own;
+    } else if (vk_hold(s, w, h, VK_LONG)) vk_target = &s->now.images[s->image];
     if (!vk_target) return NULL;
     bool is_other = vk_copy(&f->shapes, shapes, shape_count * sizeof *shapes);
     is_other |= vk_copy(&f->stops, stops, stop_count * sizeof *stops);
@@ -1235,20 +1256,21 @@ static void gpu_put(int how, const kw_put* s, gpu_texture* from, gpu_texture* sh
     vk.CmdDraw(vk_f->commands, 4, 1, 0, 0);
 }
 
-static void vk_present(void) {
+static void vk_present(gpu_screen* s) {
     VkResult r;
     pthread_mutex_lock(&vk_lock);
-    r = vk.QueuePresentKHR(vk_queue, &(VkPresentInfoKHR){ .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &vk_window.drawn[vk_image], .swapchainCount = 1, .pSwapchains = &vk_window.chain, .pImageIndices = &vk_image });
+    r = vk.QueuePresentKHR(vk_queue, &(VkPresentInfoKHR){ .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &s->now.drawn[s->image], .swapchainCount = 1, .pSwapchains = &s->now.chain, .pImageIndices = &s->image });
     pthread_mutex_unlock(&vk_lock);
-    vk_is_held = false;
-    vk_got_turn = (vk_got_turn + 1) % (VK_FRAMES + 1);
+    s->is_held = false;
+    s->turn = (s->turn + 1) % (VK_FRAMES + 1);
     /* Some are never quite right. These get no new images again and again. */
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || (r == VK_SUBOPTIMAL_KHR && vk_age > 60)) vk_is_stale = true;
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || (r == VK_SUBOPTIMAL_KHR && s->age > 60)) s->is_stale = true;
     else if (r < 0) vk_fail("vkQueuePresentKHR", r);
-    vk_age++;
+    s->age++;
 }
 
 static void gpu_end(int64_t size_number) {
+    gpu_screen* s = kw_on->screen;
     if (vk_target) {
         vk_frame* f = vk_f;
         if (vk_target->is_screen) {
@@ -1258,62 +1280,38 @@ static void gpu_end(int64_t size_number) {
         if (f->is_timed) vk.CmdWriteTimestamp(f->commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, f->times, 1);
         VK_MUST(EndCommandBuffer, (f->commands));
         pthread_mutex_lock(&vk_lock);
-        f->number = vk_send(f->commands, vk_target->is_screen ? vk_got[vk_got_turn].semaphore : 0, vk_target->is_screen ? vk_window.drawn[vk_image] : 0);
+        f->number = vk_send(f->commands, vk_target->is_screen ? s->got[s->turn].semaphore : 0, vk_target->is_screen ? s->now.drawn[s->image] : 0);
         for (gpu_texture* t = vk_garbage; t; t = t->next) if (t->gone == UINT64_MAX) t->gone = f->number;
         vk_is_drawing = false;
-        if (vk_target->is_screen) vk_got[vk_got_turn].number = f->number;
+        if (vk_target->is_screen) s->got[s->turn].number = f->number;
         pthread_mutex_unlock(&vk_lock);
         vk_turn = (vk_turn + 1) % VK_FRAMES;
         if (vk_target->is_screen) {
-            vk_present();
+            vk_present(s);
             /* What has to wait for the screen does it here: input that comes meanwhile is in the next frame. */
-            if (vk_mode == VK_PRESENT_MODE_FIFO_KHR && !vk_is_stale) { vk_turn_begin(); vk_hold(vk_asked_w, vk_asked_h); }
+            if (kw_all_count == 1 && s->mode == VK_PRESENT_MODE_FIFO_KHR && !s->is_stale) { vk_turn_begin(); vk_hold(s, s->asked_w, s->asked_h, VK_LONG); }
         }
     }
     if (vk_is_shot) return;
     pthread_mutex_lock(&kw_lock);
-    if (size_number > kw_shown_size) { kw_shown_size = size_number; pthread_cond_broadcast(&kw_drawn); }
+    if (size_number > kw_on->shown_size) { kw_on->shown_size = size_number; pthread_cond_broadcast(&kw_drawn); }
     pthread_mutex_unlock(&kw_lock);
 }
 
-/* Nothing of `gpu_*` may be used after it, also no texture. */
-static void gpu_close(void) {
-    if (!vk_device) return;
-    for (int i = 0; i < VK_FRAMES; i++) { vk_turn_begin(); vk_turn = (vk_turn + 1) % VK_FRAMES; }
-    vk_let_go();
+/* A window goes. The GPU is done with all of it first, also with what was made for a size that it does not have any more. */
+static void gpu_close(gpu_screen* s) {
+    if (s->is_held) vk_let_go(s);
     pthread_mutex_lock(&vk_lock);
-    if (vk_now) vk_send(0, 0, 0);
-    VK_MUST(DeviceWaitIdle, (vk_device));
-    for (gpu_texture* t = vk_alive; t;) { gpu_texture* next = t->next; t->next = vk_garbage; vk_garbage = t; t = next; }
-    for (gpu_texture* t = vk_garbage; t; t = t->next) t->gone = 0;
-    vk_is_done(UINT64_MAX);
-    if (vk_window.chain) vk_screen_end(&vk_window);
-    for (size_t i = 0; i < vk_batch_count; i++) { vk.DestroyCommandPool(vk_device, vk_batches[i]->pool, NULL); vk.DestroyFence(vk_device, vk_batches[i]->fence, NULL); free(vk_batches[i]); }
-    for (size_t i = 0; i < vk_piece_count; i++) vk_buffer_free(&vk_pieces[i].memory);
-    for (size_t i = 0; i < vk_block_count; i++) { vk.FreeMemory(vk_device, vk_blocks[i]->memory, NULL); free(vk_blocks[i]->holes); free(vk_blocks[i]); }
-    for (int i = 0; i < VK_FRAMES; i++) {
-        vk_frame* f = &vk_frames[i];
-        for (size_t k = 0; k < f->page_count; k++) vk_buffer_free(&f->pages[k].memory);
-        free(f->pages);
-        vk_buffer_free(&f->shapes);
-        vk_buffer_free(&f->stops);
-        vk.DestroyCommandPool(vk_device, f->pool, NULL);
-        if (f->times) vk.DestroyQueryPool(vk_device, f->times, NULL);
+    vk_wait(vk_sent);
+    if (s->surface) VK_MUST(DeviceWaitIdle, (vk_device));
+    for (size_t i = vk_old_count; i-- > 0;) if (vk_old_screens[i].surface == s->surface) {
+        vk_screen_end(&vk_old_screens[i]);
+        vk_old_screens[i] = vk_old_screens[--vk_old_count];
     }
-    vk_buffer_free(&vk_back);
-    for (int i = 0; i < VK_FRAMES + 1; i++) vk.DestroySemaphore(vk_device, vk_got[i].semaphore, NULL);
-    for (int i = 0; i < (GPU_FINE + 1) * VK_KINDS; i++) if (vk_pipelines[i / VK_KINDS][i % VK_KINDS]) vk.DestroyPipeline(vk_device, vk_pipelines[i / VK_KINDS][i % VK_KINDS], NULL);
-    for (int i = 0; i < VK_TARGETS * 2; i++) if (vk_passes[i / 2][i % 2]) vk.DestroyRenderPass(vk_device, vk_passes[i / 2][i % 2], NULL);
-    for (size_t i = 0; i < vk_pool_count; i++) vk.DestroyDescriptorPool(vk_device, vk_pools[i], NULL);
-    vk.DestroyPipelineLayout(vk_device, vk_layout, NULL);
-    vk.DestroyDescriptorSetLayout(vk_device, vk_data_layout, NULL);
-    vk.DestroyDescriptorSetLayout(vk_device, vk_texture_layout, NULL);
-    for (int i = 0; i < 3; i++) vk.DestroySampler(vk_device, vk_samplers[i], NULL);
-    vk.DestroyDevice(vk_device, NULL);
-    if (vk_surface) vk.DestroySurfaceKHR(vk_instance, vk_surface, NULL);
-    vk.DestroyInstance(vk_instance, NULL);
-    free(vk_batches); free(vk_pieces); free(vk_blocks); free(vk_pools); free(vk_free_sets); free(vk_filled); free(vk_old_screens);
-    vk_device = NULL;
-    vk_alive = vk_own = NULL;
+    if (s->now.chain) vk_screen_end(&s->now);
+    for (int i = 0; i < VK_FRAMES + 1; i++) vk.DestroySemaphore(vk_device, s->got[i].semaphore, NULL);
+    if (s->surface) vk.DestroySurfaceKHR(vk_instance, s->surface, NULL);
     pthread_mutex_unlock(&vk_lock);
+    gpu_texture_free(s->own);
+    free(s);
 }

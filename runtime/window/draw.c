@@ -608,11 +608,18 @@ static void kw_add_glyph(uint64_t font, uint32_t glyph, double x, double y, int6
 /* ---- Textures for layers. One that nobody needs any more is there for the next, and goes after a while. */
 /* It also keeps what is in it: a layer that is the same in the next frame, only turned or faded
    otherwise, is not drawn again. `key` says what that is, or 0. */
-typedef struct { gpu_texture* texture; bool is_used; int64_t last; uint64_t key; int w, h; } kw_target;
+typedef struct { gpu_texture* texture; bool is_used; int64_t last; uint64_t key; int w, h; int64_t window, window_last; } kw_target;     /* the last two: whose layer it keeps, and in which of its frames that was */
 static kw_target* kw_targets;
 static size_t kw_target_count, kw_target_room;
 static int64_t kw_frame_number;
 static gpu_texture* kw_texture(int i) { return kw_targets[i].texture; }
+/* Whether it keeps a layer that its window had in its last frame, whatever the others have drawn since. With the number of that frame, or -1 for a window that is gone. */
+static bool kw_is_kept(const kw_target* t) {
+    if (!t->key) return false;
+    if (t->window == kw_on->number) return kw_on->frames - t->window_last < 2;
+    for (size_t i = 0; i < kw_all_count; i++) if (kw_all[i]->number == t->window) return kw_all[i]->frames - t->window_last < 1;
+    return false;
+}
 /* With `is_fine` it has more than 8 bits for a color, so that what is blurred has no steps. */
 static int kw_take(int w, int h, bool is_fine) {
     int format = is_fine ? GPU_FINE : GPU_COLOR, best = -1;
@@ -621,7 +628,7 @@ static int kw_take(int w, int h, bool is_fine) {
     int64_t size = 0;
     for (size_t i = 0; i < kw_target_count; i++) {
         kw_target* t = &kw_targets[i];
-        if (t->is_used || !t->texture || (t->key && kw_frame_number - t->last < 2) || gpu_texture_format(t->texture) != format) continue;
+        if (t->is_used || !t->texture || kw_is_kept(t) || gpu_texture_format(t->texture) != format) continue;
         int tw = gpu_texture_width(t->texture), th = gpu_texture_height(t->texture);
         int64_t has = (int64_t)tw * th;
         if (tw < w || th < h || has > (int64_t)w * h * 2 || (best >= 0 && has >= size)) continue;
@@ -646,6 +653,7 @@ static int kw_take(int w, int h, bool is_fine) {
 static void kw_give_back(int i) { if (i >= 0) kw_targets[i].is_used = false; }
 static void kw_forget_targets(void) {
     kw_frame_number++;
+    kw_on->frames++;
     for (size_t i = 0; i < kw_target_count; i++) {
         kw_target* t = &kw_targets[i];
         if (t->texture && kw_frame_number - t->last > 120) { gpu_texture_free(t->texture); t->texture = NULL; }
@@ -667,7 +675,7 @@ typedef struct {
     double start;                       /* when the first one was shown, or less than 0 */
     size_t bytes;                       /* of all of this in memory */
 } kw_moving;
-typedef struct {
+struct kw_picture_of {
     char* name;                         /* the path, or for bytes and icons what tells one from the other */
     size_t name_length;
     bool is_file;
@@ -682,7 +690,7 @@ typedef struct {
     double looked, look_at;             /* when somebody asked for that, and when to do it again */
     bool is_busy, is_bad, is_watched;
     kw_moving* moving;                  /* NULL for one that stands still */
-} kw_picture_of;
+};
 static kw_picture_of** kw_pictures;     /* a table by name, of which at least half is free */
 static size_t kw_picture_count, kw_picture_room;
 static int64_t kw_picture_frame;
@@ -701,13 +709,13 @@ static kw_picture_of** kw_watched;
 static size_t kw_watched_count, kw_watched_room;
 static pthread_cond_t kw_work = PTHREAD_COND_INITIALIZER;
 static int kw_painters, kw_idle, kw_working;     /* one more than PAINTERS is there for what has its time */
-static double kw_change_at = INFINITY;          /* when a picture that can be seen is another one */
 static double kw_frame_time;                    /* only for the program: all pictures of a frame are of the same moment */
 static double kw_wakes = INFINITY;      /* when one of them looks at files again by itself */
 
 static bool kw_is_settled(void) {
     pthread_mutex_lock(&kw_lock);
     bool is = !kw_picture_jobs && !kw_count && kw_waits;
+    for (size_t i = 0; i < kw_all_count; i++) is = is && !(kw_all[i]->is_wanted && !kw_all[i]->is_hidden);
     pthread_mutex_unlock(&kw_lock);
     return is;
 }
@@ -730,6 +738,28 @@ static void kw_has_texture(kw_picture_of* e, gpu_texture* t, int64_t side) {
     e->side = side;
     kw_picture_bytes += e->size;
     if (kw_picture_bytes > kw_picture_most) kw_picture_most = kw_picture_bytes;
+}
+
+/* With the lock: when a picture is another one that can be seen in any window. */
+static double kw_change_at(void) {
+    double at = INFINITY;
+    for (size_t i = 0; i < kw_all_count; i++) at = fmin(at, kw_all[i]->change_at);
+    return at;
+}
+/* From any thread: this window is drawn again. One such event is enough. */
+static void kw_push_again(int64_t window) { if (!kw_has_event(EV_AGAIN, window)) kw_push((kw_event){ .kind = EV_AGAIN, .window = window }); }
+/* With the lock, which it gives away meanwhile: the windows are drawn again that waited for a cut. */
+static void kw_not_late(void) {
+    for (;;) {
+        kw_win* w = NULL;
+        for (size_t i = 0; i < kw_all_count && !w; i++) if (kw_all[i]->is_late) w = kw_all[i];
+        if (!w) return;
+        w->is_late = false;
+        int64_t number = w->number;
+        pthread_mutex_unlock(&kw_lock);
+        kw_push_again(number);
+        pthread_mutex_lock(&kw_lock);
+    }
 }
 
 /* A texture with smaller ones, for when it is shown smaller. */
@@ -796,11 +826,7 @@ static void kw_go_ahead(kw_picture_of* e) {
         kw_moving_has(m, bytes);
         bool is_late = (size_t)i == m->wanted && m->shown != m->wanted;
         pthread_cond_broadcast(&kw_drawn);
-        if (is_late) {
-            pthread_mutex_unlock(&kw_lock);
-            if (!kw_has_event(EV_AGAIN)) kw_push((kw_event){ .kind = EV_AGAIN });
-            pthread_mutex_lock(&kw_lock);
-        }
+        if (is_late) kw_not_late();
     }
     e->is_busy = false;
     kw_picture_jobs--;
@@ -822,7 +848,7 @@ static uint8_t* kw_read_film(int file, off_t length, size_t* count) {
 
 static void kw_loaded(void) {
     /* One event is enough for many. */
-    if (!kw_has_event(EV_PICTURE)) kw_push((kw_event){ .kind = EV_PICTURE });
+    if (!kw_has_event(EV_PICTURE, -1)) kw_push((kw_event){ .kind = EV_PICTURE });
     /* The event is there before it counts as done, for `kw_is_settled`. */
     pthread_mutex_lock(&kw_lock);
     kw_picture_jobs--;
@@ -976,15 +1002,15 @@ static void kw_look_at(kw_picture_of* e) {
 static void* kw_paint(void* of) {
     pthread_mutex_lock(&kw_lock);
     for (;;) {
-        double now = kw_watched_count || kw_change_at < INFINITY ? kw_real_clock() : 0, next = INFINITY;
-        if (kw_change_at <= now) {
-            kw_change_at = INFINITY;
+        double change = kw_change_at(), now = kw_watched_count || change < INFINITY ? kw_real_clock() : 0, next = change;
+        if (change <= now) {
+            int64_t number = 0;
+            for (size_t i = 0; i < kw_all_count; i++) if (kw_all[i]->change_at == change) { kw_all[i]->change_at = INFINITY; number = kw_all[i]->number; break; }
             pthread_mutex_unlock(&kw_lock);
-            if (!kw_has_event(EV_AGAIN)) kw_push((kw_event){ .kind = EV_AGAIN });
+            kw_push_again(number);
             pthread_mutex_lock(&kw_lock);
             continue;
         }
-        next = kw_change_at;
         kw_picture_of* look = NULL;
         for (size_t i = 0; i < kw_watched_count && !look; i++) {
             if (kw_watched[i]->look_at <= now) { look = kw_watched[i]; kw_watched[i] = kw_watched[--kw_watched_count]; }
@@ -998,7 +1024,7 @@ static void* kw_paint(void* of) {
         if (look || job.of) {
             /* Somebody else for the rest. */
             kw_working++;
-            if (kw_job_first < kw_job_count || ((kw_watched_count || kw_change_at < INFINITY) && kw_wakes == INFINITY)) kw_wake();
+            if (kw_job_first < kw_job_count || ((kw_watched_count || change < INFINITY) && kw_wakes == INFINITY)) kw_wake();
             if (look) { kw_look_at(look); kw_working--; continue; }
             pthread_mutex_unlock(&kw_lock);
             if (job.goes_on) kw_go_ahead(job.of); else kw_load(job);
@@ -1098,11 +1124,18 @@ static gpu_texture* kw_moving_now(kw_picture_of* e, double* change) {
         m->wanted = film_at(m->film, llround(fmax(kw_frame_time - m->start, 0) * 1e6), &next);
         if (next >= 0) *change = m->start + (double)next / 1e6;
         if (!e->is_busy && kw_cut_missing(m) >= 0) kw_start_job((kw_job){ .of = e, .goes_on = true });
-        if (!m->wanted || m->cuts[m->wanted]) m->shown = m->wanted;
+        if (!m->wanted || m->cuts[m->wanted]) m->shown = m->wanted; else kw_on->is_late = true;
         /* In a test the time stands still until it is there. */
         if (m->shown == m->wanted || kw_stopped_at <= 0 || !e->is_busy) return m->shown ? m->cuts[m->shown] : e->texture;
         pthread_cond_wait(&kw_drawn, &kw_lock);
     }
+}
+
+/* This frame shows it. The window may stand still for long while others are drawn, so it is remembered for the next `kw_drop_pictures`. */
+static void kw_uses(kw_picture_of* e) {
+    e->used = kw_picture_frame;
+    kw_on->seen = kw_grown(kw_on->seen, kw_on->seen_count, &kw_on->seen_room, sizeof *kw_on->seen);
+    kw_on->seen[kw_on->seen_count++] = e;
 }
 
 /* Draws `t` into `whole`, but only what is within `room`, whose corners are round. */
@@ -1124,7 +1157,7 @@ static void kw_photo(gpu_texture* t, kw_v4 whole, kw_v4 room, kw_v4 radius, doub
 void kw_picture(const char* p, int64_t n, int64_t ident, int64_t x, int64_t y, int64_t w, int64_t h, int64_t left, int64_t top, int64_t wide, int64_t high) {
     if (!n) return;
     kw_picture_of* e = kw_picture_for(p, n, ident);
-    e->used = kw_picture_frame;
+    kw_uses(e);
     kw_v4 whole = kw_box(left, top, wide, high), room = kw_box(x, y, w, h);
     /* One size for many, so that not each step of a window that gets larger decodes it again. */
     int64_t side = 64;
@@ -1148,6 +1181,7 @@ static void kw_drop_pictures(void) {
     bool is_full = kw_picture_bytes > PICTURES_KEPT;
     pthread_mutex_unlock(&kw_lock);
     if (!is_full && kw_picture_count <= PICTURES_KNOWN) return;
+    for (size_t i = 0; i < kw_all_count; i++) for (size_t k = 0; k < kw_all[i]->seen_count; k++) kw_all[i]->seen[k]->used = kw_picture_frame;
     size_t count = 0, all_count = kw_picture_count;
     kw_picture_of** all = malloc(all_count * sizeof *all);
     if (!all) abort();
@@ -1218,7 +1252,7 @@ void kw_icon(int64_t icon, int64_t x, int64_t y, int64_t w, int64_t h, int64_t c
         int pw = (int)fmaxf(wide * less, 1), ph = (int)fmaxf(high * less, 1);
         char name[96];
         kw_picture_of* e = kw_picture_named(name, (size_t)snprintf(name, sizeof name, "%lld %d %d %llx", (long long)icon, pw, ph, (unsigned long long)color), false);
-        e->used = kw_picture_frame;
+        kw_uses(e);
         /* Nobody else has a texture for it, so that needs no lock. */
         if (!e->texture) {
             uint8_t* pixels = calloc((size_t)pw * (size_t)ph, 4);
@@ -1414,6 +1448,8 @@ static void kw_encode(int i, gpu_texture* target, float x, float y, int w, int h
             kw_target* t = &kw_targets[kept];
             t->is_used = true;
             t->last = kw_frame_number;
+            t->window = kw_on->number;
+            t->window_last = kw_on->frames;
             o->pending = o->filter_count;
             while (o->pending > 0 && o->filters[o->pending - 1].what.x != 1 && o->filters[o->pending - 1].what.x != 10) o->pending--;
             o->texture = kept;
@@ -1427,6 +1463,8 @@ static void kw_encode(int i, gpu_texture* target, float x, float y, int w, int h
         o->texture = a.texture;
         kw_target* t = &kw_targets[a.texture];
         t->key = key;
+        t->window = kw_on->number;
+        t->window_last = kw_on->frames;
         t->w = a.w;
         t->h = a.h;
         o->uv = kw_part_of(a);
@@ -1546,8 +1584,9 @@ static void kw_start(int w, int h, double px) {
 /* Starts a frame, with the size that the window has now. */
 void kw_begin(void) {
     pthread_mutex_lock(&kw_lock);
-    double w = kw_w, h = kw_h, px = kw_scale;
-    kw_frame_size = kw_asked_size;
+    double w = kw_on->w, h = kw_on->h, px = kw_on->scale;
+    kw_frame_size = kw_on->asked_size;
+    kw_on->is_late = false;
     pthread_mutex_unlock(&kw_lock);
     sys_frame(w, h, px, kw_frame_size);
     kw_frame_w = (int)round(w * px);
@@ -1556,7 +1595,8 @@ void kw_begin(void) {
     kw_picture_frame++;
     kw_frame_time = kw_clock();
     kw_drop_pictures();
-    if (!kw_shot) sys_under();
+    kw_on->seen_count = 0;
+    if (!kw_on->shot) sys_under();
 }
 
 /* Whether something of a shape can be seen in the window, wherever its layers are. */
@@ -1569,26 +1609,33 @@ static bool kw_is_in_sight(const kw_photo_of* p) {
     }
     return !kw_is_empty(kw_within(box, (kw_v4){ 0, 0, (float)kw_frame_w, (float)kw_frame_h }));
 }
+/* An event comes at this time, or before, that lets the window be drawn again. */
+static void kw_again_at(kw_win* w, double at) {
+    pthread_mutex_lock(&kw_lock);
+    w->change_at = at = fmin(at, w->change_at);
+    if (at < kw_wakes) { if (kw_wakes < INFINITY) pthread_cond_broadcast(&kw_work); else kw_wake(); }
+    pthread_mutex_unlock(&kw_lock);
+}
 /* Somebody draws again when the first of the pictures that can be seen is another one. */
 static void kw_wait_for_change(void) {
     double at = INFINITY;
     for (size_t i = 0; i < kw_photo_count; i++) if (kw_photos[i].change < at && kw_is_in_sight(&kw_photos[i])) at = kw_photos[i].change;
     pthread_mutex_lock(&kw_lock);
-    if (kw_stopped_at > 0 || kw_is_hidden) at = INFINITY;
-    kw_change_at = at;
-    if (at < kw_wakes) { if (kw_wakes < INFINITY) pthread_cond_broadcast(&kw_work); else kw_wake(); }
+    if (kw_stopped_at > 0 || kw_on->is_hidden) at = INFINITY;
+    kw_on->change_at = INFINITY;
     pthread_mutex_unlock(&kw_lock);
+    if (at < INFINITY) kw_again_at(kw_on, at);
 }
 
 /* Shows the frame. Returns false when it has to be drawn again, since the letters did not fit
    on their sheets any more. `background` is behind everything. */
 bool kw_end(int64_t background) {
-    if (!kw_shot) sys_over();
+    if (!kw_on->shot) sys_over();
     if (kw_is_full) return false;
     pthread_mutex_lock(&kw_lock);
-    kw_frames_drawn++;
+    kw_on->frames_drawn++;
     pthread_mutex_unlock(&kw_lock);
-    bool is_shot = kw_shot;
+    bool is_shot = kw_on->shot;
     kw_wait_for_change();
     gpu_texture* target = gpu_begin(kw_shapes, kw_shape_count, kw_stops, kw_stop_count, kw_frame_w, kw_frame_h, is_shot);
     kw_v4 clear = kw_nothing;
@@ -1605,12 +1652,20 @@ bool kw_end(int64_t background) {
         uint8_t* pixels = malloc((size_t)w * (size_t)h * 4);
         if (!pixels) abort();
         gpu_texture_read(target, pixels, (size_t)w * 4);
-        sys_save_png(kw_shot, pixels, w, h);
+        sys_save_png(kw_on->shot, pixels, w, h);
         free(pixels);
     }
-    free(kw_shot);
-    kw_shot = NULL;
+    free(kw_on->shot);
+    kw_on->shot = NULL;
     return true;
+}
+
+/* A window is closed: layers that were kept for it go. */
+static void kw_window_gone(kw_win* w) {
+    for (size_t i = 0; i < kw_target_count; i++) {
+        kw_target* t = &kw_targets[i];
+        if (t->texture && !t->is_used && t->window == w->number) { gpu_texture_free(t->texture); t->texture = NULL; }
+    }
 }
 
 static void kw_draw_into(int w, int h, double scale, void (*draw)(void* of), void* of, uint8_t* bgra, size_t bytes_per_row) {

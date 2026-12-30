@@ -53,6 +53,7 @@ const ELEMENTS: &[Element] = &[
     Element { name: "scroll", kind: "SCROLL", first: None, properties: &["horizontal", "gap", "padding"], events: &[], has_children: true },
     Element { name: "list", kind: "ROLL", first: None, properties: &["row_height", "padding"], events: &[], has_children: true },
     Element { name: "dialog", kind: "DIALOG", first: None, properties: &["gap", "padding"], events: &[("on_close", "CLOSE")], has_children: true },
+    Element { name: "window", kind: "WINDOW", first: Some("title"), properties: &["title", "width", "height", "min_width", "min_height", "glass", "has_title_bar", "resizable", "gap", "padding"], events: &[("on_close", "CLOSE")], has_children: true },
     Element { name: "text", kind: "TEXT", first: Some("text"), properties: &["text"], events: &[], has_children: false },
     Element { name: "button", kind: "BUTTON", first: None, properties: &["disabled"], events: &[("on_click", "CLICK")], has_children: true },
     Element { name: "input", kind: "INPUT", first: None, properties: &["value", "placeholder", "disabled"], events: &[("on_input", "INPUT_TEXT"), ("on_submit", "SUBMIT")], has_children: false },
@@ -68,6 +69,8 @@ const ELEMENTS: &[Element] = &[
 const NESTED: &str = "a `ui { }` cannot stand in another one; its elements can, without the `ui { }` around them";
 /// Properties of every element.
 const COMMON: &[&str] = &["label", "hidden"];
+/// Of these a `window` has its own: how large it is at first and at least, in pixels.
+const WINDOW_SIZES: &[&str] = &["width", "height", "min_width", "min_height"];
 /// The event of every element. It takes a function that gives a `Maybe` of a message.
 const KEY: &str = "on_key";
 const STYLE: &str = "std::ui::style";
@@ -504,7 +507,7 @@ pub fn plain(msg: &str, said: &Said, is_there: impl Fn(&Span) -> bool) -> String
         let Some(from) = out[..at].rfind('`').filter(|from| out[*from..at].contains(FRAME)) else { break };
         let from = out[..from].rfind("argument ").filter(|a| out[*a..from].len() < 16).unwrap_or(from);
         let Some(end) = out[at..].find('`').map(|n| at + n) else { break };
-        let property = property.unwrap_or(&out[at + "::set_".len()..end]).to_string();
+        let property = property.unwrap_or(out[at + "::set_".len()..end].trim_start_matches("window_")).to_string();
         out.replace_range(from..=end, &format!("`{}`", property));
     }
     for (method, words) in [("answers", "the message of an event"), ("replies", "what `on_key` gives"), ("row", "the `key` of a row")] {
@@ -1158,10 +1161,13 @@ impl Lower {
     #[allow(clippy::too_many_arguments)]
     fn element(&mut self, el: &'static Element, args: Vec<Expr>, span: Span, parent: i64, site: &mut Site, out: &mut Vec<Stmt>, place: &Place) {
         let is_entry = matches!(el.name, "menu" | "item" | "separator");
+        let is_window = el.name == "window";
         if place.within == Within::Menu && !is_entry {
             self.error(span, format!("`{}` cannot stand in a menu, which the system shows; there are `item`, `menu` and `separator`, also in an `if`, `match` or `for`", el.name));
         } else if place.within == Within::Element && is_entry && el.name != "menu" {
             self.error(span, format!("`{}` can only stand in a `menu` or a `select`", el.name));
+        } else if place.within != Within::Any && is_window {
+            self.error(span, "a `window` can only stand at the outermost level of a `ui { }`, also in an `if`, `match` or `for` there; write `ui { column { ... } window(\"Title\") { ... } }`".to_string());
         }
         let within = &Place { within: if matches!(el.name, "menu" | "select") { Within::Menu } else { Within::Element }, ..place.clone() };
         let own = site.nodes;
@@ -1187,6 +1193,20 @@ impl Lower {
             if is_entry && !el.properties.contains(&property.as_str()) && !el.events.iter().any(|(p, _)| *p == property) {
                 let has = el.properties.iter().copied().chain(el.events.iter().map(|(p, _)| *p));
                 self.error(here, format!("`{}` has no property `{}`; the system shows it, and it has {}", el.name, property, listed(has)));
+            } else if is_window && matches!(property.as_str(), "label" | "hidden" | "max_width" | "max_height") {
+                let instead = match property.as_str() {
+                    "label" => "a screen reader says its title",
+                    "hidden" => "it is there as long as the view has it, so put it in an `if`",
+                    _ => "the user can make it as large as the screen, or with `resizable = false` not change it",
+                };
+                self.error(here, format!("`window` has no property `{}`; {}", property, instead));
+            } else if is_window && (WINDOW_SIZES.contains(&property.as_str()) || matches!(property.as_str(), "glass" | "has_title_bar" | "resizable")) {
+                if WINDOW_SIZES.contains(&property.as_str()) && (is_length(&value, &self.functions) || matches!(value.kind, ExprKind::Str(_) | ExprKind::Float(_))) {
+                    self.error(here, format!("`{}` of a `window` is a whole number of pixels; write `{} = 320`", property, property));
+                    continue;
+                }
+                self.said.properties.push((value.span, property.clone()));
+                self.set(&format!("set_window_{}", property), own, value, here, site, out, place);
             } else if property == "shortcut" && is_entry {
                 match &value.kind {
                     ExprKind::Str(text) => match shortcut(text) {
@@ -1201,6 +1221,10 @@ impl Lower {
                 let then_block = block(vec![run(ask("replies", vec![reply], here))], here);
                 out.push(Stmt { kind: StmtKind::If { cond: asked, then_block, else_block: None }, span: here });
             } else if let Some((_, event)) = el.events.iter().find(|(p, _)| *p == property) {
+                if is_window {
+                    // Only then it has a button for it.
+                    site.make.push(run(ask("can_close", vec![plus("__n", own, here)], here)));
+                }
                 let node = plus("__n", own, here);
                 let message = self.message(value, event, place);
                 let asked = ask("asks", vec![node, var(&format!("std::ui::{}", event), here)], here);
@@ -1254,7 +1278,8 @@ impl Lower {
                 let set = run(ask(&format!("set_{}", property), vec![plus("__n", own, here), value], here));
                 if constant { site.make.push(set) } else { out.push(set) }
             } else {
-                let has = el.properties.iter().chain(COMMON).copied().chain(el.events.iter().map(|(p, _)| *p)).chain([KEY, "class", "style"]);
+                let common = if is_window { &[] } else { COMMON };
+                let has = el.properties.iter().chain(common).copied().chain(el.events.iter().map(|(p, _)| *p)).chain([KEY, "class", "style"]);
                 self.error(here, format!("`{}` has no property `{}`; it has {}, and those of CSS such as `width`", el.name, property, listed(has)));
             }
             seen.insert(property);

@@ -25,12 +25,12 @@ values = re.findall(r"\b(VK_[A-Z0-9_a-z]+) = ", own)
 rows += [f'P("{v}", {v})' for v in values] + [f'P("{v}", {v})' for v in re.findall(r"#define (VK_[A-Z_]+) \(~", own)]
 functions = re.findall(r"X\([\w ]+\**, (\w+), \(", text)
 types = "".join(f'_Static_assert(_Generic(vk.{f}, PFN_vk{f}: 1, default: 0), "vk{f}");\n' for f in functions)
-if structs < 60 or len(values) < 120 or len(functions) < 80:
+if structs < 60 or len(values) < 120 or len(functions) < 70:
     sys.exit(f"check_vulkan.py no longer understands vulkan.c: {structs} structs, {len(values)} values, {len(functions)} functions")
 
 program = '#define _GNU_SOURCE\n#include <stdio.h>\n#ifdef REAL\n#include <vulkan/vulkan.h>\n#endif\n#include "shared.h"\n#include "events.c"\n#include "shaders/shaders.h"\n#include "vulkan.c"\n#ifdef REAL\n' + types + '#endif\n#define P(name, x) printf("%s %lld\\n", name, (long long)(x));\nint main(void) {\n' + "\n".join(rows) + "\n}\n"
 # What the system and draw.c would have.
-program = program.replace('#include "vulkan.c"', '#include "vulkan.c"\nstatic void kw_say_pictures(void) {}\nstatic void sys_next(void) {}\nstatic void sys_own(kw_event* e) { (void)e; }')
+program = program.replace('#include "vulkan.c"', '#include "vulkan.c"\nstatic void kw_say_pictures(void) {}\nstatic void sys_next(void) {}\nstatic void sys_own(kw_event* e) { (void)e; }\nstatic void sys_open(kw_win* w, const char* t, double x, double y) { (void)w; (void)t; (void)x; (void)y; }\nstatic void sys_close(kw_win* w) { (void)w; }\nstatic void sys_title(kw_win* w, const char* t) { (void)w; (void)t; }\nstatic void kw_window_gone(kw_win* w) { (void)w; }\nstatic void kw_again_at(kw_win* w, double at) { (void)w; (void)at; }')
 out = []
 with tempfile.TemporaryDirectory() as folder:
     c, to = os.path.join(folder, "check.c"), os.path.join(folder, "check")

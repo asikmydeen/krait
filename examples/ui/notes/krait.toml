@@ -1,0 +1,6 @@
+[package]
+name = "notes"
+description = "A list of notes, each of which can be opened in a window of its own"
+
+[ui]
+styles = ["src/app.css"]

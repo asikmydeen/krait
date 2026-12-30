@@ -16,7 +16,7 @@ finished program.
 | 3 | macOS: Metal, text, keyboard and input methods, accessibility | [what works](#the-window-on-macos), and what is missing |
 | 4 | Animation, glass and 3D, icons and images, dropdowns, Tailwind but for the classes [below](#tailwind) | [yes](#the-window-on-macos) |
 | 5 | Linux: Vulkan, Wayland and X11, AT-SPI | [what works](#the-window-on-linux), and what is missing |
-| 6 | Menus and dialogs | yes; `krait bundle`, no |
+| 6 | Menus, dialogs and several windows | yes; `krait bundle`, no |
 
 After step 2 a program can be tested completely: a test opens it without a screen, clicks, types, and
 looks at the elements and their places. Step 3 puts it on the screen.
@@ -611,6 +611,7 @@ keeps it in its cache. Nothing of a browser is in there.
 - **Scrolling**: a wheel or two fingers scroll the innermost element that can still go that way, for each direction by itself. A bar can be dragged,
   and comes to the pointer when that is pressed beside it. Keys that nobody takes scroll what is around the focus or the pointer.
 - `KRAIT_UI_TIMES=1` says at the end how long frames took. `KRAIT_UI_PLAY` plays events, see `tests/ui/window/`.
+  On a Mac the window is on the screen meanwhile, but takes neither the focus nor, unless the play has `read at`, the real mouse, which goes to what is below it.
 
 On an Apple M5 Pro, a window of 900 x 640 points with a `list` of 1,000,000 rows took 0.36 ms from event to drawn frame (median of 607
 frames, 99% below 1.3 ms) and 3 ms on the GPU, while it was scrolled 120 times in a second. The first frame took 0.2 s. Whether each frame
@@ -661,6 +662,31 @@ the dialogs for files of a real desktop, blur behind the window, and touch.
 
 Missing are: files dropped on the window, an icon of the window on X11, color profiles in pictures, and headings and links for
 screen readers. The keys of Orca itself were only tried on sway.
+
+## Several windows
+
+A `window` is an element, so the model says which windows there are, as it does for a `dialog`. The other ways were a call such as `inbox.open_window(view)`, which would make a second state beside the
+model, and a program for each window, which would make several models. With an element a window can neither be forgotten nor show something old.
+
+- **One `Frame` has the elements of all windows.** A window is a node whose box is the root of a layout of its own. What belongs to one window, such as the focus, is a `Pane`, and that of the
+  window that is meant now is out in the fields of the `Frame` (`choose`), so all code about one window is the same as before. With only the main window nothing is looked up.
+- **After a run of the view** each node that is new or different is laid out with the size of its own window, and only windows with such a node are drawn. Styles and looks are shared, unless a length is a part of the
+  window: then they are known by that size too. `std/ui/window.kr` has the same split, a `Pane` for each window and one `App`.
+- **One queue has the events of all windows**, each with the number of its window. No two windows of a program ever have the same number, so an event of one that is gone finds nothing. When a window goes, its
+  events are dropped, but a question about a place in a text gets its answer, since another thread waits for that, and so does a question to the user: the answer is no.
+- **No window waits for the screen of another.** With one window the program waits until the screen can take the next frame. With several it asks for each (`kw_is_free` in `runtime/window/events.c`), draws those
+  that are free, and gets an event when another one is. One that nobody can see is not drawn until somebody can.
+- **Letters, pictures and icons are shared**, also between windows on screens with different scales. A layer that is kept from one frame to the next is known by its window. A picture that a window shows stays in memory however
+  long that stands still.
+- **What each GPU shares**: one device and one queue. Each window has its layer (Metal) or its swapchain (Vulkan), which goes after the last frame that uses it.
+
+On an Apple M5 Pro ten windows of 300 x 200 points, each with something that turns, were drawn 90 to 118 times in a second each, and two 110 to 120 times, on a screen with 120 Hz; the program waited less than 1 ms for the
+screen at a time. 1,000 windows that were opened and closed one after the other left 115 MB, as many as 100 had.
+
+On Linux without a graphics card, under sway and openbox at 60 Hz, each of one, two and ten windows was drawn about 60 times in a second. Not tried on Linux: KDE, touch with several windows, and screens with
+different scales. Where the desktop draws the title bar, it may show a button to close or enlarge a window that allows neither, as openbox does: closing is ignored then, and a size that the desktop forces is taken.
+
+Not there: a window that belongs to another one, as a palette does, saying where a window opens, and remembering where the user had it. On Linux the menu bar is only in the main window.
 
 ## Tests
 
@@ -761,7 +787,7 @@ over 33,002 nodes, 3,000 rows as in the table at the top, takes 105 µs on the s
 
 ## Not in steps 1 and 2
 
-- Several windows, menus, dragging, text with several styles, right-to-left text.
+- Menus, dragging, text with several styles, right-to-left text.
 - State that belongs to a component, such as whether a menu is open. Until step 4 it is in the model.
 - Rows of different heights in a `list`.
 - Themes that a user chooses while the program runs, other than light and dark.

@@ -1,0 +1,73 @@
+// Several windows, played by `windows.txt`: opening and closing them, what the user does in each, and what one of them does not
+// do for the others. Each step has its answer on stdout.
+mod std;
+use std::result::Maybe;
+use std::ui::{Glass, Inbox, Key, KeyCode, Ui};
+use std::vec::Vec;
+
+struct Model { notes: Vec<String>, open: Vec<i64>, has_inspector: bool, is_stubborn: bool, is_asking: bool }
+enum Msg { Open(i64), Close(i64), Text(i64, String), Inspect, Hide, Stubborn(bool), Ask, Answer(bool), Sure, Yes(bool), Key(String) }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Open(i) => { println("open", i); if !m.open.contains(i) { m.open.push(i); } }
+        Msg::Close(i) => { println("close", i); let k = m.open.index_of(i); if k >= 0 { m.open.remove(k); } }
+        Msg::Text(i, s) => { println("note", i, s); m.notes[i] = s; }
+        Msg::Inspect => { m.has_inspector = true; }
+        Msg::Hide => { println("hide"); if !m.is_stubborn { m.has_inspector = false; } }
+        Msg::Stubborn(on) => { println("stubborn", on); m.is_stubborn = on; }
+        Msg::Ask => { m.is_asking = true; }
+        Msg::Answer(yes) => { println("answer", yes); m.is_asking = false; }
+        Msg::Sure => inbox.confirm("Sure?", "", "Yes", "No", |yes: bool| -> Msg { Msg::Yes(yes) }),
+        Msg::Yes(yes) => { println("sure", yes); }
+        Msg::Key(s) => { println("key", s); }
+    }
+}
+
+fn heard(where: str, k: Key) -> Maybe<Msg> {
+    match k.code { KeyCode::Function(n) => Maybe::Yes(Msg::Key(format("{} f{}", [str_from(where), int_to_str(n)]))), _ => Maybe::No }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        menu("Notes") {
+            for i in 0..m.notes.len() { item(m.notes[i], checked = m.open.contains(i), on_click = Msg::Open(i)) }
+            item("Inspector", shortcut = "cmd+i", on_click = Msg::Inspect)
+        }
+        column(on_key = |k: Key| -> Maybe<Msg> { heard("main", k) }) {
+            for i in 0..m.notes.len() {
+                button(label = format("Open {}", [m.notes[i]]), on_click = Msg::Open(i), height = 40, width = 200) { text(m.notes[i]) }
+            }
+        }
+        for i in m.open key i {
+            window(m.notes[i], width = 300, height = 160 + 20 * i, min_width = 120, min_height = 80, on_close = Msg::Close(i), on_key = |k: Key| -> Maybe<Msg> { heard(m.notes[i], k) }) {
+                input(label = "Text", value = m.notes[i], on_input = |s: String| -> Msg { Msg::Text(i, s) }, height = 40)
+                row(height = 40) {
+                    button(on_click = Msg::Ask, width = 100) { text("Ask") }
+                    button(on_click = Msg::Sure, width = 100) { text("Sure") }
+                }
+                box(i)
+                menu("Note") { item("Close it", on_click = Msg::Close(i)) }
+                if m.is_asking && i == 0 {
+                    dialog(label = "Close?", on_close = Msg::Answer(false)) { button(on_click = Msg::Answer(true), width = 100, height = 40) { text("Yes") } }
+                }
+            }
+        }
+        if m.has_inspector {
+            window("Inspector", width = 240, height = 120, resizable = false, background = "#204060", on_close = Msg::Hide) {
+                checkbox(label = "Stubborn", checked = m.is_stubborn, on_change = Msg::Stubborn, width = 40, height = 40)
+            }
+        }
+    }
+}
+
+// Each window has another color, on the lower part.
+fn box(i: i64) -> Ui<Msg> { ui { row(flex_grow = 1.0, background = if i == 0 { "#c02020" } else { "#20a040" }) } }
+
+fn main() {
+    let mut notes: Vec<String> = Vec::new();
+    notes.push(str_from("One"));
+    notes.push(str_from("Two"));
+    std::ui::run_as(std::ui::options("Notes"), Model { notes: notes, open: Vec::new(), has_inspector: false, is_stubborn: false, is_asking: false }, Inbox::new<Msg>(), update, view);
+    println("end");
+}
