@@ -868,6 +868,8 @@ static void* krait_net_file_open(krait_str path, krait_str folder) {
     krait_free(p);
     if (fd < 0) return NULL;
     struct stat st;
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
     bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
     if (ok && folder.len) {
         bool root = folder.len == 1;
@@ -885,6 +887,10 @@ static void* krait_net_file_open(krait_str path, krait_str folder) {
     f->changed = (int64_t)st.st_mtim.tv_sec * 1000000000 + (int64_t)st.st_mtim.tv_nsec;
     f->mark = (int64_t)st.st_ctim.tv_sec * 1000000000 + (int64_t)st.st_ctim.tv_nsec;
 #endif
+    /* The clock of a file system goes in steps, of up to 10 ms on Linux. A file that changed just now can
+       change again in the same step, so its mark is one that no other answer has. */
+    int64_t asked = (int64_t)now.tv_sec * 1000000000 + (int64_t)now.tv_nsec;
+    if (asked - f->mark < 20000000) f->mark = asked | (int64_t)1 << 62;
     return f;
 }
 static bool krait_net_file_missing(void* file) { return file == NULL; }

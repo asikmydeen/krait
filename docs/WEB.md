@@ -175,7 +175,8 @@ with its `index.html`.
   a 404.
 - A browser asks each time whether its copy is still good (`Cache-Control: no-cache`), so it never shows an old
   file next to a new one. A handler around it that sets `Cache-Control` itself wins. The mark in `ETag` is made of the length and
-  the time of the last change to the file, which no program can set back.
+  the time of the last change to the file, which no program can set back. A file that changed in the last 20 ms gets
+  a mark that is good for one answer only, because the clock of a file system goes in steps.
 - When `app.js.br` or `app.js.gz` lies next to `app.js`, a browser that can read it gets that, with the
   type of `app.js`. One whose date is older than that of `app.js` is left alone. This is for text, WebAssembly and
   fonts without compression. Make them when the files are ready, with `gzip -k -9` or `brotli -k`. The server

@@ -572,6 +572,7 @@ def part_files():
         def file(path, *headers, **more):
             return one(p, get("/files" + path, *headers, **more))
 
+        time.sleep(0.05)  # a file that changed just now has no mark that lasts
         r = file("/page.html")
         same("a file", (r.status, r.body == page, r.headers["content-type"], r.headers["accept-ranges"]), (200, True, ["text/html; charset=utf-8"], ["bytes"]))
         mark, date = r.headers["etag"][0], r.headers["last-modified"][0]
@@ -636,6 +637,7 @@ def page_of_browser(folder, file):
     put("app.js.gz", b"old script", 60)
     put("x.png", b"picture")
     put("x.png.gz", b"smaller")
+    time.sleep(0.05)
     same("a module as it is", said(file("/app.wasm")), (200, b"\0asm" * 100, None, wasm))
     same("compressed", [said(file("/app.wasm", *how)) for how in (br, gz)], [(200, b"small br", ["br"], wasm), (200, b"small gz", ["gzip"], wasm)])
     for how, body in (("br;q=0, gzip;q=0.5", b"small gz"), ("br;q=0.000, gzip; q=0.0", b""), ("*", b"small br"), ("*;q=0", b""), ("identity", b""), ("GZIP", b"small gz"), ("gzip;q=1.0, *;q=0", b"small gz"), ("brr, xgzip", b""), ("", b"")):
@@ -660,6 +662,17 @@ def page_of_browser(folder, file):
     r = file("/app.js", "If-None-Match: " + one_mark[0])
     same("another file with the same date and length", (r.status, r.body), (200, b"Script"))
     check("and another one before", before["etag"] != one_mark)
+    # The clock of a file system goes in steps, and two changes can be in one.
+    old = 0
+    for i in range(300):
+        put("app.js", b"%06d" % i, 50)
+        mark = file("/app.js").headers["etag"][0]
+        put("app.js", b"%06d" % (i + 500), 50)
+        old += file("/app.js", "If-None-Match: " + mark).status != 200
+    same("changes right after an answer", old, 0)
+    time.sleep(0.05)
+    mark = file("/app.js").headers["etag"][0]
+    same("known again when it rests", file("/app.js", "If-None-Match: " + mark).status, 304)
     os.symlink("../secret.txt", os.path.join(folder, "sub/index.html.br"))
     same("a compressed one that leads out of the folder", file("/sub/", *br).body, b"sub")
 
