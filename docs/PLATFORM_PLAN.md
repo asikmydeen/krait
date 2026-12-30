@@ -316,6 +316,20 @@ inbox.send_later_all(port, |code: i64| -> Msg { Msg::Ended(code) });
 Done when: TSan and ASan are clean with 8 threads that send 1,000,000 values while the program drops its end in the middle; a window that waits
 uses no CPU and shows a message from a thread within a frame; `task_fuzz.py` has ports; deadlock detection knows that a port in the hand of C can still send.
 
+**Built.** All seven steps, for macOS and Linux. [STDLIB](STDLIB.md#ports) has the type and `on_thread`, [INTEROP](INTEROP.md#messages-from-other-threads) the header
+`krait_port.h`, which `krait build` finds by itself. A page has ports between its tasks, for values from JavaScript too, but no threads. What differs:
+
+- `send_waiting` is new, for a thread that has to wait for room. C also has `krait_port_close` and `krait_port_is_closed`, so that it can say that nothing
+  more comes, and a thread of it can see that nobody listens any more.
+- A port does not only wake as `krait_task_call` does. The end that waits goes on a list of its loop, so many values ring the bell once.
+- Where only one thread is left with a port, waiting is `E_RUNTIME_DEADLOCK` on the thread that made it. In a thread that was given it `receive` gives `Maybe::No`,
+  so that a worker ends when the program drops its end.
+- In the interpreter what a spawned closure sends always has room, and a closure there that waits for a value that comes later is `E_RUNTIME_UNSUPPORTED`.
+- A `--lib` library has no ports, as it has no tasks.
+
+Measured on an M-series Mac: 60 to 75 ns for a value sent and received on one thread (a `Channel` takes 10 to 12), 1,000,000 values of 8 threads in half a second, and in 5 with
+TSan. The slowest message of a thread reached a window in 0.4 ms, and that window used 2 ms of CPU in a second while it waited. The check of step 6 cannot be measured (1.13 ns a call before and after).
+
 Afterglow leaves out three polling loops (8, 40 and 80 ms).
 
 ### P6. Slider, progress, canvas and fonts
