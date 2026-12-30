@@ -788,9 +788,14 @@ impl Talk {
         self.say_end(code, why);
         buffer_set(self.state, HEARD_END, 1);
         if self.is_client() {
-            // To end the connection while something still comes could take back what was said.
-            let socket = self.socket;
-            async { drain(&socket); };
+            // To end the connection while something still comes could take back what was said, and so could the
+            // end of the program. Only for one that says nothing any more nobody waits.
+            if code == 1001 {
+                let socket = self.socket;
+                async { drain(&socket); };
+            } else {
+                drain(&self.socket);
+            }
         }
     }
 
