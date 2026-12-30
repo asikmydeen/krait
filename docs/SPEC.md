@@ -1529,7 +1529,10 @@ operand is actually evaluated, preserving short-circuit evaluation.
   operand is evaluated); there are no user-defined destructors.
   `std::task::finally` runs a function after some work, also after an error.
 - **Concurrency**: tasks run on one thread. There are no channels or locks between
-  threads, no way to cancel a task, and no `select` for the first of several.
+  threads. A task is cancelled only where it allows that: a `std::task::Scope` stops its
+  jobs between two turns, and an async worker when it looks at its `CancelToken` or waits
+  for input. `Scope::race` ends with the first job that succeeds. There is no `select`
+  over channels, or over tasks that already run.
   The interpreter runs a spawned closure to its end where it is spawned.
 - **Python and JavaScript**: no type stubs, no subclasses in Krait of their classes, and
   no JavaScript in a library or on a second thread.
