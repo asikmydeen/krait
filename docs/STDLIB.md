@@ -65,31 +65,65 @@ Methods on `Vec<T>` (generic):
 | `extend(other: &Vec<T>)` | append every element of `other` |
 | `slice(start: i64, end: i64) -> Vec<T>` | new vector with elements `start` up to (not including) `end` |
 | `grow()` | double the capacity and copy the elements |
+| `insert(i, x)` | put `x` at `i`, which may be `len()`; those from there on move back by one; run-time error when out of bounds |
+| `remove_at(i)` | like `remove`, but gives nothing, and leaves the vector alone when `i` is out of bounds |
+| `truncate(end)` | leave out the elements from `end` on |
+| `swap(i, j)` | exchange two elements; run-time error when one is out of bounds |
+| `reverse()` | reverse in place |
+| `contains(x: Lent<T>) -> bool` | whether an element is equal to `x` |
+| `index_of(x: Lent<T>) -> i64` | first index of `x`, or -1. The contract `result >= -1` is proved |
+| `dedup()` | of equal elements next to each other, keep the first |
+| `sort()` | ascending, for numbers and text, which goes by its bytes; stable |
+| `sort_by(before: fn(&T, &T) -> bool)` | sort by a function that says whether the first has to come before the second; stable |
+| `sort_by_key(key: fn(&T) -> i64)` | ascending by a number; stable |
+| `position(is: fn(&T) -> bool) -> Maybe<i64>` | index of the first element for which `is` holds |
+| `find(is: fn(&T) -> bool) -> Maybe<T>` | that element |
+| `any(is: fn(&T) -> bool) -> bool` / `all(is: fn(&T) -> bool) -> bool` | whether `is` holds for one element / for each |
+| `retain(keep: fn(&T) -> bool)` | leave out the elements for which `keep` does not hold |
+| `filter(keep: fn(&T) -> bool) -> Vec<T>` | a new vector of those for which it holds |
+| `each(f: fn(&T))` | call `f` for every element |
+| `map<U>(f: fn(&T) -> U) -> Vec<U>` | new vector of `f(x)` |
+| `fold<A>(start: A, f: fn(A, &T) -> A) -> A` | `acc = f(acc, x)` over all elements |
 
-Methods on `Vec<i64>`:
+`Lent<T>` is how an element is passed to be looked at: a number as it is, text as a `str`, and a struct or
+an enum as `&x`. `contains`, `index_of` and `dedup` need a type with `==`, and `sort` one with `<`. Calling them
+for another type is an error. For a type with a `Vec` in it, write `position` with the comparison that you
+mean.
+
+```krait
+mod std;
+use std::result::Maybe;
+use std::vec::Vec;
+
+struct Song { title: String, plays: i64 }
+
+fn main() {
+    let mut songs = Vec::new();
+    songs.push(Song { title: str_from("Blue"), plays: 3 });
+    songs.push(Song { title: str_from("Alba"), plays: 9 });
+    songs.push(Song { title: str_from("Coda"), plays: 3 });
+    songs.sort_by(|a: &Song, b: &Song| -> bool { a.plays > b.plays || a.plays == b.plays && a.title < b.title });
+    println(songs.map(|s: &Song| -> String { s.title }).join(" "));
+    match songs.find(|s: &Song| -> bool { s.plays < 5 }) {
+        Maybe::Yes(s) => println(s.title),
+        Maybe::No => println("none"),
+    }
+    songs.retain(|s: &Song| -> bool { s.plays != 3 });
+    println(songs.len(), songs.contains(&Song { title: str_from("Alba"), plays: 9 }));
+}
+```
+
+When a function that you give stops with an error and [`attempt`](#stdtask) catches it, the vector is as it
+was before: `sort_by`, `sort_by_key` and `retain` work on a copy, which takes room for the elements once more.
+
+`Vec<i64>` also has these. Its `each`, `map`, `filter` and `fold` take functions of an `i64`, not of a `&i64`:
 
 | Method | Meaning |
 |---|---|
-| `sort()` | in-place stable merge sort, ascending |
-| `contains(x) -> bool` | whether `x` is present |
-| `index_of(x) -> i64` | first index of `x`, or -1 |
-| `remove_at(at: i64)` | like `remove`, but gives nothing, and leaves the vector alone when `at` is out of bounds |
-| `reverse()` | reverse in place |
 | `min() -> i64` / `max() -> i64` | smallest / largest element |
 | `sum() -> i64` | sum of elements |
-| `each(f: fn(i64))` | call `f` for every element |
-| `map(f: fn(i64) -> i64) -> Vec<i64>` | new vector of `f(x)` |
-| `filter(keep: fn(i64) -> bool) -> Vec<i64>` | new vector of elements where `keep(x)` is true |
-| `fold(init: i64, f: fn(i64, i64) -> i64) -> i64` | `acc = f(acc, x)` over all elements |
 
-Methods on `Vec<String>`:
-
-| Method | Meaning |
-|---|---|
-| `sort()` | in-place stable merge sort, in byte order |
-| `contains(x: str) -> bool` | whether `x` is present |
-| `remove_at(at: i64)` | like `remove`, but gives nothing, and leaves the vector alone when `at` is out of bounds |
-| `join(sep: str) -> String` | concatenate elements with `sep` between them |
+`Vec<String>` also has `join(sep: str) -> String`, which concatenates the elements with `sep` between them.
 
 ## `std::str` (`String` methods)
 
@@ -146,7 +180,10 @@ as `&key`. To count words, write `m.insert(word, m.get(word) + 1);`.
 | `get_or(key: Lent<K>, other: V) -> V` | value for `key`, or `other` when absent |
 | `try_get(key: Lent<K>) -> std::result::Maybe<V>` | value for `key`, or `Maybe::No` when absent |
 | `insert(key: Lent<K>, value: V)` | insert or update; a new key is copied |
+| `get_or_insert(key: Lent<K>, value: V) -> V` | value for `key`; when absent, `value` becomes that |
 | `remove(key: Lent<K>) -> bool` | remove; returns whether it was present |
+| `retain(keep: fn(&K, &V) -> bool)` | leave out the entries for which `keep` does not hold; goes through the map once |
+| `each(f: fn(&K, &V))` | call `f` with every key and its value, in insertion order |
 | `find(key: Lent<K>) -> i64` | position of `key`, or -1 |
 | `key_at(i: i64) -> K` | key at position `i` (insertion order) |
 | `value_at(i: i64) -> V` | value at position `i` |
@@ -188,6 +225,7 @@ key is made of, and passed the same way.
 | `remove(key: Lent<T>) -> bool` | remove; returns whether it was present |
 | `len() -> i64` | size |
 | `key_at(i: i64) -> T` | element at insertion position `i` |
+| `each(f: fn(&T))` | call `f` for every element, in insertion order |
 
 ## `std::result`
 

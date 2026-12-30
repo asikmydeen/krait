@@ -4,8 +4,16 @@
 //   v.push(7);
 //   println(v.get(0));
 //
-// Container operations are generic methods (impl<T> Vec<T>); operations that
-// need arithmetic or comparisons live on the concrete Vec<i64>.
+// The methods are generic (impl<T> Vec<T>). A program gets those that it calls, so one that
+// compares elements is only for types with an `==` or a `<`, and does no harm to the others.
+// What needs arithmetic is in `impl Vec<i64>`, and what is there comes first: numbers go to
+// a function as they are, and other elements are lent.
+//
+// A function that the caller gives may fail, and `std::task::attempt` can catch that. The vector
+// is then as it was before: what changes it calls no function on the way.
+//
+// A program can add methods to `Vec`, and its own come first. So these call one another by names that
+// a program will not take, such as `end_at`.
 // `new` stays a free function because it needs the element type argument.
 
 struct Vec<T> {
@@ -164,10 +172,223 @@ impl<T> Vec<T> {
             i = i + 1;
         }
     }
-}
 
-impl Vec<i64> {
-    /// Ascending. Stable: runs of 8 are sorted by insertion, then merged.
+    /// Whether an element is equal to `x`.
+    fn contains(&self, x: Lent<T>) -> bool {
+        let mut i = 0;
+        while i < self.len {
+            if self[i] == x {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+
+    /// Where the first element equal to `x` is, or -1.
+    fn index_of(&self, x: Lent<T>) -> i64
+    ensures { result >= -1 }
+    {
+        let mut i = 0;
+        while i < self.len {
+            if self[i] == x {
+                return i;
+            }
+            i += 1;
+        }
+        return -1;
+    }
+
+    /// Where the first element is for which `is` holds.
+    fn position(&self, is: fn(&T) -> bool) -> std::result::Maybe<i64> {
+        let mut i = 0;
+        while i < self.len {
+            if is(&self[i]) {
+                return std::result::Maybe::Yes(i);
+            }
+            i += 1;
+        }
+        return std::result::Maybe::No;
+    }
+
+    /// The first element for which `is` holds.
+    fn find(&self, is: fn(&T) -> bool) -> std::result::Maybe<T> {
+        let mut i = 0;
+        while i < self.len {
+            let x = self[i];
+            if is(&x) {
+                return std::result::Maybe::Yes(x);
+            }
+            i += 1;
+        }
+        return std::result::Maybe::No;
+    }
+
+    /// Whether `is` holds for an element.
+    fn any(&self, is: fn(&T) -> bool) -> bool {
+        let mut i = 0;
+        while i < self.len {
+            if is(&self[i]) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+
+    /// Whether `is` holds for each element.
+    fn all(&self, is: fn(&T) -> bool) -> bool {
+        let mut i = 0;
+        while i < self.len {
+            if !is(&self[i]) {
+                return false;
+            }
+            i += 1;
+        }
+        return true;
+    }
+
+    fn each(&self, f: fn(&T)) {
+        let mut i = 0;
+        while i < self.len {
+            f(&self[i]);
+            i += 1;
+        }
+    }
+
+    /// What `f` makes of each element.
+    fn map<U>(&self, f: fn(&T) -> U) -> Vec<U> {
+        let mut out = empty<U>();
+        let mut i = 0;
+        while i < self.len {
+            out.push(f(&self[i]));
+            i += 1;
+        }
+        return out;
+    }
+
+    /// The elements for which `keep` holds.
+    fn filter(&self, keep: fn(&T) -> bool) -> Vec<T> {
+        let mut out = empty<T>();
+        let mut i = 0;
+        while i < self.len {
+            let x = self[i];
+            if keep(&x) {
+                out.push(x);
+            }
+            i += 1;
+        }
+        return out;
+    }
+
+    /// `f(f(f(start, v[0]), v[1]), v[2])`, and so on.
+    fn fold<A>(&self, start: A, f: fn(A, &T) -> A) -> A {
+        let mut out = start;
+        let mut i = 0;
+        while i < self.len {
+            out = f(out, &self[i]);
+            i += 1;
+        }
+        return out;
+    }
+
+    /// Puts `x` at `i`, which may be the end. Those from there on move back by one.
+    fn insert(&mut self, i: i64, x: T) {
+        if i == self.len {
+            self.push(x);
+            return;
+        }
+        // Stops here if there is no such place.
+        let _ = self[i];
+        self.push(self[self.len - 1]);
+        let mut j = self.len - 2;
+        while j > i {
+            self[j] = self[j - 1];
+            j -= 1;
+        }
+        self[i] = x;
+    }
+
+    /// Like `remove`, but gives nothing, and does nothing when there is no such element.
+    fn remove_at(&mut self, at: i64) {
+        if at >= 0 && at < self.len {
+            self.remove(at);
+        }
+    }
+
+    /// Leaves out the elements from `end` on.
+    fn truncate(&mut self, end: i64) {
+        self.end_at(max(end, 0));
+    }
+
+    /// `truncate` for an `end` that is not negative.
+    fn end_at(&mut self, end: i64) {
+        if !buffer_owns(self.buf) {
+            self.len = min(self.len, end);
+            return;
+        }
+        while self.len > end {
+            self.len -= 1;
+            self.leave();
+        }
+    }
+
+    /// Leaves out the elements for which `keep` does not hold.
+    fn retain(&mut self, keep: fn(&T) -> bool) {
+        let mut kept = empty<T>();
+        let mut i = 0;
+        while i < self.len {
+            let x = self[i];
+            if keep(&x) {
+                kept.push(x);
+            }
+            i += 1;
+        }
+        self.become(&kept);
+    }
+
+    /// Has what `other` has.
+    fn become(&mut self, other: &Vec<T>) {
+        self.buf = other.buf;
+        self.len = other.len;
+        self.cap = other.cap;
+    }
+
+    /// Of equal elements next to each other only the first stays.
+    fn dedup(&mut self) {
+        let mut kept = 0;
+        let mut i = 0;
+        while i < self.len {
+            if kept == 0 || self[i] != self[kept - 1] {
+                if kept < i {
+                    self[kept] = self[i];
+                }
+                kept += 1;
+            }
+            i += 1;
+        }
+        self.end_at(kept);
+    }
+
+    fn swap(&mut self, i: i64, j: i64) {
+        let (x, y) = (self[i], self[j]);
+        self[i] = y;
+        self[j] = x;
+    }
+
+    fn reverse(&mut self) {
+        let mut i = 0;
+        let mut j = self.len - 1;
+        while i < j {
+            let x = self[i];
+            self[i] = self[j];
+            self[j] = x;
+            i += 1;
+            j -= 1;
+        }
+    }
+
+    /// Ascending, for numbers and text, which goes by the bytes. Stable: runs of 8 are sorted by insertion, then merged.
     fn sort(&mut self) {
         let n = self.len();
         let mut start = 0;
@@ -190,7 +411,7 @@ impl Vec<i64> {
         if n <= 8 {
             return;
         }
-        let mut left = std::vec::new<i64>(n / 2 + 8, 0);
+        let mut left = empty<T>();
         let mut width = 8;
         while width < n {
             let mut start = 0;
@@ -207,7 +428,7 @@ impl Vec<i64> {
     }
 
     /// Merges the sorted runs `start..middle` and `middle..end`.
-    fn merge_runs(&mut self, start: i64, middle: i64, end: i64, left: &mut Vec<i64>) {
+    fn merge_runs(&mut self, start: i64, middle: i64, end: i64, left: &mut Vec<T>) {
         left.clear();
         let mut i = start;
         while i < middle {
@@ -232,54 +453,81 @@ impl Vec<i64> {
         }
     }
 
-    fn contains(&self, x: i64) -> bool {
-        let mut i = 0;
-        while i < self.len() {
-            if self.get(i) == x {
-                return true;
+    /// In the order that `before` says: whether the first of two elements has to come before the
+    /// second. Stable: what comes before neither stays as it is.
+    fn sort_by(&mut self, before: fn(&T, &T) -> bool) {
+        self.order_by(before);
+    }
+
+    /// Ascending by the number that `key` gives for an element. Stable.
+    fn sort_by_key(&mut self, key: fn(&T) -> i64) {
+        self.order_by(|a: &T, b: &T| -> bool { key(a) < key(b) });
+    }
+
+    /// `sort` in the order of `before`.
+    fn order_by(&mut self, before: fn(&T, &T) -> bool) {
+        let n = self.len;
+        let mut out = self.slice(0, n);
+        let mut start = 0;
+        while start < n {
+            let end = min(start + 8, n);
+            let mut i = start + 1;
+            while i < end {
+                let x = out[i];
+                let mut j = i;
+                while j > start && before(&x, &out[j - 1]) {
+                    out[j] = out[j - 1];
+                    j -= 1;
+                }
+                out[j] = x;
+                i += 1;
             }
-            i = i + 1;
+            start = end;
         }
-        return false;
-    }
-
-    fn index_of(&self, x: i64) -> i64 {
-        let mut i = 0;
-        while i < self.len() {
-            if self.get(i) == x {
-                return i;
+        let mut left = empty<T>();
+        let mut width = 8;
+        while width < n {
+            let mut start = 0;
+            while start + width < n {
+                let middle = start + width;
+                if before(&out[middle], &out[middle - 1]) {
+                    out.merge_by(start, middle, min(middle + width, n), &mut left, before);
+                }
+                start = middle + width;
             }
-            i = i + 1;
+            width *= 2;
         }
-        return -1;
+        self.become(&out);
     }
 
-    fn remove_at(&mut self, at: i64) {
-        let n = self.len();
-        if at < 0 || at >= n {
-            return;
+    /// `merge_runs` in the order of `before`.
+    fn merge_by(&mut self, start: i64, middle: i64, end: i64, left: &mut Vec<T>, before: fn(&T, &T) -> bool) {
+        left.clear();
+        let mut i = start;
+        while i < middle {
+            left.push(self[i]);
+            i += 1;
         }
-        let mut i = at;
-        while i < n - 1 {
-            let next = self.get(i + 1);
-            self.set(i, next);
-            i = i + 1;
+        let mut b = middle;
+        let mut to = start;
+        for a in 0..middle - start {
+            let x = left[a];
+            while b < end {
+                let y = self[b];
+                if !before(&y, &x) {
+                    break;
+                }
+                self[to] = y;
+                to += 1;
+                b += 1;
+            }
+            self[to] = x;
+            to += 1;
         }
-        self.len = self.len - 1;
     }
+}
 
-    fn reverse(&mut self) {
-        let n = self.len();
-        let mut i = 0;
-        while i < n / 2 {
-            let a = self.get(i);
-            let b = self.get(n - 1 - i);
-            self.set(i, b);
-            self.set(n - 1 - i, a);
-            i = i + 1;
-        }
-    }
-
+impl Vec<i64> {
     fn min(&self) -> i64 {
         let mut m = self.get(0);
         let mut i = 1;
@@ -322,8 +570,8 @@ impl Vec<i64> {
         }
     }
 
-    fn map(&self, f: fn(i64) -> i64) -> Vec<i64> {
-        let mut out = new<i64>(self.len() + 1, 0);
+    fn map<U>(&self, f: fn(i64) -> U) -> Vec<U> {
+        let mut out = empty<U>();
         let mut i = 0;
         while i < self.len() {
             out.push(f(self.get(i)));
@@ -345,8 +593,8 @@ impl Vec<i64> {
         return out;
     }
 
-    fn fold(&self, init: i64, f: fn(i64, i64) -> i64) -> i64 {
-        let mut acc = init;
+    fn fold<A>(&self, start: A, f: fn(A, i64) -> A) -> A {
+        let mut acc = start;
         let mut i = 0;
         while i < self.len() {
             acc = f(acc, self.get(i));
@@ -357,96 +605,6 @@ impl Vec<i64> {
 }
 
 impl Vec<String> {
-    fn remove_at(&mut self, at: i64) {
-        let n = self.len();
-        if at < 0 || at >= n {
-            return;
-        }
-        let mut i = at;
-        while i < n - 1 {
-            let next = self.get(i + 1);
-            self.set(i, next);
-            i = i + 1;
-        }
-        self.len = self.len - 1;
-    }
-
-    /// Ascending, by the bytes. Stable: runs of 8 are sorted by insertion, then merged.
-    fn sort(&mut self) {
-        let n = self.len();
-        let mut start = 0;
-        while start < n {
-            let end = min(start + 8, n);
-            let mut i = start + 1;
-            while i < end {
-                let x = self.get(i);
-                let mut j = i;
-                while j > start && self.get(j - 1) > x {
-                    let left = self.get(j - 1);
-                    self.set(j, left);
-                    j -= 1;
-                }
-                self.set(j, x);
-                i += 1;
-            }
-            start = end;
-        }
-        if n <= 8 {
-            return;
-        }
-        let mut left = std::vec::new<String>(n / 2 + 8, str_new());
-        let mut width = 8;
-        while width < n {
-            let mut start = 0;
-            while start + width < n {
-                let middle = start + width;
-                // Two runs that are in order already stay where they are.
-                if self.get(middle - 1) > self.get(middle) {
-                    self.merge_runs(start, middle, min(middle + width, n), &mut left);
-                }
-                start = middle + width;
-            }
-            width *= 2;
-        }
-    }
-
-    /// Merges the sorted runs `start..middle` and `middle..end`.
-    fn merge_runs(&mut self, start: i64, middle: i64, end: i64, left: &mut Vec<String>) {
-        left.clear();
-        let mut i = start;
-        while i < middle {
-            left.push(self.get(i));
-            i += 1;
-        }
-        let count = middle - start;
-        let mut a = 0;
-        let mut b = middle;
-        let mut to = start;
-        // What is left of the second run at the end is in its place.
-        while a < count {
-            if b < end && left.get(a) > self.get(b) {
-                let x = self.get(b);
-                self.set(to, x);
-                b += 1;
-            } else {
-                self.set(to, left.get(a));
-                a += 1;
-            }
-            to += 1;
-        }
-    }
-
-    fn contains(&self, x: str) -> bool {
-        let mut i = 0;
-        while i < self.len() {
-            if str_eq(self.get(i), x) {
-                return true;
-            }
-            i = i + 1;
-        }
-        return false;
-    }
-
     fn join(&self, sep: str) -> String {
         let mut out = str_new();
         let mut i = 0;

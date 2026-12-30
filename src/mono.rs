@@ -12,6 +12,9 @@
 use crate::ast::*;
 use std::collections::{HashMap, HashSet};
 
+mod copies;
+pub use copies::{Blame, Copies};
+
 pub struct MonoError {
     pub span: Span,
     pub msg: String,
@@ -48,6 +51,8 @@ pub struct TraitRegistry {
     pub decided: HashMap<(String, Span), Span>,
     /// Another check follows, so this one proves nothing.
     pub draft: bool,
+    /// Methods of `templates`, and who calls them.
+    pub copies: Copies,
 }
 
 #[derive(Clone)]
@@ -76,6 +81,8 @@ enum Ask {
     Function(String, Vec<Type>),
     /// The full name, the generic one and the types.
     Method(String, String, Vec<Type>),
+    /// A type, and a method of it from `impl<T>`.
+    Copy(String, String),
 }
 
 /// The functions that `monomorphize` gave in the last round. What one becomes depends on the
@@ -115,6 +122,7 @@ struct Mono<'a> {
     specialized: Vec<(String, Vec<Type>)>,
     specialized_names: HashSet<String>,
     generated_methods: HashSet<String>,
+    demand: copies::Demand<'a>,
     generic_enums: HashMap<String, &'a EnumDecl>,
     enum_worklist: Vec<(String, Vec<Type>)>,
     enum_specs: Vec<EnumDecl>,
@@ -161,7 +169,9 @@ impl Expanded {
 
 fn monomorphize(program: &Program, traits: &mut TraitRegistry, methods: &[FnDecl], kept: &mut HashMap<String, (Option<FnDecl>, Vec<Ask>)>) -> Result<Program, Vec<MonoError>> {
     let mut generic: HashMap<String, &FnDecl> = HashMap::new();
-    generic.extend(methods.iter().map(|m: &FnDecl| (m.name.clone(), m)));
+    for m in methods {
+        generic.entry(m.name.clone()).or_insert(m);
+    }
     let mut generic_structs = HashMap::new();
     let mut generic_enums = HashMap::new();
     for item in &program.items {
@@ -216,6 +226,7 @@ fn monomorphize(program: &Program, traits: &mut TraitRegistry, methods: &[FnDecl
         specialized: Vec::new(),
         specialized_names: HashSet::new(),
         generated_methods: HashSet::new(),
+        demand: copies::Demand::new(program, &traits.copies),
         generic_enums: HashMap::new(),
         enum_worklist: Vec::new(),
         enum_specs: Vec::new(),
@@ -267,6 +278,7 @@ fn monomorphize(program: &Program, traits: &mut TraitRegistry, methods: &[FnDecl
         }
         // Instantiate `impl<T> Type<T>` methods for every specialization.
         let mut progressed = false;
+        mono.demand.grew = false;
         let specs = mono.specialized.clone();
         for (base, targs) in specs {
             for tpl in templates {
@@ -278,9 +290,16 @@ fn monomorphize(program: &Program, traits: &mut TraitRegistry, methods: &[FnDecl
                     mono.type_traits.insert((type_name.clone(), tn.clone()));
                 }
                 for m in tpl.methods.iter().filter(|m| m.type_params.is_empty()) {
-                    let name = format!("{}::{}", type_name, m.name);
-                    if !mono.generated_methods.insert(name.clone()) {
+                    if tpl.trait_name.is_none() && !mono.demand.wants(&type_name, m) {
                         continue;
+                    }
+                    let name = format!("{}::{}", type_name, m.name);
+                    // That of `impl Vec<i64>` comes before the one of `impl<T> Vec<T>`.
+                    if mono.demand.concrete.contains_key(name.as_str()) || !mono.generated_methods.insert(name.clone()) {
+                        continue;
+                    }
+                    if tpl.trait_name.is_none() {
+                        mono.demand.made.insert(name.clone());
                     }
                     let inst = mono.expanded(&name, |mono| {
                         let subst: HashMap<String, Type> =
@@ -304,6 +323,7 @@ fn monomorphize(program: &Program, traits: &mut TraitRegistry, methods: &[FnDecl
             mono.instantiate(&base, &targs, name);
         }
         if !progressed
+            && !mono.demand.grew
             && mono.worklist.is_empty()
             && mono.methods.is_empty()
             && mono.struct_worklist.is_empty()
@@ -314,6 +334,7 @@ fn monomorphize(program: &Program, traits: &mut TraitRegistry, methods: &[FnDecl
     }
 
     let final_type_traits = mono.type_traits.clone();
+    let made = std::mem::take(&mut mono.demand.made);
     let specialized = mono.specialized.iter().map(|(b, ts)| (spec_name(b, ts), (b.clone(), ts.clone()))).collect();
     if !mono.errors.is_empty() {
         return Err(mono.errors);
@@ -330,6 +351,7 @@ fn monomorphize(program: &Program, traits: &mut TraitRegistry, methods: &[FnDecl
     // Generic impls add (specialization, trait) pairs: hand them to the checker.
     traits.type_traits = final_type_traits;
     traits.specialized = specialized;
+    traits.copies.made = made;
     Ok(out)
 }
 
@@ -481,6 +503,10 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
     }
     program.items = kept;
     program.items.extend(methods);
+    // The first with a method is the one that counts, so what the program adds to `Vec` still
+    // works when the library gets a method of that name.
+    let library = crate::loader::std_files();
+    registry.templates.sort_by_key(|t| t.methods.iter().all(|m| library.get(m.span.file as usize).copied().unwrap_or(false)));
 
     if errors.is_empty() {
         Ok(registry)
@@ -638,7 +664,9 @@ impl<'a> Mono<'a> {
     fn grant(&mut self, a: &Ask) {
         match a {
             Ask::Type(base, ts) => {
-                if self.struct_generated.insert(spec_name(base, ts)) {
+                let spec = spec_name(base, ts);
+                if self.struct_generated.insert(spec.clone()) {
+                    self.demand.applied.insert(spec, (base.clone(), ts.clone()));
                     if self.generic_enums.contains_key(base) {
                         self.enum_worklist.push((base.clone(), ts.clone()));
                     } else {
@@ -654,10 +682,13 @@ impl<'a> Mono<'a> {
                 }
             }
             Ask::Function(base, ts) => {
-                if self.generated.insert(spec_name(base, ts)) {
+                let spec = spec_name(base, ts);
+                if self.generated.insert(spec.clone()) {
+                    self.demand.applied.insert(spec, (base.clone(), ts.clone()));
                     self.worklist.push((base.clone(), ts.clone()));
                 }
             }
+            Ask::Copy(of, method) => self.demand.ask(of, method),
             Ask::Method(full, generic, ts) => {
                 if self.generated.insert(full.clone()) {
                     self.methods.push((full.clone(), generic.clone(), ts.clone()));
@@ -898,6 +929,8 @@ impl<'a> Mono<'a> {
     fn expand_fn(&mut self, f: &mut FnDecl) {
         self.cur_fn = f.name.clone();
         self.mono_types_fn(f);
+        self.demand.types.clear();
+        self.demand.types.extend(f.params.iter().cloned());
         for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
             self.expand_expr(c);
         }
@@ -907,7 +940,12 @@ impl<'a> Mono<'a> {
     fn expand_block(&mut self, b: &mut Block) {
         for s in &mut b.stmts {
             match &mut s.kind {
-                StmtKind::Let { init, .. } => self.expand_expr(init),
+                StmtKind::Let { name, ty, init, .. } => {
+                    self.expand_expr(init);
+                    if let Some(t) = ty.clone().or_else(|| self.type_of(init)) {
+                        self.demand.types.insert(name.clone(), t);
+                    }
+                }
                 StmtKind::Assign { target, value } => {
                     self.expand_expr(target);
                     self.expand_expr(value);
@@ -1158,8 +1196,12 @@ impl<'a> Mono<'a> {
             }
             ExprKind::Field(a, _) => self.expand_expr(a),
             ExprKind::Borrow(a, _) => self.expand_expr(a),
-            ExprKind::MethodCall(base, _, args) | ExprKind::GenericMethod(base, _, _, args) => {
+            ExprKind::MethodCall(base, name, args) | ExprKind::GenericMethod(base, name, _, args) => {
                 self.expand_expr(base);
+                if let Some(Type::Named(of)) = self.type_of(base) {
+                    let ask = Ask::Copy(of, name.clone());
+                    self.ask(ask);
+                }
                 for a in args {
                     self.expand_expr(a);
                 }
@@ -1183,6 +1225,7 @@ impl<'a> Mono<'a> {
                         self.mono_type(&mut cl.ret);
                     }
                 }
+                self.demand.types.extend(cl.params.iter().cloned());
                 self.expand_block(&mut cl.body)
             }
             ExprKind::Value(b) => self.expand_block(b),

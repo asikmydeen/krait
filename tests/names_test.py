@@ -180,7 +180,11 @@ FOLLOWED = {
     "array push": "let mut v = std::vec::empty(); v.push(1);",
     "Vec append": "v.push(2); let w = std::vec::new(1, 0); v.extend(&w);",
     "Vec length": "println(v.len());",
-    "Vec swap": "let i = 0; let j = 0; let x = v[i]; v[i] = v[j]; v[j] = x;",
+    "Vec includes": "println(v.contains(1));",
+    "Vec findIndex": "println(v.position(|x: &i64| -> bool { x > 1 }).is_no());",
+    "Vec sorted": "v.sort(); v.sort_by_key(|x: &i64| -> i64 { 0 - x });",
+    "Vec forEach": "for x in &v { println(x); }",
+    "Vec reduce": "let mut w = std::vec::new(1, 0.5); println(w.fold(0.0, |sum: f64, x: &f64| -> f64 { sum + x }));",
     "Vec delete": "v.remove(0);",
     "Vec with_capacity": "let mut w = std::vec::empty(); w.push(1);",
     "Map contains_key": 'println(m.contains("k"));',
@@ -309,7 +313,8 @@ def closest():
         ("point().nrom();", "type `Point` has no method `nrom`; did you mean `norm() -> i64`?"),
         ("point().qqq();", "type `Point` has no method `qqq`; it has `area() -> i64`, `moved(by: i64) -> Point`, `norm() -> i64`"),
         ("let n = 0 - 5; n.abs();", "type `i64` has no methods; write `abs(n)`"),
-        ("let mut v = std::vec::new(1, 0.5); v.sort();", "type `std::vec::Vec<f64>` has no method `sort`; only `std::vec::Vec<String>` and `std::vec::Vec<i64>` have it"),
+        (VEC + 'v.join(",");', "type `std::vec::Vec<i64>` has no method `join`; only `std::vec::Vec<String>` has it"),
+        (VEC + "v.mpa(|x: i64| -> i64 { x });", "type `std::vec::Vec<i64>` has no method `mpa`; did you mean `map<U>(f: fn(i64) -> U) -> std::vec::Vec<U>`?"),
         ('let n = str_from("5").to_int().unwrap();', "type `i64` has no methods; leave out the `unwrap`: the value is `i64` already"),
     ]
     together("closest", *zip(*cases), items=ITEMS)
@@ -634,6 +639,16 @@ def messages():
     for name, wants in MESSAGES.items():
         found = errors((folder / f"{name}.kr").read_text())
         expect(name, sorted(wants), sorted((line, text) for line, texts in found.items() for text in texts))
+
+
+MESSAGES.update({
+    "map_float_key": [(9, "`std::map::Map<Shape, i64>::insert` is not for this type: cannot hash a `Shape`: a key of a `Map` or an element of a `Set` is made of whole numbers, `bool` and text, also in tuples, arrays, structs and enums")],
+    "vec_no_equal": [
+        (7, "`std::vec::Vec<Album>::contains` is not for this type: cannot compare values of type `Album`; compare the lengths, and the elements in a loop"),
+        (8, "`std::vec::Vec<Album>::sort` is not for this type: cannot order `Album` and `Album`; write `sort_by(|a: &T, b: &T| -> bool { ... })`, which says whether `a` comes before `b`"),
+        (9, "`std::vec::Vec<Album>::dedup` is not for this type: cannot compare values of type `Album`; compare the lengths, and the elements in a loop"),
+    ],
+})
 
 
 PYTHON, NODE = "the interpreter has no Python", "the interpreter has no JavaScript"

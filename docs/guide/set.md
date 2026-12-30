@@ -41,6 +41,7 @@ fn main() {
     insert(key)                     contains(key) -> bool
     remove(key) -> bool             whether it was there; takes time for a large set
     len() -> i64                    key_at(i: i64) -> T
+    each(f: fn(&T))
 
 - Elements are what a `Map` takes as keys: whole numbers, `bool`, text, and tuples, arrays,
   structs and enums of these. A struct or an enum is lent: `s.contains(&p)`.

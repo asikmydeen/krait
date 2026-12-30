@@ -288,6 +288,8 @@ struct FnCtx<'a> {
     fn_name: String,
     registry: &'a crate::mono::TraitRegistry,
     infers: Infers,
+    /// `Infers::missing`, which is found where nothing else changes.
+    missing: std::cell::RefCell<std::collections::BTreeSet<(String, String)>>,
     /// Whether what was found depends on the bodies of other functions.
     looked_around: std::cell::Cell<bool>,
     /// The type the context wants of an expression, for inference.
@@ -551,7 +553,11 @@ impl<'a> FnCtx<'a> {
             _ => return None,
         };
         let reg = self.registry;
-        let (base, own) = reg.specialized.get(&of).map_or((&of, &[][..]), |(b, ts)| (b, ts));
+        let (mut base, mut own) = reg.specialized.get(&of).map_or((&of, &[][..]), |(b, ts)| (b, ts));
+        // That of `impl Vec<i64>` comes before the one of `impl<T> Vec<T>`.
+        if reg.generics.contains_key(&format!("{}::{}", of, method)) {
+            (base, own) = (&of, &[]);
+        }
         let (tparams, crate::mono::Generic::Fn(params, ret)) = reg.generics.get(&format!("{}::{}", base, method))? else { return None };
         if params.first()?.0 != "self" {
             return None;
@@ -2632,7 +2638,7 @@ impl<'a> FnCtx<'a> {
             self.check_escapes(method, None, &params, &sig.ret, &args.iter().collect::<Vec<_>>(), &types);
             return sig.ret.clone();
         }
-        if method == "clone" && !matches!(bt, Type::String | Type::Str | Type::Never) && !self.checked.fns.contains_key(&format!("{}::clone", bt)) {
+        if method == "clone" && !matches!(bt, Type::String | Type::Str | Type::Never) && !self.checked.fns.contains_key(&format!("{}::clone", bt)) && self.uncopied(&bt.to_string(), method).is_none() {
             if !args.is_empty() {
                 self.err(span, format!("`clone` expects 0 argument(s), found {}", args.len()));
             }
@@ -2675,7 +2681,7 @@ impl<'a> FnCtx<'a> {
                 self.record(span, vec![unnamed(&bt, self.registry)]);
             }
         }
-        let sig = match self.checked.fns.get(&fn_name).cloned() {
+        let sig = match self.checked.fns.get(&fn_name).cloned().or_else(|| self.uncopied(&type_name, method)) {
             Some(s) => s,
             None => {
                 if let (Type::String | Type::Str, Some((name, mut params, ret))) = (&bt, string_method(method)) {
@@ -2708,6 +2714,10 @@ impl<'a> FnCtx<'a> {
                 return Type::Never;
             }
         };
+        // Some expressions are looked at twice.
+        if self.registry.copies.made.contains(&fn_name) && self.infers.calls.last().is_none_or(|(n, at)| *at != span || *n != fn_name) {
+            self.infers.calls.push((fn_name.clone(), span));
+        }
         // A `str` is an immutable borrowed view: it can only be used with
         // `&self` methods. A by-value `self` would try to own/free the view,
         // and `&mut self` would mutate a temporary instead of the source.
@@ -4232,6 +4242,10 @@ struct Infers {
     decided: HashMap<(String, Span), Span>,
     /// Method calls (by address) that are calls of a string builtin.
     string_methods: HashMap<usize, &'static str>,
+    /// Types with a method of theirs that has no copy yet.
+    missing: std::collections::BTreeSet<(String, String)>,
+    /// The copies that this function calls, and where.
+    calls: Vec<(String, Span)>,
 }
 
 impl Infers {
@@ -4318,9 +4332,11 @@ pub struct Drafts(HashMap<String, Typed>);
 pub struct Draft {
     pub found: crate::mono::Inferred,
     pub decided: HashMap<(String, Span), Span>,
-    /// Without `found`: the method calls that are calls of a string builtin.
+    /// Types with a method of theirs that has no copy yet.
+    pub missing: std::collections::BTreeSet<(String, String)>,
+    /// Without these two: the method calls that are calls of a string builtin.
     pub string_methods: HashMap<usize, &'static str>,
-    /// Without `found`: whether there are no errors.
+    /// Without `found` and `missing`: whether there are no errors.
     pub is_right: bool,
 }
 
@@ -4340,13 +4356,14 @@ impl Drafts {
             draft.found.extend(t.infers.found.drain());
             literals.extend(t.infers.literals.drain());
             draft.decided.extend(t.infers.decided.drain());
+            draft.missing.extend(t.infers.missing.iter().cloned());
         }
         if draft.found.is_empty() {
             draft.found = literals;
         }
-        let again = !draft.found.is_empty() && !last;
+        let again = !(draft.found.is_empty() && draft.missing.is_empty()) && !last;
         for (f, t) in todo.into_iter().zip(new) {
-            if !again || (t.errors.is_empty() && (f.is_extern || !t.unfinished) && !t.looked_around) {
+            if !again || (t.errors.is_empty() && (f.is_extern || !t.unfinished) && !t.looked_around && t.infers.missing.is_empty()) {
                 self.0.insert(f.name.clone(), t);
             }
         }
@@ -4373,6 +4390,11 @@ impl Drafts {
         self.0.retain(|_, t| t.infers.string_methods.is_empty() && !t.looked_around);
     }
 
+    /// Who is to blame for the errors in copies of methods.
+    pub fn blame(&self, registry: &crate::mono::TraitRegistry) -> crate::mono::Blame {
+        blame(self.0.iter().map(|(name, t)| (name.as_str(), t)), registry)
+    }
+
     /// What `apply_rewrites` has to change after the last round.
     pub fn changes(self) -> Changes {
         let mut changes = Changes { ops: HashMap::new(), rewrites: HashMap::new() };
@@ -4384,8 +4406,14 @@ impl Drafts {
     }
 }
 
+fn blame<'t>(all: impl Iterator<Item = (&'t str, &'t Typed)>, registry: &crate::mono::TraitRegistry) -> crate::mono::Blame {
+    let mut found = crate::mono::Blame::new(&registry.copies);
+    all.for_each(|(name, t)| found.note(name, &t.infers.calls, t.errors.iter().map(|e| (e.span, e.msg.clone()))));
+    found
+}
+
 /// Checks a program whose types are all there, and proves what it claims.
-pub fn check(program: &Program, registry: &crate::mono::TraitRegistry) -> Result<Checked, Vec<CheckError>> {
+pub fn check(program: &Program, registry: &crate::mono::TraitRegistry) -> Result<Checked, (Vec<CheckError>, crate::mono::Blame)> {
     let (mut checked, mut errors) = tables(program, registry);
     let whole = Whole::new(program, registry, &checked);
     let grounds = Grounds {
@@ -4404,6 +4432,7 @@ pub fn check(program: &Program, registry: &crate::mono::TraitRegistry) -> Result
     open.into_iter().zip(asked).for_each(|(i, proofs)| found[i].1 = proofs);
     let mut threads = Vec::new();
     between_threads(found.iter().map(|(t, _)| t), &checked, &mut threads);
+    let blamed = if found.iter().all(|(t, _)| t.errors.is_empty()) { Default::default() } else { blame(fns.iter().map(|f| f.name.as_str()).zip(found.iter().map(|(t, _)| t)), registry) };
     for (f, (types, proofs)) in fns.iter().zip(found) {
         of_program(f, registry, &mut checked, &mut errors);
         errors.extend(types.errors);
@@ -4437,7 +4466,7 @@ pub fn check(program: &Program, registry: &crate::mono::TraitRegistry) -> Result
         // Some parts are looked at more than once, such as what a method is called on.
         let mut seen = std::collections::BTreeSet::new();
         errors.retain(|e| seen.insert((e.span, e.msg.clone())));
-        Err(errors)
+        Err((errors, blamed))
     }
 }
 
@@ -4780,6 +4809,7 @@ fn typed(f: &FnDecl, whole: &Whole) -> Typed {
         refinements: &whole.refinements,
         refined_calls: Vec::new(),
         infers: Infers::default(),
+        missing: Default::default(),
         looked_around: Default::default(),
         checked,
         scopes: vec![Rc::default()],
@@ -4899,7 +4929,7 @@ fn typed(f: &FnDecl, whole: &Whole) -> Typed {
     }
     Typed {
         errors: ctx.errors,
-        infers: ctx.infers,
+        infers: Infers { missing: ctx.missing.into_inner(), ..ctx.infers },
         unfinished,
         looked_around: ctx.looked_around.get(),
         closures: ctx.closures,

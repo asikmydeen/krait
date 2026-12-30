@@ -271,6 +271,22 @@ impl FnCtx<'_> {
         fill(&m.ret, &with, reg)
     }
 
+    /// The signature of a method of `impl<T> Vec<T>` that the type `of` has no copy of yet. The
+    /// next round makes it.
+    pub(super) fn uncopied(&self, of: &str, method: &str) -> Option<FnSig> {
+        let reg = self.registry;
+        let (base, ts) = reg.specialized.get(of)?;
+        let mut templates = reg.templates.iter().filter(|t| t.trait_name.is_none() && t.base == *base && t.params.len() == ts.len());
+        let (params, m) = templates.find_map(|t| Some((&t.params, t.methods.iter().find(|m| m.name == method && m.type_params.is_empty())?)))?;
+        self.missing.borrow_mut().insert((of.to_string(), method.to_string()));
+        let with = params.iter().cloned().zip(ts.iter().cloned()).collect();
+        let filled = |t: &Type| match fill(t, &with, reg) {
+            Type::Ref(t, false) if *t == Type::Str => Type::Str,
+            t => t,
+        };
+        Some(FnSig { params: m.params.iter().map(|(_, t)| filled(t)).collect(), ret: filled(&m.ret) })
+    }
+
     /// The type of a field of `base<ts>` before the program has that specialization.
     pub(super) fn open_field(&self, base: &str, ts: &[Type], field: &str) -> Type {
         match self.registry.generics.get(base) {

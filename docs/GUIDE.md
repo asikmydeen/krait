@@ -679,7 +679,7 @@ file argument.
 
 | Module | Contents |
 |---|---|
-| `std::vec` | `Vec<T>`: `Vec::new()` or `empty<T>()`, `new<T>(cap, seed)` and methods `len`, `capacity`, `is_empty`, `get`, `set`, `push`, `pop`, `remove`, `first`, `last`, `clear`, `extend`; on `Vec<i64>`: `sort`, `contains`, `index_of`, `remove_at`, `reverse`, `min`, `max`, `sum`, `each`, `map`, `filter`, `fold`; on `Vec<String>`: `sort`, `contains`, `remove_at`, `join` |
+| `std::vec` | `Vec<T>`: `Vec::new()` or `empty<T>()`, `new<T>(cap, seed)` and methods `len`, `capacity`, `is_empty`, `get`, `set`, `push`, `pop`, `remove`, `first`, `last`, `clear`, `extend`, `insert`, `swap`, `reverse`, `contains`, `index_of`, `position`, `find`, `any`, `all`, `sort`, `sort_by`, `sort_by_key`, `retain`, `dedup`, `each`, `map`, `filter`, `fold`; on `Vec<i64>`: `min`, `max`, `sum`; on `Vec<String>`: `join` |
 | `std::str` | `String` methods: len, char_at, index_of, to_upper, to_lower, to_int, try_to_int, to_float, try_to_float, split, replace, starts_with, ends_with, repeat, pad_left, lines |
 | `std::map` | `Map<K, V>`: `Map::new()` and methods insert, get, get_or, try_get, contains, remove, len, find, key_at, value_at, keys, values |
 | `std::set` | `Set<T>`: `Set::new()` and methods insert, contains, remove, len, key_at |

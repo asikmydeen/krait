@@ -230,3 +230,4 @@ vec_element_alias E_BORROW
 vec_element_immutable E_IMMUTABLE
 vec_element_kept_borrow E_BORROW
 vec_element_shared_ref E_IMMUTABLE
+vec_no_equal E_CHECK

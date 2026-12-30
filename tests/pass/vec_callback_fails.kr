@@ -1,0 +1,65 @@
+// A function that the caller gives fails in the middle, and `attempt` catches that. The vector and the
+// map are as they were, and nothing is left behind: `tests/fault_test.py` runs this as well.
+mod std;
+use std::map::Map;
+use std::task::attempt;
+use std::vec::Vec;
+
+struct Song { title: String, plays: i64 }
+
+fn songs() -> Vec<Song> {
+    let mut v = Vec::new();
+    for i in 0..20 {
+        v.push(Song { title: format("song {}", [int_to_str(i)]), plays: (i * 7) % 11 });
+    }
+    v
+}
+
+fn titles(v: &Vec<Song>) -> String { v.map(|s: &Song| -> String { s.title.slice(5, s.title.len()) }).join(",") }
+
+/// Stops for one song.
+fn plays(s: &Song, at: i64) -> i64 { s.plays + 0 / (s.plays - at) }
+
+fn main() {
+    let mut v = songs();
+    {
+        let r = &mut v;
+        println(attempt(|| { r.sort_by(|a: &Song, b: &Song| -> bool { plays(a, 10) < plays(b, 10) }); }).is_err());
+    }
+    println(titles(&v));
+    {
+        let r = &mut v;
+        println(attempt(|| { r.sort_by_key(|a: &Song| -> i64 { plays(a, 4) }); }).is_err());
+    }
+    println(titles(&v));
+    {
+        let r = &mut v;
+        println(attempt(|| { r.retain(|a: &Song| -> bool { plays(a, 3) > 5 }); }).is_err());
+    }
+    println(titles(&v));
+    {
+        let r = &mut v;
+        println(attempt(|| { r.insert(50, Song { title: "none".clone(), plays: 1 }); }).is_err());
+        println(attempt(|| { r.swap(3, 20); }).is_err());
+    }
+    println(titles(&v));
+    {
+        let r = &v;
+        println(attempt(|| -> Vec<String> { r.map(|a: &Song| -> String { int_to_str(plays(a, 3)) }) }).is_err());
+        println(attempt(|| -> Vec<Song> { r.filter(|a: &Song| -> bool { plays(a, 3) > 1 }) }).is_err());
+        println(attempt(|| -> String { r.fold(str_new(), |s: String, a: &Song| -> String { str_push(s, int_to_str(plays(a, 3))) }) }).is_err());
+        println(attempt(|| -> bool { r.position(|a: &Song| -> bool { plays(a, 3) > 99 }).is_yes() }).is_err());
+    }
+    v.sort_by(|a: &Song, b: &Song| -> bool { plays(a, 99) < plays(b, 99) });
+    println(titles(&v));
+
+    let mut m = Map::new();
+    for s in v { m.insert(s.title, s.plays); }
+    {
+        let r = &mut m;
+        println(attempt(|| { r.retain(|k: &String, n: &i64| -> bool { 10 / (n - 9) > 0 }); }).is_err());
+    }
+    println(m.len(), m.get("song 3"), m.find("song 19"));
+    m.retain(|k: &String, n: &i64| -> bool { n > 8 || k == "song 3" });
+    println(m.keys().join(","), m.find("song 3"), m.contains("song 4"), m.get_or_insert("song 4", 5), m.get("song 4"));
+}

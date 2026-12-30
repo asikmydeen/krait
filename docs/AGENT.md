@@ -161,7 +161,7 @@ Functions. The first two read a whole document at once:
 
     push(x: T)   pop() -> T   last() -> T   remove(i: i64) -> T   try_get(i: i64) -> Maybe<T>
     len() -> i64   slice(from: i64, to: i64) -> Vec<T>   extend(other: &Vec<T>)
-    sort(), contains(x) -> bool   only of `i64` and `String`; to sort others: `krait guide vec`
+    sort()   contains(x) -> bool   sort_by, map, position, retain and more: `krait guide vec`
     join(by: str) -> String   only of `String`
 
 `std::map::Map<K, V>`, made by `Map::new()`, and `std::set::Set<T>`, by `Set::new()`. Keys are

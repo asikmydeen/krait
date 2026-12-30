@@ -346,7 +346,9 @@ fn main() {
 - Methods are resolved statically by the receiver's type; on structs and enums.
 - Impl blocks may be generic (`impl<T> Vec<T> { ... }`): each method is
   instantiated for every specialization of the type, so `v.push(x)` needs no
-  explicit type arguments. Generic trait impls (`impl<T> Show for Pair<T, T>`)
+  explicit type arguments. One that compares elements, with `==` or `<`, is an error for a type
+  without that only when something calls it for this type. A method of `impl Vec<i64>` comes before one
+  of the same name in `impl<T> Vec<T>`. Generic trait impls (`impl<T> Show for Pair<T, T>`)
   work the same way: the trait is registered for each specialization.
 - A method can have type parameters of its own, `fn map<U>(&self, f: fn(T) -> U) -> U`. A call
   gives them as `x.map<i64>(f)` or leaves them to be inferred, like those of a function.

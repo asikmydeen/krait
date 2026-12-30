@@ -1,0 +1,42 @@
+// A method of `impl Stack<i64>` comes before the one of that name in `impl<T> Stack<T>`, and one that
+// compares elements does no harm to a type without `==`, as long as nobody calls it for that.
+mod std;
+use std::vec::Vec;
+
+struct Stack<T> { items: Vec<T> }
+
+impl<T> Stack<T> {
+    fn name(&self) -> str { "any" }
+    fn twice(&self) -> str { self.name() }
+    fn first(&self, f: fn(&T) -> i64) -> i64 { f(&self.items[0]) }
+    fn as_other<U>(&self, f: fn(&T) -> U) -> U { f(&self.items[0]) }
+    fn has(&self, x: Lent<T>) -> bool { self.items.contains(x) }
+    fn sorted(&self) -> bool { len(self.items) < 2 || self.items[0] < self.items[1] }
+}
+
+impl Stack<i64> {
+    fn name(&self) -> str { "numbers" }
+    fn first(&self, f: fn(i64) -> i64) -> i64 { f(self.items[0]) }
+    fn as_other<U>(&self, f: fn(i64) -> U) -> U { f(self.items[0]) }
+}
+
+// The program may add to a type of the library, also what that has for other types.
+impl Vec<String> {
+    fn reverse(&mut self) { self.push(str_from("mine")); }
+}
+
+struct NoEqual { parts: Vec<i64> }
+
+fn main() {
+    let mut a = Stack { items: Vec::new() };
+    a.items.push(5);
+    println(a.name(), a.twice(), a.first(|x: i64| -> i64 { x + 1 }), a.as_other(|x: i64| -> String { int_to_str(x) }), a.has(5), a.sorted());
+    let mut b = Stack { items: Vec::new() };
+    b.items.push("text".clone());
+    println(b.name(), b.twice(), b.first(|x: &String| -> i64 { x.len() }), b.as_other(|x: &String| -> bool { x == "text" }), b.has("other"));
+    b.items.reverse();
+    println(b.items.join(" "));
+    let mut c = Stack { items: Vec::new() };
+    c.items.push(NoEqual { parts: Vec::new() });
+    println(c.name(), c.first(|x: &NoEqual| -> i64 { x.parts.len() }), c.items.len());
+}

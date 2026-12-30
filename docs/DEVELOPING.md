@@ -319,7 +319,11 @@ spellings, such as `&x` for an argument that a builtin only reads (`reads`).
   a fixpoint over worklists:
   1. specialize structs and enums (`vec<T>` -> `vec<i64>` named `std::vec::Vec<i64>`),
   2. instantiate `impl<T> ...` templates for every specialization (registering
-     `(type, trait)` pairs for generic trait impls),
+     `(type, trait)` pairs for generic trait impls). Those of the library only where something calls them:
+     `src/mono/copies.rs` finds the calls that are easy to see, and `uncopied` in `src/check/open.rs` asks
+     the next round for the rest. That leaves out 30 % of the functions of a program with a window.
+     A copy that fails since its type has no `==` goes again if nobody calls it, and is an error of the call
+     otherwise (`idle`, `at_calls`). A method of `impl Vec<i64>` comes first,
   3. instantiate generic functions (`id<i64>(5)` -> `id<i64>`) with bound
      checking (`T: Show` requires an impl).
   Specializations are named `base<arg1, arg2>`.
@@ -838,7 +842,7 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   literal inside of a value comes before the use that decides.
 - **`tests/vec_model.py`, `tests/map_model.py`, `tests/tree_model.py`**: `Vec` against a
   Python list, `Map` and `Set` with keys and values of many types against a dict, recursive
-  enums against tuples.
+  enums against tuples. `vec_model.py --callbacks` is mostly about the methods that take a function.
 - **`tests/real_test.py`**: the programs of `benchmarks/real`. Their files, packed data and
   requests are random or broken, and the versions in C and Rust get the same ones.
 - **`tests/libc_check.py`**: asks the C compiler whether each type in `src/libc.rs` is the

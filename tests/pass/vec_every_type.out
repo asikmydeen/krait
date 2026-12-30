@@ -1,0 +1,16 @@
+4 n2 4 n7 4 n12 4 n17 3 n4 3 n9 3 n14 3 n19 2 n1 2 n6 2 n11 2 n16 1 n3 1 n8 1 n13 1 n18 0 n0 0 n5 0 n10 0 n15 
+4 n2 4 n7 3 n4 3 n9 2 n1 2 n6 1 n3 1 n8 0 n0 0 n5 4 n12 4 n17 3 n14 3 n19 2 n11 2 n16 1 n13 1 n18 0 n10 0 n15 
+true false 6
+std::result::Maybe<i64>::Yes(0) std::result::Maybe<P>::Yes(P { x: 4, y: n2 })
+false true
+3 n4 3 n9 1 n3 1 n8 0 n0 0 n5 3 n14 3 n19 1 n13 1 n18 0 n10 0 n15 
+101 last 0 n15 0 n10 1 n18 1 n13 3 n19 3 n14 0 n5 0 n0 1 n8 1 n3 3 n9 102 third 100 first 3 n4 
+last,n15,n10,n18,n13,n19,n14,n5,n0,n8,n3,n9,third,first,n4
+lastn15n10n18n13n19n14n5n0n8n3n9thirdfirstn4
+101 last 0 n15 0 n10 101 last 
+0 0 0 1 1 1 2 2 2 3 3 3 4 4 5 5 6 6 6 7 7 7 8 8 8 9 9 9 10 10
+55.500000 11 3 true
+std::result::Maybe<i64>::Yes(4)
+-1.000000 0.250000 2.500000 
+3 true -1
+ab true 1

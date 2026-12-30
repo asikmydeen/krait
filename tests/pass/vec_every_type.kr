@@ -1,0 +1,32 @@
+// The methods of `Vec` that compare elements or take a function, for a struct, text, numbers and floats.
+mod std;
+use std::vec::Vec;
+use std::result::{Maybe, Result};
+struct P { x: i64, y: String }
+fn p(x: i64, y: str) -> P { P { x: x, y: str_from(y) } }
+fn show(v: &Vec<P>) { for a in v { print(a.x, a.y, ""); } println(""); }
+fn main() {
+    let mut v = Vec::new();
+    for i in 0..20 { v.push(p((i * 7) % 5, format("n{}", [int_to_str(i)]))); }
+    v.sort_by(|a: &P, b: &P| -> bool { a.x > b.x });
+    show(&v);
+    v.sort_by_key(|a: &P| -> i64 { len(a.y) });
+    show(&v);
+    println(v.contains(&p(3, "n4")), v.contains(&p(3, "n5")), v.index_of(&p(1, "n3")));
+    println(v.position(|a: &P| -> bool { a.x == 4 }), v.find(|a: &P| -> bool { a.x == 4 }));
+    println(v.any(|a: &P| -> bool { a.x == 9 }), v.all(|a: &P| -> bool { a.x < 9 }));
+    v.retain(|a: &P| -> bool { a.x != 4 && a.x != 2 });
+    show(&v);
+    v.insert(0, p(100, "first")); v.insert(v.len(), p(101, "last")); v.insert(2, p(102, "third"));
+    v.swap(0, 1); v.reverse(); show(&v);
+    println(v.map(|a: &P| -> String { a.y }).join(","));
+    println(v.fold(str_new(), |s: String, a: &P| -> String { str_push(s, a.y) }));
+    v.truncate(3); v.push(v[2]); v.push(v[0]); v.dedup(); show(&v);
+    let mut n = Vec::new(); for i in 0..30 { n.push((i * 17) % 11); }
+    n.sort(); println(n.map(|x: i64| -> String { int_to_str(x) }).join(" "));
+    n.dedup(); println(n.fold(0.5, |a: f64, x: i64| -> f64 { a + (x as f64) }), n.len(), n.index_of(3), n.contains(3));
+    println(n.position(|x: &i64| -> bool { x > 3 }));
+    let mut f = Vec::new(); f.push(2.5); f.push(-1.0); f.push(0.25); f.sort(); f.each(|x: &f64| { print(x, ""); }); println("");
+    let mut b: Vec<u8> = Vec::new(); b.push(200); b.push(3); b.sort(); println(b[0], b.contains(200), b.index_of(7));
+    let mut s = Vec::new(); s.push("b".clone()); s.push("a".clone()); s.sort(); println(s.join(""), s.contains("a"), s.index_of("b"));
+}

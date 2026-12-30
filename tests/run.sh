@@ -1846,6 +1846,7 @@ true
     SLOW=1 on "Map against a dict" && check 0 "$(python3 tests/map_model.py 25 >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "Recursive enums against tuples" && check 0 "$(python3 tests/tree_model.py 12 >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "Vec against a list" && check 0 "$(python3 tests/vec_model.py --runs 60 >"$TMP/note" 2>&1; echo $?)"
+    SLOW=1 on "Vec with functions" && check 0 "$(python3 tests/vec_model.py --runs 40 --callbacks >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "text functions against Python" && check 0 "$(python3 tests/text_model.py 100 >"$TMP/note" 2>&1; echo $?)"
 fi
 

@@ -53,9 +53,11 @@ fn main() {
     key_at(i: i64) -> K           value_at(i: i64) -> V
     keys() -> Vec<K>              values() -> Vec<V>, copies
     find(key) -> i64              its position or -1: `m.values[i].push(x)`
+    get_or_insert(key, value: V) -> V       retain(keep: fn(&K, &V) -> bool)
+    each(f: fn(&K, &V))
 
 - Keys: whole numbers, `bool`, text, and tuples, arrays, structs and enums of these. No floats.
 - A key that is text can be a literal, a `str` or a `String`, which stays yours. The map copies it.
 - As the type of a parameter: `m: &mut Map<String, i64>`. `Map` alone means the same.
-- By value, largest first: sort numbers that hold the value and the position, see
-  `krait guide vec`.
+- By value, largest first: `keys.sort_by(|a: &String, b: &String| -> bool { m.get(a) > m.get(b) })`
+  with `let m = &words;` before it.

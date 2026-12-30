@@ -35,4 +35,13 @@ impl<T> Set<T> {
     fn key_at(&self, i: i64) -> T {
         return self.m.key_at(i);
     }
+
+    /// Calls `f` with each element, in order of insertion.
+    fn each(&self, f: fn(&T)) {
+        let mut i = 0;
+        while i < self.len() {
+            f(&self.m.keys[i]);
+            i += 1;
+        }
+    }
 }

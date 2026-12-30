@@ -68,12 +68,28 @@ impl FnCtx<'_> {
             (f.params.first()?.0 == "self").then(|| (name.to_string(), signature(name, &[], &f.params, &f.ret)))
         });
         let mut out: Vec<(String, String)> = own.collect();
+        // The type has a copy only of those that something calls.
+        if let Some((base, ts)) = self.registry.specialized.get(&t.to_string()) {
+            for of in self.registry.templates.iter().filter(|of| of.base == *base && of.params.len() == ts.len()) {
+                let with = of.params.iter().cloned().zip(ts.iter().cloned()).collect();
+                for m in of.methods.iter().filter(|m| m.type_params.is_empty() && !out.iter().any(|(n, _)| *n == m.name)).collect::<Vec<_>>() {
+                    let params: Vec<(String, Type)> = m.params.iter().map(|(n, t)| (n.clone(), fill(t, &with, self.registry))).collect();
+                    out.push((m.name.clone(), signature(&m.name, &[], &params, &fill(&m.ret, &with, self.registry))));
+                }
+            }
+        }
         // Those with type parameters of their own: each use has a copy.
         let reg = self.registry;
         let base = if let Type::Named(n) = t { reg.specialized.get(n).map_or(n.as_str(), |(b, _)| b) } else { of.trim_end_matches(':') };
         let ours = reg.specialized.get(&t.to_string()).map_or(0, |(_, ts)| ts.len());
-        for (n, (tparams, shape)) in &reg.generics {
-            let Some(name) = n.strip_prefix(base).and_then(|n| n.strip_prefix("::")) else { continue };
+        // Those of `impl Vec<i64>` come before those of `impl<T> Vec<T>`.
+        let mut generics: Vec<_> = reg.generics.iter().filter_map(|(n, g)| {
+            let full = n.strip_prefix(of.as_str());
+            Some((full.is_none() || base.len() + 2 == of.len(), full.or_else(|| n.strip_prefix(base)?.strip_prefix("::"))?, g))
+        }).collect();
+        generics.sort_by_key(|(late, name, _)| (*late, *name));
+        for (inherited, name, (tparams, shape)) in generics {
+            let ours = if inherited { ours } else { 0 };
             if let crate::mono::Generic::Fn(params, ret) = shape {
                 if tparams.len() > ours && params.first().is_some_and(|(p, _)| p == "self") && !out.iter().any(|(o, _)| o == name) {
                     out.push((name.to_string(), signature(name, &tparams[ours..], params, ret)));

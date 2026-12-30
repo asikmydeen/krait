@@ -1,0 +1,10 @@
+mod std;
+use std::vec::Vec;
+struct Album { songs: Vec<String> }
+fn main() {
+    let mut v = Vec::new();
+    v.push(Album { songs: Vec::new() });
+    println(v.contains(&v[0]));
+    v.sort();
+    v.dedup();
+}

@@ -30,7 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 ALL = ["pass/*", "native/task_*", "native/extern_*", "native/python_*", "native/javascript_*", "native/rust_*"]
-FEW = ["pass/task_errors", "pass/map", "native/task_requests", "native/extern_caught", "native/python_errors", "native/javascript_errors", "native/rust_caught"]
+FEW = ["pass/task_errors", "pass/map", "pass/vec_callback_fails", "native/task_requests", "native/extern_caught", "native/python_errors", "native/javascript_errors", "native/rust_caught"]
 
 # A program has what this test is about if anything in it calls `attempt`.
 CATCHES = """

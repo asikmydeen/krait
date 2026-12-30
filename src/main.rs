@@ -1723,7 +1723,13 @@ fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Resul
         };
         timings.stage(Some(Stage::CheckDraft));
         let mut draft = drafts.round(&program, &registry, false);
-        if draft.found.is_empty() {
+        if draft.found.is_empty() && draft.missing.is_empty() {
+            // What a copy cannot do with its type matters only if something calls it.
+            let idle = if draft.is_right { Default::default() } else { drafts.blame(&registry).idle(&loader::std_files()) };
+            if !idle.is_empty() {
+                program.items.retain(|i| !matches!(i, ast::Item::Fn(f) if idle.contains(&f.name)));
+                draft = drafts.round(&program, &registry, true);
+            }
             // `s.len()` on a string is `str_len(s)`.
             if !draft.string_methods.is_empty() {
                 check::apply_string_methods(&mut program, &draft.string_methods);
@@ -1734,13 +1740,14 @@ fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Resul
         }
         rounds += 1;
         if rounds > 100 {
-            let ((name, span), _) = draft.found.into_iter().next().unwrap();
+            let (name, span) = draft.found.into_keys().next().unwrap_or_else(|| (draft.missing.into_iter().next().map_or_else(String::new, |(of, _)| of), ast::Span::default()));
             push(&mut diags, span, "mono", format!("type arguments keep growing in `{}`; write them out", name));
             return Err(diags);
         }
         drafts.forget(draft.found.keys().map(|(name, _)| name));
         expanded.keep(program, &draft.found);
         registry.inferred.extend(draft.found);
+        registry.copies.wanted.extend(draft.missing);
         registry.decided.extend(draft.decided);
     };
     if is_right {
@@ -1769,9 +1776,19 @@ fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Resul
             }
             if diags.is_empty() { Ok(Compiled { program, checked }) } else { Err(diags) }
         }
-        Err(errs) => {
+        Err((errs, blame)) => {
+            let library = loader::std_files();
             for e in errs {
-                push(&mut diags, e.span, "check", e.msg);
+                let Some(calls) = blame.at_calls(e.span, &e.msg, &library) else {
+                    push(&mut diags, e.span, "check", e.msg);
+                    continue;
+                };
+                for (span, msg) in calls {
+                    // A method of the library can fail in several others that it calls.
+                    if !diags.iter().any(|d| (d.line, d.col) == (span.line, span.col) && d.file == span.file_name(file)) {
+                        push(&mut diags, span, "check", msg);
+                    }
+                }
             }
             Err(diags)
         }

@@ -103,6 +103,18 @@ def case(seed):
             code.append(f"println(m.remove({key}));")
             want.append(str(k in model).lower())
             model.pop(k, None)
+        elif op > 0.97 and vt != "set":
+            # What has a smaller number in its value goes.
+            limit = r.randrange(-99, 99)
+            test = {"i64": "v > LIMIT", "f64": "v > (LIMIT as f64) + 0.25", "u8": "(v as i64) > LIMIT", "String": "v.slice(1, v.len()).to_int() > LIMIT", "Point": "v.x > LIMIT", "(bool, i64)": "v.1 > LIMIT"}
+            code.append(f"m.retain(|k: &{kt}, v: &{vt}| -> bool {{ {test[vt].replace('LIMIT', str(limit))} }});")
+            kept = {"u8": abs, "f64": lambda n: float(f"{n}.5")}.get(vt, lambda n: n)
+            model = {k: v for k, v in model.items() if kept(v[2]) > limit + 0.25}
+        elif op > 0.93 and vt != "set":
+            v = r.randrange(-99, 99)
+            code.append(f"println(m.get_or_insert({key}, {write(v)}), m.len());")
+            model.setdefault(k, (look, codes, v))
+            want.append(f"{shown(model[k][2])} {len(model)}")
         elif vt == "set":
             code.append(f"println(m.contains({key}), m.len());")
             want.append(f"{str(k in model).lower()} {len(model)}")
@@ -117,12 +129,12 @@ def case(seed):
             code.append(f"match m.try_get({key}) {{ std::result::Maybe::Yes(v) => println(v), std::result::Maybe::No => println(\"none\") }}")
             want.append(value if have else "none")
     if vt == "set":
-        code.append("for i in 0..m.len() { println(m.key_at(i)); }")
-        want += [look for look, _, _ in model.values()]
+        code.append(f"for i in 0..m.len() {{ println(m.key_at(i)); }}\n m.each(|k: &{kt}| {{ println(k); }});")
+        want += [look for look, _, _ in model.values()] * 2
     else:
-        code.append("for i in 0..m.len() { println(m.key_at(i), m.value_at(i)); }")
+        code.append(f"for i in 0..m.len() {{ println(m.key_at(i), m.value_at(i)); }}\n m.each(|k: &{kt}, v: &{vt}| {{ println(k, v); }});")
         code.append("let (ks, vs) = (m.keys(), m.values()); println(ks.len(), vs.len());")
-        want += [f"{look} {shown(v)}" for look, _, v in model.values()] + [f"{len(model)} {len(model)}"]
+        want += [f"{look} {shown(v)}" for look, _, v in model.values()] * 2 + [f"{len(model)} {len(model)}"]
     made = f"std::set::Set<{kt}> = std::set::new()" if vt == "set" else f"std::map::Map<{kt}, {vt}> = std::map::new()"
     return f"mod std;\n{ITEMS}fn main() {{\n let mut m: {made};\n " + "\n ".join(code) + "\n}\n", "".join(w + "\n" for w in want)
 

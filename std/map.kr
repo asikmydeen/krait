@@ -196,6 +196,50 @@ impl<K, V> Map<K, V> {
         }
     }
 
+    /// The value of `key`. When it is not there, that becomes `value`.
+    fn get_or_insert(&mut self, key: Lent<K>, value: V) -> V {
+        let at = self.find(key);
+        if at >= 0 {
+            return self.values[at];
+        }
+        self.insert(key, value);
+        return self.values[self.values.len() - 1];
+    }
+
+    /// Calls `f` with each key and its value, in order of insertion.
+    fn each(&self, f: fn(&K, &V)) {
+        let mut i = 0;
+        while i < self.keys.len() {
+            f(&self.keys[i], &self.values[i]);
+            i += 1;
+        }
+    }
+
+    /// Leaves out the entries for which `keep` does not hold. If `keep` fails, the map is as it
+    /// was before.
+    fn retain(&mut self, keep: fn(&K, &V) -> bool) {
+        let mut keys = std::vec::empty<K>();
+        let mut values = std::vec::empty<V>();
+        let mut i = 0;
+        while i < self.keys.len() {
+            let (key, value) = (self.keys[i], self.values[i]);
+            if keep(&key, &value) {
+                keys.push(key);
+                values.push(value);
+            }
+            i += 1;
+        }
+        self.keys = keys;
+        self.values = values;
+        if self.table.len() > 0 {
+            let mut slots = SMALL * 4;
+            while slots < self.keys.len() * 2 {
+                slots *= 2;
+            }
+            self.index(slots);
+        }
+    }
+
     /// Removes `key`, keeping the order of the others; takes time in proportion
     /// to the size of the map.
     fn remove(&mut self, key: Lent<K>) -> bool {
