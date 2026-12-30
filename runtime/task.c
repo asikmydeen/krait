@@ -1203,12 +1203,19 @@ static void krait_task_answer(krait_loop* l) {
     l->now->away = false;
 }
 
-typedef struct { void (*job)(void*); void* arg; krait_loop* loop; krait_task* task; } krait_errand;
+typedef struct { void (*job)(void*); void* arg; krait_loop* loop; krait_task* task; pthread_t thread; bool begun; } krait_errand;
 static void* krait_errand_run(void* p) {
     krait_errand* e = (krait_errand*)p;
     e->job(e->arg);
     krait_task_call(e->loop, e->task);
     return NULL;
+}
+/* The thread has called back, so this does not wait. Also when an error has stopped the task meanwhile. */
+__attribute__((unused)) static void krait_errand_over(krait_errand* e) {
+#ifndef __wasi__
+    if (e->begun) pthread_join(e->thread, NULL);
+#endif
+    e->begun = false;
 }
 /* Does something that blocks, while the other tasks go on. */
 static void krait_task_errand(void (*job)(void*), void* arg) {
@@ -1217,11 +1224,11 @@ static void krait_task_errand(void (*job)(void*), void* arg) {
     bool alone = l->now == &l->main && !l->hosted && !l->ready.first && !l->timer_count && !l->watching && !l->calling;
     if (!alone) {
         krait_poll_open(l);
-        krait_errand e = { job, arg, l, l->now };
-        pthread_t thread;
-        if (pthread_create(&thread, NULL, krait_errand_run, &e) == 0) {
+        krait_errand e KRAIT_OWNER(krait_errand_over) = { .job = job, .arg = arg, .loop = l, .task = l->now };
+        e.begun = pthread_create(&e.thread, NULL, krait_errand_run, &e) == 0;
+        if (e.begun) {
             krait_task_answer(l);
-            pthread_join(thread, NULL);
+            krait_errand_over(&e);
             return;
         }
     }

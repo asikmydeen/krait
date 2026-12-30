@@ -571,6 +571,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         gpu_family: HashSet::new(),
         has_tasks: called.contains("task_start")
             || called.contains("task_attempt")
+            || called.contains("thread_await")
             || program.items.iter().any(|i| match i {
                 Item::Fn(f) => f.c_symbol.as_deref().is_some_and(on_tasks) && called.contains(f.name.as_str()),
                 Item::Struct(s) => s.opaque.as_ref().is_some_and(|c| on_tasks(&c.drop)),
@@ -2806,7 +2807,7 @@ fn is_effectful_builtin(name: &str) -> bool {
         name,
         "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count" | "env" | "stdin_read_all"
             | "file_exists" | "file_size" | "is_file" | "is_dir" | "remove_file" | "create_dir" | "list_dir" | "file_append"
-            | "exec" | "exec_status" | "spawn" | "join" | "task_start" | "task_attempt" | "task_finally"
+            | "exec" | "exec_status" | "spawn" | "join" | "thread_await" | "task_start" | "task_attempt" | "task_finally"
     )
 }
 
@@ -3112,7 +3113,7 @@ impl<'a> CGen<'a> {
                 "ptr_read_str" => Type::Str,
                 "ptr_is_null" => Type::Bool,
                 "spawn" => Type::Thread,
-                "join" => Type::Unit,
+                "join" | "thread_await" => Type::Unit,
                 "task_start" => Type::Ptr,
                 "task_attempt" => Type::String,
                 "str_len" => Type::I64,
@@ -5282,9 +5283,9 @@ impl<'a> CGen<'a> {
                 };
                 Ok(format!("{}({}, {})", helper, c, lends))
             }
-            "join" => {
+            "join" | "thread_await" => {
                 let c = self.expr(&args[0], Some(&Type::Thread))?;
-                Ok(format!("krait_thread_join({})", c))
+                Ok(format!("krait_{}({})", if name == "join" { "thread_join" } else { "thread_await" }, c))
             }
             "task_start" => {
                 let ft = Type::Fn(Vec::new(), Box::new(Type::Unit));
@@ -6275,6 +6276,13 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             code.push_str("#ifdef KRAIT_LIBRARY\n    if (t & 1) { krait_spawned_join((krait_spawned*)(t - 1)); return; }\n#endif\n");
             code.push_str("    pthread_t th = (pthread_t)t;\n");
             code.push_str("    KRAIT_WAITS();\n    pthread_join(th, NULL);\n#ifdef KRAIT_UNWINDS\n    krait_task_thread_back(th);\n#endif\n}\n");
+            if self.has_tasks {
+                // Another thread waits for it, and this one goes on with other tasks. The errand ends in any case before an
+                // error leaves, so nobody else has to wait for the thread from here on.
+                code.push_str("static void krait_thread_ends(void* t) { pthread_join(*(pthread_t*)t, NULL); }\n");
+                code.push_str("__attribute__((unused)) static void krait_thread_await(krait_thread t) {\n    pthread_t th = (pthread_t)t;\n");
+                code.push_str("#ifdef KRAIT_UNWINDS\n    krait_task_thread_back(th);\n#endif\n    KRAIT_WAITS();\n    krait_task_errand(krait_thread_ends, &th);\n}\n");
+            }
             self.closures.push_str(&code);
         }
         Ok(name)

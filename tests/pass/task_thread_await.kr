@@ -1,0 +1,72 @@
+// `t.await` waits for a thread as `join` does, and lets the other tasks go on meanwhile. So a call of C that takes long can be
+// on a thread while a window or a server goes on.
+mod std;
+use std::task::{attempt, Channel, Shared};
+use std::vec::Vec;
+
+fn slow(n: i64) -> i64 { sleep_ms(60); n * 2 }
+
+/// The value of `slow`, worked out on another thread.
+fn away(n: i64) -> i64 {
+    let mut found = 0;
+    {
+        let to = &mut found;
+        let t = spawn(|| { to = slow(n); });
+        t.await;
+    }
+    found
+}
+
+/// A thread that is given to a function.
+fn finish(t: Thread) { t.await; }
+
+fn main() {
+    // Two at once, and this task counts in the meantime.
+    let ticks = Shared::new(0);
+    let counts = ticks.clone();
+    let clock = async { for i in 0..3 { sleep_ms(5); counts.set(counts.get() + 1); } };
+    let a = async { away(4) };
+    let b = async { away(5) };
+    clock.await;
+    println("ticks", ticks.get());
+    println(a.await, b.await);
+
+    // What it is lent stays as it was when it started, whatever others do meanwhile.
+    let mut v: Vec<i64> = Vec::new();
+    for i in 0..10 { v.push(i); }
+    let mut sum = 0;
+    {
+        let shown = &v;
+        let writer = async { let mut w = shown.clone(); std::task::pause(); w[0] = 100; };
+        {
+            let s = &mut sum;
+            let t = spawn(|| { sleep_ms(20); for i in 0..shown.len() { s += shown[i]; } });
+            t.await;
+        }
+        writer.await;
+    }
+    println(sum, v[0]);
+
+    // One that nobody else waits with, in a function, and in an `attempt`.
+    finish(spawn(|| { sleep_ms(1); }));
+    let words: Channel<i64> = Channel::new(1);
+    let r = attempt(|| -> i64 { let n = away(20); assert(n < 0, "too much"); n });
+    println(r.unwrap_or(-1));
+    words.send(away(1));
+    println(words.receive().unwrap_or(0));
+
+    // An `attempt` that fails while a task of it waits for a thread: the thread is done before its variable goes.
+    let mut failed = 0;
+    for i in 0..5 {
+        let r = attempt(|| -> i64 { let t = async { away(5) }; sleep_ms(1); assert(arg_count() < 0, "stop"); t.await });
+        if r.is_err() { failed += 1; }
+    }
+    println("failed", failed);
+
+    // Many at once.
+    let mut all: Vec<std::task::Task<i64>> = Vec::new();
+    for i in 0..40 { all.push(async { away(i) }); }
+    let mut total = 0;
+    while !all.is_empty() { total += all.pop().await; }
+    println("total", total);
+}

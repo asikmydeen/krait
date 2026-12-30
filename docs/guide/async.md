@@ -40,7 +40,7 @@ fn main() -> Result<(), String> {
 - `async { .. }` and a call of an `async fn` give a `Task<T>`; `t.await` its value, once.
   Any function can use `.await` and `sleep_ms`; `main` too.
 - Tasks take turns on one thread, and change only where one waits, so shared data needs no lock.
-  For work that computes, use `spawn(|| { .. })`, and `join(t)`.
+  What computes or blocks: `let t = spawn(|| { .. }); t.await;`.
 - A detached task ends with `main`. A `std::task::Scope` can cancel its jobs, and
   `Scope::virtual_time(0)` runs them without waiting for a clock.
 - It takes what it uses, like a closure. To change a variable, use `std::task::Shared`:

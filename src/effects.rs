@@ -234,7 +234,7 @@ fn builtin(name: &str) -> Option<&'static str> {
         "clock_ms" | "monotonic_ms" => "is different each time",
         "rand_i64" => "is different each time",
         "sleep_ms" => "waits",
-        "spawn" | "join" => "has to do with threads",
+        "spawn" | "join" | "thread_await" => "has to do with threads",
         "task_start" | "task_attempt" | "task_finally" => "starts a task",
         "buffer_owns" => return None,
         n if crate::codegen_c::is_pure_builtin(n) => return None,

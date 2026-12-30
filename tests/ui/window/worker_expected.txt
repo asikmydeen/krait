@@ -1,0 +1,7 @@
+begin
+another task
+count 1 while it works
+count 2 while it works
+name tea
+found 42
+count 3 after it

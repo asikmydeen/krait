@@ -255,7 +255,7 @@ impl FnCtx<'_> {
             return format!("; {}", hint);
         }
         if method == "await" {
-            return "; only a task and an object of Python or JavaScript can be awaited: leave out the `.await`, or start a task with `async { ... }`".to_string();
+            return "; only a task, a thread and an object of Python or JavaScript can be awaited: leave out the `.await`, or start a task with `async { ... }`".to_string();
         }
         let known = self.methods(t);
         if matches!(t, Type::Str | Type::String) && IN_STD.contains(&method) {

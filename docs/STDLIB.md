@@ -1039,9 +1039,10 @@ bounds in `main`: index 2 out of bounds for array of length 2 (tasks.kr:33)
 | `c.close()`, `c.is_closed() -> bool`, `c.len() -> i64` | nothing more can be sent; whether that is so; how many values are in it |
 
 - `sleep_ms`, the connections of `std::net`, `std::tls` and `std::http`, input that is not there yet
-  ([`Reader`](#stdio), `read_line`, `stdin_read_all`), and `.await` on
-  [Python and JavaScript](INTEROP.md#waiting) let other tasks go on. `join`, `exec` and reading
-  files do not: they stop the whole thread.
+  ([`Reader`](#stdio), `read_line`, `stdin_read_all`), and `.await` on a [thread](#concurrency) and on
+  [Python and JavaScript](INTEROP.md#waiting) let other tasks go on. `join`, `exec`, reading
+  files and calls of C do not: they stop the whole thread. Put such a call into `spawn(|| { .. })`, and
+  `.await` that ([SPEC.md](SPEC.md#concurrency)).
 - A task has a stack of 1 MB, of which only what it uses takes memory. Recursion that is deeper ends the
   program, also in an `attempt`.
 - An error in `work` gives back what it had in use, such as memory and connections, and stops the tasks
@@ -1276,6 +1277,7 @@ The texts of floats do not depend on the locale. Reading takes a number such as 
 |---|---|
 | `spawn(f: fn()) -> Thread` | run a zero-argument closure on another thread (pthreads natively; immediately in the interpreter) |
 | `join(t: Thread)` | wait for the thread to finish. The tasks of this thread wait too |
+| `t.await` | wait for the thread `t` to finish, while the other tasks go on |
 
 `async` and channels are in [`std::task`](#stdtask).
 

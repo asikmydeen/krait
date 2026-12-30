@@ -2478,7 +2478,7 @@ impl<'a> Interp<'a> {
             },
             ("cstr_from", [Value::Str(s)]) => Ok(Value::CStr(s.to_vec())),
             ("cstr_from_string", [Value::OwnedStr(s)]) => Ok(Value::CStr(s.to_vec())),
-            ("join", [Value::Thread(_)]) => Ok(Value::Unit),
+            ("join" | "thread_await", [Value::Thread(_)]) => Ok(Value::Unit),
             // These two are here for work that never waits. `tasks.rs` has all others.
             ("task_attempt", [f]) => {
                 self.own.attempts += 1;

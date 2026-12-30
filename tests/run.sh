@@ -1111,6 +1111,8 @@ if [ "$windows" = yes ]; then
     window "selecting in a window" select select
     KRAIT_UI_KEYS=linux window "selecting with the keys of Linux" select select_linux
     window "window with tasks" tasks tasks
+    # A call of C that takes 700 ms, on a thread that a task waits for: input arrives and is shown meanwhile.
+    window "window with a worker" worker worker
     # Several frames while the system is busy: the newest one has to be on the screen, not only drawn.
     if [ "$SYSTEM" = Darwin ]; then window "newest frame of a window" newest newest; fi
     # Icons and images: the script writes them, and looks at what the window made of them.

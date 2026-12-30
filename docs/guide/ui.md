@@ -50,5 +50,5 @@ fn test_add() {      // `krait test f.kr` needs no screen
 - Properties are those of CSS with `_`: `max_width = 320`, `padding = "8px 4px"`. `class = "p-4"` is from the CSS files or Tailwind
   in `krait.toml`: `[ui]`, `styles = ["app.css"]`.
 - `krait build f.kr --target web -o dist` makes a page of the same program. It needs `WASI_SDK_PATH`.
-- What blocks in `update`, such as a C call, blocks the window. `KRAIT_UI_TIMES=1` says what the longest frame did.
+- A C call that blocks stops the window: `spawn` a thread in a task, and `t.await` it (`krait guide async`).
 - More: `docs/STDLIB.md`, `std::ui`.

@@ -528,7 +528,7 @@ MESSAGES = {
     "async_thread": [(4, "cannot give `a` to a thread: tasks and what they share stay on the thread that made them; give the thread a value that it can own")],
     "async_unknown_result": [(3, "cannot infer type parameter `T` of `std::result::Maybe`; write it: `std::result::Maybe::No<T>()`")],
     "await_first": [(4, "expected `)`, found identifier `f`; write `x.await`, after what it waits for")],
-    "await_number": [(4, "type `i64` has no methods; only a task and an object of Python or JavaScript can be awaited: leave out the `.await`, or start a task with `async { ... }`")],
+    "await_number": [(4, "type `i64` has no methods; only a task, a thread and an object of Python or JavaScript can be awaited: leave out the `.await`, or start a task with `async { ... }`")],
     "await_twice": [(5, "use of moved value `a`; it was given away at line 4, column 13: lend it there with `&a`")],
     "channel_type": [(5, "argument 1 of `std::task::Channel<i64>::send`: expected `i64`, found `str`; use `str_parse_int(...)`")],
     "extern_abi": [(1, "expected `fn`, `struct` or `type` after `extern`, found string literal; leave out the name of the ABI: `extern fn f(x: i64) -> i64;` is a function of C"), (1, "expected `{`, found `;`")],

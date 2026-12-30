@@ -806,7 +806,8 @@ fn main() {
 ```
 
 `spawn(f: fn()) -> Thread` runs a zero-argument closure on another thread and
-`join(t)` waits for it. The interpreter runs the closure immediately (it is
+`join(t)` waits for it. In a program with tasks, `t.await` waits too, and lets the other
+tasks go on. The interpreter runs the closure immediately (it is
 single-threaded), so only programs that join before observing results behave
 the same on both backends. There are no data races: what a thread writes is its
 own, and nobody writes what is lent to it with `&` ([SPEC.md](SPEC.md), "Concurrency").

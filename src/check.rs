@@ -383,6 +383,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("task_attempt", "(work: fn()) -> String"),
     ("task_finally", "(work: fn(), cleanup: fn())"),
     ("task_start", "(work: fn(), lends: bool) -> Ptr"),
+    ("thread_await", "(t: Thread)"),
 ];
 
 pub fn is_builtin(name: &str) -> bool {
@@ -2217,7 +2218,7 @@ impl<'a> FnCtx<'a> {
                     if self.borrows_local(a) && !self.spawn_joined {
                         self.err(
                             a.span,
-                            "a thread that captures a borrow must be joined in the same block: `let t = spawn(...)`, then `join(t)` with no `return` or `break` between".to_string(),
+                            "a thread that captures a borrow must be joined in the same block: `let t = spawn(...)`, then `join(t)` or `t.await` with no `return` or `break` between".to_string(),
                         );
                     }
                 }
@@ -2251,7 +2252,8 @@ impl<'a> FnCtx<'a> {
                 }
                 return t;
             }
-            "join" => return self.string_builtin(name, args, span, &[Type::Thread], Type::Unit),
+            // The second is `t.await`: see `method_call`.
+            "join" | "thread_await" => return self.string_builtin(name, args, span, &[Type::Thread], Type::Unit),
             // For `std::task`, which has the functions to use.
             "task_attempt" => return self.string_builtin(name, args, span, &[Type::Fn(Vec::new(), Box::new(Type::Unit))], Type::String),
             "task_finally" => {
@@ -2404,7 +2406,7 @@ impl<'a> FnCtx<'a> {
             self.err(span, self.wrong_count_for(name, params.len(), args.len()));
         }
         let consumes: &[usize] = match name {
-            "str_push" | "join" => &[0],
+            "str_push" | "join" | "thread_await" => &[0],
             "str_concat" => &[0, 1],
             _ => &[],
         };
@@ -2544,6 +2546,10 @@ impl<'a> FnCtx<'a> {
         let bt = self.place_expr(base);
         if let Type::Foreign(lang) = bt {
             return self.object_call(e, lang, Some(method), args);
+        }
+        if bt == Type::Thread && method == "await" && args.is_empty() {
+            self.ops.insert(e as *const Expr as usize, "thread_await".to_string());
+            return Type::Unit;
         }
         if let (Type::App(b, ts), true) = (&bt, unexpanded(&bt)) {
             return self.open_method(b, ts, method, args);
@@ -3502,7 +3508,7 @@ fn any_newly_moved(before: &Scopes, after: &Scopes) -> bool {
     })
 }
 
-/// `s` is `let t = spawn(...)` and `rest` always reaches `join(t)`.
+/// `s` is `let t = spawn(...)` and `rest` always reaches `join(t)` or `t.await`.
 fn joined_later(s: &Stmt, rest: &[Stmt]) -> bool {
     let StmtKind::Let { name, init, .. } = &s.kind else { return false };
     if !matches!(&init.kind, ExprKind::Call(f, _) if f == "spawn") {
@@ -3510,10 +3516,13 @@ fn joined_later(s: &Stmt, rest: &[Stmt]) -> bool {
     }
     for s in rest {
         if let StmtKind::Expr(e) = &s.kind {
-            if let ExprKind::Call(f, args) = &e.kind {
-                if f == "join" && matches!(args.first().map(|a| &a.kind), Some(ExprKind::Var(n)) if n == name) {
-                    return true;
-                }
+            let thread = match &e.kind {
+                ExprKind::Call(f, args) if f == "join" || f == "thread_await" => args.first(),
+                ExprKind::MethodCall(t, m, _) if m == "await" => Some(&**t),
+                _ => None,
+            };
+            if matches!(thread.map(|t| &t.kind), Some(ExprKind::Var(n)) if n == name) {
+                return true;
             }
         }
         if may_leave(s) {

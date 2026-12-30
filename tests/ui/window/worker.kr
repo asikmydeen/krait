@@ -1,0 +1,49 @@
+// A call of C that blocks, on a thread that a task waits for. The window goes on meanwhile: clicks and keys arrive, and frames are
+// drawn. tests/run.sh plays `worker.txt`.
+mod std;
+use std::ui::{Inbox, Ui};
+
+extern fn usleep(microseconds: u32) -> i32;
+
+struct Model { count: i64, name: String, is_busy: bool, found: i64 }
+enum Msg { Count, Name(String), Begin, Tick, Found(i64) }
+
+/// Takes 700 ms, and nothing in it lets a task go on.
+fn slow() -> i64 { usleep(700_000); 42 }
+
+async fn work() -> Msg {
+    let mut found = 0;
+    {
+        let to = &mut found;
+        let worker = spawn(|| { to = slow(); });
+        worker.await;
+    }
+    Msg::Found(found)
+}
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Count => { m.count += 1; println("count", m.count, if m.is_busy { "while it works" } else { "after it" }); }
+        Msg::Name(s) => { m.name = s; println("name", m.name); }
+        Msg::Begin => {
+            println("begin");
+            m.is_busy = true;
+            inbox.send_later(work());
+            inbox.send_later(async { sleep_ms(100); Msg::Tick });
+        }
+        Msg::Tick => println("another task"),
+        Msg::Found(n) => { m.is_busy = false; m.found = n; println("found", n); }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        button(label = "Begin", on_click = Msg::Begin, height = 40, width = 100) {}
+        button(label = "Count", on_click = Msg::Count, height = 40, width = 100, background = if m.count > 0 { "#00ff00" } else { "#ff0000" }) {}
+        input(label = "Name", value = m.name, on_input = Msg::Name, height = 40, width = 200)
+    }
+}
+
+fn main() {
+    std::ui::run_with("Worker", Model { count: 0, name: str_from(""), is_busy: false, found: 0 }, Inbox::new(), update, view);
+}

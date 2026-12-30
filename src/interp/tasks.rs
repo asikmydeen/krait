@@ -438,7 +438,7 @@ impl<'a> Finder<'a> {
             ExprKind::Call(name, _) => match name.as_str() {
                 n if self.locals.contains(n) && self.closures => true,
                 n if self.fns.contains(n) => self.waiting.contains(n),
-                "sleep_ms" | "task_start" | "read_line" | "stdin_read_all" => true,
+                "sleep_ms" | "task_start" | "read_line" | "stdin_read_all" | "thread_await" => true,
                 "task_attempt" | "task_finally" => self.closures,
                 n => self.native && Lang::of(n).is_some(),
             },
@@ -1067,6 +1067,11 @@ impl<'a> Walk<'_, '_, 'a> {
                 let stdin = self.with(|it| it.stdin.clone());
                 let read = if name == "read_line" { trim_returns(self.read(&stdin, Ask::Line).await?) } else { self.read(&stdin, Ask::Rest).await? };
                 self.with(|it| it.stdin_text(read, e.span))
+            }
+            // The thread is done since `spawn`. The others have a turn, as natively.
+            ("thread_await", [Value::Thread(_)]) => {
+                self.sleep(0).await?;
+                Ok(Value::Unit)
             }
             // The task gets the closure, and nobody else keeps what is in it.
             ("task_start", [_, lends]) => {

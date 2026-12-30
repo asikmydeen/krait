@@ -118,7 +118,8 @@ def threads(r):
                 code = act("own" if state[x] == "free" else "shared", x, r.randrange(1, 9))
                 out.append(f"    {'println(' + code + ')' if code.startswith('read') else code};")
     r.shuffle(started)
-    out += [f"    join(t{t});" for t in started]
+    # Some wait as a task does.
+    out += [f"    t{t}.await;" if r.random() < 0.3 else f"    join(t{t});" for t in started]
     out += [f"    println(o{t});" if False else "" for t in range(count)]
     for x in rows:
         if state[x] in ("free", "shared"):

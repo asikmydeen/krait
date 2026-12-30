@@ -78,7 +78,7 @@ than a machine-checked proof, and it is the honest description.
   waits of the test programs fail one at a time, and looks for what is left or given back twice.
 - **Handles of C** (`extern type`) are freed once by the function that the program names. That this is
   the right one, and that C keeps no copy of the pointer, is up to the declaration.
-- **Threads**: `spawn(f: fn()) -> Thread` and `join(t)` are pthreads in the C backend, and
+- **Threads**: `spawn(f: fn()) -> Thread`, `join(t)` and `t.await` are pthreads in the C backend, and
   the interpreter runs the closure immediately. Threads do not share storage that anyone
   writes (see "Concurrency" in SPEC.md); this rests on the borrow checker, on
   `src/share.rs` and on the separation of storage in `spawn`, which are tested with

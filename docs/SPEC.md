@@ -530,7 +530,7 @@ fn main() -> Result<(), String> {
   contracts and no parameters that are references. Methods can be `async`, closures cannot.
 - `t.await` waits for the task and is its value. It consumes `t`. Any function can use it, and
   can wait in other ways: `async` says what the caller need not wait for.
-- The tasks of a thread take turns. One gives way only where it waits: at `.await`, in `sleep_ms`,
+- The tasks of a thread take turns. One gives way only where it waits: at `.await`, also of a [thread](#concurrency), in `sleep_ms`,
   in the network functions of `std`, in `Channel::send` and `Channel::receive`, in `pause`, and where stdin
   or a pipe has nothing yet to read. Between these no other task of the thread runs.
 - `return` and `?` in the block leave the task, with its value.
@@ -1365,17 +1365,33 @@ growable, heap-allocated string with move semantics.
 | `rand_i64(lo, hi)` | `i64` in `[lo, hi)` |
 | `process_id()` | `i64` process id |
 | `spawn(f)` | `Thread` - runs the zero-argument closure on another thread |
-| `join(t)` | `()` - waits for a thread to finish |
+| `join(t)`, `t.await` | `()` - waits for a thread to finish; with `.await` other tasks go on meanwhile |
 
 ### Concurrency
 
 `spawn(f: fn()) -> Thread` starts a new OS thread that runs `f`; `join(t)`
-waits for it, and does not let other [tasks](#tasks) of its own thread go on. The C
+waits for it, and does not let other [tasks](#tasks) of its own thread go on. `t.await` waits
+for it as for a task: the others go on. So what blocks, such as a call of C that takes long, can be on a
+thread, while a window or a server goes on:
+
+```krait fragment
+async fn load(path: String) -> i64 {
+    let mut found = 0;
+    {
+        let to = &mut found;
+        let t = spawn(|| { to = decode(cstr_from(path)); });    // an `extern fn` that blocks
+        t.await;
+    }
+    found
+}
+```
+
+Either one consumes `t`. The C
 backend uses pthreads. The interpreter is single-threaded
 (Rust `Rc` values cannot cross threads), so it runs the closure immediately
-when `spawn` is called and `join` returns at once: for race-free programs the
+when `spawn` is called and `join` returns at once; `t.await` gives the other tasks a turn. For race-free programs the
 observable result is the same. Programs whose output depends on thread
-interleaving are not portable between the backends.
+interleaving, or on how much other tasks do until a thread ends, are not portable between the backends.
 
 Safe Krait has no data races. Variables follow the borrow rules: a `&mut` belongs
 to one thread, and nobody writes what is lent with `&`. Copies of a `Buffer` or
@@ -1386,7 +1402,8 @@ to one thread, and nobody writes what is lent with `&`. Copies of a `Buffer` or
   the thread do not show in older copies, nor the other way round.
 - What is lent with `&` is copied for the thread. The compiler leaves the copy out
   when the storage has one handle, and the thread, and the code up to its `join`,
-  only read it: indexing, `len`, methods and functions that do no more than that.
+  only read it: indexing, `len`, methods and functions that do no more than that. Where
+  another task could have a turn before the `join`, and with `t.await`, there is a copy.
   Threads that read one large `Vec` then share it.
 - A function value whose type could hide shared storage or a `&mut` cannot be
   given to a thread (`E_THREAD`); write the closure in the `spawn` call. Neither
