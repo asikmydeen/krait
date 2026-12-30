@@ -1,6 +1,7 @@
 /* What a window does with the GPU on Linux, by Vulkan 1.0: nothing here needs more, and so it also runs on what is
    old or small. `shaders/shaders.h` comes before this file. The library is opened with the window, so a program
    needs nothing of it to be built. What is used of its headers is written here, and check_vulkan.py compares it. */
+#include <stdatomic.h>
 #include <dlfcn.h>
 
 #ifndef VULKAN_CORE_H_
@@ -346,7 +347,9 @@ static VkDescriptorSet vk_bound[4];
 static VkPipeline vk_bound_pipeline;
 static int vk_pass_format;
 
+static _Atomic bool vk_is_bad;
 static _Noreturn void vk_fail(const char* what, VkResult r) {
+    vk_is_bad = true;
     if (r == VK_ERROR_DEVICE_LOST) fprintf(stderr, "error: the window cannot draw: the driver of the graphics card has stopped (%s)\n", what);
     else if (r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY) fprintf(stderr, "error: the window has no memory left (%s)\n", what);
     else fprintf(stderr, "error: the window cannot draw: Vulkan error %d (%s)\n", (int)r, what);
@@ -1018,10 +1021,21 @@ static VkSurfaceKHR vk_open(void* display, void* surface, unsigned long window) 
     }
     return shows;
 }
+/* Before the program ends, also with an error. Mesa draws on the CPU in threads of its own, which compile shaders with LLVM, and `exit`
+   takes away what LLVM has. So the GPU is done with everything first. The lock stays, so nobody gives it more: `kw_paint` still runs. */
+static void vk_end(void) {
+    static atomic_flag is_over = ATOMIC_FLAG_INIT;
+    /* Who comes from `vk_fail` can have the lock, and nothing more is to be expected of the driver. */
+    if (!vk_device || vk_is_bad || atomic_flag_test_and_set(&is_over)) return;
+    pthread_mutex_lock(&vk_lock);
+    vk.DeviceWaitIdle(vk_device);
+}
 static gpu_screen* vk_new_screen(void* display, void* surface, unsigned long window, bool is_told) {
     gpu_screen* s = calloc(1, sizeof *s);
     if (!s) abort();
-    if (!vk_device) s->surface = vk_open(display, surface, window);
+    /* For whoever calls `exit` without `kw_rest`. It is called before what the driver has registered by now, but not before what LLVM
+       registers with the first shader. */
+    if (!vk_device) { s->surface = vk_open(display, surface, window); atexit(vk_end); }
     else {
         s->surface = vk_new_surface(display, surface, window);
         VkBool32 shows = 1;

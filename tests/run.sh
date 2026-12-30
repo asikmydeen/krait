@@ -1487,6 +1487,20 @@ if [ "$windows" != no ]; then
         window "several windows" windows windows
         seen "pictures of several windows" python3 -B "$W/windows.py" "$TMP/shot1.png" "$TMP/shot2.png" "$TMP/shot3.png"
     fi
+    # A window that ends while the first frame is drawn, by an error and by itself. Mesa then compiles shaders in a thread
+    # of its own, with libraries that `exit` takes down, and `stop.c` gives it time to notice.
+    if [ "$SYSTEM" = Linux ] && LANE=screen on "end of a window that is still drawn" && windows_open; then
+        said=""
+        for job in "stop:wait 1000" main:quit; do
+            "$BIN" build "$W/${job%%:*}.kr" -o "$TMP/window" --cc-flags "$W/stop.c" >"$TMP/note" 2>&1 &&
+                said="$said$(KRAIT_UI_PLAY="${job#*:}" timeout 60 "$TMP/window" 2>&1 >/dev/null | sed -n 's/^runtime error.*`update`: //p'; echo "${PIPESTATUS[0]}") "
+        done
+        if [ "$said" != "index 3 out of bounds for array of length 3
+2 0 " ]; then
+            echo "FAIL (end of a window that is still drawn): $said"
+            fail=$((fail + 1))
+        fi
+    fi
     window "veto and save on application quit" quit quit
     window "visual selection in input and textarea" bidi bidi
     seen "shaped caret and queued input" on_screen sh "$W/input.sh" "$TMP/window-input"

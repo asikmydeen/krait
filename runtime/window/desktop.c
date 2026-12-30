@@ -2310,11 +2310,14 @@ static void sys_title(kw_win* w, const char* title) {
     kw_on = was;
 }
 
+/* The program ends, with `exit` right after this. */
+void kw_rest(void) { vk_end(); }
+
 typedef struct { int (*run)(void); } ds_program_of;
 static void* ds_program(void* of) {
     int code = ((ds_program_of*)of)->run();
     fflush(NULL);
-    if (ds_was_opened) { kw_say_times(); exit(code); }
+    if (ds_was_opened) { kw_say_times(); kw_rest(); exit(code); }
     ds_is_ended = true;
     sem_post(&ds_wanted);
     return (void*)(intptr_t)code;

@@ -1,0 +1,24 @@
+// A run-time error right after the first frame, while the GPU still draws it. The program has to end with that error, and not in
+// the driver. `tests/run.sh` builds it with `stop.c` on Linux.
+mod std;
+use std::ui::{Inbox, Ui};
+
+fn update(m: &mut i64, message: i64, inbox: &Inbox<i64>) {
+    let few = [1, 2, 3];
+    m = few[message];
+}
+
+fn view(m: &i64) -> Ui<i64> {
+    ui {
+        column(padding = 20, background = "linear-gradient(#0ea5e9, #8b5cf6)") {
+            text("Drawn once")
+            button(on_click = 1, border_radius = 12, box_shadow = "0 4px 12px rgb(0 0 0 / 0.4)", backdrop_filter = "blur(8px)") { text(format("{}", [int_to_str(m)])) }
+        }
+    }
+}
+
+fn main() {
+    let inbox = Inbox::new<i64>();
+    inbox.send(3);
+    std::ui::run_with("Stop", 0, inbox, update, view);
+}

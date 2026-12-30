@@ -751,7 +751,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     let handed = program.items.iter().any(|i| matches!(i, Item::Fn(f) if f.is_extern && f.params.iter().any(|(_, t)| matches!(t, Type::Fn(..)))));
     let blocks = !threads && gen.reg.langs.is_empty() && gen.opts.library.is_none() && !handed;
     let sole = blocks && externs(program).all(in_runtime);
-    out.push_str(&prelude(&gen.opts, threads, tasks, gen.unwinds, &gen.reg.langs, blocks, sole));
+    let mentions = |name: &str| [&gen.protos, &gen.closures, &gen.workers, &gen.bodies].iter().any(|c| c.contains(name));
+    let has_window = mentions("krait_win_");
+    out.push_str(&prelude(&gen.opts, threads, tasks, gen.unwinds, &gen.reg.langs, blocks, sole, has_window));
     out.push('\n');
     if threads {
         let _ = writeln!(out, "#define KRAIT_RUN_STACK ((size_t)256 << 20)\n#define KRAIT_THREAD_STACK {}", if own_stack { "KRAIT_RUN_STACK" } else { "krait_main_stack()" });
@@ -762,7 +764,6 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push_str(TASKS);
         out.push('\n');
     }
-    let mentions = |name: &str| [&gen.protos, &gen.closures, &gen.workers, &gen.bodies].iter().any(|c| c.contains(name));
     if mentions("krait_exec(") || mentions("krait_exec_status(") {
         out.push_str(include_str!("../runtime/process.c"));
     }
@@ -811,7 +812,6 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push_str(PAGE_STORE);
         out.push('\n');
     }
-    let has_window = mentions("krait_win_");
     if has_window || mentions("krait_ui_") {
         out.push_str(UI);
         out.push('\n');
@@ -1017,7 +1017,7 @@ fn externs(program: &Program) -> impl Iterator<Item = &str> {
 }
 
 /// `blocks` says that all values stay on one thread, and `sole` that nobody else prints.
-fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[Lang], blocks: bool, sole: bool) -> String {
+fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[Lang], blocks: bool, sole: bool, has_window: bool) -> String {
     let src = c_string(&opts.source_name);
     let mut s = String::new();
     // POSIX functions (popen, strdup, opendir, clock_gettime, ...) are hidden
@@ -1056,7 +1056,13 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
     s.push_str("#define KRAIT_SETTLE() ((void)0)\n#define KRAIT_THREAD_BEGIN() ((void)0)\n#define KRAIT_THREAD_END() ((void)0)\n");
     // Python lets go of its lock while the program waits.
     s.push_str(if langs.contains(&Lang::Python) { "static void krait_py_rest(void);\n#define KRAIT_WAITS() krait_py_rest()\n" } else { "#define KRAIT_WAITS() ((void)0)\n" });
-    s.push_str(if langs.contains(&Lang::Js) { "static void krait_js_exit(int code);\n#define KRAIT_EXIT(code) krait_js_exit(code)\n" } else { "#define KRAIT_EXIT(code) ((void)0)\n" });
+    s.push_str(if langs.contains(&Lang::Js) {
+        "static void krait_js_exit(int code);\n#define KRAIT_EXIT(code) krait_js_exit(code)\n"
+    } else if has_window {
+        "extern void kw_rest(void);\n#define KRAIT_EXIT(code) kw_rest()\n"
+    } else {
+        "#define KRAIT_EXIT(code) ((void)0)\n"
+    });
     // Tasks report errors in serial order, and do not start threads of their own.
     s.push_str(if tasks { "static void kr_settle(void);\nstatic _Thread_local int kr_pool_inside;\n#define KRAIT_IN_ORDER() kr_settle()\n" } else { "#define KRAIT_IN_ORDER() ((void)0)\n" });
     // Nor does what an error can end alone, unless it is `sure` that none comes up: nobody could

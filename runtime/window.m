@@ -2086,6 +2086,9 @@ static void sys_close(kw_win* w) {
     free(w->sys);
 }
 
+/* The program ends with an error. On Linux the GPU has to be done with everything first. */
+void kw_rest(void) {}
+
 static void* kw_program(void* arg) {
     int (*run)(void) = (int (*)(void))arg;
     int code = run();
