@@ -69,7 +69,8 @@ fn view(m: &Model) -> Ui<Msg> {
 fn covers(m: &Model) -> Ui<Msg> {
     ui {
         column(class = "h-72 w-full perspective-[900px]") {
-            column(class = "h-full w-full transform-3d") {
+            // It stands in front of those that are farther away, and lets the pointer through to them.
+            column(class = "h-full w-full transform-3d", pointer_events = "none") {
                 for i in 0..m.albums.len() key m.albums[i].id { cover(m, i) }
             }
         }
@@ -79,7 +80,7 @@ fn covers(m: &Model) -> Ui<Msg> {
 fn cover(m: &Model, i: i64) -> Ui<Msg> {
     let d = i - m.at;
     ui {
-        button(label = m.albums[i].title, on_click = Msg::Pick(i), class = "absolute left-1/2 top-4 -ml-32 size-64 transform-3d transition-transform duration-500 ease-out focus-visible:outline-2 focus-visible:outline-white",
+        button(label = m.albums[i].title, on_click = Msg::Pick(i), pointer_events = "auto", class = "absolute left-1/2 top-4 -ml-32 size-64 transform-3d transition-transform duration-500 ease-out focus-visible:outline-2 focus-visible:outline-white",
             transform = match d {
                 0 => if m.is_turned { "translateZ(40px) rotateY(180deg)" } else { "translateZ(40px)" },
                 1 => "translateX(190px) translateZ(-120px) rotateY(-55deg)",
