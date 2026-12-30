@@ -843,6 +843,7 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/vec_model.py`, `tests/map_model.py`, `tests/tree_model.py`**: `Vec` against a
   Python list, `Map` and `Set` with keys and values of many types against a dict, recursive
   enums against tuples. `vec_model.py --callbacks` is mostly about the methods that take a function.
+- **`tests/hash_test.py`**: `std::hash` against the hashlib of Python.
 - **`tests/real_test.py`**: the programs of `benchmarks/real`. Their files, packed data and
   requests are random or broken, and the versions in C and Rust get the same ones.
 - **`tests/libc_check.py`**: asks the C compiler whether each type in `src/libc.rs` is the

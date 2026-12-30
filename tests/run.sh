@@ -1848,6 +1848,7 @@ true
     SLOW=1 on "Vec against a list" && check 0 "$(python3 tests/vec_model.py --runs 60 >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "Vec with functions" && check 0 "$(python3 tests/vec_model.py --runs 40 --callbacks >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "text functions against Python" && check 0 "$(python3 tests/text_model.py 100 >"$TMP/note" 2>&1; echo $?)"
+    SLOW=1 on "SHA-256 against hashlib" && check 0 "$(python3 tests/hash_test.py "$BIN" >"$TMP/note" 2>&1; echo $?)"
 fi
 
 finish

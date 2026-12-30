@@ -690,6 +690,7 @@ file argument.
 | `std::py` | run Python code in a child process: run, run_with_input, run_file |
 | `std::node` | run Node.js code in a child process: run, run_with_input, run_file |
 | `std::path` | join, basename, dirname, extension |
+| `std::hash` | `sha256(text)`, `sha256_bytes(&bytes)` |
 | `std::io` | `Reader`: `open`, `stdin` or `text`, and methods line, chunk |
 | `std::fs` | read_lines, write_lines |
 

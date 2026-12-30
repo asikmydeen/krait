@@ -1,0 +1,15 @@
+// The examples of FIPS 180-2, and bytes that are no text. `tests/hash_test.py` compares more.
+mod std;
+use std::hash::sha256;
+use std::hash::sha256_bytes;
+use std::vec::Vec;
+
+fn main() {
+    println(sha256(""));
+    println(sha256("abc"));
+    println(sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"));
+    let mut bytes = Vec::new();
+    for i in 0..256 { bytes.push(i as u8); }
+    println(sha256_bytes(&bytes));
+    println(sha256("text") == sha256_bytes(&"text".bytes()));
+}

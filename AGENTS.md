@@ -346,6 +346,8 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `proof.rs`, `logic.rs` | the same, and `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `formal/check.py`, `formal/test_guards.py` |
 | `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/order_fuzz.py $K`, `tests/state_fuzz.py`, `tests/literal_fuzz.py`, `tests/tree_model.py`, `tests/u64_model.py`, `tests/f32_model.py`, `tests/float_model.py`; `tests/sanitize_check.sh` (1 min) |
 | ownership, `std/`, `runtime/blocks.c` | `tests/vec_model.py`, `tests/map_model.py`, `tests/text_model.py`; `tests/fault_test.py $K` (3 min, with `--few` 15 s); `tests/leak_check.sh` (macOS, 2.5 min) |
+| `std/hash.kr` | `tests/hash_test.py $K` |
+| `src/mono.rs`, `src/mono/copies.rs` | `tests/pass/impl_for_one_type.kr`, `tests/fail/vec_no_equal.kr`; `tests/state_fuzz.py`; `krait check --timings` of `examples/ui/tasks` before and after |
 | `runtime/floats.c`, `runtime/positions.c` | `tests/float_model.py --runs 100000`; `tests/pass/text_positions.kr` |
 | `runtime/files.c`, and `read_part` in `interp.rs`, which does the same | `tests/pass/file_parts.kr` |
 | `runtime/input.c`, `interp/input.rs`, `std/io.kr` | `tests/pass/io_reader.kr`; `tests/stream_test.py $K --runs 1000 --large 100` |

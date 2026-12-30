@@ -159,6 +159,7 @@ FOLLOWED = {
     "fn mpsc::channel": "let c = std::task::Channel::new(8); c.send(1);",
     "fn Mutex::new": "let s = std::task::Shared::new(1); let same = s.clone(); same.set(2); println(s.get());",
     "fn round": "println(float_to_str(2.345, 2), floor(2.5 + 0.5));",
+    "fn hashlib::sha256": 'println(std::hash::sha256("a"), std::hash::sha256_bytes(&"a".bytes()));',
     "fn length": "println(len([1]));",
     "fn substr": 'println(str_slice("abc", 0, 1));',
     "fn range": "for i in 0..3 { println(i); }",

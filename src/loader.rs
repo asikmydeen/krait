@@ -32,6 +32,7 @@ pub const BUNDLED: &str = "<krait>";
 const STD: &[(&str, &str)] = &[
     ("mod", include_str!("../std/mod.kr")),
     ("fs", include_str!("../std/fs.kr")),
+    ("hash", include_str!("../std/hash.kr")),
     ("http", include_str!("../std/http.kr")),
     ("io", include_str!("../std/io.kr")),
     ("json", include_str!("../std/json.kr")),
@@ -287,7 +288,8 @@ const STD_PREFIX: &str = "std";
 /// Modules of the library in the compiler that no other module of it uses, and the words by which a
 /// file asks for them: their names, and those of their traits, which need no path. They load when a
 /// file of the program or of a package has one, or every program would wait until they are read.
-const ON_DEMAND: [(&str, &[&str]); 5] = [
+const ON_DEMAND: [(&str, &[&str]); 6] = [
+    ("hash", &["std::hash", "sha256"]),
     ("io", &["std::io", "Reader"]),
     ("model", &["model"]),
     ("services", &["services", "Clock", "TextFiles"]),

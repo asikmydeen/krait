@@ -219,6 +219,23 @@ Done when: `vec_model.py` and `map_model.py` cover each method with random progr
 callback fails in the middle of `sort_by`, `retain` or `insert`; `sha256` agrees with `hashlib` for lengths 0 to 200 and one of 10 MB; the sort of
 `i64` is not slower. `STDLIB`, and the topic of the guide on collections.
 
+**Built.** All six steps and each method of the table, in `std/vec.kr`, `std/map.kr`, `std/set.kr` and `std/hash.kr`. A program gets
+only those methods of the library that it calls for a type (`src/mono/copies.rs`), so new ones cost nothing: `krait check` of
+`examples/ui/tasks`, `notes` and `covers` takes 10 % fewer instructions than before, with 1,152 functions for 1,636, and all three have the same number of
+rounds. Without that the new methods would have made it 3.2 times as slow. Where an element has no `==` and the program
+calls `contains`, the error is at the call and no longer in `std/vec.kr`. What differs from the plan:
+
+- `contains` and `index_of` take a `Lent<T>`, as the keys of a `Map` do: `v.contains(3)`, `v.contains("a")`, `v.contains(&song)`. So they are one
+  method for all types, and what was there for `i64` and `String` still works. `sort()` is for every type with a `<`, also `f64`.
+- `map`, `filter`, `fold` and `each` of a `Vec<i64>` keep functions of an `i64`, and its `map` and `fold` give any type now.
+- Contracts: only `index_of` has one, `result >= -1`, which is proved. Neither that a result is less than `len` nor a claim about it in a caller can be
+  proved: the kernel does not follow a struct with a `Buffer` in it, even in `if i < v.len { return i; }`. As a contract that is
+  open it would cost a check and break `--require-proved`. `position` gives a `Maybe`, about which a contract cannot speak.
+- `sha256` takes a text, also one that is not UTF-8, and `sha256_bytes` a `Vec<u8>`. 10 MB take 0.09 s.
+- Also new: `truncate`, and an error for `impl Drop for`. When a function that the caller gave fails, `sort_by` and `retain` leave all as it was.
+
+Measured on an M5 Pro: a sort of 2 million `i64` and of 200,000 texts takes 1.735 billion instructions before and 1.719 after (3 runs each).
+
 ### P4. Events, timers and the clipboard
 
 `Element` in `src/ui.rs:46` has a table of events. These are new, for every element:

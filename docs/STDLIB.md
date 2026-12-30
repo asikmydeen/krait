@@ -334,6 +334,18 @@ A variant is a function here too: `read(path).map_err(Error::Io)?`, where `Io(St
 The error given to `ok_or` is built even when there is a value. A `str` as the error becomes the `String`
 that the function returns.
 
+## `std::hash`
+
+| Function | Meaning |
+|---|---|
+| `sha256(text: str) -> String` | SHA-256 of the bytes of a text, as 64 hexadecimal digits |
+| `sha256_bytes(bytes: &Vec<u8>) -> String` | the same of bytes |
+
+`std::hash::sha256(file_read(path))` is what `shasum -a 256` prints for the file, whatever is in it. The file has to
+fit into memory. 10 MB take 0.09 s in native code on an M5 Pro (one run); the interpreter is much slower. It is written in
+Krait and does not hide by its time what it hashes. To store passwords, use a function made for that. The builtin
+[`hash`](#builtin-functions) is quick and has 64 bits: it is for tables, and anybody can find two texts with the same.
+
 ## `std::model`
 
 `explore_i64(initial, max_states, max_transitions, successors, invariant)` walks

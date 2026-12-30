@@ -146,6 +146,7 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("fn", &["int", "atoi", "parse_int", "parseInt"], TO_INT),
     ("fn", &["float", "atof", "strtod", "parse_float", "parseFloat"], TO_FLOAT),
     ("fn", &["round", "to_fixed", "toFixed"], ROUND),
+    ("fn", &["hashlib::sha256", "Sha256::digest", "Sha256::new", "sha256"], "write `std::hash::sha256(text)`, or `std::hash::sha256_bytes(&bytes)` for a `Vec<u8>`"),
     ("fn", &["length", "size"], "write `len(x)`"),
     ("fn", &["substr", "substring"], "write `str_slice(s, start, end)`"),
     ("fn", &["range"], "write `for i in 0..n { ... }`"),
