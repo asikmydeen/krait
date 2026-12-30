@@ -138,18 +138,6 @@ pub fn seen(v: Value) -> Value {
     }
 }
 
-/// Takes out of `v`, which has no name, what `p` has bound.
-pub fn take_bound(v: &mut Value, p: &Pattern) {
-    match (v, p) {
-        (Value::Enum(e), Pattern::Variant { variant, bindings, .. }) if e.variant == *variant => {
-            let bound = Rc::make_mut(e).payload.iter_mut().zip(bindings).filter(|(_, name)| *name != "_");
-            bound.for_each(|(v, _)| *v = Value::Unit);
-        }
-        (v, Pattern::Or(alts)) => alts.iter().for_each(|p| take_bound(v, p)),
-        _ => {}
-    }
-}
-
 /// What may have to wait for another task, by the address of the expression, statement, block
 /// or function. Everything else surely has not.
 #[derive(Default)]
@@ -237,11 +225,10 @@ impl Waits {
 
 /// Gives `f` each variable that a pattern binds, and its type if that is known.
 fn each_bound<'a>(arm: &'a MatchArm, p: &'a Pattern, types: Option<&LocalTypes>, f: &mut dyn FnMut(&'a str, Option<&Type>)) {
-    match p {
-        Pattern::Variant { bindings, .. } => bindings.iter().for_each(|name| f(name, types.and_then(|t| t.arms.get(&(address(arm), name.clone()))))),
-        Pattern::Or(alts) => alts.iter().for_each(|p| each_bound(arm, p, types, f)),
-        _ => {}
+    if let Pattern::Name(name, _) = p {
+        f(name, types.and_then(|t| t.arms.get(&(address(arm), name.clone()))));
     }
+    p.parts().into_iter().for_each(|p| each_bound(arm, p, types, f));
 }
 
 /// Finds the variables that hand over what they have, the same ones as `takes_of` of the C backend. Only
@@ -1337,38 +1324,29 @@ impl<'a> Walk<'_, '_, 'a> {
             StmtKind::Block(b) => return self.inner(b, env).await,
             StmtKind::Match { scrutinee, arms } => {
                 let mut value = self.value(scrutinee, env).await?;
+                let mark = env.mark();
                 for arm in arms {
-                    let mark = env.mark();
-                    let mut fits = false;
-                    if let Some(guard) = arm.guard() {
-                        for bindings in self.with(|it| it.all_matches(&arm.pattern, &value, env))? {
-                            for (b, v) in bindings {
-                                env.insert(b, v);
-                            }
+                    for p in patterns::Ways::of(arm) {
+                        if !patterns::declare(&p, &value, env) {
+                            continue;
+                        }
+                        if let Some(guard) = arm.guard() {
                             let temps = self.with(|it| it.own.temps.len());
-                            fits = self.value(guard, env).await? == Value::Bool(true);
+                            let holds = self.value(guard, env).await? == Value::Bool(true);
                             self.drop_temps(temps).await?;
-                            if fits {
-                                break;
+                            if !holds {
+                                env.rewind(mark);
+                                continue;
                             }
-                            env.rewind(mark);
                         }
-                    } else if let Some(bindings) = self.with(|it| it.match_pattern(&arm.pattern, &value, env))? {
-                        for (b, v) in bindings {
-                            env.insert(b, v);
+                        if self.waits.parts(s) {
+                            patterns::take_bound(&mut value, &p);
                         }
-                        fits = true;
+                        let flow = self.inner(&arm.body, env).await?;
+                        self.let_go(mark, env).await?;
+                        env.rewind(mark);
+                        return Ok(flow);
                     }
-                    if !fits {
-                        continue;
-                    }
-                    if self.waits.parts(s) {
-                        take_bound(&mut value, &arm.pattern);
-                    }
-                    let flow = self.inner(&arm.body, env).await?;
-                    self.let_go(mark, env).await?;
-                    env.rewind(mark);
-                    return Ok(flow);
                 }
                 return Err(self.with(|it| it.no_arm(scrutinee)));
             }

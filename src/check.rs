@@ -1,6 +1,7 @@
 //! Type checking, move checking and contract classification for Krait.
 
 use crate::ast::*;
+use crate::ast::whole as literal_int;
 use crate::range::LocalTypes;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -2553,16 +2554,18 @@ impl<'a> FnCtx<'a> {
                     self.err(arm_span, format!("duplicate match arm for `{}`", key));
                 }
                 let lt = self.expr(lit);
+                whole(lit).into_iter().for_each(|n| self.check_literal_range(n, scrutinee_ty, lit.span));
                 if !lends(&lt, scrutinee_ty) && !lends(scrutinee_ty, &lt) {
                     self.err(lit.span, format!("match pattern: expected `{}`, found `{}`", scrutinee_ty, lt));
                 }
                 Vec::new()
             }
-            Pattern::Variant { enum_name: penum, variant, bindings } => {
+            Pattern::Variant { enum_name: penum, variant, parts } => {
+                let bindings: Vec<&str> = parts.iter().filter_map(Pattern::plain_name).collect();
                 // What failed to check, or is not known yet, says nothing about patterns.
                 if *scrutinee_ty == Type::Never {
                     *has_wildcard = true;
-                    return bindings.iter().filter(|b| *b != "_").map(|b| (b.clone(), Type::Never)).collect();
+                    return bindings.iter().filter(|b| **b != "_").map(|b| (b.to_string(), Type::Never)).collect();
                 }
                 if enum_name.is_none() {
                     self.err(arm_span, format!("variant pattern `{}::{}` needs an enum value", penum, variant));
@@ -2578,7 +2581,7 @@ impl<'a> FnCtx<'a> {
                     self.err(arm_span, format!("pattern for enum `{}` used on a value of `{}`{}", penum, en, hint));
                     // Nothing more can be said about this `match`.
                     *has_wildcard = true;
-                    return bindings.iter().filter(|b| *b != "_").map(|b| (b.clone(), Type::Never)).collect();
+                    return bindings.iter().filter(|b| **b != "_").map(|b| (b.to_string(), Type::Never)).collect();
                 }
                 let mut out = Vec::new();
                 match variants.get(variant.as_str()) {
@@ -2595,8 +2598,8 @@ impl<'a> FnCtx<'a> {
                                 ),
                             );
                         }
-                        for (b, t) in bindings.iter().zip(payload.iter()).filter(|(b, _)| *b != "_") {
-                            out.push((b.clone(), t.clone()));
+                        for (b, t) in bindings.iter().zip(payload.iter()).filter(|(b, _)| **b != "_") {
+                            out.push((b.to_string(), t.clone()));
                         }
                     }
                     None => self.err(arm_span, format!("enum `{}` has no variant `{}`", penum, variant)),
@@ -2636,6 +2639,8 @@ impl<'a> FnCtx<'a> {
                 }
                 agreed.unwrap_or_default()
             }
+            // `shape` looks at these.
+            Pattern::Range { .. } | Pattern::Name(..) => Vec::new(),
         }
     }
 
@@ -3396,7 +3401,10 @@ impl<'a> FnCtx<'a> {
                 } else {
                     st
                 };
+                // Where a `switch` cannot tell the arms apart, all are looked at together.
+                let flat = arms.iter().all(|a| a.pattern.is_flat());
                 let enum_name = match &st {
+                    _ if !flat => None,
                     _ if open.is_some() => Some(st.to_string()),
                     Type::Named(n) if self.checked.enums.contains_key(n) => Some(n.clone()),
                     Type::Named(n) => {
@@ -3421,20 +3429,28 @@ impl<'a> FnCtx<'a> {
                 let before = self.scopes.clone();
                 let mut after: Option<Scopes> = None;
                 let from_borrow = self.borrows_local(scrutinee);
+                let mut fits = !flat;
                 for arm in arms {
                     self.scopes = before.clone();
                     self.push_scope();
-                    let bindings = self.check_pattern(
-                        &arm.pattern,
-                        &enum_name,
-                        &by_name,
-                        scrutinee,
-                        &st,
-                        &mut covered,
-                        &mut seen_literals,
-                        &mut has_wildcard,
-                        arm,
-                    );
+                    let bindings = if flat {
+                        self.check_pattern(
+                            &arm.pattern,
+                            &enum_name,
+                            &by_name,
+                            scrutinee,
+                            &st,
+                            &mut covered,
+                            &mut seen_literals,
+                            &mut has_wildcard,
+                            arm,
+                        )
+                    } else {
+                        let (mut names, errors) = (Vec::new(), self.errors.len());
+                        self.shape(&arm.pattern, &st, Some(scrutinee), arm.span, &mut names);
+                        fits &= self.errors.len() == errors;
+                        names
+                    };
                     // An arm that takes nothing out leaves the value where it is.
                     if let Some(name) = kept.filter(|n| bindings.is_empty() && self.lookup(n).is_some_and(|v| v.moved.is_some())) {
                         self.lookup_mut(name).unwrap().moved = None;
@@ -3458,7 +3474,9 @@ impl<'a> FnCtx<'a> {
                     }
                 }
                 self.scopes = after.unwrap_or(before);
-                if !has_wildcard {
+                if fits && st != Type::Never {
+                    self.cases(arms, &st, s.span);
+                } else if flat && !has_wildcard {
                     match &enum_name {
                         Some(_) => {
                             let missing: Vec<String> =
@@ -3666,16 +3684,6 @@ pub fn may_leave(s: &Stmt) -> bool {
         _ => false,
     };
     within || crate::range::stmt_exprs(s).into_iter().flat_map(Expr::values).any(block)
-}
-
-/// The value of an integer literal, negated or not.
-fn literal_int(e: &Expr) -> Option<i128> {
-    match &e.kind {
-        ExprKind::Int(n) => Some((*n).into()),
-        ExprKind::Big(n) => Some((*n).into()),
-        ExprKind::Unary(UnOp::Neg, x) => literal_int(x).map(|n| -n),
-        _ => None,
-    }
 }
 
 /// Runs `f` on what the branches of a value give.

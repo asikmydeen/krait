@@ -194,11 +194,18 @@ class Gen:
         low, high = r.choice([f"{v} < 0", f"{v} <= 0", f"0 > {v}", test()]), r.choice([f"{v} >= 4", f"{v} > 3", f"{v} >= len(arr)", f"{v} >= buffer_len(g)", test()])
         inside = r.choice([f"{v} >= 0 && {v} < 4", f"{v} < 4 && {v} > 0", f"{v} >= 0 && {v} < buffer_len(g)", test()])
         use = lambda: r.choice([f"y = arr[{v}];", f"y = buffer_get(g, {v});", f"y = 9 / {v};", f"arr[{v}] = x;", f"{v} = {self.atom()}; y = arr[{v}];", f"y = {v} + 1;"])
+        # A name in a pattern stands for the value, whatever happens to the variable.
+        named = lambda n: r.choice([f"y = arr[{n}];", f"y = 9 / {n};", f"arr[{n}] = {v};", f"{v} = {self.atom()}; y = arr[{n}];", f"y = {n} - 1;", f"y = arr[{v}];"])
+        ends = r.choice(["0..=3", "0..4", "1..=3", "-1..=3", "0..=9", "..4", "0..", "1..", "4..", "..=-1", "2..=2"])
+        n = r.choice(["n", "n", "y", "c", v])
+        span = r.choice([f"{ends} => {{ {use()} }}", f"{n} @ {ends} => {{ {named(n)} }}", f"{n} @ ({ends} | 7) => {{ {named(n)} }}", f"{n} @ {ends} if {test()} => {{ {named(n)} }}",
+                         f"{n} if {n} >= 0 && {n} < {r.choice(['4', '9', 'len(arr)'])} => {{ {named(n)} }}"])
         arms = [f"{r.choice(['0', '1 | 2', '0 | 3', '_', '_'])} if {test()} => {{ {use()} }}" for _ in range(r.randrange(2))]
-        arms += r.choice([[f"_ if {low} => {{ {use()} }}", f"_ if {high} => {{ {use()} }}"], [f"_ if {inside} => {{ {use()} }}"], [f"_ if {low} || {high} => {{ {use()} }}"]])
+        arms += r.choice([[f"_ if {low} => {{ {use()} }}", f"_ if {high} => {{ {use()} }}"], [f"_ if {inside} => {{ {use()} }}"], [f"_ if {low} || {high} => {{ {use()} }}"], [span], [span]])
         if r.random() < 0.3:
             arms.insert(r.randrange(len(arms) + 1), "1 => { x = 7; }")
-        body = [f"{pad}match {v} {{", *(f"{pad}    {a}" for a in arms), f"{pad}    _ => {{ {use()} }}", f"{pad}}}"]
+        last = r.choice([f"_ => {{ {use()} }}", f"n => {{ {named('n')} }}"])
+        body = [f"{pad}match {v} {{", *(f"{pad}    {a}" for a in arms), f"{pad}    {last}", f"{pad}}}"]
         if r.random() < 0.8:
             return body
         self.names += 1

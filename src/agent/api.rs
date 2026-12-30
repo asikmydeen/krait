@@ -335,8 +335,10 @@ fn erase_block(b: &mut Block) {
     fn pattern(p: &mut Pattern) {
         match p {
             Pattern::Lit(e) => erase_places(e),
-            Pattern::Or(ps) => ps.iter_mut().for_each(pattern),
-            Pattern::Wildcard | Pattern::Variant { .. } => {}
+            Pattern::Range { low, high, .. } => low.iter_mut().chain(high).for_each(erase_places),
+            Pattern::Name(_, p) => p.iter_mut().for_each(|p| pattern(p)),
+            Pattern::Or(ps) | Pattern::Variant { parts: ps, .. } => ps.iter_mut().for_each(pattern),
+            Pattern::Wildcard => {}
         }
     }
     b.span = Span::default();

@@ -1402,7 +1402,7 @@ impl<'a> CGen<'a> {
         };
         match p {
             Pattern::Wildcard => self.gblock(l, body),
-            Pattern::Or(_) => self.gno("this pattern", span),
+            Pattern::Or(_) | Pattern::Range { .. } | Pattern::Name(..) => self.gno("this pattern", span),
             Pattern::Lit(e) => {
                 let Some(text) = literal(e).map(|n| number(n, rep(t))).or(match e.kind {
                     ExprKind::Bool(b) => Some(b.to_string()),
@@ -1412,7 +1412,9 @@ impl<'a> CGen<'a> {
                 };
                 self.gif(l, format!("{v} == {text}"), cut, |s, l| s.gblock(l, body), |s, l| s.gcases(l, v, t, rest, cut, span))
             }
-            Pattern::Variant { variant, bindings, .. } => {
+            Pattern::Variant { .. } if !p.is_flat() => self.gno("this pattern", span),
+            Pattern::Variant { variant, parts, .. } => {
+                let bindings: Vec<&'a str> = parts.iter().filter_map(Pattern::plain_name).collect();
                 let Type::Named(en) = t else { return self.gno("this pattern", span) };
                 let all = self.enums[en].clone();
                 let tag = all.iter().position(|(n, _)| n == variant).unwrap();
@@ -1422,7 +1424,7 @@ impl<'a> CGen<'a> {
                     let mut at = 0;
                     for (j, pt) in payload.iter().enumerate() {
                         let n = if s.is_boxed(en, variant, j) { 1 } else { s.gwords(pt) };
-                        if let Some(b) = bindings.get(j).filter(|b| *b != "_") {
+                        if let Some(b) = bindings.get(j).filter(|b| **b != "_") {
                             let words: Vec<String> = if s.is_boxed(en, variant, j) {
                                 (0..s.gwords(pt)).map(|i| format!("c->heap[{v}.w[{at}] + {i}u]")).collect()
                             } else {

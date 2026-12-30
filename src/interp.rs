@@ -17,6 +17,7 @@ use std::io::Write;
 mod disk;
 mod input;
 mod port;
+mod patterns;
 pub mod tasks;
 
 use input::{Ask, Input};
@@ -1554,29 +1555,20 @@ impl<'a> Interp<'a> {
             StmtKind::Block(b) => self.exec_block(b, env),
             StmtKind::Match { scrutinee, arms } => {
                 let mut value = self.eval(scrutinee, env)?;
+                let mark = env.mark();
                 for arm in arms {
-                    let mark = env.mark();
-                    let mut fits = false;
-                    if let Some(guard) = arm.guard() {
-                        for bindings in self.all_matches(&arm.pattern, &value, env)? {
-                            for (b, v) in bindings {
-                                env.insert(b, v);
-                            }
-                            fits = self.eval_quick(guard, env)?.truthy() == Some(true);
-                            if fits {
-                                break;
-                            }
-                            env.rewind(mark);
+                    for p in patterns::Ways::of(arm) {
+                        if !patterns::declare(&p, &value, env) {
+                            continue;
                         }
-                    } else if let Some(bindings) = self.match_pattern(&arm.pattern, &value, env)? {
-                        for (b, v) in bindings {
-                            env.insert(b, v);
+                        if let Some(guard) = arm.guard() {
+                            if self.eval_quick(guard, env)?.truthy() != Some(true) {
+                                env.rewind(mark);
+                                continue;
+                            }
                         }
-                        fits = true;
-                    }
-                    if fits {
                         if self.waits.parts(s) {
-                            tasks::take_bound(&mut value, &arm.pattern);
+                            patterns::take_bound(&mut value, &p);
                         }
                         let flow = self.exec_block(&arm.body, env);
                         env.rewind(mark);
@@ -2994,55 +2986,6 @@ impl<'a> Interp<'a> {
             self.assign(place, v, env)?;
         }
         Ok(())
-    }
-
-    /// What `pattern` binds, for each way in which `value` fits: see `Pattern::ways`.
-    fn all_matches(&mut self, pattern: &'a Pattern, value: &Value, env: &mut Env<'a>) -> Result<Vec<Vec<(&'a str, Value)>>, RuntimeError> {
-        match pattern {
-            Pattern::Or(alts) if !pattern.binding_names().is_empty() => {
-                let mut all = Vec::new();
-                for alt in alts {
-                    all.extend(self.all_matches(alt, value, env)?);
-                }
-                Ok(all)
-            }
-            _ => Ok(self.match_pattern(pattern, value, env)?.into_iter().collect()),
-        }
-    }
-
-    /// Tries to match `pattern` against `value`.
-    /// Returns the bindings on success.
-    fn match_pattern(
-        &mut self,
-        pattern: &'a Pattern,
-        value: &Value,
-        env: &mut Env<'a>,
-    ) -> Result<Option<Vec<(&'a str, Value)>>, RuntimeError> {
-        match pattern {
-            Pattern::Wildcard => Ok(Some(Vec::new())),
-            Pattern::Lit(pat) => {
-                let pv = self.eval(pat, env)?;
-                if val_eq(&pv, value) {
-                    Ok(Some(Vec::new()))
-                } else {
-                    Ok(None)
-                }
-            }
-            Pattern::Variant { variant, bindings, .. } => match value {
-                Value::Enum(ed) if ed.variant == *variant => Ok(Some(
-                    bindings.iter().map(|b| b.as_str()).zip(ed.payload.iter().cloned()).collect(),
-                )),
-                _ => Ok(None),
-            },
-            Pattern::Or(alts) => {
-                for alt in alts {
-                    if let Some(b) = self.match_pattern(alt, value, env)? {
-                        return Ok(Some(b));
-                    }
-                }
-                Ok(None)
-            }
-        }
     }
 
     /// Writes back any pending `&mut` borrows that target `name`, so a read

@@ -1057,7 +1057,7 @@ impl<'a> Mono<'a> {
             pattern: Pattern::Variant {
                 enum_name: base.clone(),
                 variant: variant.to_string(),
-                bindings: if binds { vec![TRY_BINDING.to_string()] } else { Vec::new() },
+                parts: if binds { vec![Pattern::Name(TRY_BINDING.to_string(), None)] } else { Vec::new() },
             },
             body: Block { stmts: vec![Stmt { kind, span }], span },
             span,
@@ -1100,7 +1100,7 @@ impl<'a> Mono<'a> {
         let shows = matches!(message.kind, ExprKind::Call(..));
         let (good, other) = if bad.is_none() { ("Yes", "No") } else { ("Ok", "Err") };
         let arm = |variant: &str, bindings: &[&str], stmts: Vec<Stmt>| MatchArm {
-            pattern: Pattern::Variant { enum_name: base.clone(), variant: variant.to_string(), bindings: bindings.iter().map(|b| b.to_string()).collect() },
+            pattern: Pattern::Variant { enum_name: base.clone(), variant: variant.to_string(), parts: bindings.iter().map(|b| if *b == "_" { Pattern::Wildcard } else { Pattern::Name(b.to_string(), None) }).collect() },
             body: Block { stmts, span },
             span,
         };

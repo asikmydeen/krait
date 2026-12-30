@@ -23,7 +23,8 @@
 //!   shorter: what appends to a `String` gives a variable another value.
 //! - A value of an enum, struct or tuple is a term: a variant with its fields, or some
 //!   value. `match` finds out more about one of the second kind.
-//! - A guard is a condition in its arm. Behind an arm that every value fits, it was false.
+//! - In an arm, a number or `bool` is what the pattern says and the guard is true. The arms before
+//!   it were not the right ones: the value has another shape, or the guard was false.
 //! - A call of a function that `logic.rs` accepts stands for the value that its
 //!   definition gives, the same one for the same arguments. The definition is
 //!   followed as far as facts decide which way it goes, a few steps at a time.
@@ -1596,24 +1597,31 @@ impl<'a> Kernel<'a, '_> {
                 let mut before = self.env.clone();
                 let mut paths = Vec::new();
                 let mut decided = false;
-                // The guards that were asked before, for a value that fitted in any case.
-                let mut failed: Vec<(Val, Span)> = Vec::new();
+                // Why none of the arms before was the one.
+                let mut missed: Vec<(Claim, Span)> = Vec::new();
                 for arm in arms {
                     self.env = before.clone();
                     self.facts.truncate(facts);
                     self.dead = dead;
-                    for (c, span) in &failed {
-                        self.branch(c, false, *span);
+                    for (c, span) in &missed {
+                        self.assume(c, "another arm", *span);
                     }
                     let key = arm as *const MatchArm as usize;
-                    let (mut parts, sure);
+                    let (fit, mut miss) = self.shape(&seen, &arm.pattern);
+                    self.assume(&fit, "pattern", arm.span);
+                    if self.dead {
+                        continue;
+                    }
+                    let mut parts;
                     match self.fits(&seen, &arm.pattern, arm.span) {
                         _ if decided => continue,
                         Fits::Never => continue,
-                        Fits::Always(p) => (sure, parts) = (true, p),
-                        Fits::Maybe(p) => (sure, parts) = (matches!(arm.pattern, Pattern::Wildcard), p),
+                        Fits::Always(p) => {
+                            // Not the one only because of its guard.
+                            (decided, parts, miss) = (arm.guard().is_none(), p, Claim::Any(Vec::new()));
+                        }
+                        Fits::Maybe(p) => parts = p,
                     }
-                    decided = sure && arm.guard().is_none();
                     for n in arm.pattern.binding_names() {
                         let ty = self.locals.arms.get(&(key, n.clone())).cloned();
                         let owned = !matches!(ty, Some(Type::Ref(..)));
@@ -1626,15 +1634,16 @@ impl<'a> Kernel<'a, '_> {
                     if let Some(guard) = arm.guard() {
                         let c = self.whole(guard, to);
                         self.branch(&c, true, guard.span);
-                        if sure {
-                            failed.push((c, guard.span));
-                        }
+                        miss = Claim::Any(vec![miss, c.claim().negate().unwrap_or(Claim::Unknown)]);
                         // It ran also if another arm is the right one.
                         let mut w = Names::new();
                         self.written(guard, &mut w);
                         for b in before.iter_mut().filter(|b| w.contains(&b.name)) {
                             b.val = self.any(&b.name, b.ty.as_ref());
                         }
+                    }
+                    if arms.len() <= FEW_ARMS {
+                        missed.push((miss, arm.span));
                     }
                     self.block(&arm.body, to);
                     if !self.dead {
@@ -1845,6 +1854,9 @@ enum Fits {
     Maybe(HashMap<String, Val>),
 }
 
+/// Each arm of a `match` can rely on what the others did not take, if there are no more than these.
+const FEW_ARMS: usize = 16;
+
 /// Steps through definitions that are followed at most, for one obligation.
 const ROUNDS: usize = 8;
 const MANY_APPLICATIONS: usize = 300;
@@ -1998,13 +2010,59 @@ impl<'a> Kernel<'a, '_> {
         Some(v)
     }
 
+    /// What holds if the number or `bool` `v` has the shape of `p`, and what if not.
+    fn shape(&self, v: &Val, p: &Pattern) -> (Claim, Claim) {
+        let known = |c: Option<(Claim, Claim)>| c.unwrap_or((Claim::Unknown, Claim::Unknown));
+        match (v, p) {
+            (_, Pattern::Wildcard | Pattern::Name(_, None)) => (yes(), Claim::Any(Vec::new())),
+            (_, Pattern::Name(_, Some(p))) => self.shape(v, p),
+            (_, Pattern::Or(alts)) => {
+                let (fit, miss) = alts.iter().map(|p| self.shape(v, p)).unzip();
+                (Claim::Any(fit), Claim::All(miss))
+            }
+            (Val::Bool(c), Pattern::Lit(Expr { kind: ExprKind::Bool(b), .. })) => {
+                known(c.negate().map(|n| if *b { (c.clone(), n) } else { (n, c.clone()) }))
+            }
+            (Val::Int(x), Pattern::Lit(_) | Pattern::Range { .. }) => known((|| {
+                let (low, high) = p.numbers()?;
+                if low == high {
+                    let miss = Claim::NonZero(x.plus(-1, &Lin::int(low?))?);
+                    return Some((miss.negate()?, miss));
+                }
+                let mut ends = Vec::new();
+                if let Some(n) = low {
+                    ends.push(Claim::at_most(&Lin::int(n), x)?);
+                }
+                if let Some(n) = high {
+                    ends.push(Claim::at_most(x, &Lin::int(n))?);
+                }
+                let fit = Claim::All(ends);
+                Some((fit.clone(), fit.negate()?))
+            })()),
+            _ => known(None),
+        }
+    }
+
     /// Makes what follows from `v` having the shape of `p` known.
     fn fits(&mut self, v: &Val, p: &Pattern, span: Span) -> Fits {
         let nothing = HashMap::new;
-        let (Val::Data(d), Pattern::Variant { enum_name, variant, bindings }) = (v, p) else {
-            return if matches!((v, p), (Val::Data(_), Pattern::Wildcard)) { Fits::Always(nothing()) } else { Fits::Maybe(nothing()) };
+        if let Pattern::Name(name, inside) = p {
+            let inside = inside.as_ref().map_or(Fits::Always(nothing()), |p| self.fits(v, p, span));
+            let with = |mut parts: HashMap<String, Val>| {
+                parts.insert(name.clone(), v.clone());
+                parts
+            };
+            return match inside {
+                Fits::Never => Fits::Never,
+                Fits::Always(parts) => Fits::Always(with(parts)),
+                Fits::Maybe(parts) => Fits::Maybe(with(parts)),
+            };
+        }
+        let (Val::Data(d), Pattern::Variant { enum_name, variant, parts: inside }) = (v, p) else {
+            return if matches!(p, Pattern::Wildcard) { Fits::Always(nothing()) } else { Fits::Maybe(nothing()) };
         };
-        let bound = |vals: &[Val]| bindings.iter().cloned().zip(vals.iter().cloned()).filter(|(n, _)| n != "_").collect();
+        let bindings: Vec<&str> = inside.iter().filter_map(Pattern::plain_name).collect();
+        let bound = |vals: &[Val]| bindings.iter().map(|n| n.to_string()).zip(vals.iter().cloned()).filter(|(n, _)| n != "_").collect();
         let seen = self.seen(d);
         match &*seen {
             Data::Made(name, vals) => match name.rsplit_once("::") {
@@ -2018,7 +2076,7 @@ impl<'a> Kernel<'a, '_> {
                 let name = format!("{}::{}", en, variant);
                 let Some(types) = crate::logic::payload(&name, self.program.enums) else { return Fits::Maybe(nothing()) };
                 debug_assert!(!enum_name.is_empty());
-                let names = bindings.iter().map(String::as_str).chain(std::iter::repeat("part"));
+                let names = bindings.iter().copied().chain(std::iter::repeat("part"));
                 let vals: Option<Vec<Val>> = types.iter().zip(names).map(|(t, n)| self.definite(n, t, Val::Other)).collect();
                 let Some(vals) = vals else { return Fits::Maybe(nothing()) };
                 let parts = bound(&vals);
@@ -2375,9 +2433,9 @@ impl<'a> Kernel<'a, '_> {
                 Claim::NonZero(x.plus(-1, &y)?).negate()?
             }
             (Val::Bool(c), Pattern::Lit(Expr { kind: ExprKind::Bool(b), .. })) => if *b { c.clone() } else { c.negate()? },
-            (Val::Data(d), Pattern::Variant { variant, bindings, .. }) => match &*self.seen(d) {
+            (Val::Data(d), Pattern::Variant { variant, parts, .. }) => match &*self.seen(d) {
                 Data::Made(name, vals) if name.rsplit_once("::").is_some_and(|(_, v)| v == variant) => {
-                    env.extend(bindings.iter().cloned().zip(vals.iter().cloned()).filter(|(n, _)| n != "_"));
+                    env.extend(parts.iter().filter_map(Pattern::plain_name).map(str::to_string).zip(vals.iter().cloned()).filter(|(n, _)| n != "_"));
                     yes()
                 }
                 Data::Made(..) => {

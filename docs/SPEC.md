@@ -301,11 +301,16 @@ fn area(s: Shape) -> f64 {
   zero-payload variant can be written bare (`Shape::Empty`).
 - `match` is a statement or a value (see §12). Patterns are `Enum::Variant`, `Enum::Variant(a, b)`
   (binding the payload by value), a literal (`0`, `-1`, `true`, `"text"`), `_`,
-  or alternatives joined with `|` (`Shape::Circle(r) | Shape::Square(r)`, `0 |
+  a range of whole numbers or bytes (`1..=5`, `1..5` without the 5, `5..`, `..5`, `..=5`,
+  `b'a'..=b'z'`), or alternatives joined with `|` (`Shape::Circle(r) | Shape::Square(r)`, `0 |
   2 | 4`, `"yes" | "true"`). Arms are tried in order and each has a braced
   body, or a single expression, `return`, `break` or `continue` followed by `,`.
   Alternatives of an or-pattern must bind the same names with the same
   types.
+- A name takes every value, and stands for it in the arm: `n => n + 1`. `n @ P` takes what
+  `P` takes: `n @ 1..=5`, `n @ (1 | 7)`, `some @ Maybe::Yes(_)`. The name gets the value as a
+  payload does. It begins with a small letter and is no constant, since that would read as a
+  comparison: write `n if n == LIMIT`.
 - `if c` behind a pattern is a guard: `Shape::Line(n) if n > 9 => "long",`. The arm runs
   when the pattern fits and `c` is true. Otherwise the next arm has its turn with the same
   value, so an arm with a guard does not count for "all cases". A guard only looks at
@@ -314,10 +319,8 @@ fn area(s: Shape) -> f64 {
   alternatives of an or-pattern bind names, the guard is asked for each one that fits.
   In the arm, and where the pattern takes every value also in the arms behind it, the
   prover knows what the guard said (`tests/pass/match_facts.kr`).
-- Matching works on enums and on integer, bool, `str` and `String` values.
-  Scalar matches must be exhaustive via a `_` arm (a bool is exhausted by
-  `true` and `false` together); enum matches must cover every variant or use
-  `_`. A `String` scrutinee matches `str` literals by text.
+- Literals and ranges work on integer, bool, `str` and `String` values, variants on enums, and
+  names on values of every type. A `String` scrutinee matches `str` literals by text.
 - `==` and `!=` compare numbers, bools, `str` and `String` (String and str
   literals compare by text) without consuming the operands, and compare
   structs, enums, arrays and tuples structurally (field by field / element by
@@ -325,8 +328,10 @@ fn area(s: Shape) -> f64 {
   cannot be compared. `<`, `<=`, `>`,
   `>=` order numbers or strings (lexicographically by bytes) and also borrow
   their operands.
-- Matching must be exhaustive: every variant covered or a `_` arm present,
-  and duplicate variant arms are rejected.
+- Matching must be exhaustive: some arm without a guard takes each value. That is every variant,
+  `true` and `false`, every number of the type (`0..=127` and `128..=255` for a `u8`), or a
+  name or `_`. The error has examples of what is missing: `10..=19, Maybe::No`. An arm that no
+  value gets to is an error too, but for `_` and what comes after it.
 - An enum may hold values of its own type, directly or through structs, tuples,
   arrays and other enums: `enum Tree { Leaf(i64), Branch(Tree, Tree) }`. They are
   values like all others. A copy never changes with the original and no value can
@@ -787,7 +792,7 @@ C compiler evaluates first.
 - `while let P = e { A }` is `while true { match e { P => A, _ => { break; } } }`,
   so `e` is re-evaluated on every iteration and `break`/`continue` work inside
   the body.
-- `P` is any match pattern (variant, literal, `_`, or alternatives with `|`).
+- `P` is any pattern of a `match` (§6).
   Bindings made by `P` are available in the block.
 
 ```krait

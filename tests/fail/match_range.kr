@@ -1,0 +1,27 @@
+// What ranges leave out, and arms that no value gets to.
+mod std;
+use std::result::Maybe;
+
+const LIMIT: i64 = 3;
+const most: i64 = 9;
+
+fn gaps(b: u8) -> i64 { match b { 0..=9 => 1, 20..30 => 2, 31..=254 => 3 } }
+fn open(n: i64) -> i64 { match n { 1..=5 => 1, 7.. => 2 } }
+fn guarded(n: i64) -> i64 { match n { x if x > 3 => 1, 0.. => 2 } }
+fn first(n: i64) -> i64 { match n { any => any, 3 => 2 } }
+fn inside(n: i64) -> i64 { match n { 0..=9 => 1, 4 => 2, 5..=6 => 3, x @ 9..=10 => x, _ => 0 } }
+fn after(n: i64) -> i64 { match n { x if x > 3 => x, y => y, z if z < 0 => z } }
+fn large(b: u8) -> i64 { match b { 0..=256 => 1, _ => 2 } }
+fn below(n: u64) -> i64 { match n { -1 => 1, _ => 2 } }
+fn text(s: str) -> i64 { match s { 1..=3 => 1, x => x.len() } }
+fn number(n: i64) -> i64 { match n { "a" => 1, x => x } }
+fn constant(n: i64) -> i64 { match n { most => 1 } }
+fn alike(n: i64) -> i64 { match n { x @ 1 | y @ 2 => 1, _ => 2 } }
+fn twice(n: i64) -> i64 { match n { x @ x @ 1 => x, _ => 2 } }
+fn flags(b: bool) -> i64 { match b { x @ true => 1, } }
+fn shape(m: Maybe<i64>) -> i64 { match m { x @ Maybe::Yes(_) => 1 } }
+
+fn main() {
+    println(gaps(1), open(1), guarded(1), first(1), inside(1), after(1), large(1), below(1), text("a"));
+    println(number(1), constant(1), alike(1), twice(1), flags(true), shape(Maybe::No));
+}

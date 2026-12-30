@@ -1026,54 +1026,101 @@ impl Parser {
 
     fn parse_single_pattern(&mut self) -> PResult<Pattern> {
         let span = self.peek_span();
-        if let Tok::Ident(n) = self.peek().clone() {
-            if n == "_" {
-                self.bump();
-                return Ok(Pattern::Wildcard);
-            }
+        if let Some(e) = self.parse_literal_pattern()? {
+            return self.parse_range(Some(e), span);
         }
         match self.peek().clone() {
-            Tok::Byte(n) => {
+            Tok::DotDot | Tok::DotDotEq => return self.parse_range(None, span),
+            Tok::LParen => return self.parse_group(),
+            Tok::Float(x) => return Err(ParseError { span, msg: format!("a float cannot be a pattern; write `x if x == {:?}`", x) }),
+            Tok::Ident(n) if n == "_" => {
                 self.bump();
-                return Ok(Pattern::Lit(Expr { kind: ExprKind::Int(n.into()), span }));
-            }
-            Tok::Int(_) | Tok::Str(_) | Tok::True | Tok::False | Tok::Minus => {
-                let e = self.parse_unary()?;
-                if !matches!(e.kind, ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Unary(UnOp::Neg, _)) {
-                    return Err(ParseError { span, msg: "unsupported literal pattern".to_string() });
-                }
-                return Ok(Pattern::Lit(e));
+                return Ok(Pattern::Wildcard);
             }
             _ => {}
         }
         let path = self.parse_path()?;
-        if path.len() < 2 {
-            let hint = crate::suggest::elsewhere("fn", &path[0]).filter(|_| matches!(path[0].as_str(), "Some" | "None" | "Ok" | "Err"));
-            return Err(ParseError {
-                span,
-                msg: format!("a pattern must be `_`, a literal or `Enum::Variant`{}", hint.map(|h| format!("; {}", h)).unwrap_or_default()),
-            });
-        }
-        let variant = path.last().cloned().unwrap_or_default();
-        let enum_name = path[..path.len() - 1].join("::");
-        let mut bindings = Vec::new();
+        let Some((variant, of)) = path.split_last().filter(|(_, of)| !of.is_empty()) else { return self.parse_name(&path[0], span) };
+        let mut parts = Vec::new();
         if self.eat(&Tok::LParen) {
             while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
-                if self.at(&Tok::LParen) {
-                    return Err(ParseError {
-                        span: self.peek_span(),
-                        msg: "a pattern cannot look inside a payload; use a name or `_`".to_string(),
-                    });
+                let at = self.peek_span();
+                let part = self.parse_pattern()?;
+                if part.plain_name().is_none() {
+                    return Err(ParseError { span: at, msg: "a pattern cannot look inside a payload; use a name or `_`".to_string() });
                 }
-                let (b, _) = self.expect_ident()?;
-                bindings.push(b);
+                parts.push(part);
                 if !self.eat(&Tok::Comma) {
                     break;
                 }
             }
             self.expect(Tok::RParen)?;
         }
-        Ok(Pattern::Variant { enum_name, variant, bindings })
+        Ok(Pattern::Variant { enum_name: of.join("::"), variant: variant.clone(), parts })
+    }
+
+    /// A literal that a pattern can be, or the end of a range.
+    fn parse_literal_pattern(&mut self) -> PResult<Option<Expr>> {
+        let span = self.peek_span();
+        match self.peek().clone() {
+            Tok::Byte(n) => {
+                self.bump();
+                Ok(Some(Expr { kind: ExprKind::Int(n.into()), span }))
+            }
+            Tok::Int(_) | Tok::Str(_) | Tok::True | Tok::False | Tok::Minus => {
+                let e = self.parse_unary()?;
+                if !matches!(e.kind, ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Unary(UnOp::Neg, _)) {
+                    return Err(ParseError { span, msg: "unsupported literal pattern".to_string() });
+                }
+                Ok(Some(e))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// `1..=5` and the like behind their first number, or that number alone.
+    fn parse_range(&mut self, low: Option<Expr>, span: Span) -> PResult<Pattern> {
+        let inclusive = match self.peek() {
+            Tok::DotDotEq => true,
+            Tok::DotDot => false,
+            _ => return low.map(Pattern::Lit).ok_or_else(|| ParseError { span, msg: "expected a pattern".to_string() }),
+        };
+        self.bump();
+        let high = self.parse_literal_pattern()?;
+        let error = |msg: String| Err(ParseError { span, msg });
+        if low.iter().chain(&high).any(|e| whole(e).is_none()) {
+            return error("a range in a pattern has whole numbers at its ends, or bytes such as `b'a'`".to_string());
+        }
+        if high.is_none() && (inclusive || low.is_none()) {
+            return error(format!("expected a number behind `{}` in this pattern", if inclusive { "..=" } else { ".." }));
+        }
+        let range = Pattern::Range { low, high, inclusive };
+        match range.numbers() {
+            Some((Some(a), Some(b))) if a > b => error(format!("no number is in the range `{}`", range.text(&mut crate::check::expr_source))),
+            _ => Ok(range),
+        }
+    }
+
+    /// `(P)`, which keeps `n @ (1 | 2)` together.
+    fn parse_group(&mut self) -> PResult<Pattern> {
+        self.expect(Tok::LParen)?;
+        let p = self.parse_pattern()?;
+        self.expect(Tok::RParen)?;
+        Ok(p)
+    }
+
+    /// `n`, or `n @ P`.
+    fn parse_name(&mut self, name: &str, span: Span) -> PResult<Pattern> {
+        // As a name it would take every value.
+        if name.starts_with(char::is_uppercase) {
+            let hint = match crate::suggest::elsewhere("fn", name).filter(|_| matches!(name, "Some" | "None" | "Ok" | "Err")) {
+                Some(hint) => hint,
+                None => format!("write `x if x == {0}` for a constant, or `Enum::{0}` for a variant", name),
+            };
+            return Err(ParseError { span, msg: format!("a pattern must be `_`, a name in small letters, a literal, a range or `Enum::Variant`; {}", hint) });
+        }
+        let inside = if self.eat(&Tok::At) { Some(Box::new(self.parse_single_pattern()?)) } else { None };
+        Ok(Pattern::Name(name.to_string(), inside))
     }
 
     /// A function or closure body. Its last expression, written without `;`, is

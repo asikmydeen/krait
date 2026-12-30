@@ -654,36 +654,135 @@ pub struct ClosureExpr {
 }
 
 impl Pattern {
-    /// All variable names bound by a pattern (including inside `Or`s).
-    pub fn binding_names(&self) -> Vec<String> {
+    /// The patterns that this one is made of, in the order in which they are written.
+    pub fn parts(&self) -> Vec<&Pattern> {
         match self {
-            Pattern::Wildcard | Pattern::Lit(_) => Vec::new(),
-            // `_` binds nothing.
-            Pattern::Variant { bindings, .. } => bindings.iter().filter(|b| *b != "_").cloned().collect(),
-            Pattern::Or(alts) => {
-                let mut out = Vec::new();
-                for alt in alts {
-                    for n in alt.binding_names() {
-                        if !out.contains(&n) {
-                            out.push(n);
-                        }
-                    }
-                }
-                out
-            }
+            Pattern::Wildcard | Pattern::Lit(_) | Pattern::Range { .. } => Vec::new(),
+            Pattern::Name(_, p) => p.iter().map(|p| &**p).collect(),
+            Pattern::Variant { parts, .. } | Pattern::Or(parts) => parts.iter().collect(),
         }
     }
-}
 
-impl Pattern {
+    /// All variable names bound by a pattern (including inside `Or`s).
+    pub fn binding_names(&self) -> Vec<String> {
+        fn walk(p: &Pattern, out: &mut Vec<String>) {
+            if let Pattern::Name(n, _) = p {
+                if !out.contains(n) {
+                    out.push(n.clone());
+                }
+            }
+            p.parts().into_iter().for_each(|p| walk(p, out));
+        }
+        let mut out = Vec::new();
+        walk(self, &mut out);
+        out
+    }
+
+    fn binds(&self) -> bool {
+        matches!(self, Pattern::Name(..)) || self.parts().into_iter().any(Pattern::binds)
+    }
+
+    /// What a part of a variant is called when it is no more than a name: `_` for none.
+    pub fn plain_name(&self) -> Option<&str> {
+        match self {
+            Pattern::Wildcard => Some("_"),
+            Pattern::Name(n, None) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// Whether it is one of those that a `switch` can tell apart: a literal, `_`, a variant with
+    /// nothing but names in it, or several of these.
+    pub fn is_flat(&self) -> bool {
+        match self {
+            Pattern::Wildcard | Pattern::Lit(_) => true,
+            Pattern::Range { .. } | Pattern::Name(..) => false,
+            Pattern::Variant { parts, .. } => parts.iter().all(|p| p.plain_name().is_some()),
+            Pattern::Or(alts) => alts.iter().all(Pattern::is_flat),
+        }
+    }
+
+    /// Whether every value fits, as far as the pattern alone shows.
+    pub fn takes_all(&self) -> bool {
+        match self {
+            Pattern::Wildcard => true,
+            Pattern::Name(_, p) => p.as_ref().is_none_or(|p| p.takes_all()),
+            Pattern::Or(alts) => alts.iter().any(Pattern::takes_all),
+            Pattern::Lit(_) | Pattern::Range { .. } | Pattern::Variant { .. } => false,
+        }
+    }
+
+    /// The first and the last number that a literal or a range takes, as far as it has them.
+    pub fn numbers(&self) -> Option<(Option<i128>, Option<i128>)> {
+        match self {
+            Pattern::Lit(e) => whole(e).map(|n| (Some(n), Some(n))),
+            Pattern::Range { low, high, inclusive } => {
+                let high = high.as_ref().map(|e| whole(e).map(|n| if *inclusive { n } else { n - 1 }));
+                Some((low.as_ref().map(whole).unwrap_or(None), high.unwrap_or(None)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether some alternatives in it bind names, so that a value can fit in more than one way.
+    pub fn splits(&self) -> bool {
+        matches!(self, Pattern::Or(_)) && self.binds() || self.parts().into_iter().any(Pattern::splits)
+    }
+
     /// The patterns that this one is short for, in the order in which they are tried: one for
     /// each way in which the names can get a value. `|` between patterns without names is only
     /// one test.
     pub fn ways(&self) -> Vec<Pattern> {
-        match self {
-            Pattern::Or(alts) if !self.binding_names().is_empty() => alts.iter().flat_map(Pattern::ways).collect(),
-            _ => vec![self.clone()],
+        if !self.splits() {
+            return vec![self.clone()];
         }
+        // Those of the first part change last.
+        let each = |parts: &[Pattern]| {
+            parts.iter().fold(vec![Vec::new()], |all: Vec<Vec<Pattern>>, p| {
+                let ways = p.ways();
+                all.iter().flat_map(|before| ways.iter().map(|w| [before.as_slice(), std::slice::from_ref(w)].concat())).collect()
+            })
+        };
+        match self {
+            Pattern::Or(alts) => alts.iter().flat_map(Pattern::ways).collect(),
+            Pattern::Name(n, Some(p)) => p.ways().into_iter().map(|p| Pattern::Name(n.clone(), Some(Box::new(p)))).collect(),
+            Pattern::Variant { enum_name, variant, parts } => {
+                each(parts).into_iter().map(|parts| Pattern::Variant { enum_name: enum_name.clone(), variant: variant.clone(), parts }).collect()
+            }
+            Pattern::Wildcard | Pattern::Lit(_) | Pattern::Range { .. } | Pattern::Name(_, None) => vec![self.clone()],
+        }
+    }
+
+    /// The text of a pattern, with `show` for the literals in it.
+    pub fn text(&self, show: &mut dyn FnMut(&Expr) -> String) -> String {
+        match self {
+            Pattern::Wildcard => "_".to_string(),
+            Pattern::Lit(e) => show(e),
+            Pattern::Range { low, high, inclusive } => {
+                let mut end = |e: &Option<Expr>| e.as_ref().map_or(String::new(), &mut *show);
+                let low = end(low);
+                format!("{}{}{}", low, if *inclusive { "..=" } else { ".." }, end(high))
+            }
+            Pattern::Name(n, None) => n.clone(),
+            // `n @ 1 | 2` would be a name for the first one only.
+            Pattern::Name(n, Some(p)) if matches!(**p, Pattern::Or(_)) => format!("{} @ ({})", n, p.text(show)),
+            Pattern::Name(n, Some(p)) => format!("{} @ {}", n, p.text(show)),
+            Pattern::Variant { enum_name, variant, parts } if parts.is_empty() => format!("{}::{}", enum_name, variant),
+            Pattern::Variant { enum_name, variant, parts } => {
+                format!("{}::{}({})", enum_name, variant, parts.iter().map(|p| p.text(show)).collect::<Vec<_>>().join(", "))
+            }
+            Pattern::Or(alts) => alts.iter().map(|p| p.text(show)).collect::<Vec<_>>().join(" | "),
+        }
+    }
+}
+
+/// The value of an integer literal, negated or not.
+pub fn whole(e: &Expr) -> Option<i128> {
+    match &e.kind {
+        ExprKind::Int(n) => Some((*n).into()),
+        ExprKind::Big(n) => Some((*n).into()),
+        ExprKind::Unary(UnOp::Neg, x) => whole(x).map(|n| -n),
+        _ => None,
     }
 }
 
@@ -716,8 +815,12 @@ pub enum Pattern {
     Wildcard,
     /// A literal pattern: `0`, `-1`, `true`, `"text"`.
     Lit(Expr),
+    /// `1..=5`, `1..5`, `5..`, `..5`: `inclusive` says whether `high` is part of it.
+    Range { low: Option<Expr>, high: Option<Expr>, inclusive: bool },
+    /// `n`, a name for the value, or `n @ P` for one that `P` takes.
+    Name(String, Option<Box<Pattern>>),
     /// `Enum::Variant` or `Enum::Variant(a, b)`.
-    Variant { enum_name: String, variant: String, bindings: Vec<String> },
+    Variant { enum_name: String, variant: String, parts: Vec<Pattern> },
     /// `P1 | P2 | ...`
     Or(Vec<Pattern>),
 }

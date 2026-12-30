@@ -1551,13 +1551,18 @@ impl<'a> Rewriter<'a, '_> {
 
     fn rewrite_pattern(&mut self, pattern: &mut crate::ast::Pattern, span: Span) {
         match pattern {
-            crate::ast::Pattern::Wildcard => {}
-            crate::ast::Pattern::Lit(e) => self.rewrite_expr(e),
-            crate::ast::Pattern::Variant { enum_name, bindings, .. } => {
+            crate::ast::Pattern::Wildcard | crate::ast::Pattern::Lit(_) | crate::ast::Pattern::Range { .. } => {}
+            crate::ast::Pattern::Name(name, inside) => {
+                self.declare(name);
+                if let Some(p) = inside {
+                    self.rewrite_pattern(p, span);
+                }
+            }
+            crate::ast::Pattern::Variant { enum_name, parts, .. } => {
                 let segs: Vec<String> = enum_name.split("::").map(|s| s.to_string()).collect();
                 *enum_name = self.name(&segs, span, true);
-                for b in bindings {
-                    self.declare(b);
+                for p in parts {
+                    self.rewrite_pattern(p, span);
                 }
             }
             crate::ast::Pattern::Or(alts) => {

@@ -29,9 +29,46 @@ fn share(n: i64, of: i64) -> i64
     }
 }
 
+// Ranges, and names for the whole value.
+fn grade(n: i64) -> i64
+    ensures { result >= 0 && result <= 4 }
+    ensures { n >= 10 || result == 0 }
+{
+    let steps = [0, 1, 1, 2, 2, 2, 3, 3, 3, 3];
+    if n < 0 { return 0; }
+    match n / 10 {
+        i @ 1..=9 => { println(steps[i]); i / 3 }
+        i if i > 9 => 4,
+        _ => 0,
+    }
+}
+
+fn split(b: u8, n: i64) -> i64
+    ensures { result >= 0 }
+{
+    match b {
+        0 => 0,
+        x @ 1..=9 => 100 / (x as i64),
+        x if x < 200 => (199 - x) as i64,
+        x => {
+            let rest = x - 200;
+            match n { m @ 0.. => rest as i64 + m % 2, _ => 0 }
+        }
+    }
+}
+
+fn signed(n: i64) -> i64
+    ensures { n <= 0 || result == 1 }
+    ensures { n > 0 || result == 0 - 1 }
+{
+    match n > 0 { true => 1, false => 0 - 1 }
+}
+
 fn main() {
     let a = [1, 2, 3, 4, 5, 6, 7, 8];
     println(at(&a, 7), at(&a, 0 - 3), at(&a, 8));
     println(clamp(0 - 5), clamp(55), clamp(101));
     println(share(8, 4), share(7, 4), share(7, 0));
+    println(grade(9), grade(35), grade(99), grade(1000), split(0, 1), split(7, 1), split(100, 1), split(255, 3));
+    println(signed(3), signed(0));
 }

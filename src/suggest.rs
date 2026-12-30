@@ -280,7 +280,6 @@ pub fn syntax(toks: &[Token], at: usize, msg: &str) -> Option<&'static str> {
             _ => "a parameter cannot be `mut`: write `let mut m = n;` in the body",
         },
         Tok::LParen if *tok(1) == Tok::For => "a loop has one variable: write `for i in 0..len(v) { let x = v[i]; ... }`",
-        Tok::DotDot | Tok::DotDotEq if wants("`=>`") => "a pattern is one value: write `if x >= 1 && x <= 5 { ... }`",
         Tok::DotDot | Tok::DotDotEq => match open() {
             (Tok::LBracket, _) => "an index is one number: write `s.slice(from, to)` for a part of `s`",
             (Tok::LParen, _) => "a range only follows `in`: to count down, write `while i > 0 { i -= 1; ... }`",
@@ -295,7 +294,6 @@ pub fn syntax(toks: &[Token], at: usize, msg: &str) -> Option<&'static str> {
         Tok::Fn if wants("expression") => "a function cannot be inside another: move it out, or write a closure",
         Tok::RBracket if wants("`;`") => "there are no slices: take `&Vec<i64>`, or `&[i64; 3]` for an array",
         Tok::Colon if wants("`>`") => "leave out the bound: an `impl` has none",
-        _ if msg.starts_with("a pattern must be") => "write a condition as `if ... { } else if ... { }`, and the rest as `_`",
         _ if wants("`{`") && word(1) == "where" => "write the bound with the name: `fn f<T: Show>(x: T)`",
         _ if wants("`{`") && *tok(1) == Tok::Pipe => "a closure has a block, and the type of its value: `|x: i64| -> i64 { x + 1 }`",
         _ if wants("`;`") && *tok(1) == Tok::Break => "a loop gives no value: assign it to a variable from before the loop",

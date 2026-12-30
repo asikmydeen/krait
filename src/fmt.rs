@@ -802,15 +802,7 @@ impl Formatter {
     }
 
     fn pattern(&mut self, p: &Pattern) -> String {
-        match p {
-            Pattern::Wildcard => "_".to_string(),
-            Pattern::Lit(e) => self.expr(e, 0),
-            Pattern::Or(alts) => alts.iter().map(|a| self.pattern(a)).collect::<Vec<_>>().join(" | "),
-            Pattern::Variant { enum_name, variant, bindings } if bindings.is_empty() => format!("{}::{}", enum_name, variant),
-            Pattern::Variant { enum_name, variant, bindings } => {
-                format!("{}::{}({})", enum_name, variant, bindings.join(", "))
-            }
-        }
+        p.text(&mut |e| self.expr(e, 0))
     }
 
     fn stmt(&mut self, s: &Stmt) {

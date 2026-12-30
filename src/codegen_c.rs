@@ -3836,7 +3836,7 @@ impl<'a> CGen<'a> {
                                             out.push_str("            break;\n        }\n");
                                         }
                                     }
-                                    Pattern::Variant { variant, bindings, .. } => {
+                                    Pattern::Variant { variant, parts, .. } => {
                                         let payload = variants
                                             .iter()
                                             .find(|(v, _)| v == variant)
@@ -3849,7 +3849,7 @@ impl<'a> CGen<'a> {
                                             mangle(variant)
                                         );
                                         self.push_scope();
-                                        for (j, b) in bindings.iter().enumerate().filter(|(_, b)| *b != "_") {
+                                        for (j, b) in parts.iter().filter_map(Pattern::plain_name).enumerate().filter(|(_, b)| *b != "_") {
                                             let pt = payload.get(j).cloned().unwrap_or(Type::Never);
                                             let pct = self.reg.ctype(&pt);
                                             let field = self.payload_at(&format!("({})", tmp), &enum_name, variant, j, &pt);
@@ -3879,7 +3879,7 @@ impl<'a> CGen<'a> {
                                         self.pop_scope();
                                         out.push_str("            break;\n        }\n");
                                     }
-                                    Pattern::Lit(_) | Pattern::Or(_) => {}
+                                    _ => {}
                                 }
                             }
                         }
@@ -8205,10 +8205,10 @@ impl<'a> CGen<'a> {
         let alts: Vec<&Pattern> = arms.iter().flat_map(|a| pattern_alts(&a.pattern)).collect();
         variants.iter().all(|(v, payload)| {
             let bound = alts.iter().find_map(|p| match p {
-                Pattern::Variant { variant, bindings, .. } if variant == v => Some(bindings),
+                Pattern::Variant { variant, parts, .. } if variant == v => Some(parts),
                 _ => None,
             });
-            payload.iter().enumerate().all(|(j, t)| !self.owns(t) || !self.is_boxed(name, v, j) && bound.and_then(|b| b.get(j)).is_some_and(|b| b != "_"))
+            payload.iter().enumerate().all(|(j, t)| !self.owns(t) || !self.is_boxed(name, v, j) && bound.and_then(|b| b.get(j)).is_some_and(|b| !matches!(b, Pattern::Wildcard)))
         })
     }
 

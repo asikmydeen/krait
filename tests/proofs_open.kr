@@ -90,4 +90,15 @@ fn g5(k: i64) { let mut i = k; match k { _ if i < 4 => { i = 9; assert(i < 4, "n
 fn g6(k: i64) { let t = Tree::Leaf; match t { Tree::Leaf if k > 0 => {} _ => { assert(k > 0, "no"); } } }
 fn picks(t: &Tree, k: i64) -> i64 { match t { Tree::Leaf if k > 0 => 1, _ => 2 } }
 fn g7(k: i64) { assert(picks(&Tree::Leaf, k) == 1, "no"); }
+// A range says nothing about the numbers outside of it that another arm could have had.
+fn h1(k: i64, i: i64) { match k { 0..=9 if i > 0 => {} n => { assert(n < 0 || n > 9, "no"); } } }
+fn h2(k: i64) { match k { 0..=9 => {} n @ 12.. => { assert(n > 12, "no"); } _ => { assert(k > 9, "no"); } } }
+fn h3(k: i64) { match k { 0 | 5 => { assert(k == 0, "no"); } n => { assert(n > 0, "no"); } } }
+fn h4(k: i64, i: i64) { match k + i { k @ 0..=3 => { assert(k + i <= 3, "no"); } _ => {} } }
+fn h5(k: i64) { let mut n = k; match n { m @ 0..=3 => { n = m + 1; assert(n <= 3, "no"); } _ => {} } }
+fn h6(r: &mut i64) { match r { m @ 0..=3 => { r = 9; assert(m == 9, "no"); } _ => {} } }
+fn h7(b: bool, i: i64) { match b { true if i > 0 => {} true => { assert(i > 0, "no"); } false => { assert(b, "no"); } } }
+// A name for the whole of it is no part of it, so nobody knows that this ends.
+fn whole(t: &Tree) -> i64 { match t { Tree::Leaf => 0, u => whole(&u) + 1 } }
+fn h8(t: Tree) { assert(size(&t) > 3 || whole(&t) == whole(&t) + 1, "no"); }
 fn main() {}

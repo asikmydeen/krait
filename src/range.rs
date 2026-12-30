@@ -1579,6 +1579,35 @@ impl Analyzer {
         st
     }
 
+    /// What it says of the number `scrutinee`, which is in `value`, and of names for it, that `p`
+    /// takes it.
+    fn narrow(&self, st: &mut State, p: &Pattern, scrutinee: Option<&Expr>, value: Interval) {
+        match p {
+            Pattern::Name(name, inside) => {
+                if st.tracked(name) {
+                    let known = scrutinee.map_or(Vec::new(), |e| st.after_assignment(name, e));
+                    st.set(name, value);
+                    st.add_linear(name, known);
+                    if let Some(p) = inside {
+                        self.narrow(st, p, Some(&Expr { kind: ExprKind::Var(name.clone()), span: Span::default() }), value);
+                    }
+                }
+            }
+            Pattern::Lit(_) | Pattern::Range { .. } => {
+                let Some(scrutinee) = scrutinee else { return };
+                let int = |n: i128| i64::try_from(n).ok().map(|n| Expr { kind: ExprKind::Int(n), span: scrutinee.span });
+                let Some((low, high)) = p.numbers() else { return };
+                for (end, op) in [(low, BinOp::Ge), (high, BinOp::Le)] {
+                    if let Some(end) = end.and_then(int) {
+                        let test = ExprKind::Binary(op, Box::new(scrutinee.clone()), Box::new(end));
+                        self.refine(st, &Expr { kind: test, span: scrutinee.span }, true);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn exec_stmt(&self, s: &Stmt, st: State, ctx: &mut Ctx) -> State {
         let after = self.exec_stmt_inner(s, st, ctx);
         if !after.dead && matches!(s.kind, StmtKind::If { .. } | StmtKind::Match { .. } | StmtKind::While { .. }) {
@@ -1759,6 +1788,7 @@ impl Analyzer {
             }
             StmtKind::Match { scrutinee, arms } => {
                 self.visit_expr(scrutinee, &mut st, ctx);
+                let value = self.eval(scrutinee, &st).unwrap_or(TOP);
                 let mut merged: Option<State> = None;
                 for arm in arms {
                     let mut arm_st = st.clone();
@@ -1769,11 +1799,14 @@ impl Analyzer {
                         let ty = ctx.locals.arms.get(&(key, b.clone())).cloned();
                         arm_st.declare(&b, ty, TOP);
                     }
+                    // A name in the pattern can hide one in the value.
+                    let names = arm.pattern.binding_names();
+                    self.narrow(&mut arm_st, &arm.pattern, Some(scrutinee).filter(|e| names.is_empty() || !clause_names(e).iter().any(|n| names.contains(n))), value);
                     if let Some(guard) = arm.guard() {
                         self.visit_expr(guard, &mut arm_st, ctx);
                         self.refine(&mut arm_st, guard, true);
                         // The next arm has its turn because this was false.
-                        if matches!(arm.pattern, Pattern::Wildcard) {
+                        if arm.pattern.takes_all() && !clause_names(guard).iter().any(|n| arm.pattern.binding_names().contains(n)) {
                             self.refine(&mut st, guard, false);
                         }
                         let mut writes = Vec::new();

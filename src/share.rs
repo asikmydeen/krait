@@ -129,15 +129,28 @@ impl<'a> Sharing<'a> {
     /// The names a pattern for a `t` binds, and their types.
     fn bindings(&self, p: &Pattern, t: &Type) -> Option<Vec<(String, Type)>> {
         match p {
-            Pattern::Wildcard | Pattern::Lit(_) => Some(Vec::new()),
+            Pattern::Wildcard | Pattern::Lit(_) | Pattern::Range { .. } => Some(Vec::new()),
+            Pattern::Name(name, inside) => {
+                let mut all = vec![(name.clone(), t.clone())];
+                if let Some(p) = inside {
+                    all.extend(self.bindings(p, t)?);
+                }
+                Some(all)
+            }
             Pattern::Or(alts) => alts.iter().try_fold(Vec::new(), |mut all, p| {
                 all.extend(self.bindings(p, t)?);
                 Some(all)
             }),
-            Pattern::Variant { variant, bindings, .. } => {
-                let Type::Named(n) = t else { return None };
+            Pattern::Variant { variant, parts, .. } => {
+                let Type::Named(n) = strip(t) else { return None };
                 let (_, payload) = self.enums.get(n)?.iter().find(|(v, _)| v == variant)?;
-                (payload.len() == bindings.len()).then(|| bindings.iter().cloned().zip(payload.iter().cloned()).collect())
+                if payload.len() != parts.len() {
+                    return None;
+                }
+                parts.iter().zip(payload).try_fold(Vec::new(), |mut all, (p, t)| {
+                    all.extend(self.bindings(p, t)?);
+                    Some(all)
+                })
             }
         }
     }

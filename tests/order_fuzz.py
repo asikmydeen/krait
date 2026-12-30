@@ -246,6 +246,7 @@ class Case:
             lambda: self.block(d): 2,
             lambda: f"(match {e()} {{ 0 => {e()}, _ => {e()} }})": 1,
             lambda: f"(match {e()} {{ 0 | 1 if {self.bool(d)} => {e()}, _ if {self.bool(d)} => {e()}, _ => {e()} }})": 2,
+            lambda: f"(match {e()} {{ k @ 0..=9 if {e()} > k => {e()}, k @ (100.. | ..0) => k & {e()}, k => {e()} }})": 2,
             lambda: f"{use('h')}({e()}, {e()})": 2,
             lambda: f"minus()({e()}, {e()})": 1,
             lambda: f"{use('d')}.adds({e()}, {e()})": 2,
@@ -423,7 +424,7 @@ class Case:
             lambda: f"match {self.string(d)} {{ \"b0\" => println(\"b\"), _ => println(\"not b\"), }}": 1,
             lambda: f"match {self.enum(d)} {{ Kind::Two(y, w) => println(y, w), Kind::Text(y, w) => println(y, w), _ => println(\"other\"), }}": 2,
             lambda: f"match {self.enum(d)} {{ Kind::Two(y, w) if y {r.choice('<>')} w + {e()} => println(y, w), Kind::One(y) | Kind::Two(y, _) | Kind::Two(_, y) if y - {e()} > {e()} => println(y), Kind::Text(y, w) if {self.bool(d)} && y.len() > w => println(y, w), Kind::Text(y, _) if y.contains({self.text(d)}) => println(y), _ if {self.bool(d)} => println(\"other\"), _ => println(\"none\"), }}": 3,
-            lambda: f"match {self.string(d)} {{ \"b0\" if {self.bool(d)} => println(\"b\"), _ if {self.bool(d)} => println(\"some\"), _ => println(\"no\"), }}": 1,
+            lambda: f"match {self.string(d)} {{ \"b0\" if {self.bool(d)} => println(\"b\"), k if k > {self.text(d)} => println(k), _ if {self.bool(d)} => println(\"some\"), k => println(k, {e()}), }}": 1,
             lambda: f"assert({self.bool(d)}, {self.string(d)});": 1,
             lambda: f"println(ends({e()}, {e()}), {any()});": 1,
         })

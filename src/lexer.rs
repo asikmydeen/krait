@@ -86,6 +86,7 @@ pub enum Tok {
     Dot,
     DotDot,
     DotDotEq,
+    At,
     Eof,
 }
 
@@ -174,6 +175,7 @@ impl Tok {
             Tok::PipeEq => "|=",
             Tok::AmpEq => "&=",
             Tok::Dot => ".",
+            Tok::At => "@",
             Tok::Ident(_) | Tok::Int(_) | Tok::Byte(_) | Tok::Float(_) | Tok::Str(_) | Tok::Doc(_) | Tok::InnerDoc(_)
             | Tok::Raw(_) | Tok::Eof => "",
         }
@@ -656,6 +658,7 @@ pub fn lex_with_comments(src: &str, mut comment: impl FnMut(usize, &[char])) -> 
                     '<' => Tok::Lt,
                     '>' => Tok::Gt,
                     '.' => Tok::Dot,
+                    '@' => Tok::At,
                     other => {
                         // `'a'` and `'\n'` are one mistake each, not one for each quote.
                         let quoted = quoted(&chars[i..]);

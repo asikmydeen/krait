@@ -114,6 +114,7 @@ map_struct_key E_TYPE_MISMATCH
 match_guard E_CHECK E_DUPLICATE E_NOT_EXHAUSTIVE
 match_guard_block E_SYNTAX
 match_guard_try E_SYNTAX
+match_range E_CHECK E_DUPLICATE E_LITERAL_RANGE E_NOT_EXHAUSTIVE E_TYPE_MISMATCH
 method_errors E_SYNTAX
 move_error E_MOVED_VALUE
 move_in_loop E_MOVED_VALUE

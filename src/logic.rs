@@ -150,9 +150,8 @@ fn block(b: &Block, fns: &Fns, enums: &Enums) -> bool {
         S::Match { scrutinee, arms } => {
             expr(scrutinee)
                 && arms.iter().all(|a| {
-                    a.pattern.binding_names().iter().all(|n| !fns.contains_key(n))
-                        && matches!(a.pattern, Pattern::Wildcard | Pattern::Lit(_) | Pattern::Variant { .. } | Pattern::Or(_))
-                        && block(&a.body, fns, enums)
+                    // One with a guard is no such block. `Kernel::arm` knows only these patterns.
+                    a.pattern.binding_names().iter().all(|n| !fns.contains_key(n)) && a.pattern.is_flat() && block(&a.body, fns, enums)
                 })
         }
         _ => false,
@@ -227,6 +226,15 @@ struct Parts<'a> {
 
 type Known = HashMap<String, bool>;
 
+/// The names that a pattern binds, and whether what they get is from inside an enum.
+fn names(p: &Pattern, inside: bool, see: &mut dyn FnMut(&str, bool)) {
+    if let Pattern::Name(name, _) = p {
+        see(name, inside);
+    }
+    let inside = inside || matches!(p, Pattern::Variant { .. });
+    p.parts().into_iter().for_each(|p| names(p, inside, see));
+}
+
 impl Parts<'_> {
     /// What `e` is of the argument, when it is a known variable or a field of one.
     fn part(&self, e: &Expr, known: &Known) -> Option<bool> {
@@ -264,12 +272,13 @@ impl Parts<'_> {
                 self.expr(scrutinee, &known)
                     && arms.iter().all(|a| {
                         let mut known = known.clone();
-                        for name in a.pattern.binding_names() {
+                        // A name for the whole value, as in `n @ P`, is no smaller than that.
+                        names(&a.pattern, false, &mut |name, inside| {
                             match part {
-                                Some(_) => known.insert(name.to_string(), true),
-                                None => known.remove(name.as_str()),
+                                Some(part) => known.insert(name.to_string(), part || inside),
+                                None => known.remove(name),
                             };
-                        }
+                        });
                         self.block(&a.body, &known)
                     })
             }
