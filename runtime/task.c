@@ -1,7 +1,7 @@
 /* Tasks. Each runs on a stack of its own, and those of a thread take turns: one that has to
    wait gives way to the next that can go on. When none can, the thread sleeps until a
    descriptor is ready, a timer ends or another thread calls. Nothing here is shared between
-   threads but `krait_task_call`. */
+   threads but `krait_task_call`, and the list of what `port.c` has rung for. */
 #include <fcntl.h>
 #include <pthread.h>
 #if defined(__wasi__) && !defined(KRAIT_UNWINDS)
@@ -138,6 +138,9 @@ typedef struct krait_loop {
     bool hosted;                    /* the thread's own stack belongs to another event loop */
     pthread_mutex_t lock;
     krait_task* called;             /* by other threads, linked through `next`, the last one first */
+    struct krait_port_end* rung;    /* the same for ports: see `port.c` */
+    struct krait_port_end* ears;    /* the ports where tasks wait */
+    int streak;                     /* values out of ports that nobody had to wait for */
 #ifdef __wasi__
     double breath;                  /* when the page had its last turn, in ms */
     double looked;                  /* when somebody asked for the time, */
@@ -283,6 +286,16 @@ static bool krait_task_fault(uintptr_t at) {
 static bool (*krait_fault_in_task)(uintptr_t at) = krait_task_fault;
 #endif
 
+#ifdef KRAIT_PORTS
+static bool krait_ports_rung(krait_loop* l), krait_ports_hear(krait_loop* l);
+static int krait_ports_stir(krait_loop* l);
+static void krait_ports_end(krait_loop* l, bool forked);
+#else
+#define krait_ports_rung(l) false
+#define krait_ports_hear(l) false
+#define krait_ports_stir(l) 0
+#define krait_ports_end(l, forked) ((void)0)
+#endif
 static void krait_task_fail(const char* kind, const char* fn, const char* msg, int at);
 #ifndef __cplusplus
 static void (*krait_fail_in_task)(const char* kind, const char* fn, const char* msg, int at) = krait_task_fail;
@@ -318,12 +331,14 @@ static void krait_loop_forked(void) {
     if (old->poll >= 0) close(old->poll);
     if (old->bell >= 0) close(old->bell);
 #endif
+    krait_ports_end(old, true);
 }
 
 /* The end of a thread: what its loop has goes back. */
 static void krait_loop_end(void) {
     krait_loop* l = krait_here;
     if (!l) return;
+    krait_ports_end(l, false);
     krait_here = NULL;
     while (l->spare) {
         char* stack = l->spare;
@@ -461,6 +476,8 @@ static void krait_poll_ask(krait_loop* l, int64_t wait) {
     }
 #endif
     if (!rang) return;
+    /* What a thread sent before its end comes before that. */
+    (void)krait_ports_rung(l);
     pthread_mutex_lock(&l->lock);
     krait_task *t = NULL, *last = l->called;
     l->called = NULL;
@@ -501,11 +518,14 @@ static void krait_poll(krait_loop* l, bool block) {
             wait = l->timers[0]->until - krait_task_now();
             if (wait < 0) wait = 0;
         } else if (!l->watching && !l->calling) {
-            krait_task_all_wait(l);
-            return;
+            int more = l->ears ? krait_ports_stir(l) : 0;
+            if (!more) krait_task_all_wait(l);
+            if (more < 2) return;
         }
     }
-#if defined(__wasi__) && !defined(nanosleep) /* which `tests/test_clock.h` has one of its own for */
+#if defined(nanosleep) /* `tests/test_clock.h` has one of its own: nothing else wakes the tasks of those programs */
+    bool asks = false;
+#elif defined(__wasi__)
     bool asks = wait != 0;
 #else
     bool asks = l->poll >= 0;
@@ -1196,12 +1216,10 @@ static void krait_task_on_thread(void (*job)(void*), void* arg) {
     me->away = was;
 }
 
-/* From any thread: `t`, which waits in `krait_task_answer`, can go on. */
-static void krait_task_call(krait_loop* l, krait_task* t) {
-    pthread_mutex_lock(&l->lock);
-    t->next = l->called;
-    l->called = t;
+/* From any thread: the loop has to look at what is new. Another thread needs the lock, or the loop may be gone. */
+static void krait_task_bell(krait_loop* l) {
 #ifdef __wasi__
+    (void)l;
 #elif defined(__linux__)
     uint64_t one = 1;
     if (write(l->bell, &one, sizeof one) < 0) {}
@@ -1210,6 +1228,13 @@ static void krait_task_call(krait_loop* l, krait_task* t) {
     EV_SET(&e, 0, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
     kevent(l->poll, &e, 1, NULL, 0, NULL);
 #endif
+}
+/* From any thread: `t`, which waits in `krait_task_answer`, can go on. */
+static void krait_task_call(krait_loop* l, krait_task* t) {
+    pthread_mutex_lock(&l->lock);
+    t->next = l->called;
+    l->called = t;
+    krait_task_bell(l);
     pthread_mutex_unlock(&l->lock);
 }
 static void krait_task_answer(krait_loop* l) {
@@ -1237,7 +1262,7 @@ __attribute__((unused)) static void krait_errand_over(krait_errand* e) {
 static void krait_task_errand(void (*job)(void*), void* arg) {
 #ifndef __wasi__
     krait_loop* l = krait_loop_get();
-    bool alone = l->now == &l->main && !l->hosted && !l->ready.first && !l->timer_count && !l->watching && !l->calling;
+    bool alone = l->now == &l->main && !l->hosted && !l->ready.first && !l->timer_count && !l->watching && !l->calling && !l->ears;
     if (!alone) {
         krait_poll_open(l);
         krait_errand e KRAIT_OWNER(krait_errand_over) = { .job = job, .arg = arg, .loop = l, .task = l->now };

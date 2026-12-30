@@ -1,0 +1,22 @@
+// What stays on its thread cannot go through a port, or to a thread and back.
+mod std;
+use std::task::{on_thread, Channel, Port, Task};
+use std::vec::Vec;
+
+struct Job { name: String, done: Channel<bool> }
+
+fn later(f: fn() -> i64) -> Task<i64> { on_thread(f) }
+
+fn main() {
+    let jobs: Port<Job> = Port::new(4);
+    let fine: Port<Port<Vec<String>>> = Port::new(4);
+    let c: Channel<i64> = Channel::new(1);
+    let a = on_thread(|| -> i64 { c.len() });
+    let b = on_thread(|| -> Task<i64> { async { 1 } });
+    let v = [1, 2, 3];
+    let r = &v;
+    let d = on_thread(|| -> i64 { r[0] });
+    let mut list = Vec::new();
+    list.push(1);
+    let e = later(|| -> i64 { list.len() });
+}

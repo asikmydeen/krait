@@ -1,0 +1,9 @@
+bounds in `main`: index 3 out of bounds for array of length 3 (tests/pass/task_port_errors.kr:16)
+left the port
+bounds in `main`: index 3 out of bounds for array of length 3 (tests/pass/task_port_errors.kr:22)
+2
+bounds in `main`: index 3 out of bounds for array of length 3 (tests/pass/task_port_errors.kr:34)
+the next has kept
+deadlock in `async`: every task waits for another one, so none can go on
+deadlock in `async`: every task waits for another one, so none can go on
+2 false

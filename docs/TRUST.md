@@ -82,7 +82,8 @@ than a machine-checked proof, and it is the honest description.
   the interpreter runs the closure immediately. Threads do not share storage that anyone
   writes (see "Concurrency" in SPEC.md); this rests on the borrow checker, on
   `src/share.rs` and on the separation of storage in `spawn`, which are tested with
-  ThreadSanitizer on random programs (`tests/race_fuzz.py`), not proved.
+  ThreadSanitizer on random programs (`tests/race_fuzz.py`), not proved. Values between threads go through
+  `runtime/port.c`, which runs with 8 threads under the same tool (`tests/native/port_many.kr`).
 
 ## How a proof is checked
 

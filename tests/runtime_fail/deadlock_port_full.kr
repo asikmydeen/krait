@@ -1,0 +1,10 @@
+// Nobody takes anything out of it.
+mod std;
+use std::task::Port;
+
+fn main() {
+    let port: Port<String> = Port::new(2);
+    let from = port.clone();
+    let other = async { from.receive(); from.receive(); };
+    for i in 0..9 { println(i, port.send_waiting(int_to_str(i))); }
+}

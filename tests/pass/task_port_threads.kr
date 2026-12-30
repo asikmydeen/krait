@@ -1,0 +1,99 @@
+// Ports between threads, and `on_thread`. The interpreter runs a thread where it starts.
+mod std;
+use std::result::Maybe;
+use std::task::{on_thread, Port, Task};
+use std::vec::Vec;
+
+struct Found { name: String, places: Vec<i64> }
+
+fn multiples(of: i64) -> i64 {
+    let mut sum = 0;
+    for k in 0..1000 { sum += k * of; }
+    sum
+}
+
+fn squares(n: i64) -> Task<Vec<i64>> {
+    on_thread(|| -> Vec<i64> { let mut v = Vec::new(); for i in 0..n { v.push(i * i); } v })
+}
+
+fn main() {
+    // A thread tells what it has found so far. What it still has of that is not what arrives.
+    let news: Port<Found> = Port::new(8);
+    {
+        let to = news.clone();
+        let t = spawn(|| {
+            let mut places = Vec::new();
+            for i in 0..3 {
+                places.push(i * 10);
+                to.send(Found { name: format("no. {}", [int_to_str(i)]), places: places.clone() });
+            }
+            places[2] = 99;
+            to.close();
+        });
+        while let Maybe::Yes(f) = news.receive() { println(f.name, f.places.len(), f.places[f.places.len() - 1]); }
+        join(t);
+    }
+    println(news.is_closed(), news.len());
+
+    // Several threads.
+    let sums: Port<(i64, i64)> = Port::new(4);
+    let mut threads: Vec<Thread> = Vec::new();
+    for i in 0..4 {
+        let to = sums.clone();
+        threads.push(spawn(|| { to.send((i, multiples(i))); }));
+    }
+    let mut all = [0; 4];
+    for i in 0..4 {
+        if let Maybe::Yes(x) = sums.receive() { all[x.0] = x.1; }
+    }
+    println(all[0], all[1], all[2], all[3]);
+    while threads.len() > 0 { join(threads.pop()); }
+
+    // More than there is room for: the thread waits.
+    let numbers: Port<i64> = Port::new(2);
+    {
+        let to = numbers.clone();
+        let t = spawn(|| { for i in 0..1000 { to.send_waiting(i); } });
+        let mut sum = 0;
+        for i in 0..1000 { if let Maybe::Yes(x) = numbers.receive() { sum += x; } }
+        join(t);
+        println(sum, numbers.len());
+    }
+    // One that is only lent.
+    {
+        let to = &numbers;
+        let t = spawn(|| { to.send(1); to.send(2); });
+        if let Maybe::Yes(x) = numbers.receive() { println(x); }
+        join(t);
+        println(numbers.len());
+    }
+
+    // Work for a thread, which ends with the port.
+    let jobs: Port<String> = Port::new(4);
+    let done: Port<i64> = Port::new(4);
+    for word in ["a", "bcd", "ef"] { jobs.send(str_from(word)); }
+    jobs.close();
+    let from = jobs.clone();
+    let to = done.clone();
+    let worker = spawn(|| { while let Maybe::Yes(word) = from.receive() { to.send(word.len()); } });
+    let mut lengths = 0;
+    for i in 0..3 { if let Maybe::Yes(n) = done.receive() { lengths = lengths * 10 + n; } }
+    join(worker);
+    println(lengths);
+
+    // A thread for one value, while a task has its turns.
+    let v = [3, 1, 2];
+    let sum = on_thread(|| -> i64 { v[0] * 100 + v[1] * 10 + v[2] });
+    let name = str_from("threads");
+    let upper = on_thread(|| -> String { name.upper() });
+    println(sum.await, upper.await, squares(5).await[4]);
+    let mut shared = Vec::new();
+    for i in 0..3 { shared.push(i); }
+    let mine = shared.clone();
+    let other = on_thread(|| -> Vec<i64> { let mut v = mine; v[0] = 7; v.push(8); v });
+    shared[1] = 5;
+    let longer = other.await;
+    println(shared[0], shared[1], shared.len(), longer[0], longer[1], longer.len());
+    on_thread(|| { println("nothing to give"); }).await;
+    println(async { on_thread(|| -> i64 { 6 }).await * 7 }.await);
+}

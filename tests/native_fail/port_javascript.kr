@@ -1,0 +1,14 @@
+// Node.js has nothing left to do, and nobody can send to the port any more.
+// cc-flags: tests/native/port_c.c
+mod std;
+use std::result::Maybe;
+use std::task::Port;
+
+extern fn c_send_later(port: &Port<i64>, n: i64, closes: bool);
+
+fn main() {
+    println(js::Math.max(1, 2));
+    let port: Port<i64> = Port::new(4);
+    c_send_later(&port, 3, false);
+    while let Maybe::Yes(x) = port.receive() { println(x); }
+}

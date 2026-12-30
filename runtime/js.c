@@ -607,7 +607,7 @@ static void krait_js_arm(void) {
         if (uv_poll_init(js.uv, js.poll, l->poll) != 0 || uv_poll_start(js.poll, 1 /* UV_READABLE */, krait_js_polled) != 0) krait_fail("unsupported", "async", "Node.js cannot wait for what the tasks wait for", 0);
         js.polling = true;
     }
-    if (keep && (l->watching || l->calling)) uv_ref(js.poll); else uv_unref(js.poll);
+    if (keep && (l->watching || l->calling || krait_ports_hear(l))) uv_ref(js.poll); else uv_unref(js.poll);
 }
 
 /* The arguments of a function that JavaScript calls, at most `room`. */
@@ -652,7 +652,7 @@ static void* krait_js_written(void* env, void* info) {
 static void* krait_js_idle(void* env, void* info) {
     (void)env; (void)info;
     if (js.ended) return krait_js_unit();
-    if (!js.waits) krait_task_all_wait(js.loop);
+    if (!js.waits && !(js.loop->ears && krait_ports_stir(js.loop))) krait_task_all_wait(js.loop);
     while (js.waits) {
         js.waits->error = strdup("the Promise never settles: JavaScript has nothing left to do");
         krait_js_job_wake(js.waits);

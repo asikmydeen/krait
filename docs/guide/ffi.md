@@ -1,7 +1,7 @@
 # Calling C
 
-Declare the functions, and link the library or its source file. For a whole header
-`krait bind shop.h --out shop.kr` does it, then `mod shop;`. It finds `sqlite3.h` too.
+Declare the functions, and link the library or its source. `krait bind shop.h --out shop.kr`
+does it for a whole header, also `sqlite3.h`; then `mod shop;`.
 
 ```krait
 extern fn shop_open(name: CStr, out: &mut Ptr) -> i32;        // struct shop **out
@@ -33,24 +33,25 @@ fn main() {
 }
 ```
 
-    krait run f.kr --cc-flags "shop.c"         or: --link shop --cc-flags "-L/opt/lib"
+    krait run f.kr --cc-flags "shop.c"  or --link shop --cc-flags "-L/opt/lib"
 
-In a project, `[link]` in `krait.toml` has it: `sources = ["interop/shop.c"]`,
+In a project `[link]` in `krait.toml` has it: `sources = ["interop/shop.c"]`,
 `libs`, `flags`; in `[link.macos]` also `frameworks`.
 
 | C | Krait |
 |---|---|
 | `int`, `int64_t`, `size_t`, `double`, `bool` | `i32`, `i64`, `u64`, `f64`, `bool` |
 | `const char *` parameter | `CStr`, from `cstr_from(text)` |
-| `T *` that is only passed on | `Ptr`; `null_ptr()`, `ptr_is_null(p)` |
+| `T *` only passed on | `Ptr`; `null_ptr()`, `ptr_is_null(p)` |
 | `T **out` | `&mut Ptr` of a `let mut p = null_ptr();` |
 | `struct *` with fields | `&S` or `&mut S` of an `extern struct` |
 | `int *out`, arrays | `Ptr`: `buffer_ptr(b)` of a `Buffer<i32>` |
-| returned `char *` | `Ptr`; `str_from(ptr_read_str(p))` copies the text |
+| returned `char *` | `Ptr`; `str_from(ptr_read_str(p))` copies it |
 | `int (*f)(void *)` | `fn(Ptr) -> i32`; pass a closure |
 
 - C must not touch closures and `CStr`s after the call. Nothing frees what C allocated.
+- Other threads of C send to a `&std::task::Port<i64>`: `krait_port.h`.
 - To read memory: `ptr_offset(p, bytes)`, `ptr_read_i64`, `ptr_read_ptr`.
-- Functions of the C library (`open`, `read`) are known: a wrong declaration is refused, with
-  the right one. Others are trusted; wrap one with `...` in a C function.
-- Only native code can do this, not `--interp`.
+- Functions of the C library (`open`) are known: a wrong declaration is refused, with
+  the right one. Others are trusted; wrap one with `...` in C.
+- `--interp` can do none of this.

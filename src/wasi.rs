@@ -104,7 +104,7 @@ pub fn build(line: &Line, source: &str, output: &str, c: &str) -> Result<(), Str
     cmd.args(["-D_WASI_EMULATED_GETPID", "-lwasi-emulated-getpid", "-lm"]);
     // As much as the first thread has elsewhere, instead of 64 KB. It comes before the data, so
     // that a program that needs more stops and does not write into them.
-    cmd.args(["-Wl,-z,stack-size=8388608", "-Wl,--stack-first"]).args(&more);
+    cmd.args(["-Wl,-z,stack-size=8388608", "-Wl,--stack-first"]).args(&more).args(crate::objects::include_flags());
     run(cmd.arg("-o").arg(&module))?;
     fs::rename(&module, out).map_err(|e| format!("cannot write {}: {e}", out.display()))
 }

@@ -24,7 +24,7 @@ trap 'rm -rf "$OUT_DIR"' EXIT
 . tests/languages.sh
 fail=0
 total=0
-for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/native/python_*.kr tests/native/rust_*.kr; do
+for f in tests/pass/*.kr tests/native/task_*.kr tests/native/port_*.kr tests/native/extern_*.kr tests/native/python_*.kr tests/native/rust_*.kr; do
     n=$(basename "$f" .kr)
     # heap_free*.kr assert that the RSS stays under a limit; sanitizer shadow
     # memory and redzones make that threshold meaningless.
@@ -56,7 +56,7 @@ if [ "$(uname)" = Linux ] && [ "$NODE_OK" -eq 1 ]; then
         # JavaScript goes on while a call of it waits, so a pointer into a stack that is gone is
         # the likely mistake. And Node.js must not have the handler for faults, or there is a
         # crash without a report.
-        if ! "$BIN" build "$f" -o "$OUT_DIR/$n" --cc-flags "-fsanitize=address -fno-omit-frame-pointer -g" >"$OUT_DIR/log" 2>&1 ||
+        if ! "$BIN" build "$f" -o "$OUT_DIR/$n" --cc-flags "$(cc_flags_of "$f")-fsanitize=address -fno-omit-frame-pointer -g" >"$OUT_DIR/log" 2>&1 ||
             ! ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1:handle_segv=2 LD_PRELOAD=$asan "$OUT_DIR/$n" >"$OUT_DIR/log" 2>&1 ||
             ! diff "$OUT_DIR/log" "${f%.kr}.out" >"$OUT_DIR/diff"; then
             echo "FAIL (sanitizer): $f"
@@ -66,11 +66,11 @@ if [ "$(uname)" = Linux ] && [ "$NODE_OK" -eq 1 ]; then
         fi
     done
 fi
-# Threads of the program next to tasks, and to those of Python and Rust.
-for f in tests/pass/task_threads.kr tests/native/python_threads.kr tests/native/rust_async.kr; do
+# Threads of the program next to tasks, and to those of C, Python and Rust.
+for f in tests/pass/task_threads.kr tests/pass/task_port_threads.kr tests/native/port_c.kr tests/native/port_many.kr tests/native/python_threads.kr tests/native/rust_async.kr; do
     has_languages "$(basename "$f")" || continue
     total=$((total + 1))
-    if ! "$BIN" build "$f" --parallel -o "$OUT_DIR/threads" --cc-flags "-fsanitize=thread -g" >"$OUT_DIR/log" 2>&1 ||
+    if ! "$BIN" build "$f" --parallel -o "$OUT_DIR/threads" --cc-flags "$(cc_flags_of "$f")-fsanitize=thread -g" >"$OUT_DIR/log" 2>&1 ||
         ! "$OUT_DIR/threads" >"$OUT_DIR/log" 2>&1 || ! diff "$OUT_DIR/log" "${f%.kr}.out" >/dev/null; then
         echo "FAIL (sanitizer thread): $f"
         head -20 "$OUT_DIR/log" | sed 's/^/    /'

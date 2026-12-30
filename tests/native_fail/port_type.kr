@@ -1,0 +1,13 @@
+// C sends something else than the port takes.
+// cc-flags: tests/native/port_c.c
+mod std;
+use std::task::Port;
+
+extern fn c_keep_numbers(port: &Port<i64>);
+extern fn c_sends() -> i64;
+
+fn main() {
+    let port: Port<i64> = Port::new(4);
+    c_keep_numbers(&port);
+    println(c_sends());
+}

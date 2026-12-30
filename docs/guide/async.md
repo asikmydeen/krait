@@ -40,9 +40,9 @@ fn main() -> Result<(), String> {
 - `async { .. }` and a call of an `async fn` give a `Task<T>`; `t.await` its value, once.
   Any function can use `.await` and `sleep_ms`; `main` too.
 - Tasks take turns on one thread, and change only where one waits, so shared data needs no lock.
-  What computes or blocks: `let t = spawn(|| { .. }); t.await;`.
-- A detached task ends with `main`. A `std::task::Scope` can cancel its jobs, and
-  `Scope::virtual_time(0)` runs them without waiting for a clock.
+  What computes or blocks: `on_thread(|| -> i64 { .. }).await`, of `std::task`.
+- `std::task::Port<T>` is a channel between threads, and for C. `send` is `false` if it is full.
+- A detached task ends with `main`. A `std::task::Scope` can cancel its jobs.
 - It takes what it uses, like a closure. To change a variable, use `std::task::Shared`:
   `let n = Shared::new(0); let m = n.clone();`, `m.set(m.get() + 1)`.
 - An `async fn` has no `&` parameters: give it a `String`, or a `clone()`.
@@ -50,7 +50,7 @@ fn main() -> Result<(), String> {
   and is `No` after `c.close()`.
 - An error in a task stops the program, unless in an `attempt`.
   `std::task::finally(work, cleanup)` cleans up even then.
-- `every task waits for another one` is a deadlock: a `receive` without a `send` or `close`.
-- `std::http::serve("127.0.0.1:8000", |r: &Request| -> Response { .. })` is a web server, with a
-  task for each connection. `std::http::get(url)` and `Reader`s wait too.
+- `every task waits for another one`: a `receive` without a `send` or `close`.
+- `std::http::serve("127.0.0.1:8000", |r: &Request| -> Response { .. })` is a web server.
+  `std::http::get(url)` and `Reader`s wait too.
 - `--interp` has tasks, but no `std::http`, `std::net`, `std::tls`.

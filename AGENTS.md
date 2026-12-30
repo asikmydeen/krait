@@ -102,7 +102,8 @@ Program + Checked
 8. **Any call can let another task run.** Tasks of a thread switch in `krait_task_*` and
    `krait_watch_wait`, and in what calls them. C code keeps nothing across such a call in a
    variable that is static or of the thread. Work on another thread comes back with
-   `krait_task_call`, the only function of `task.c` for other threads. Only a task that `lends`
+   `krait_task_call`, the only function of `task.c` for other threads, and values through a port
+   (`runtime/port.c`). Only a task that `lends`
    may point to the one that started it: what JavaScript calls returns while its task waits. In the
    interpreter `Waits` has to find all code that can wait, and that is also what gives up the last handle of
    a task that `lends`.
@@ -127,8 +128,9 @@ Program + Checked
 | Advice on names and syntax of other languages | `ELSEWHERE` and `syntax` in `suggest.rs`, with an example in `tests/names_test.py` |
 | What can be done with an object of Python or JavaScript, or a conversion | `check/foreign.rs`, `foreign.rs`, `runtime/python.c`, and `runtime/js.c` with `js_help.js`; syntax also in `raw.rs`, `loader.rs` and `fmt.rs`; SPEC "Python and JavaScript", INTEROP |
 | What can cross to Rust | `fits_rust` in `check/foreign.rs`, `src/glue.rs`, and `Take` and `Give` in `runtime/glue.rs`; what crates get of it in `packages/crates.rs`; SPEC "Rust", INTEROP |
-| What waits | `runtime/task.c` and `interp/tasks.rs`, or a `krait_watch_wait` in `runtime/net.c`, which the interpreter refuses; STDLIB |
+| What waits | `runtime/task.c` and `interp/tasks.rs`, for ports `runtime/port.c` and `interp/port.rs`, or a `krait_watch_wait` in `runtime/net.c`, which the interpreter refuses; STDLIB |
 | How input is read | `runtime/input.c` and `interp/input.rs`, which do the same; `std/io.kr`; STDLIB, and the first example of AGENT and of its topic `io` |
+| What C can do with a port | `runtime/krait_port.h`, `runtime/port.c`; the table in INTEROP |
 | Effect | `EFFECTS` and `effect_of` in `audit.rs`, by the start of the name in C (`krait_net_`, `krait_tls_`, `krait_py_`, `krait_js_`, `krait_rust_`); CLI |
 | How requests and WebSockets travel | `std/link.kr` over sockets, and for a page `std/link_page.kr` with `runtime/web_net.c` and `web_net.js`: the same types and functions in both, since `std/http.kr` uses either. A C function that no page has goes into `instead` in `effects.rs`; WEB "In a page of a browser", and `tests/web/net.py` |
 | Kind of run-time error | The table with `E_RUNTIME_` in `codegen_c.rs`, `audit.rs`; SPEC section 22, `errors.md` |
@@ -365,6 +367,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `link.rs`, `objects.rs`, `inputs.rs` | the same, on macOS and on Linux with `CC=gcc` and `CC=clang`; `tests/link_fuzz.py $K --runs 500`; `tests/registry_test.py $K`; `tests/locks/check.py $K` |
 | `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
+| `runtime/port.c`, `krait_port.h`, `interp/port.rs`, `port.rs`, `check/port.rs` | `tests/pass/task_port*.kr`; `tests/native/port_*.kr`, `tests/native_fail/port_*.kr`; `port_many.kr` with `-fsanitize=thread`; `benchmarks/ports.kr` before and after; and the next row |
 | `runtime/task.c`, `interp/tasks.rs`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/runtime_fail/{deadlock,task,thread}_*.kr`; `tests/task_fuzz.py --runs 1000` (1 min); `tests/fault_test.py $K`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after; what is for `__wasi__` as in the next row |
 | `runtime/web.js`, `src/wasi.rs`, `WEB_STACK` in `codegen_c.rs`, `WEB_UNWINDING` in `cc.rs` | with `WASI_SDK_PATH` and Node.js 24: `tests/web/tasks.py $K`; `tests/task_fuzz.py --runs 300 --web`. The C of a program with `attempt` is compiled as C++ for the web, so all that is generated and all in `runtime/` that a page can have is valid as both |
 | `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/fault_test.py $K` with them; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |

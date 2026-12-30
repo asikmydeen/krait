@@ -1,0 +1,45 @@
+// Errors while tasks wait at a port: they stop there, their turn goes to the next, and the port stays as it was.
+mod std;
+use std::result::{Maybe, Result};
+use std::task::{attempt, finally, pause, Port};
+
+fn say(r: Result<i64, String>) { match r { Result::Ok(x) => println("fine", x), Result::Err(e) => println(e) } }
+
+fn main() {
+    let port: Port<String> = Port::new(2);
+    let limits = [1, 2, 3];
+    let r = &port;
+
+    // One that waits for a value has to stop, and one that waits for room gives back what it wanted to send.
+    say(attempt(|| -> i64 {
+        let waits = async { r.receive(); println("not reached"); };
+        limits[3 + r.len()]
+    }));
+    port.send(str_from("a"));
+    port.send(str_from("b"));
+    say(attempt(|| -> i64 {
+        let waits = async { finally(|| -> bool { r.send_waiting(str_from("c")) }, || { println("left the port"); }); };
+        limits[1 + r.len()]
+    }));
+    println(port.len());
+
+    // It was told that there is something, and stops before it has taken that: the next one gets it.
+    while port.len() > 0 { port.receive(); }
+    let same = port.clone();
+    let next = async { sleep_ms(1); same.receive() };
+    say(attempt(|| -> i64 {
+        let waits = async { r.receive(); println("not reached"); };
+        sleep_ms(2);
+        r.send(str_from("kept"));
+        limits[2 + r.len()]
+    }));
+    if let Maybe::Yes(s) = next.await { println("the next has", s); }
+
+    // Nobody can send, and an attempt gets that error.
+    say(attempt(|| -> i64 { if let Maybe::Yes(s) = r.receive() { s.len() } else { 0 } }));
+    say(attempt(|| -> i64 {
+        for i in 0..5 { r.send_waiting(int_to_str(i)); }
+        0
+    }));
+    println(port.len(), port.is_closed());
+}

@@ -18,7 +18,7 @@ fi
 . tests/languages.sh
 fail=0
 total=0
-for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/native/python_*.kr tests/native/rust_*.kr; do
+for f in tests/pass/*.kr tests/native/task_*.kr tests/native/port_*.kr tests/native/extern_*.kr tests/native/python_*.kr tests/native/rust_*.kr; do
     n=$(basename "$f" .kr)
     case "$n" in *javascript*) continue ;; esac
     has_languages "$n" || continue

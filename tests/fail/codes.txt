@@ -123,6 +123,8 @@ named_argument_twice E_DUPLICATE
 narrow_mix E_TYPE_MISMATCH
 non_exhaustive E_NOT_EXHAUSTIVE
 or_pattern_bindings E_CHECK
+port_c E_CHECK E_CONTRACT
+port_thread E_BORROW E_THREAD
 precondition_violated E_CONTRACT
 print_vec E_CHECK
 println_template E_CHECK

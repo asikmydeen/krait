@@ -850,8 +850,8 @@ true
 
 Tasks take turns on one thread: while one waits, the others go on. Between two waits nothing else of that
 thread runs, so what they share needs no locks. Any function can wait, also one without `async`. Work
-that computes is for `spawn`. Channels, time limits and errors in tasks are in
-[STDLIB.md](STDLIB.md#stdtask).
+that computes is for `spawn`, or for `std::task::on_thread` if a task waits for its value. Channels, ports between threads, time
+limits and errors in tasks are in [STDLIB.md](STDLIB.md#stdtask).
 
 ## Python, JavaScript and Rust
 

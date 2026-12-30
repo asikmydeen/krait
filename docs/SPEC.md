@@ -567,7 +567,8 @@ fn main() -> Result<(), String> {
   code that started it or the task calls it itself.
 - When every task of the program waits for another one, it stops with `E_RUNTIME_DEADLOCK`. With an
   `attempt` in progress only that ends, the last one that began.
-- A `Task`, and the `Shared` and `Channel` of `std::task`, stay on the thread that made them (`E_THREAD`).
+- A `Task`, and the `Shared` and `Channel` of `std::task`, stay on the thread that made them (`E_THREAD`). A
+  [`Port`](#concurrency) does not.
 - `async` needs `mod std;`. The functions are in [STDLIB.md](STDLIB.md#stdtask).
 
 The interpreter and native code let tasks go on in the same order.
@@ -1426,6 +1427,9 @@ async fn load(path: String) -> i64 {
 }
 ```
 
+`std::task::on_thread(|| -> i64 { decode(cstr_from(path)) })` does the same in one call, and gives a `Task`. Its closure cannot
+borrow.
+
 Either one consumes `t`. The C
 backend uses pthreads. The interpreter is single-threaded
 (Rust `Rc` values cannot cross threads), so it runs the closure immediately
@@ -1449,6 +1453,12 @@ to one thread, and nobody writes what is lent with `&`. Copies of a `Buffer` or
   given to a thread (`E_THREAD`); write the closure in the `spawn` call. Neither
   can a struct that holds a reference.
 - `rand_i64`, the tables of `--memoize` and the tasks are separate in each thread.
+
+A `std::task::Port<T>` is a queue between threads: `port.send(x)` moves `x` to the thread that calls
+`port.receive()`, or copies it whole if another handle leads to a part of it. `T` can be what a thread can be given. A thread gets a
+port by its `clone()`. C gets one as `&Port<i64>`, `&Port<f64>` or `&Port<String>` and can send from any thread
+([INTEROP.md](INTEROP.md#messages-from-other-threads)). While another thread or C has a port, a task that waits
+there is no deadlock. The functions are in [STDLIB.md](STDLIB.md#ports).
 
 What C code does with its own memory, or through a `Ptr`, is up to that code. Lines
 that threads print at the same time may mix.
@@ -1560,11 +1570,10 @@ operand is actually evaluated, preserving short-circuit evaluation.
   operand is evaluated); there are no user-defined destructors: a method `drop` that nothing calls
   is an error. An [`extern type`](#handles-of-c) names the function of C that frees it, and
   `std::task::finally` runs a function after some work, also after an error.
-- **Concurrency**: tasks run on one thread. There are no channels or locks between
-  threads. A task is cancelled only where it allows that: a `std::task::Scope` stops its
+- **Concurrency**: tasks run on one thread. Threads have ports between them, and no locks. A task is cancelled only where it allows that: a `std::task::Scope` stops its
   jobs between two turns, and an async worker when it looks at its `CancelToken` or waits
   for input. `Scope::race` ends with the first job that succeeds. There is no `select`
-  over channels, or over tasks that already run.
+  over channels and ports, or over tasks that already run.
   The interpreter runs a spawned closure to its end where it is spawned.
 - **Python and JavaScript**: no type stubs, no subclasses in Krait of their classes, and
   no JavaScript in a library or on a second thread.

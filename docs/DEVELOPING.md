@@ -28,6 +28,7 @@ krait/
     check/              open.rs: type arguments that a later use decides;
                         names.rs: what to say about names that do not exist;
                         keeps.rs: whether a closure in a function can keep a text it was lent;
+                        port.rs: what can go through a port, and what `on_thread` gets;
                         foreign.rs: objects of Python and JavaScript, as calls of operations
     range.rs            interval analysis + linear prover: finds facts and contract proofs
     evidence.rs         finds proofs for the checker; reads, writes and prints evidence
@@ -36,12 +37,14 @@ krait/
     share.rs            what a thread or parallel loop only reads
     interp.rs           tree-walking interpreter (reference semantics)
     interp/tasks.rs     tasks in it, and what may have to wait for one
+    interp/port.rs      ports of `std::task`, as `runtime/port.c` has them
     interp/input.rs     files and stdin piece by piece, as `runtime/input.c` has them
     codegen_c.rs        C11 backend, runtime, optimizations (memoize, parallel)
     foreign.rs          objects of other languages in C, and conversions from and to them
     raw.rs              where code of another language in a `.kr` file ends
     glue.rs             the crate that rustc compiles for `extern rust`
     libc.rs             the functions of the C library: their headers and types
+    port.rs             the values in ports, in C: what needs their type
     fork.rs             recursion on several threads (`--parallel`)
     gpu.rs              recursion as a state machine for the GPU (`--gpu`)
     split.rs            one closed form of recursion, for native and compute code
@@ -81,6 +84,7 @@ krait/
     disk.c              files and folders as wholes: `replace`, `copy`, `rename`; src/interp/disk.rs does the same
     input.c             `std::io::Reader`, `read_line` and `stdin_read_all`: one buffer for each input
     task.c              tasks: stacks, who is next, timers and descriptors
+    port.c              queues between threads, and what C calls of them: `include/krait_port.h`
     net.c tls.c         sockets, files to send, signals; TLS with the OpenSSL of the system
     web.js              what a page and Node.js give a program for the web: its start, clock, files and the stacks of tasks
     web_net.c web_net.js   requests and WebSockets of a page, in place of the sockets in `net.c`
@@ -452,6 +456,20 @@ arguments as `str` at the `str` parameter positions.
   those, the same ones as `takes_of` of the C backend, and they give it up.
 - With `KRAIT_TEST_CLOCK=1` time passes only while every task waits. `tests/test_clock.h` does
   that for native code, so timers end in the same order every time.
+
+### Ports: `runtime/port.c`, `src/interp/port.rs`, `src/port.rs`, `src/check/port.rs`
+- A `Port` has a `PortEnd`, an `extern type`. Natively each thread has one end of its own, and all handles there are
+  that one, so a loop knows whether somebody else can still send. `spawn` makes the end for a thread where it gives other
+  values their own storage (`own_fn`, `krait_port_move`). C counts apart, with `krait_port_keep`.
+- A task that waits stands in a queue of its end, which only its thread touches. Another thread puts the value in, puts the end
+  on the list `rung` of that loop and rings its bell. The loop then has as many tasks go on as there are values. It is one
+  list for each loop, so 1,000,000 values that come while the program is awake ring it only once.
+- `krait_ports_hear` keeps `krait_poll` from saying that there is a deadlock.
+- The builtins `port_new`, `port_send` and `port_take` are for `std/task.kr` alone. They know the type of a value, `port.c` only its size.
+- The interpreter has one thread, so its port is a list. What a thread sends always has room, because nobody could make some
+  before that thread ends.
+- An error about what cannot go through a port belongs to who calls `Port::new`, and not to the library: `called_from`.
+- `CALLBACKS` in `codegen_c.rs`: a closure that C has runs only on the thread that gave it to C.
 
 ### `src/interp/input.rs` and `runtime/input.c`
 - An `Input` is what a `std::io::Reader` holds: where more comes from, a buffer, and what is left in it.
@@ -940,9 +958,9 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/race_fuzz.py`**: random programs with threads or `--parallel` loops over
   shared storage, against the interpreter and under ThreadSanitizer.
 - **`tests/task_fuzz.py`**: random programs whose tasks start others, wait for them, for
-  channels and for timers, use variables of others, give tasks to each other, fail and clean
-  up. Both backends have to print the same and end with the same error. With `--web` the same
-  programs also run in Node.js as in a page, which needs `WASI_SDK_PATH`.
+  channels, for ports and for timers, use variables of others, give tasks to each other, fail and clean
+  up. Both backends have to print the same and end with the same error. With `--web` such
+  programs, without threads, also run in Node.js as in a page, which needs `WASI_SDK_PATH`.
 - **`tests/prove_fuzz.py`**: generates random functions with contracts, reads
 which clauses the compiler reports as `proved`, then runs the compiled program
 on random inputs and fails if any proved clause is violated.

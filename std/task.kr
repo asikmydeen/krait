@@ -14,6 +14,7 @@ use std::vec::Vec;
 
 extern type Handle { clone: krait_task_share, drop: krait_task_release }
 extern type Line { clone: krait_task_line_share, drop: krait_task_line_free }
+extern type PortEnd { clone: krait_port_share, drop: krait_port_release }
 
 extern fn krait_task_join(task: &Handle, ms: i64) -> bool;
 extern fn krait_task_join_for(task: &Handle, ms: i64) -> bool;
@@ -24,6 +25,9 @@ extern fn krait_task_pause();
 extern fn krait_task_line_new() -> Line;
 extern fn krait_task_line_wait(line: &Line);
 extern fn krait_task_line_call(line: &Line, all: bool);
+extern fn krait_port_len(end: &PortEnd) -> i64;
+extern fn krait_port_is_shut(end: &PortEnd) -> bool;
+extern fn krait_port_shut(end: &PortEnd);
 
 /// What `async { ... }` gives. `task.await` waits for the value.
 struct Task<T> {
@@ -194,6 +198,57 @@ impl<T> Channel<T> {
         buffer_set(self.state, 2, 1);
         krait_task_line_call(&self.senders, true);
         krait_task_line_call(&self.receivers, true);
+    }
+}
+
+/// A queue between threads. One of them receives, and any that has a copy made with `clone` can
+/// send, also C: `krait_port.h` says how. What is sent moves to the other thread, or is
+/// copied whole if something else holds a part of it.
+struct Port<T> { end: PortEnd }
+
+impl<T> Port<T> {
+    /// A queue for `room` values.
+    fn new(room: i64) -> Port<T>
+        requires { room > 0 && room <= 16777216 }
+    { Port<T> { end: port_new(room, Maybe::No<T>()) as PortEnd } }
+
+    fn clone(&self) -> Port<T> { Port<T> { end: self.end } }
+
+    /// Puts a value at the end. False if the queue is full or closed: this never waits.
+    fn send(&self, value: T) -> bool { port_send(&self.end, value, false) }
+
+    /// The same, but waits while the queue is full. False if it is closed, or in another thread
+    /// than that of the port when nobody else has it any more.
+    fn send_waiting(&self, value: T) -> bool { port_send(&self.end, value, true) }
+
+    /// Takes the first value, and waits while there is none. `Maybe::No` once the queue is closed
+    /// and empty, or in another thread than that of the port when nobody else has it any more.
+    fn receive(&self) -> Maybe<T> { port_take(&self.end, Maybe::No<T>(), true) }
+
+    /// Takes the first value if there is one now.
+    fn try_receive(&self) -> Maybe<T> { port_take(&self.end, Maybe::No<T>(), false) }
+
+    fn len(&self) -> i64 { krait_port_len(&self.end) }
+
+    fn is_closed(&self) -> bool { krait_port_is_shut(&self.end) }
+
+    /// Nothing more comes. What is in the queue can still be received.
+    fn close(&self) { krait_port_shut(&self.end); }
+}
+
+/// Runs `work` on another thread, while the tasks of this one go on: for what computes long or
+/// calls C that blocks. What it uses moves to that thread, as with `spawn`, and so does its value
+/// back. A run-time error in it ends the program.
+fn on_thread<T>(work: fn() -> T) -> Task<T> {
+    let port: Port<T> = Port::new(1);
+    let to = port.clone();
+    let thread = spawn(|| { to.send(work()); });
+    async {
+        thread.await;
+        match port.try_receive() {
+            Maybe::Yes(x) => x,
+            Maybe::No => no_entry(0),
+        }
     }
 }
 

@@ -1,0 +1,12 @@
+// A port that only this thread has is no reason to wait.
+mod std;
+use std::result::Maybe;
+use std::task::Port;
+
+fn main() {
+    let port: Port<i64> = Port::new(4);
+    let to = port.clone();
+    let t = spawn(|| { to.send(1); });
+    join(t);
+    while let Maybe::Yes(x) = port.receive() { println(x); }
+}

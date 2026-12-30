@@ -960,7 +960,8 @@ fn main() {
 `clone()` of the inbox can send several, such as how far it is. They are handled in this order, before the next frame. A task that is
 started before `run_with` can send some, too. When the window is closed, `run_with` returns, and the tasks go on as those of any program: until `main`
 returns. An error in a task ends the program, unless in an [`attempt`](#stdtask). Computing that takes long stops the window, also in a
-task: let it `std::task::pause()` now and then. An answer may come when nobody wants it any more. For that keep a number in the
+task: put it on a thread, as in `inbox.send_later({ let task = on_thread(|| -> i64 { count(path) }); async { Msg::Counted(task.await) } })`, or
+let it `std::task::pause()` now and then. An answer may come when nobody wants it any more. For that keep a number in the
 model, give it to the task, and compare it with that in the message.
 
 | Function of `std::ui::test` | Meaning |
@@ -1288,12 +1289,18 @@ bounds in `main`: index 2 out of bounds for array of length 2 (tasks.kr:33)
 | `c.receive() -> Maybe<T>` | takes the first value, and waits while there is none. `Maybe::No` once it is closed and empty |
 | `c.try_receive() -> Maybe<T>` | takes a queued value immediately. An empty channel gives `Maybe::No` |
 | `c.close()`, `c.is_closed() -> bool`, `c.len() -> i64` | nothing more can be sent; whether that is so; how many values are in it |
+| `on_thread(work: fn() -> T) -> Task<T>` | runs `work` on another [thread](#concurrency), and gives a task for its value |
+| `Port::new(room: i64) -> Port<T>` | a queue between [threads](#ports), for 1 to 16,777,216 values. `clone` gives another handle, which can go to a thread or to C |
+| `p.send(value: T) -> bool` | puts a value at the end, from any thread. It never waits: false if the queue is full or closed |
+| `p.send_waiting(value: T) -> bool` | the same, but waits while the queue is full |
+| `p.receive() -> Maybe<T>`, `p.try_receive() -> Maybe<T>` | as those of a `Channel` |
+| `p.close()`, `p.is_closed() -> bool`, `p.len() -> i64` | as those of a `Channel`, from any thread |
 
 - `sleep_ms`, the connections of `std::net`, `std::tls` and `std::http`, input that is not there yet
   ([`Reader`](#stdio), `read_line`, `stdin_read_all`), and `.await` on a [thread](#concurrency) and on
   [Python and JavaScript](INTEROP.md#waiting) let other tasks go on. `join`, `exec`, reading
-  files and calls of C do not: they stop the whole thread. Put such a call into `spawn(|| { .. })`, and
-  `.await` that ([SPEC.md](SPEC.md#concurrency)).
+  files and calls of C do not: they stop the whole thread. Give such a call to `on_thread`, or put it into
+  `spawn(|| { .. })` and `.await` that ([SPEC.md](SPEC.md#concurrency)).
 - A task has a stack of 1 MB, of which only what it uses takes memory. Recursion that is deeper ends the
   program, also in an `attempt`.
 - An error in `work` gives back what it had in use, such as memory and connections, and stops the tasks
@@ -1306,12 +1313,54 @@ bounds in `main`: index 2 out of bounds for array of length 2 (tasks.kr:33)
   wait. After an error in both, the first one counts. An error that ends the program runs no cleanup, and
   neither does one in a [C library](INTEROP.md).
 - When every task waits for another one, the `attempt` that began last has the error.
-- Tasks, `Shared` and `Channel` stay on their thread. Nothing here goes from one thread to another.
+- Tasks, `Shared` and `Channel` stay on their thread. Only a [`Port`](#ports) goes from one to another.
 - An ordinary `Task<T>` runs until it ends. Use a channel to combine results from several tasks.
 - Tasks are the same in the interpreter, also on Windows. It has no sockets, and no Python or JavaScript to
   wait for.
 
 The rules of the language are in [SPEC.md](SPEC.md#tasks).
+
+### Ports
+
+A `Port<T>` is a queue between threads. While a task waits at one, the others go on, and the thread uses no
+processor when there are none:
+
+```krait
+mod std;
+use std::result::Maybe;
+use std::task::{on_thread, Port};
+
+fn main() {
+    let steps: Port<i64> = Port::new(16);
+    let to = steps.clone();
+    let t = spawn(|| {
+        for i in 1..4 { to.send(i * 100); }     // where it is, while it computes
+        to.close();
+    });
+    while let Maybe::Yes(n) = steps.receive() { println("at", n); }
+    join(t);
+
+    let words = str_from("a thread for one value");
+    let task = on_thread(|| -> i64 { words.len() });
+    println(task.await);
+}
+```
+
+- What is sent moves to the other thread, or is copied whole if something else has a part of it, as with `spawn`. It can
+  be all that a thread can be given: no task, no `Channel` and no handle of C (`E_THREAD`). A port can go through a port.
+- C sends from its own threads, with the functions of [`krait_port.h`](INTEROP.md#messages-from-other-threads).
+- `receive` ends with `close`. A thread that was given a port is done as well when nobody else has it any more: its
+  `receive` gives `Maybe::No` then, and `send_waiting` false. On the thread that made the port that is a deadlock, unless
+  something else goes on: `E_RUNTIME_DEADLOCK`. As long as another thread or C has it, waiting is no deadlock.
+- `on_thread` takes a closure as `spawn` does, and that cannot borrow. An error in it ends the program.
+- An error that an `attempt` catches first waits for the threads that borrow from the functions that it leaves. One of those
+  that waits at a port never ends then, as nobody serves it: give a thread that waits what it owns, such as a `clone()`.
+- After 61 values that were there at once the other tasks have a turn.
+- A port has a lock, so within one thread a `Channel` is faster: 10 to 12 ns for a number, against 62 to 74 ns through a port, also from another
+  thread (`krait run benchmarks/ports.kr` twice on an Apple M5 Pro that had much else to do, each the best of five rounds). Waking a
+  thread that sleeps takes microseconds, and `on_thread` starts one each time, so it is for work of a millisecond or more.
+- The interpreter runs a thread where it starts, so what that sends always has room, and it cannot wait for something that is sent
+  later (`E_RUNTIME_UNSUPPORTED`). A program does the same there if it does not depend on how fast its threads are.
 
 ### Cooperative task scopes
 

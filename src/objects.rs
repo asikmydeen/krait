@@ -12,6 +12,7 @@ use std::time::Duration;
 /// Headers that a source file can include, by these names: what Krait offers to C. They are found last, so a
 /// package can have its own. The files are in `runtime/include/`.
 pub const HEADERS: &[(&str, &str)] = &[
+    ("krait_port.h", crate::codegen_c::port::HEADER),
     #[cfg(test)]
     ("krait_sample.h", "#define KRAIT_SAMPLE 42\n"),
 ];
@@ -65,10 +66,7 @@ pub fn home(root: &Path) -> PathBuf {
 }
 
 /// The folder with `HEADERS`.
-fn shipped(root: &Path) -> std::io::Result<Option<PathBuf>> {
-    if HEADERS.is_empty() {
-        return Ok(None);
-    }
+fn shipped(root: &Path) -> std::io::Result<PathBuf> {
     let home = root.join("include");
     let dir = home.join(&sha256(format!("{HEADERS:?}").as_bytes())[..16]);
     if !dir.is_dir() {
@@ -82,12 +80,12 @@ fn shipped(root: &Path) -> std::io::Result<Option<PathBuf>> {
             if !dir.is_dir() { return Err(e); }
         }
     }
-    Ok(Some(dir))
+    Ok(dir)
 }
 
 /// Flags that let a source file find them; none if there is no cache to put them.
 pub fn include_flags() -> Vec<String> {
-    let dir = cache::root().and_then(|root| shipped(&root).ok().flatten());
+    let dir = cache::root().and_then(|root| shipped(&root).ok());
     dir.map_or(Vec::new(), |d| vec!["-idirafter".to_string(), d.display().to_string()])
 }
 
@@ -127,7 +125,8 @@ pub fn compile(cc: &Path, toolchain: Option<&str>, flags: &[String], code: &Code
     let since = inputs::begin(&work.0);
     let mut cmd = Command::new(cc);
     cmd.args(flags);
-    if let (Code::File(_), Some(dir)) = (code, shipped(&root).map_err(denied)?) {
+    if let Code::File(_) = code {
+        let dir = shipped(&root).map_err(denied)?;
         cmd.arg("-idirafter").arg(dir);
     }
     cmd.arg("-c").arg(&source).arg("-o").arg(&made).args(["-MD", "-MT", "o", "-MF"]).arg(&rule);

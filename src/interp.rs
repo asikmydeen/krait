@@ -16,6 +16,7 @@ use std::io::Write;
 
 mod disk;
 mod input;
+mod port;
 pub mod tasks;
 
 use input::{Ask, Input};
@@ -73,6 +74,8 @@ pub enum Value {
     /// The `Handle` and the `Line` of `std::task`.
     Task(Rc<tasks::Handle>),
     Line(tasks::Queue),
+    /// Its `PortEnd`: all threads of the program have the same one here.
+    Port(Rc<port::Port>),
     /// The `Input` of `std::io`.
     Input(input::Shared),
     Unit,
@@ -123,6 +126,12 @@ impl Value {
             Value::Enum(e) => {
                 Value::Enum(Rc::new(EnumData { name: e.name.clone(), variant: e.variant.clone(), payload: all(&e.payload) }))
             }
+            // `std::task::on_thread` gives its closure on to `spawn`.
+            Value::Closure(c) => {
+                let mut c = (**c).clone();
+                c.captured.iter_mut().for_each(|(_, v)| *v = v.with_own_storage());
+                Value::Closure(Rc::new(c))
+            }
             v => v.clone(),
         }
     }
@@ -150,6 +159,7 @@ impl Clone for Value {
             Value::Thread(id) => Value::Thread(*id),
             Value::Task(t) => Value::Task(t.clone()),
             Value::Line(l) => Value::Line(l.clone()),
+            Value::Port(p) => Value::Port(p.clone()),
             Value::Input(i) => Value::Input(i.clone()),
             Value::Unit => Value::Unit,
         }
@@ -171,7 +181,7 @@ impl Value {
             Value::Closure(_) => "closure",
             Value::Buffer(_) => "Buffer",
             Value::CStr(_) => "CStr",
-            Value::Ptr(_) | Value::Task(_) | Value::Line(_) | Value::Input(_) => "Ptr",
+            Value::Ptr(_) | Value::Task(_) | Value::Line(_) | Value::Port(_) | Value::Input(_) => "Ptr",
             Value::Tuple(_) => "tuple",
             Value::Thread(_) => "Thread",
             Value::Unit => "()",
@@ -244,7 +254,7 @@ impl Value {
             Value::Closure(_) => "<closure>".to_string(),
             Value::Ptr(p) => format!("0x{:x}", p),
             Value::Thread(n) => format!("<thread {}>", n),
-            Value::Task(_) | Value::Line(_) => "<task>".to_string(),
+            Value::Task(_) | Value::Line(_) | Value::Port(_) => "<task>".to_string(),
             Value::Input(_) => "<input>".to_string(),
             Value::Unit => "()".to_string(),
         };
@@ -587,7 +597,7 @@ fn render_format(tmpl: &[u8], args: &[&[u8]]) -> Result<Vec<u8>, &'static str> {
 #[cfg(unix)]
 /// Whether `call_extern` or `Interp::input` has an implementation of this C function.
 pub fn knows_extern(symbol: &str) -> bool {
-    symbol.starts_with("krait_input_") || symbol.starts_with("krait_disk_") || matches!(symbol, "krait_dir_entries" | "krait_app_folder")
+    symbol.starts_with("krait_input_") || symbol.starts_with("krait_port_") || symbol.starts_with("krait_disk_") || matches!(symbol, "krait_dir_entries" | "krait_app_folder")
         || matches!(
             symbol,
             "atan2" | "hypot" | "cbrt" | "exp" | "log" | "log10" | "ceil" | "round" | "trunc" | "fmod" | "copysign" | "fmin" | "fmax" | "atoi"
@@ -620,6 +630,9 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Value> {
         return Some(text(Vec::new()));
     }
     if symbol.starts_with("krait_disk_") { return disk::call(symbol, args); }
+    if symbol.starts_with("krait_port_") {
+        return port::call(symbol, args);
+    }
     let num = |i: usize| -> Option<f64> {
         match args.get(i) {
             Some(Value::Int(n)) => Some(*n as f64),
@@ -1064,6 +1077,8 @@ pub struct Interp<'a> {
     codes: Vec<Rc<Code<'a>>>,
     code_at: FnvMap<usize, usize>,
     next_thread: i64,
+    /// So many threads have started that are not done: each inside of the one before.
+    threads: usize,
     clock: Rc<Clock>,
     waits: Rc<tasks::Waits>,
     stdin: input::Shared,
@@ -1139,6 +1154,7 @@ impl<'a> Interp<'a> {
             codes: Vec::new(),
             code_at: FnvMap::default(),
             next_thread: 0,
+            threads: 0,
             clock: Rc::new(Clock::new()),
             waits: Rc::new(tasks::Waits::of(program, checked)),
             stdin: Rc::new(RefCell::new(Input::stdin())),
@@ -2266,7 +2282,7 @@ impl<'a> Interp<'a> {
                 other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
             },
             // To or from an `extern type`.
-            _ if matches!(v, Value::Ptr(_) | Value::Closure(_) | Value::Task(_)) => Ok(v),
+            _ if matches!(v, Value::Ptr(_) | Value::Closure(_) | Value::Task(_) | Value::Port(_)) => Ok(v),
             t => Err(self.err(span, ErrorKind::NativeOnly, format!("casts to `{}` are not supported yet", t))),
         }
     }
@@ -2521,6 +2537,9 @@ impl<'a> Interp<'a> {
                     Some(e) => self.attempt(cleanup, span).and(Err(e)),
                     None => self.invoke_closure(cleanup.clone(), &[], &mut Env::new(), span).map(|_| Value::Unit),
                 }
+            }
+            ("port_new" | "port_send" | "port_take", args) => {
+                port::builtin(name, args, self.threads > 0).ok_or_else(|| self.err(span, ErrorKind::Type, format!("`{name}` is for `std::task::Port` alone")))
             }
             ("null_ptr", []) => Ok(Value::Ptr(0)),
             ("ptr_offset", _) | ("ptr_read_i64", _) | ("ptr_read_ptr", _) | ("ptr_read_str", _) | ("buffer_ptr", _) => {
@@ -3059,7 +3078,9 @@ impl<'a> Interp<'a> {
         }
         let (data, code) = self.closure(&f, span)?;
         let attempts = std::mem::take(&mut self.own.attempts);
+        self.threads += 1;
         let result = if code.waits { self.take_turns(tasks::Work::Closure(f, span)) } else { self.run_closure(&data, &code, Vec::new(), span) };
+        self.threads -= 1;
         self.own.attempts = attempts;
         // An `attempt` around it is on this thread, and an error there ends the program.
         result.map_err(|e| RuntimeError { elsewhere: true, ..e })?;

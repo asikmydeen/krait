@@ -199,7 +199,7 @@ pub fn effect_of(name: &str) -> Option<&'static str> {
         "krait_task_errand" => "threads",
         n if n.starts_with("krait_py_") => "python",
         n if n.starts_with("krait_js_") => "javascript",
-        n if n.starts_with("krait_task_") => return None,
+        n if n.starts_with("krait_task_") || n.starts_with("krait_port_") || n == "krait_ports_rung" => return None,
         // Of `net.c`, what is about no connection. All that is not listed counts as one.
         "krait_net_file_open" | "krait_net_folder" => "files",
         "krait_net_fork" | "krait_net_kill" | "krait_net_ended" | "krait_net_quit" | "krait_net_lifeline" | "krait_net_let_go" | "krait_net_signals" | "krait_net_signals_end" => "process",
@@ -230,7 +230,7 @@ fn fails_as(symbol: &str) -> &'static [&'static str] {
         // A stack for the task can be too much for the system.
         "krait_task_start" | "krait_task_attempt" => &["unsupported"],
         "krait_task_join" | "krait_task_join_for" => &["deadlock"],
-        "krait_task_line_wait" => &["deadlock"],
+        "krait_task_line_wait" | "krait_port_get" | "krait_port_put" => &["deadlock"],
         "krait_task_check" => &["task"],
         "krait_read_line" | "krait_stdin_read_all" => &["unsupported"],
         // Two tasks that wait for the same thing at one connection.

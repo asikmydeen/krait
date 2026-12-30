@@ -92,6 +92,8 @@ EFFECTS = [
     ('let r = std::http::Response::text("x").with_header("A", "b");', ""),
     ('let f = std::http::Router::new();', ""),
     ('let t = async { 1 }; t.await;', ""),
+    ('let p: std::task::Port<i64> = std::task::Port::new(1); p.send(1); let x = p.receive();', ""),
+    ('let n = std::task::on_thread(|| -> i64 { 1 }).await;', "threads"),
 ]
 
 

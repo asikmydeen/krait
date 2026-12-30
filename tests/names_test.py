@@ -57,6 +57,7 @@ VALUES = {
     "number": "2", "i64": "1", "f64": "1.5", "bool": "true", "str": '"text"', "String": 'str_from("text")',
     "Ptr": "null_ptr()", "Buffer<T>": "b", "T": "7", "[String; N]": '[str_from("a")]', "fn()": "|| { }",
     "Buffer<u8>": 'str_bytes("a")', "Thread": "spawn(|| { })", "Vec, array or text": "[1, 2]", "values, ...": "1", "K": '"key"',
+    "Maybe<T>": "std::result::Maybe::No<i64>()", "&PortEnd": "&p.end",
 }
 
 
@@ -73,8 +74,9 @@ def signatures():
         args = [VALUES[t.split(" = ")[0]] for t in takes]
         if name == "format":
             args[0] = '"{}"'
-        result = {"number": "i64", "T": "i64", "V": "i64", "Buffer<T>": "Buffer<i64>"}.get(ret, ret)
+        result = {"number": "i64", "T": "i64", "V": "i64", "Buffer<T>": "Buffer<i64>", "Maybe<T>": "std::result::Maybe<i64>"}.get(ret, ret)
         start = "let mut b: Buffer<i64> = buffer_filled(2, 0); " if "b" in args else ""
+        start += "let p: std::task::Port<i64> = std::task::Port::new(1); " if "&p.end" in args else ""
         call = f"{name}({', '.join(args)})"
         if result == "Thread":
             call = f"let t: Thread = {call}; join(t)"

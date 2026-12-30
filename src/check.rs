@@ -10,6 +10,7 @@ mod keeps;
 mod names;
 mod open;
 mod origin;
+pub mod port;
 pub use foreign::Known;
 use open::{applied, owner, pinned, unexpanded};
 
@@ -361,6 +362,9 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("monotonic_ms", "() -> i64"),
     ("no_entry", "(key: K) -> V"),
     ("null_ptr", "() -> Ptr"),
+    ("port_new", "(room: i64, none: Maybe<T>) -> Ptr"),
+    ("port_send", "(end: &PortEnd, x: T, waits: bool) -> bool"),
+    ("port_take", "(end: &PortEnd, none: Maybe<T>, waits: bool) -> Maybe<T>"),
     ("pow", "(x: f64, y: f64) -> f64"),
     ("print", "(values, ...)"),
     ("println", "(values, ...)"),
@@ -409,7 +413,7 @@ pub fn is_builtin(name: &str) -> bool {
 }
 
 const BUILTINS_OF_ANY_TYPE: &[&str] =
-    &["print", "println", "len", "pow", "abs", "min", "max", "format", "hash", "no_entry", "buffer_filled", "buffer_empty", "buffer_grow", "buffer_len", "buffer_owns", "buffer_get", "buffer_set", "buffer_ptr"];
+    &["print", "println", "len", "pow", "abs", "min", "max", "format", "hash", "no_entry", "buffer_filled", "buffer_empty", "buffer_grow", "buffer_len", "buffer_owns", "buffer_get", "buffer_set", "buffer_ptr", "port_new", "port_send", "port_take"];
 
 /// A list of bytes.
 pub const BYTES: &str = "std::vec::Vec<u8>";
@@ -2314,6 +2318,7 @@ impl<'a> FnCtx<'a> {
             "buffer_filled" | "buffer_grow" | "buffer_len" | "buffer_owns" | "buffer_get" | "buffer_set" => {
                 return self.buffer_builtin(name, args, span)
             }
+            "port_new" | "port_send" | "port_take" => return self.port_builtin(name, args, span),
             "env" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
             "spawn" => {
                 if let Some(a) = args.first() {
@@ -2328,29 +2333,14 @@ impl<'a> FnCtx<'a> {
                 if let Some(ExprKind::Var(n)) = args.first().map(|a| &a.kind) {
                     if self.lookup(n).is_some() {
                         let ty = Type::Fn(Vec::new(), Box::new(Type::Unit));
-                        self.thread_values.push(ThreadValue { span, what: format!("`{}`", n), ty });
+                        self.thread_values.push(ThreadValue { span, what: format!("`{}`", n), ty, within: String::new() });
                     }
                 } else if let Some(a) = args.first().filter(|a| !matches!(a.kind, ExprKind::Closure(_))) {
                     let ty = Type::Fn(Vec::new(), Box::new(Type::Unit));
-                    self.thread_values.push(ThreadValue { span: a.span, what: "this".to_string(), ty });
+                    self.thread_values.push(ThreadValue { span: a.span, what: "this".to_string(), ty, within: String::new() });
                 }
-                // Two threads must not both write through one `&mut`.
-                if let Some(ExprKind::Closure(cl)) = args.first().map(|a| &a.kind) {
-                    // It is no value: only the thread has it.
-                    self.closures.pop();
-                    for n in crate::ast::free_vars(&cl.body, &cl.params) {
-                        let Some(ty) = self.lookup(&n).map(|v| v.ty.clone()) else { continue };
-                        if let Type::Ref(_, false) = ty {
-                            self.thread_reads.push((&args[0] as *const Expr as usize, n.clone()));
-                        }
-                        let ty = if let Type::Ref(x, _) = ty { *x } else { ty };
-                        self.thread_values.push(ThreadValue { span: args[0].span, what: format!("`{}`", n), ty });
-                        if let Some(v) = self.lookup_mut(&n) {
-                            if matches!(v.ty, Type::Ref(_, true)) {
-                                v.moved = v.moved.or(Some(args[0].span));
-                            }
-                        }
-                    }
+                if let Some(a) = args.first() {
+                    self.thread_closure(a);
                 }
                 return t;
             }
@@ -2402,6 +2392,9 @@ impl<'a> FnCtx<'a> {
                     self.err(span, self.wrong_count_for(name, sig.params.len(), args.len()));
                 }
                 self.call_args(name, self.decls.get(name).copied(), &sig.params, &sig.ret, args);
+                if let ([work], true) = (args, port::is_on_thread(name)) {
+                    self.on_thread(work);
+                }
                 sig.ret
             }
         }
@@ -4425,7 +4418,7 @@ impl Drafts {
         let all: Vec<&Typed> = functions(program).filter_map(|f| self.0.get(&f.name)).collect();
         draft.string_methods = all.iter().flat_map(|t| &t.infers.string_methods).map(|(k, m)| (*k, *m)).collect();
         functions(program).for_each(|f| of_program(f, registry, &mut checked, &mut errors));
-        between_threads(all.iter().copied(), &checked, &mut errors);
+        between_threads(all.iter().copied(), program, &checked, &mut errors);
         draft.is_right = errors.is_empty() && functions(program).any(|f| f.name == "main") && all.iter().all(|t| t.errors.is_empty());
         draft
     }
@@ -4483,7 +4476,7 @@ pub fn check(program: &Program, registry: &crate::mono::TraitRegistry) -> Result
     let asked = crate::cores::each_waiting(&open, |i| judged(fns[*i], &whole, &grounds, &found[*i].0, true));
     open.into_iter().zip(asked).for_each(|(i, proofs)| found[i].1 = proofs);
     let mut threads = Vec::new();
-    between_threads(found.iter().map(|(t, _)| t), &checked, &mut threads);
+    between_threads(found.iter().map(|(t, _)| t), program, &checked, &mut threads);
     let blamed = if found.iter().all(|(t, _)| t.errors.is_empty()) { Default::default() } else { blame(fns.iter().map(|f| f.name.as_str()).zip(found.iter().map(|(t, _)| t)), registry) };
     for (f, (types, proofs)) in fns.iter().zip(found) {
         of_program(f, registry, &mut checked, &mut errors);
@@ -4729,10 +4722,10 @@ fn tables(program: &Program, registry: &crate::mono::TraitRegistry) -> (Checked,
                 let ours = crate::codegen_c::in_runtime(f.c_symbol.as_ref().unwrap_or(&f.name));
                 let text = |t: &Type| ours && (matches!(t, Type::Str | Type::String) || matches!(t, Type::Ref(t, true) if **t == Type::String));
                 for (pname, pty) in &f.params {
-                    if !is_ffi_scalar(pty) && !points_at_extern_struct(pty) && (!text(pty) || *pty == Type::String) {
+                    if !is_ffi_scalar(pty) && !points_at_extern_struct(pty) && !port::for_c(pty) && (!text(pty) || *pty == Type::String) {
                         let hint = match pty {
                             Type::Named(n) if opaque.contains_key(n) => format!("; take `&{}`, since Krait keeps the value and frees it", n),
-                            t => names::for_c(t),
+                            t => port::hint(t).unwrap_or_else(|| names::for_c(t)),
                         };
                         errors.push(CheckError {
                             span: f.span,
@@ -4839,7 +4832,7 @@ fn of_program(f: &FnDecl, registry: &crate::mono::TraitRegistry, checked: &mut C
 }
 
 /// What the functions give to threads, now that every closure of the program is known.
-fn between_threads<'t>(all: impl Iterator<Item = &'t Typed> + Clone, checked: &Checked, errors: &mut Vec<CheckError>) {
+fn between_threads<'t>(all: impl Iterator<Item = &'t Typed> + Clone, program: &Program, checked: &Checked, errors: &mut Vec<CheckError>) {
     let all = all.filter(|t| !t.unfinished);
     if all.clone().all(|t| t.thread_values.is_empty()) {
         return;
@@ -4847,7 +4840,8 @@ fn between_threads<'t>(all: impl Iterator<Item = &'t Typed> + Clone, checked: &C
     let closures: Vec<(Type, Vec<Type>)> = all.clone().flat_map(|t| t.closures.iter().cloned()).collect();
     for v in all.flat_map(|t| &t.thread_values) {
         if let Some(problem) = hidden_from_threads(&v.ty, checked, &closures, &mut Vec::new()) {
-            errors.push(CheckError { span: v.span, msg: format!("cannot give {} to a thread: {}", v.what, problem) });
+            let span = if v.within.is_empty() { v.span } else { port::called_from(program, &v.within).unwrap_or(v.span) };
+            errors.push(CheckError { span, msg: format!("cannot give {} to a thread: {}", v.what, problem) });
         }
     }
 }
@@ -5120,6 +5114,8 @@ struct ThreadValue {
     span: Span,
     what: String,
     ty: Type,
+    /// The function of the library that gives it, if the error belongs to who calls that.
+    within: String,
 }
 
 /// Storage is separated between threads by its type, so nothing may hide it.
@@ -5130,6 +5126,7 @@ fn hidden_from_threads(t: &Type, checked: &Checked, closures: &[(Type, Vec<Type>
     }
     seen.push(t.clone());
     match t {
+        Type::Named(n) if n == port::PORT_END => None,
         Type::Named(n) if n.starts_with("std::task::") && checked.opaque.contains_key(n) => Some("tasks and what they share stay on the thread that made them; give the thread a value that it can own".to_string()),
         Type::Named(n) if n == "std::io::Input" => Some("a `Reader` stays on the thread that made it; make it in the new one".to_string()),
         Type::Named(n) if checked.opaque.contains_key(n) => Some(format!("a `{}` stays on the thread that made it", n)),

@@ -1,0 +1,25 @@
+true true true false 3
+1 2 true 2
+3 5 none
+false false none true 0
+5
+began
+no. 0 at 0
+no. 1 at 10
+no. 2 at 20
+ended after 3
+sends 0 true
+sends 1 true
+a has word 0
+a has word 1
+sends 2 true
+sends 3 true
+a has word 2
+a has word 3
+sends 4 true
+sends 5 true
+a has word 4
+a has word 5
+6 false
+124750 5
+an answer

@@ -35,6 +35,7 @@ krait build math.kr -o math --link m
 | `&T` / `&mut T` where `T` is an `extern struct` | `const T*` / `T*` |
 | `&T` / `&mut T` / a returned `T` where `T` is an [`extern type`](#handles) | `void*` / `void**` / `void*` |
 | `fn(...) -> ...` | C function pointer (callback) |
+| `&Port<i64>`, `&Port<f64>`, `&Port<String>` | `krait_port *` of [`krait_port.h`](INTEROP.md#messages-from-other-threads) |
 | `extern struct` as return type | returned by value |
 
 Krait's integer values are 64-bit internally; the generated prototypes use the
@@ -315,7 +316,8 @@ Limitations of callbacks: the closure is stored in a static slot before the call
 so a callback must not be invoked asynchronously after the extern call returns,
 and recursive/re-entrant callbacks of the same call site are not supported.
 C can call it only on the thread that gave it to C, also one that the program started with `spawn`. On
-another thread the closure does not run, and the program stops with `E_RUNTIME_UNSUPPORTED`.
+another thread the closure does not run, and the program stops with `E_RUNTIME_UNSUPPORTED`. From there it can send
+to a [`Port`](INTEROP.md#messages-from-other-threads).
 Callback arguments are raw pointers; use `ptr_read_i64`, `ptr_read_ptr`,
 `ptr_read_str` and `ptr_offset` to read them.
 

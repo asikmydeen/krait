@@ -832,6 +832,83 @@ also checks full-width unsigned values and an extern struct.
 The same works for C++ (`extern "C"`), Zig (`export fn`), Swift
 (`@_cdecl`), Go (`//export` with cgo) and Objective-C.
 
+### Messages from other threads
+
+A library with threads of its own, such as a player or something that watches a folder, cannot call a function of Krait from
+them. It sends to a [`Port`](STDLIB.md#ports) instead, and a task of the program receives:
+
+```krait
+mod std;
+use std::result::Maybe;
+use std::task::Port;
+
+extern fn clock_start(to: &Port<i64>, ms: i64);
+
+fn main() {
+    let ticks: Port<i64> = Port::new(64);
+    clock_start(&ticks, 100);
+    while let Maybe::Yes(n) = ticks.receive() { println("tick", n); }
+}
+```
+
+```c
+#include "krait_port.h"
+#include <pthread.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+typedef struct { krait_port *to; int64_t ms; } ticker;
+
+static void *run(void *p) {
+    ticker *c = p;
+    for (int64_t n = 1; n <= 3; n++) { usleep((useconds_t)(c->ms * 1000)); krait_port_send_i64(c->to, n); }
+    krait_port_close(c->to);
+    krait_port_drop(c->to);
+    free(c);
+    return NULL;
+}
+
+void clock_start(krait_port *to, int64_t ms) {
+    ticker *c = malloc(sizeof *c);
+    pthread_t thread;
+    c->to = krait_port_keep(to);        /* or it is gone when the program drops it */
+    c->ms = ms;
+    pthread_create(&thread, NULL, run, c);
+    pthread_detach(thread);
+}
+```
+
+`krait run clock.kr --cc-flags clock.c` builds both. In Objective-C it is the same:
+
+```objc
+void player_start(krait_port *to) {
+    krait_port *port = krait_port_keep(to);
+    [NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemDidPlayToEndTimeNotification object:nil queue:nil
+        usingBlock:^(NSNotification *n) { krait_port_send_text(port, [n.name UTF8String], -1); }];
+}
+```
+
+| Function | What it does |
+|---|---|
+| `krait_port *krait_port_keep(krait_port *port)` | keeps the port, and returns it. An `extern fn` has it only for the call |
+| `void krait_port_drop(krait_port *port)` | the other half, once for each time that it was kept |
+| `bool krait_port_send_i64(port, int64_t value)` | sends to a `Port<i64>` |
+| `bool krait_port_send_f64(port, double value)` | sends to a `Port<f64>` |
+| `bool krait_port_send_text(port, const char *text, int64_t length)` | sends a copy of so many bytes to a `Port<String>`, or of all before the first NUL if `length` is negative |
+| `void krait_port_close(port)` | nothing more comes: `receive` gives `Maybe::No` after what is in the queue |
+| `bool krait_port_is_closed(port)` | whether nobody gets what is sent any more, because it was closed or the program has dropped it. Then a thread can stop |
+
+- All of them can be called from any thread, also from the one of the program during a call.
+- Sending never waits for the program. It gives false, and nothing happens, if the queue is full or closed, or the program has
+  dropped its port. Numbers allocate nothing. There is a lock, held for a copy of the value and, if the program
+  sleeps, for the call of the system that wakes it.
+- The first value wakes a task that waits.
+- Several kinds of messages: one port for each, or a `Port<String>`. A function for the wrong type stops the program (`E_RUNTIME_TYPE`).
+- While C keeps a port, a program that waits for it is no deadlock. After the last `krait_port_drop` it can be one.
+- Files in `sources` of `krait.toml` and in `--cc-flags` find `krait_port.h` by themselves. For C that is built in another
+  way, copy [`runtime/include/krait_port.h`](../runtime/include/krait_port.h), or declare the functions as in the table.
+- A library that is made with `--lib` cannot have ports, as it cannot have tasks.
+
 ## Calling Krait from other languages
 
 `krait build geo.kr --lib` writes `geo.dylib` (`libgeo.so` on Linux), `geo.h` and
@@ -940,6 +1017,7 @@ VoiceOver navigation and a general widget library have separate requirements.
 | Python objects, conversions, functions, errors, waiting, threads | `tests/native/python_*.kr` |
 | JavaScript objects, conversions, functions, errors, waiting | `tests/native/javascript_*.kr`, `tests/native/python_javascript.kr` |
 | Errors with their places | `tests/native_fail/`, `tests/fail/python_*.kr`, `tests/fail/javascript_*.kr` |
+| Ports that C sends to | `tests/native/port_*.kr`, `tests/native_fail/port_*.kr` |
 | C interface, callbacks, `krait bind` | `tests/pass/ffi.kr`, `tests/pass/cstr.kr`, `tests/native/sqlite3.kr`, `tests/native/sqlite_cb.kr`, `tests/native/cstruct.kr` |
 | Libraries for C and Python | `tests/library/` |
 | Rust: values, types, closures, type parameters, waiting | `tests/native/rust_*.kr`, `tests/native_fail/rust_*.kr`, `tests/fail/rust_*.kr` |

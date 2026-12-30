@@ -2,11 +2,12 @@
 """Random programs with tasks, in the interpreter and natively.
 
 Tasks start tasks, wait for each other, for channels and for timers, use variables of others, fail
-inside and outside of `attempt`, and clean up. Which one goes on is decided twice, in
+inside and outside of `attempt`, and clean up. They also send to ports, from threads as well: those are joined
+at once, as only then both send in the same order. Which one goes on is decided twice, in
 `runtime/task.c` and in `src/interp/tasks.rs`, so what the program prints, how it ends and with
 which error have to be the same. Both have a clock that passes only while every task waits.
 
-With --web the same programs also run as those of a page do, in Node.js, where that is possible.
+With --web such programs also run as those of a page do, in Node.js, and have no threads.
 
 usage: python3 tests/task_fuzz.py [--runs N] [--seed S] [--keep DIR] [--web]
 """
@@ -28,10 +29,11 @@ import node
 
 HEAD = """mod std;
 use std::result::{Maybe, Result};
-use std::task::{attempt, finally, pause, Channel, Shared, Task};
+use std::task::{attempt, finally, pause, Channel, Port, Shared, Task};
+use std::vec::Vec;
 
-struct World { a: Channel<i64>, b: Channel<i64>, n: Shared<i64> }
-impl World { fn clone(&self) -> World { World { a: self.a.clone(), b: self.b.clone(), n: self.n.clone() } } }
+struct World { a: Channel<i64>, b: Channel<i64>, n: Shared<i64>, p: Port<i64>, q: Port<Vec<String>> }
+impl World { fn clone(&self) -> World { World { a: self.a.clone(), b: self.b.clone(), n: self.n.clone(), p: self.p.clone(), q: self.q.clone() } } }
 struct Pair { x: i64, v: [i64; 3] }
 struct Held { task: Task<i64>, more: i64 }
 struct Out { r: &mut i64 }
@@ -41,6 +43,8 @@ impl More for Held { fn more(&self) -> i64 { self.more } }
 fn got(m: Maybe<i64>) -> i64 { match m { Maybe::Yes(x) => x, Maybe::No => -1 } }
 fn told(r: Result<i64, String>) { match r { Result::Ok(n) => println("ok", n), Result::Err(e) => println("error", e) } }
 fn at(v: [i64; 3], i: i64) -> i64 { v[i] }
+fn words(n: i64) -> Vec<String> { let mut v = Vec::new(); v.push(int_to_str(n)); v.push(str_from("word")); v }
+fn read(m: Maybe<Vec<String>>) -> i64 { match m { Maybe::Yes(v) => str_parse_int(v[0]) + v.len(), Maybe::No => -2 } }
 fn say(n: i64) -> i64 { println("say", n); n }
 fn eat(t: Task<i64>) { println("eat"); }
 fn give(t: Task<i64>, n: i64) -> i64 { println("give", n); t.await + n }
@@ -59,6 +63,12 @@ impl Pair {
         self.v[i] = { pause(); self.v[i] + k };
         self.x
     }
+}
+"""
+THREADS = """// Only what there is room for: a thread of the interpreter always has some.
+fn from_thread(to: &Port<i64>, room: i64, n: i64, k: i64) {
+    let t = spawn(|| { for i in 0..k { if to.len() < room { to.send(n + i); } } });
+    join(t);
 }
 """
 
@@ -84,11 +94,13 @@ class Scope:
 
 
 class Maker:
-    def __init__(self, r):
+    def __init__(self, r, threads):
         self.r = r
+        self.threads = threads
         self.count = 0
         self.left = r.randrange(15, 90)  # how many statements there may be
         self.functions = []
+        self.room = r.randrange(1, 5)   # of the port for numbers
 
     def name(self, kind):
         self.count += 1
@@ -109,7 +121,7 @@ class Maker:
             return r.choice(simple)
         d = depth - 1
         kinds = {
-            "sum": 5, "try": 3, "receive": 1 if s.first else 2, "async": 4, "say": 2, "value": 2, "if": 2, "index": 3, "add": 1, "later": 2,
+            "sum": 5, "try": 3, "receive": 1 if s.first else 2, "port": 3, "async": 4, "say": 2, "value": 2, "if": 2, "index": 3, "add": 1, "later": 2,
             "fail": 3 if s.caught else 0.2, "await": 6 if s.tasks else 0, "timed": 2 if s.tasks or s.seen else 0,
             "call": 3 if s.calls else 0, "function": 3 if self.functions else 0, "pair": 3 if s.pairs else 0, "give": 2 if s.tasks else 0,
             "held": 1, "finally": 1, "attempt": 1, "part": 3 if s.tasks else 0,
@@ -121,6 +133,9 @@ class Maker:
             return f"got({s.world}.{r.choice('ab')}.try_receive())"
         if kind == "receive":
             return f"got({s.world}.{r.choice('ab')}.receive())"
+        if kind == "port":
+            how = r.choice(["try_receive", "try_receive"] + ["receive"] * (not s.first))
+            return r.choice([f"got({s.world}.p.{how}())", f"got({s.world}.p.{how}())", f"read({s.world}.q.{how}())", f"{s.world}.p.len()"])
         if kind == "say":
             return f"say({self.number(s, d)})"
         if kind == "add":
@@ -263,7 +278,7 @@ class Maker:
     def statement(self, s, depth):
         r, d = self.r, depth - 1
         kinds = {
-            "print": 8, "pause": 5, "sleep": 4, "send": 3 if s.first else 6, "close": 0.3, "set": 2, "let": 5, "pair": 2, "assign": 3 if s.own else 0,
+            "print": 8, "pause": 5, "sleep": 4, "send": 3 if s.first else 6, "post": 5, "thread": 1 if self.threads else 0, "close": 0.3, "set": 2, "let": 5, "pair": 2, "assign": 3 if s.own else 0,
             "match": 1 if s.first else 2, "drop": 1.5 if s.tasks else 0, "own": 6 if s.tasks else 0, "leave": 1 if s.loop else 0,
         }
         if depth > 0:
@@ -278,8 +293,15 @@ class Maker:
         if kind == "send":
             call = f"{s.world}.{r.choice('ab')}.send({self.number(s, d)})"
             return f"println(\"{self.name('sent')}\", {call});" if self.chance(0.4) else call + ";"
+        if kind == "post":
+            way = r.choice(["send", "send", "send_waiting"])
+            port, value = r.choice([("p", self.number(s, d)), ("q", f"words({self.number(s, d)})")])
+            call = f"{s.world}.{port}.{way}({value})"
+            return f"println(\"{self.name('posted')}\", {call});" if self.chance(0.4) else call + ";"
+        if kind == "thread":
+            return f"from_thread(&{s.world}.p, {self.room}, {self.number(s, 0)}, {r.randrange(1, 4)});"
         if kind == "close":
-            return f"{s.world}.{r.choice('ab')}.close();"
+            return f"{s.world}.{r.choice('abpq')}.close();"
         if kind == "set":
             return f"{s.world}.n.set({self.number(s, d)});"
         if kind == "let":
@@ -400,7 +422,7 @@ class Maker:
 
     def program(self):
         r = self.r
-        text = HEAD
+        text = HEAD + (THREADS if self.threads else "")
         for _ in range(r.randrange(0, 3)):
             f = self.name("fn")
             s = Scope("rw")
@@ -409,7 +431,7 @@ class Maker:
             text += f"fn {f}(rw: &World, n: i64) -> i64 {{ {' '.join(lines)} {self.number(s, 1)} }}\n"
             self.functions.append(f)
         s = Scope("w0")
-        lines = [f"let w0 = World {{ a: Channel::new({r.randrange(1, 4)}), b: Channel::new({r.randrange(1, 3)}), n: Shared::new(0) }};"]
+        lines = [f"let w0 = World {{ a: Channel::new({r.randrange(1, 4)}), b: Channel::new({r.randrange(1, 3)}), n: Shared::new(0), p: Port::new({self.room}), q: Port::new({r.randrange(1, 4)}) }};"]
         lines += ["w0.a.send(5);"] * r.randrange(2)
         s.first = True
         # These keep things going for some time.
@@ -417,6 +439,10 @@ class Maker:
             lines.append("let wa = w0.clone(); async { for i in 0..15 { sleep_ms(2); println(\"takes\", got(wa.a.receive())); } };")
         if self.chance(0.6):
             lines.append("let wb = w0.clone(); async { for i in 0..15 { sleep_ms(3); println(\"brings\", wb.b.send(100 + i)); } };")
+        if self.chance(0.6):
+            lines.append("let wp = w0.clone(); async { for i in 0..15 { sleep_ms(2); println(\"posts\", wp.p.send_waiting(200 + i), wp.q.send(words(i))); } };")
+        if self.chance(0.4):
+            lines.append("let wq = w0.clone(); async { while let Maybe::Yes(x) = wq.p.receive() { println(\"hears\", x, read(wq.q.try_receive())); pause(); } };")
         lines += self.block(s, r.randrange(2, 5), 40)
         lines += [f"println(\"last\", {t}.await);" for t in s.tasks if self.chance(0.7)]
         return text + "fn main() {\n    " + "\n    ".join(lines) + "\n    println(\"end\");\n}\n"
@@ -437,7 +463,7 @@ WEB = ["--opt-level", "1", "--cc-flags", f"-include {ROOT / 'tests/test_clock.h'
 
 
 def one(seed, tmp, web):
-    text = Maker(random.Random(seed)).program()
+    text = Maker(random.Random(seed), not web).program()
     src = Path(tmp) / f"p{seed}.kr"
     src.write_text(text)
     want = run(src, ["--interp"], tmp)

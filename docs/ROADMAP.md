@@ -32,8 +32,8 @@ Verification today: `tests/run.sh` (675 checks, both backends byte-identical),
 `benchmarks/bench.py`.
 
 Still genuinely missing (see the "Not implemented yet" section of SPEC.md):
-channels between threads, stopping a task that does not look at its `CancelToken`, a
-`select` over channels (`Scope::race` takes the first of several jobs), lifetimes for
+stopping a task that does not look at its `CancelToken`, a
+`select` over channels or ports (`Scope::race` takes the first of several jobs), lifetimes for
 returned references, and the mechanized soundness proof for M9.
 
 ## Milestones

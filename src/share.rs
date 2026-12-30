@@ -39,13 +39,13 @@ impl<'a> Sharing<'a> {
     /// Whether a value of type `t` can lead to a `Buffer`, or to code or data
     /// that the type does not tell.
     pub fn has_handle(&self, t: &Type) -> bool {
-        self.finds(t, &mut Vec::new(), &|t| matches!(t, Type::App(..) | Type::Fn(..) | Type::Ptr))
+        self.finds(t, &mut Vec::new(), &|t| matches!(t, Type::App(..) | Type::Fn(..) | Type::Ptr) || matches!(t, Type::Named(n) if n == crate::check::port::PORT_END))
     }
 
-    /// Whether a value of type `t` can lead to a `Buffer`. Function values are
-    /// left out: `spawn` does not take those that hide one.
+    /// Whether a value of type `t` can lead to a `Buffer`, or to a port, of which each thread has an
+    /// end of its own. Function values are left out: `spawn` does not take those that hide one.
     pub fn has_buffer(&self, t: &Type) -> bool {
-        self.finds(t, &mut Vec::new(), &|t| matches!(t, Type::App(..)))
+        self.finds(t, &mut Vec::new(), &|t| matches!(t, Type::App(..)) || matches!(t, Type::Named(n) if n == crate::check::port::PORT_END))
     }
 
     fn finds(&self, t: &Type, seen: &mut Vec<String>, leaf: &dyn Fn(&Type) -> bool) -> bool {

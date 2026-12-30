@@ -11,6 +11,8 @@ pub mod foreign;
 mod fork;
 #[path = "gpu.rs"]
 mod gpu;
+#[path = "port.rs"]
+pub mod port;
 
 use crate::ast::*;
 use crate::check::{arith_result, function_of, Checked};
@@ -409,6 +411,8 @@ pub struct CGen<'a> {
     ending: bool,
     /// Whether code of a closure is being generated.
     in_closure: bool,
+    /// Closures for `std::task::on_thread`, by address: what they take gets storage of its own.
+    for_threads: HashSet<usize>,
     /// Parameters that `ensures` reads when the function returns.
     kept: HashSet<String>,
     /// Payloads, as enum, variant and position, that lead back to their enum.
@@ -425,6 +429,7 @@ pub struct CGen<'a> {
     gpu_family: HashSet<String>,
     /// Whether the program has tasks, so that what waits lets others go on.
     has_tasks: bool,
+    has_ports: bool,
     /// Whether the program catches run-time errors. Such an error leaves functions without
     /// their drops, so all that own something say what to do then: see `owner`.
     unwinds: bool,
@@ -569,6 +574,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         in_main: false,
         ending: false,
         in_closure: false,
+        for_threads: HashSet::new(),
         kept: HashSet::new(),
         boxed: boxed_payloads(program, checked),
         hidden: Vec::new(),
@@ -583,6 +589,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
                 Item::Struct(s) => s.opaque.as_ref().is_some_and(|c| on_tasks(&c.drop)),
                 _ => false,
             }),
+        has_ports: port::has_ports(program),
         unwinds: catches(program),
         held: HashSet::new(),
         failure: None,
@@ -749,7 +756,8 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     let threads = gen.opts.parallel || on_gpu.is_some() || called.contains("spawn");
     // C can call what it is given on a thread of its own.
     let handed = program.items.iter().any(|i| matches!(i, Item::Fn(f) if f.is_extern && f.params.iter().any(|(_, t)| matches!(t, Type::Fn(..)))));
-    let blocks = !threads && gen.reg.langs.is_empty() && gen.opts.library.is_none() && !handed;
+    let ports = gen.has_ports;
+    let blocks = !threads && gen.reg.langs.is_empty() && gen.opts.library.is_none() && !handed && !ports;
     let sole = blocks && externs(program).all(in_runtime);
     let mentions = |name: &str| [&gen.protos, &gen.closures, &gen.workers, &gen.bodies].iter().any(|c| c.contains(name));
     let has_window = mentions("krait_win_");
@@ -761,8 +769,16 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     }
     if gen.has_tasks {
         out.push_str("#define KRAIT_TASKS 1\n");
+        if ports {
+            out.push_str(port::PORTS);
+        }
         out.push_str(TASKS);
         out.push('\n');
+        if ports {
+            out.push_str(port::HEADER);
+            out.push_str(port::RUNTIME);
+            out.push('\n');
+        }
     }
     if mentions("krait_exec(") || mentions("krait_exec_status(") {
         out.push_str(include_str!("../runtime/process.c"));
@@ -2133,7 +2149,7 @@ static void krait_report(const char* kind, const char* fn, const char* msg, int 
 "#;
 
 /// What stops the program when C calls a function of it on a thread that nobody gave it to C on.
-const CALLED_AWAY: &str = "C called this on another thread than the one that gave it to C, the only one where it can run";
+const CALLED_AWAY: &str = "C called this on another thread than the one that gave it to C, the only one where it can run; from there it can send to a `std::task::Port`";
 
 /// Where C finds a closure that it was given, and on which thread. A variable of the thread costs a
 /// call on a Mac, and a program with one thread need not pay that: which one it is on says a register.
@@ -2827,6 +2843,7 @@ fn is_effectful_builtin(name: &str) -> bool {
         "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count" | "env" | "stdin_read_all"
             | "file_exists" | "file_size" | "is_file" | "is_dir" | "remove_file" | "create_dir" | "list_dir" | "file_append"
             | "exec" | "exec_status" | "spawn" | "join" | "thread_await" | "task_start" | "task_attempt" | "task_finally"
+            | "port_new" | "port_send" | "port_take"
     )
 }
 
@@ -2977,7 +2994,7 @@ pub const WINDOW: &str = include_str!("../runtime/window.c");
 
 /// `c` without the parts of the runtime of which `audit` knows what they do.
 pub fn without_runtimes(c: &str) -> String {
-    [TASKS, INPUT, DIRECTORY, DISK, NET, PAGE_NET, PAGE_STORE, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
+    [TASKS, port::HEADER, port::RUNTIME, INPUT, DIRECTORY, DISK, NET, PAGE_NET, PAGE_STORE, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
 }
 
 /// Whether a C function comes with the runtime, in the file that calls it. Such a function
@@ -2988,13 +3005,14 @@ pub fn in_runtime(symbol: &str) -> bool {
 
 /// Whether it needs `task.c`, too.
 fn on_tasks(symbol: &str) -> bool {
-    ["krait_task_", "krait_net_", "krait_tls_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p))
+    ["krait_task_", "krait_port_", "krait_net_", "krait_tls_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p))
 }
 
 /// How C sees a type: an `extern type` is a pointer there.
 pub fn pointers(t: &Type, checked: &Checked) -> Type {
     match t {
         Type::Named(n) if checked.opaque.contains_key(n) => Type::Ptr,
+        t if crate::check::port::for_c(t) => Type::Ptr,
         Type::Ref(x, mutable) if pointers(x, checked) != **x => if *mutable { Type::Ref(Box::new(Type::Ptr), true) } else { Type::Ptr },
         t => t.clone(),
     }
@@ -3139,6 +3157,9 @@ impl<'a> CGen<'a> {
                 "join" | "thread_await" => Type::Unit,
                 "task_start" => Type::Ptr,
                 "task_attempt" => Type::String,
+                "port_new" => Type::Ptr,
+                "port_send" => Type::Bool,
+                "port_take" => self.type_of(&args[1]),
                 "str_len" => Type::I64,
                 "str_byte" => Type::U8,
                 "str_find" | "str_valid_up_to" | "str_parse_int" | "hash" => Type::I64,
@@ -4716,7 +4737,10 @@ impl<'a> CGen<'a> {
                 }
                 format!("({}){{ {} }}", ct, parts.join(", "))
             }
-            ExprKind::Closure(cl) => self.closure_expr(cl, false)?,
+            ExprKind::Closure(cl) => {
+                let thread = self.for_threads.contains(&(cl as *const ClosureExpr as usize));
+                self.closure_expr(cl, thread)?
+            }
             ExprKind::CallValue(callee, args) => {
                 let ft = function_of(self.type_of(callee));
                 // The call only borrows it: in `pick(true)(4)` somebody has to give it back.
@@ -5161,6 +5185,9 @@ impl<'a> CGen<'a> {
         if let Some((lang, what)) = Lang::of(name) {
             return self.object_op(e, lang, what, args);
         }
+        if let ([Expr { kind: ExprKind::Closure(work), .. }], true) = (args, crate::check::port::is_on_thread(name)) {
+            self.for_threads.insert(work as *const ClosureExpr as usize);
+        }
         // For an index: that it is inside is proved.
         let inside = self.checked.proved_bounds.contains(&(e as *const Expr as usize));
         if let Some((enum_name, variant, payload)) = self.variants.get(name).cloned() {
@@ -5346,6 +5373,7 @@ impl<'a> CGen<'a> {
                 let ct = self.reg.ctype(&ft);
                 Ok(format!("({{ {ct} __w = {work}, __c = {cleanup}; krait_finally(__w.f, __w.env, __c.f, __c.env); }})"))
             }
+            "port_new" | "port_send" | "port_take" => self.port_op(e, name, args),
             "null_ptr" => Ok("((void*)0)".to_string()),
             "buffer_ptr" => {
                 let code = match &args[0].kind {
@@ -5793,6 +5821,9 @@ impl<'a> CGen<'a> {
 
     /// Converts a Krait argument into what the C ABI expects.
     fn abi_arg(&mut self, pt: &Type, a: &'a Expr) -> Result<String, String> {
+        if let Some(port) = self.port_arg(pt, a)? {
+            return Ok(port);
+        }
         match pt {
             Type::CStr => {
                 let c = self.borrowed_expr(a, Some(&Type::CStr))?;
@@ -6319,7 +6350,12 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             code.push_str("static void krait_thread_join(krait_thread t) {\n");
             code.push_str("#ifdef KRAIT_LIBRARY\n    if (t & 1) { krait_spawned_join((krait_spawned*)(t - 1)); return; }\n#endif\n");
             code.push_str("    pthread_t th = (pthread_t)t;\n");
-            code.push_str("    KRAIT_WAITS();\n    pthread_join(th, NULL);\n#ifdef KRAIT_UNWINDS\n    krait_task_thread_back(th);\n#endif\n}\n");
+            code.push_str("    KRAIT_WAITS();\n    pthread_join(th, NULL);\n#ifdef KRAIT_UNWINDS\n    krait_task_thread_back(th);\n#endif\n");
+            if self.has_ports {
+                // What the thread has sent comes before what this one does next, as in the interpreter.
+                code.push_str("    if (krait_here) krait_ports_rung(krait_here);\n");
+            }
+            code.push_str("}\n");
             if self.has_tasks {
                 // Another thread waits for it, and this one goes on with other tasks. The errand ends in any case before an
                 // error leaves, so nobody else has to wait for the thread from here on.
@@ -6452,6 +6488,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 }
                 body.push_str("    }\n");
             }
+            Type::Named(n) if n == crate::check::port::PORT_END => body.push_str(if own { "    krait_port_move(&v->p);\n" } else { "    if (v->p) return false;\n" }),
             Type::Named(n) => {
                 if let Some(variants) = self.enums.get(n).cloned() {
                     body.push_str("    switch (v->tag) {\n");

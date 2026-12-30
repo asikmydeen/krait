@@ -237,6 +237,7 @@ fn builtin(name: &str) -> Option<&'static str> {
         "sleep_ms" => "waits",
         "spawn" | "join" | "thread_await" => "has to do with threads",
         "task_start" | "task_attempt" | "task_finally" => "starts a task",
+        "port_new" | "port_send" | "port_take" => "has to do with threads",
         "buffer_owns" => return None,
         n if crate::codegen_c::is_pure_builtin(n) => return None,
         _ => "does more than compute",
@@ -253,7 +254,7 @@ fn parts<'e>(e: &'e Expr, see: &mut dyn FnMut(&'e Expr)) {
     }
 }
 
-fn each_expr<'e>(b: &'e Block, see: &mut dyn FnMut(&'e Expr)) {
+pub fn each_expr<'e>(b: &'e Block, see: &mut dyn FnMut(&'e Expr)) {
     for s in &b.stmts {
         match &s.kind {
             StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => parts(e, see),

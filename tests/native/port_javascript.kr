@@ -1,0 +1,33 @@
+// A port that C sends to, in a program whose event loop is that of Node.js.
+// cc-flags: tests/native/port_c.c
+mod std;
+use std::result::Maybe;
+use std::task::{on_thread, Port};
+
+extern js async fn later(ms: i64) -> String { return new Promise(done => setTimeout(() => done("a Promise"), ms)); }
+extern fn c_send_later(port: &Port<i64>, n: i64, closes: bool);
+extern fn c_send_now(port: &Port<i64>, from: i64, to: i64) -> i64;
+extern fn c_join();
+
+fn main() {
+    // Nothing but the thread of C keeps Node.js from ending.
+    let p: Port<i64> = Port::new(8);
+    c_send_later(&p, 3, true);
+    while let Maybe::Yes(x) = p.receive() { println("came", x); }
+    c_join();
+
+    // JavaScript, a thread and a task go on side by side.
+    let q: Port<i64> = Port::new(8);
+    c_send_later(&q, 4, true);
+    let from = q.clone();
+    let sum = async { let mut n = 0; while let Maybe::Yes(x) = from.receive() { n += x; } n };
+    println(later(5).await, on_thread(|| -> i64 { let mut n = 0; for i in 0..1000 { n += i; } n }).await, sum.await);
+    c_join();
+
+    // On the thread of the program, while a task waits.
+    let r: Port<i64> = Port::new(8);
+    let own = r.clone();
+    let first = async { own.receive() };
+    c_send_now(&r, 7, 8);
+    if let Maybe::Yes(x) = first.await { println(x); }
+}

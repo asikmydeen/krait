@@ -1,0 +1,13 @@
+// C lets go of a port, which was the last one that could send to it.
+// cc-flags: tests/native/port_c.c
+mod std;
+use std::result::Maybe;
+use std::task::Port;
+
+extern fn c_send_later(port: &Port<i64>, n: i64, closes: bool);
+
+fn main() {
+    let port: Port<i64> = Port::new(4);
+    c_send_later(&port, 3, false);
+    while let Maybe::Yes(x) = port.receive() { println(x); }
+}

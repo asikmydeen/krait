@@ -1,0 +1,12 @@
+// C knows how to send three kinds of values.
+mod std;
+use std::task::Port;
+
+extern fn fine(a: &Port<i64>, b: &Port<f64>, c: &Port<String>);
+extern fn small(port: &Port<i32>);
+extern fn whole(port: Port<i64>);
+extern fn change(port: &mut Port<i64>);
+
+fn main() {
+    let port: Port<i64> = Port::new(0);
+}

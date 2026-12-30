@@ -41,6 +41,7 @@ fn krait_fault_catches() -> bool { std::task::attempt(|| -> i64 { 1 }).is_ok() }
 # Comes before the first check.
 HEAD = r"""
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #if KRAIT_FAULT_SANE
@@ -69,6 +70,28 @@ static void* krait_fault_gave(void* p) { if (p) __atomic_sub_fetch(&krait_fault_
 #define realloc(p, n) krait_fault_got(realloc(krait_fault_gave(p), n))
 #define strdup(s) ((char*)krait_fault_got(strdup(s)))
 #define free(p) free(krait_fault_gave(p))
+/* The threads that nobody has joined. An error can leave the function that would, and the C library
+   keeps something of them until then. */
+enum { KRAIT_FAULT_THREADS = 256 };
+static pthread_t krait_fault_threads[KRAIT_FAULT_THREADS];
+static int krait_fault_running;
+static pthread_mutex_t krait_fault_lock = PTHREAD_MUTEX_INITIALIZER;
+static int krait_fault_started(int error, const pthread_t* t) {
+    pthread_mutex_lock(&krait_fault_lock);
+    if (!error && krait_fault_running < KRAIT_FAULT_THREADS) krait_fault_threads[krait_fault_running++] = *t;
+    pthread_mutex_unlock(&krait_fault_lock);
+    return error;
+}
+static int krait_fault_join(pthread_t t, void** result) {
+    pthread_mutex_lock(&krait_fault_lock);
+    for (int i = 0; i < krait_fault_running; i++) {
+        if (pthread_equal(krait_fault_threads[i], t)) krait_fault_threads[i--] = krait_fault_threads[--krait_fault_running];
+    }
+    pthread_mutex_unlock(&krait_fault_lock);
+    return pthread_join(t, result);
+}
+#define pthread_create(t, with, run, arg) krait_fault_started(pthread_create(t, with, run, arg), t)
+#define pthread_join(t, result) krait_fault_join(t, result)
 static long krait_fault_count, krait_fault_at;
 /* A place in the machine code, and when it was reached. */
 typedef struct { void* place; long first, second, last; } krait_fault_site;
@@ -104,6 +127,11 @@ REFERENCES = r"""
 
 # Runs the program again and again.
 MAIN = r"""
+#if KRAIT_FAULT_JS
+#define KRAIT_FAULT_PROMISED (js.waits != NULL)
+#else
+#define KRAIT_FAULT_PROMISED false
+#endif
 static bool krait_fault_caught(void) {
     krait_task* t = krait_here ? krait_here->now : NULL;
     return t && t->guarded && (t->stack || t->rescue);
@@ -171,7 +199,8 @@ static void krait_fault_ask(krait_loop* l, int64_t wait) {
     if (!krait_fault_hit || (wait >= 0 && wait <= SOON)) { krait_poll_ask(l, wait); return; }
     krait_poll_ask(l, SOON);
     if (l->ready.first || l->calling) return;
-    if (wait >= 0) krait_fault_early += wait; else krait_task_all_wait(l);
+    /* Whether something can still come to a port, the loop asks itself. */
+    if (wait >= 0) krait_fault_early += wait; else if (!l->ears) krait_task_all_wait(l);
 }
 static krait_unit krait_fault_run(void* env) { (void)env; krait_main(); return 0; }
 static char krait_fault_why[400];
@@ -193,7 +222,8 @@ static bool krait_fault_try(long at, long left[3]) {
     krait_task_free(t);
     /* Tasks that nobody waits for go on. */
     krait_loop* l = krait_here;
-    for (int i = 0; i < 100 && (l->ready.first || l->timer_count || l->watching || l->calling); i++) krait_task_sleep(2);
+    for (int i = 0; i < 100 && (l->ready.first || l->timer_count || l->watching || l->calling || l->ears || KRAIT_FAULT_PROMISED); i++) krait_task_sleep(2);
+    while (krait_fault_running) krait_fault_join(krait_fault_threads[0], NULL);
     fflush(stdout);
     krait_fault_things(left);
     for (int i = 0; i < 3; i++) left[i] -= before[i];

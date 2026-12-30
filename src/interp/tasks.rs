@@ -11,8 +11,10 @@
 
 use super::*;
 use crate::ast::{Parts, TASK_HANDLE, TASK_START};
+use crate::check::port::PORT_END;
 use crate::range::LocalTypes;
 use input::{piece, Shared, Source};
+use port::Port;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::future::Future;
@@ -45,6 +47,8 @@ pub struct Task {
     late: Cell<bool>,
     /// It has left a line because it is its turn.
     called: Cell<bool>,
+    /// Those that can go on in its thread, while it waits at a port: another thread may send to that.
+    home: RefCell<Queue>,
     /// Whose variables it may use, and those that may use its own.
     lender: RefCell<Option<Rc<Task>>>,
     kids: RefCell<Vec<Rc<Task>>>,
@@ -56,6 +60,15 @@ pub struct Task {
     stuck: Cell<bool>,
     /// Tasks whose last handle it gave up, before it could wait for them: see `Handle`.
     left: RefCell<VecDeque<Rc<Task>>>,
+}
+
+impl Task {
+    /// It is out of the queue of a port, and has its turn. Gives where it goes.
+    pub fn told(&self) -> Queue {
+        self.place.take();
+        self.called.set(true);
+        self.home.borrow().clone()
+    }
 }
 
 /// When a timer ends, and a number that no other one has.
@@ -180,7 +193,7 @@ impl Waits {
         let fns = || program.items.iter().filter_map(|item| if let Item::Fn(f) = item { Some(f) } else { None });
         let is = |f: &FnDecl, what: &dyn Fn(&str) -> bool| f.is_extern && f.c_symbol.as_deref().is_some_and(what);
         let of_tasks = |f: &FnDecl| is(f, &|s| s.starts_with("krait_task_"));
-        let tasks = fns().any(|f| of_tasks(f) || f.name.starts_with(TASK_START));
+        let tasks = fns().any(|f| of_tasks(f) || f.name.starts_with(TASK_START)) || program.items.iter().any(|i| matches!(i, Item::Struct(s) if s.name == PORT_END));
         if !tasks && !fns().any(|f| is(f, &|s| s.starts_with("krait_input_"))) {
             return Waits::default();
         }
@@ -437,11 +450,12 @@ impl<'a> Finder<'a> {
                 self.closures |= self.mark(&cl.body, given);
                 takes
             }
-            ExprKind::Call(name, _) => match name.as_str() {
+            ExprKind::Call(name, args) => match name.as_str() {
                 n if self.locals.contains(n) && self.closures => true,
                 n if self.fns.contains(n) => self.waiting.contains(n),
                 "sleep_ms" | "task_start" | "read_line" | "stdin_read_all" | "thread_await" => true,
                 "task_attempt" | "task_finally" => self.closures,
+                "port_send" | "port_take" => !matches!(args.last(), Some(Expr { kind: ExprKind::Bool(false), .. })),
                 n => self.native && Lang::of(n).is_some(),
             },
             ExprKind::MethodCall(_, name, _) => self.methods.contains(name.as_str()),
@@ -565,10 +579,25 @@ struct Turns<'a> {
     /// See `Handle`.
     left: Queue,
     count: Cell<u32>,
+    /// Values out of ports that nobody had to wait for.
+    streak: Cell<u32>,
+    /// The tasks that wait at a port, and in which queue.
+    ears: RefCell<Vec<(Queue, Rc<Task>)>>,
+    /// They are of a thread that another one has started, which waits until that is done.
+    in_thread: bool,
+}
+
+impl Drop for Turns<'_> {
+    fn drop(&mut self) {
+        // The thread is done, and the tasks that it leaves never go on.
+        for (waiting, t) in self.ears.take() {
+            waiting.borrow_mut().retain(|x| !Rc::ptr_eq(x, &t));
+        }
+    }
 }
 
 /// Puts `t` at the end of `q`, until `Turns::wake`.
-fn stand(q: &Queue, t: &Rc<Task>) {
+pub fn stand(q: &Queue, t: &Rc<Task>) {
     q.borrow_mut().push_back(t.clone());
     *t.place.borrow_mut() = Some(q.clone());
 }
@@ -594,7 +623,7 @@ fn all_wait() -> RuntimeError {
 
 impl<'a> Turns<'a> {
     /// `work` is what the first task does.
-    fn new(clock: Rc<Clock>, doors: Rc<Doors>, first: Rc<Task>, work: Work<'a>) -> Turns<'a> {
+    fn new(clock: Rc<Clock>, doors: Rc<Doors>, first: Rc<Task>, work: Work<'a>, in_thread: bool) -> Turns<'a> {
         Turns {
             clock,
             doors,
@@ -606,6 +635,9 @@ impl<'a> Turns<'a> {
             begins: RefCell::new(Some((first, work))),
             left: Queue::default(),
             count: Cell::new(0),
+            streak: Cell::new(0),
+            ears: RefCell::default(),
+            in_thread,
         }
     }
 
@@ -705,6 +737,10 @@ impl<'a> Turns<'a> {
                     self.clock.rest(until);
                     self.ring();
                 }
+                None if self.in_thread && !self.ears.borrow().is_empty() => {
+                    let why = "a thread waits at a port for what another thread would do meanwhile, and the interpreter runs it to its end where it starts";
+                    return Err(placeless(ErrorKind::NativeOnly, why));
+                }
                 None => {
                     // The last attempt gets the error, and those that wait for it may go on.
                     let last = self.attempts.borrow().iter().rev().find(|t| !t.stuck.get() && !t.ending.get()).cloned();
@@ -759,7 +795,7 @@ impl<'a> Interp<'a> {
     pub(super) fn take_turns(&mut self, work: Work<'a>) -> Result<Value, RuntimeError> {
         let waits = self.waits.clone();
         let main = Rc::new(Task::default());
-        let turns = Turns::new(self.clock.clone(), self.doors.clone(), main.clone(), work);
+        let turns = Turns::new(self.clock.clone(), self.doors.clone(), main.clone(), work, self.threads > 0);
         let it = RefCell::new(self);
         let mut seats: Vec<Option<Seat<'_, 'a>>> = Vec::new();
         let mut free: Vec<usize> = Vec::new();
@@ -900,6 +936,54 @@ impl<'a> Walk<'_, '_, 'a> {
             self.turns.call(line);
         }
         self.mind()
+    }
+
+    /// Until this task has its turn at the port, or has to stop: then this is false.
+    async fn listen(&self, port: &Port, side: usize) -> Result<bool, RuntimeError> {
+        let waiting = &port.waiting[side];
+        self.me.called.set(false);
+        self.me.home.replace(self.turns.ready.clone());
+        stand(waiting, &self.me);
+        self.turns.ears.borrow_mut().push((waiting.clone(), self.me.clone()));
+        self.park().await;
+        self.turns.ears.borrow_mut().retain(|(_, t)| !Rc::ptr_eq(t, &self.me));
+        if self.me.called.get() && self.me.doomed.get() && !self.me.ending.get() {
+            port::turn(waiting);
+        }
+        self.mind()?;
+        Ok(self.me.called.get())
+    }
+
+    async fn port_put(&self, port: &Port, mut v: Value) -> Result<bool, RuntimeError> {
+        loop {
+            match port.put(v, self.turns.in_thread) {
+                Ok(()) => return Ok(true),
+                Err(back) => v = back,
+            }
+            if port.closed.get() || !self.listen(port, port::ROOM).await? {
+                return Ok(false);
+            }
+        }
+    }
+
+    async fn port_get(&self, port: &Port) -> Result<Option<Value>, RuntimeError> {
+        if self.turns.streak.get() >= port::STREAK {
+            self.turns.streak.set(0);
+            self.sleep(0).await?;
+        }
+        loop {
+            if let Some(v) = port.take() {
+                self.turns.streak.set(self.turns.streak.get() + 1);
+                return Ok(Some(v));
+            }
+            if port.closed.get() {
+                return Ok(None);
+            }
+            self.turns.streak.set(0);
+            if !self.listen(port, port::VALUE).await? {
+                return Ok(None);
+            }
+        }
     }
 
     /// `Interp::read`, while other tasks go on. One reads at a time, so that each has all of a line.
@@ -1097,6 +1181,11 @@ impl<'a> Walk<'_, '_, 'a> {
             ("thread_await", [Value::Thread(_)]) => {
                 self.sleep(0).await?;
                 Ok(Value::Unit)
+            }
+            ("port_send" | "port_take", [end, _, Value::Bool(true)]) => {
+                let Value::Port(port) = deref_value(end.clone()) else { return self.with(|it| it.builtin(name, args, e)) };
+                let v = args.swap_remove(1);
+                if name == "port_send" { Ok(Value::Bool(self.port_put(&port, v).await?)) } else { Ok(port::maybe(self.port_get(&port).await?, v)) }
             }
             // The task gets the closure, and nobody else keeps what is in it.
             ("task_start", [_, lends]) => {

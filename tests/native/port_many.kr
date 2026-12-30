@@ -1,0 +1,47 @@
+// 8 threads send 1,000,000 values. Once all of them arrive, and once the program drops its port in the middle.
+// cc-flags: tests/native/port_c.c
+mod std;
+use std::result::Maybe;
+use std::task::Port;
+use std::vec::Vec;
+
+extern fn c_many(port: &Port<i64>, threads: i64, each: i64);
+extern fn c_many_end(threads: i64) -> i64;
+
+fn main() {
+    let p: Port<i64> = Port::new(1000);
+    c_many(&p, 8, 125000);
+    let mut sum = 0;
+    for i in 0..1000000 { if let Maybe::Yes(x) = p.receive() { sum += x; } }
+    println(c_many_end(8), sum, p.len());
+
+    {
+        let q: Port<i64> = Port::new(1000);
+        c_many(&q, 8, 125000);
+        for i in 0..100000 { if let Maybe::Yes(x) = q.receive() { sum += x; } }
+    }
+    let sent = c_many_end(8);
+    println(sent >= 100000, sent < 1000000);
+
+    // The same from threads of the program, which wait for room.
+    let r: Port<String> = Port::new(100);
+    let mut threads: Vec<Thread> = Vec::new();
+    for k in 0..8 {
+        let to = r.clone();
+        threads.push(spawn(|| { for i in 0..5000 { to.send_waiting(int_to_str(i)); } }));
+    }
+    let mut length = 0;
+    for i in 0..40000 { if let Maybe::Yes(x) = r.receive() { length += x.len(); } }
+    println(length);
+    while threads.len() > 0 { join(threads.pop()); }
+    // One that nobody receives from any more is no reason to wait.
+    let mut s: Port<i64> = Port::new(2);
+    let end: Port<bool> = Port::new(1);
+    let to = s.clone();
+    let told = end.clone();
+    let last = spawn(|| { let mut open = true; while open { open = to.send_waiting(1); } told.send(open); });
+    if let Maybe::Yes(x) = s.receive() { println(x); }
+    s = Port::new(1);
+    if let Maybe::Yes(x) = end.receive() { println(x); }
+    join(last);
+}
