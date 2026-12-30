@@ -2704,7 +2704,7 @@ impl<'a> Interp<'a> {
                 Ok(text(float_text(x.as_num().unwrap_or(0.0), *n as usize)))
             }
             ("float_shortest", [x]) if x.as_num().is_some() => Ok(text(shortest_text(x.as_num().unwrap_or(0.0)))),
-            (crate::ast::JOIN , parts) => {
+            (crate::ast::JOIN | crate::ast::ADD, parts) => {
                 let mut whole = Vec::with_capacity(parts.iter().filter_map(str_of).map(|p| p.len()).sum());
                 parts.iter().for_each(|p| p.render(&mut whole));
                 Ok(text(whole))

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Compares `f"..."`, and the widths of `format` with Python, whose `format` means the same by
-`>8.2`: random values with random layouts, and random templates with braces that say nothing. Both backends have to print the same,
+"""Compares `f"..."`, the widths of `format` and `+` for texts with Python, whose `format` means
+the same by `>8.2`: random values with random layouts, random templates with braces that say
+nothing, and random programs that add texts to each other. Both backends have to print the same,
 the native one under the sanitizers. Usage: format_model.py [programs] [seed]."""
 import random
 import re
@@ -98,10 +99,72 @@ class Case:
         self.code.append(f"{{ let template = {quoted(template)}; println(format(template, [{', '.join(f'str_from({quoted(v)})' for v in values)}])); }}" if values else "")
         self.want += [want] if values else []
 
+    def sums(self):
+        """Adds texts to each other, which must not change copies of them."""
+        r = self.r
+        names = ["a", "b", "c"]
+        of = {n: r.choice(WORDS) for n in names}
+        self.code += ["{"] + [f"let mut {n} = str_from({quoted(of[n])});" for n in names] + ['let mut p = P { s: str_from("p"), n: 1 }; let mut v: Vec<String> = std::vec::empty(); v.push(str_from("v")); v.push(str_from("w"));']
+        of |= {"p.s": "p", "v[0]": "v", "v[1]": "w"}
+        for _ in range(r.randrange(3, 14)):
+            to = r.choice(list(of))
+            if sum(map(len, of.values())) > 4000:
+                break
+
+            def part():
+                """A text, and what it is now."""
+                n, w = r.choice(list(of)), r.choice(WORDS)
+                return r.choice([(n, of[n]), (n, of[n]), (quoted(w), w), (f"{n}.trim()", of[n].strip(" ")), (f'f"<{{{n}:>4}}>"', f"<{of[n]:>4}>"), (f"({n} + {quoted(w)})", of[n] + w), (f"cut(&{n})", of[n][:1])])
+
+            parts = [part() for _ in range(r.randrange(1, 4))]
+            more, adds = " + ".join(s for s, _ in parts), "".join(w for _, w in parts)
+            how = r.randrange(7)
+            if how < 2:
+                self.code.append(f"{to} = {to} + {more};")
+                of[to] += adds
+            elif how == 2:
+                self.code.append(f"{to} += {more};")
+                of[to] += adds
+            elif how == 3:
+                self.code.append(f'{to} = {more} + "";')
+                of[to] = adds
+            elif how == 4:
+                self.code.append(f'{to} = f"{{{to}}}-{{{parts[0][0]}}}";')
+                of[to] += "-" + parts[0][1]
+            elif how == 5:
+                n = r.choice(list(of))
+                self.code.append(f"{to} = {n}.clone();")
+                of[to] = of[n]
+            else:
+                k = r.randrange(4)
+                self.code.append(f'for i in 0..{k} {{ {to} = {to} + f"{{i}}" + {quoted(r.choice(["", ",", "é"]))}; }}')
+                of[to] += "".join(f"{i}" + self.code[-1].split('+ "')[1].split('"')[0] for i in range(k))
+            if r.random() < 0.4:
+                self.code.append(f'println({more} == {quoted("x")}, {to} + "|" + {more});')
+                now = [self.now(s, of) for s, _ in parts]
+                self.want.append(f"{str(''.join(now) == 'x').lower()} {of[to]}|{''.join(now)}")
+        self.code += [f'println(f"{{{n}}}");' for n in of] + ["}"]
+        self.want += list(of.values())
+
+    def now(self, source, of):
+        """What a part of a sum is after the texts have changed."""
+        if source.startswith("f"):
+            return f"<{of[source[4:-6]]:>4}>"
+        if source.startswith("("):
+            n, w = source[1:-1].split(" + ", 1)
+            return of[n] + w[1:-1]
+        if source.startswith("cut("):
+            return of[source[5:-1]][:1]
+        if source.endswith(".trim()"):
+            return of[source[:-7]].strip(" ")
+        return of[source] if source in of else source[1:-1]
+
     def program(self):
         for _ in range(12):
             self.text()
             self.template()
+        for _ in range(4):
+            self.sums()
         return ("mod std;\nuse std::vec::Vec;\nstruct P { s: String, n: i64 }\n"
                 "fn cut(s: str) -> String { for i in 1..len(s) { if str_byte(s, i) & 192 != 128 { return s.slice(0, i); } } str_from(s) }\n"
                 "fn main() {\n    " + "\n    ".join(self.code) + "\n}\n"), "".join(w + "\n" for w in self.want)

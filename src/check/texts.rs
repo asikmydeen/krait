@@ -1,11 +1,11 @@
-//! `f"{name}: {n:>5}"`, which makes one new text of others.
+//! `f"{name}: {n:>5}"` and `a + b`, which make one new text of others.
 
 use super::*;
 use crate::ast::{JOIN, SHOW};
 use crate::text::{Layout, Side};
 
 impl FnCtx<'_> {
-    /// `JOIN` with these arguments.
+    /// `JOIN` or `ADD` with these arguments.
     pub(super) fn joined(&mut self, args: &[Expr]) -> Type {
         for a in args {
             match &a.kind {
@@ -70,6 +70,7 @@ impl FnCtx<'_> {
     pub(super) fn appends(&self, target: &Expr, value: &Expr) -> bool {
         fn first(e: &Expr) -> &Expr {
             match &e.kind {
+                ExprKind::Binary(BinOp::Add, l, _) => first(l),
                 ExprKind::Call(name, args) if name == JOIN => match args.first().map(|a| &a.kind) {
                     Some(ExprKind::Call(name, shown)) if name == SHOW && shown.len() == 1 => &shown[0],
                     _ => e,

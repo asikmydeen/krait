@@ -1,0 +1,15 @@
+// `+` adds texts to texts and numbers to numbers.
+struct P { x: i64 }
+
+fn main() {
+    let (n, x, s, b) = (1, 2.5, str_from("t"), true);
+    println("a" + n, n + "b" + s, x + s, s + b, s + P { x: 1 });
+    println("a" - s, s * 2);
+    let mut lit = "view";
+    lit = lit + "x";
+    let fixed = str_from("f");
+    fixed += "x";
+    let mut whole = 3;
+    whole = "a" + s;
+    println(lit, whole);
+}

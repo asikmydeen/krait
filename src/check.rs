@@ -202,7 +202,9 @@ pub enum Rewrite {
     Zero,
     /// The text itself, of which `SHOW` makes nothing else.
     Bare,
-    /// `f"{s}{x}"` and the like, which goes to `s`: what follows the first part is appended to that.
+    /// `a + b` of two texts: see `ADD`.
+    Joined,
+    /// `s + x` and the like, which goes to `s`: what follows the first part is appended to that.
     Appended,
     /// A `let` whose pattern has been looked at: only the value of its `match` is left. See `LET`.
     Matched,
@@ -1547,7 +1549,8 @@ impl<'a> FnCtx<'a> {
                 let (lt, rt) = match op {
                     BinOp::And | BinOp::Or => (self.condition(l), self.condition(r)),
                     // What goes to another language is only looked at.
-                    _ if self.foreign => (self.place_expr(l), self.place_expr(r)),
+                    // A text that is added stays where it is.
+                    _ if self.foreign || *op == BinOp::Add => (self.place_expr(l), self.place_expr(r)),
                     _ => (self.expr(l), self.expr(r)),
                 };
                 if let Some(t) = self.object_operator(e, (l, &lt), (r, &rt)) {
@@ -1597,8 +1600,12 @@ impl<'a> FnCtx<'a> {
                     }
                     _ => {
                         let texts = if *op == BinOp::Add { [&lt, &rt].into_iter().filter(|t| matches!(t, Type::Str | Type::String)).count() } else { 0 };
+                        if texts == 2 {
+                            self.rewrites.insert(e as *const Expr as usize, Rewrite::Joined);
+                            return Type::String;
+                        }
                         if !(lt.is_numeric() && rt.is_numeric()) && lt != Type::Never && rt != Type::Never {
-                            let hint = if texts > 0 { format!("; write `{}`", texts::template(&[l, r])) } else { String::new() };
+                            let hint = if texts == 1 { format!("; write `{}`", texts::template(&[l, r])) } else { String::new() };
                             let before = self.errors.len();
                             self.err(e.span, format!("cannot apply `{}` to `{}` and `{}`{}", op_text(*op), lt, rt, hint));
                             self.explain(before, e, l);
@@ -2242,7 +2249,7 @@ impl<'a> FnCtx<'a> {
                 self.check_hashed(value, &t);
                 return Type::I64;
             }
-            crate::ast::JOIN => return self.joined(args),
+            crate::ast::JOIN | crate::ast::ADD => return self.joined(args),
             crate::ast::SHOW => {
                 self.shown(args);
                 return Type::String;
@@ -4223,10 +4230,29 @@ fn rewrite_expr(e: &mut Expr, rw: &Changes) {
                 ExprKind::Call(_, mut args) => args.swap_remove(0).kind,
                 kind => kind,
             },
+            Rewrite::Joined => {
+                let mut all = Vec::new();
+                if let ExprKind::Binary(_, l, r) = inner.kind {
+                    for x in [*l, *r] {
+                        match x.kind {
+                            ExprKind::Call(name, args) if name == crate::ast::ADD => all.extend(args),
+                            _ => all.push(x),
+                        }
+                    }
+                }
+                ExprKind::Call(crate::ast::ADD.to_string(), all)
+            }
             Rewrite::Appended => {
                 let span = inner.span;
                 let (name, mut all) = match inner.kind {
                     ExprKind::Call(name, args) => (name, args),
+                    ExprKind::Binary(_, l, r) => match l.kind {
+                        ExprKind::Call(name, mut args) if name == crate::ast::ADD => {
+                            args.push(*r);
+                            (name, args)
+                        }
+                        kind => (crate::ast::ADD.to_string(), vec![Expr { kind, span: l.span }, *r]),
+                    },
                     kind => return e.kind = kind,
                 };
                 if all.len() > 2 {
@@ -5344,6 +5370,7 @@ pub fn expr_source(e: &Expr) -> String {
             }
             match (name.as_str(), args.as_slice()) {
                 (crate::ast::JOIN, parts) => return texts::template(&parts.iter().collect::<Vec<_>>()),
+                (crate::ast::ADD, parts) => return parts.iter().map(expr_source).collect::<Vec<_>>().join(" + "),
                 (crate::ast::SHOW, [x]) => return expr_source(x),
                 (crate::ast::SHOW, [x, Expr { kind: ExprKind::Str(layout), .. }]) => return format!("{}:{}", expr_source(x), layout),
                 _ => {}

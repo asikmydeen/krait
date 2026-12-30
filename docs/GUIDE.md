@@ -652,6 +652,8 @@ fn main() {
     let (a, b) = (1, 2);
     println(f"{a} + {b} = {a + b}");                   // the text of any value
     println(f"[{a:>4}] [{a:04}] [{2.5:.2}] [{"x":^5}]");  // [   1] [0001] [2.50] [  x  ]
+    s += "!";                                         // the same as `str_push(s, "!");`
+    println(s + " " + s);                             // a new text
     let x = str_parse_float("2.5e-3");
     println(float_to_str(x, 4), float_shortest(x));    // 0.0025 0.0025
 }

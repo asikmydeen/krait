@@ -51,7 +51,7 @@ fn main() {
     try_to_float() -> Maybe<f64>    "-1.5", "2", ".5", "1e-3"
 
     str_new() -> String             str_from(s: str) -> String
-    str_push(s, part: str);         appends to `s`
+    str_push(s, part: str);         the same as `s += part;`
     int_to_str(n: i64) -> String    float_to_str(x: f64, decimals: i64) -> String
     float_shortest(x: f64) -> String    "0.1", "1.5e-7": reads back as x
     format(template: str, values: [String; N]) -> String    `{}` or `{:>5}` for each
@@ -60,5 +60,5 @@ fn main() {
   `é`, or out of range, stops the program.
 - `f"{x}"` shows what `println` does; `{x:<8}`, `{x:^8}` and `{n:05}` fill 8 or 5
   characters, `{x:>8.2}` has 2 decimals, and `{{` is a brace.
-- There is no `s + t`. `str_push` is fast in a loop.
+- `s + t` is a new text; `s += t` appends.
 - A letter from its number: `str_slice("abcdefghijklmnopqrstuvwxyz", i, i + 1)`.

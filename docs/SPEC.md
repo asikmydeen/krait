@@ -743,6 +743,9 @@ A width goes up to 1000 and is written as a number; for one that is computed the
 bytes. `format("{:>5}", [s])` has the same layouts for its values, which are texts. There, braces that read as no
 layout stay as they are.
 
+`a + b` of two texts, `String` or `str`, is a new `String`, and both stay what they were. `s = s + x;` and `s += x;`
+append to `s`, as `str_push(s, x);` does, unless `x` uses `s` too. For a number and a text write `f"{n}{s}"`.
+
 `&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
 by zero and `i64::MIN / -1` are runtime errors.
 
@@ -1530,7 +1533,7 @@ read-only string builtins (`str_len`, `str_find`, `str_contains`, `str_eq`,
 
 Read-only builtin arguments are borrowed, not moved: `println(s)` and
 `str_len(s)` leave `s` usable, and `&s` there means the same as `s`. `str_push`
-and `str_concat` consume their arguments because they may reallocate. `f"{a}"` leaves its own. As a
+and `str_concat` consume their arguments because they may reallocate. `a + b` and `f"{a}"` leave theirs. As a
 statement of its own, `str_push(s, t);` means `s = str_push(s, t);`, for a
 variable, field or element `s`; so does `str_push(&mut s, t);`.
 

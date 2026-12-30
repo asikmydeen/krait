@@ -114,7 +114,7 @@ fn main() {    // `fn main() -> i64` gives the exit status
   the other way is `str_from(s)`. There is no `&str`.
 - `Maybe { Yes(x), No }` is Rust's `Option`. `?` returns the `No` or `Err`.
 - `println(a, b)` takes values, and shows a float with 6 decimals. Text of values:
-  `f"{name}: {n:>5} {x:.2}"`.
+  `f"{name}: {n:>5} {x:.2}"`. `s + t` is a new text, `s += t` appends.
 - Overflow, an index out of range and division by 0 stop the program, always. Whole numbers are
   `i64`, or `i8` to `u64`; mixed ones work. `x as u8` keeps the low bits, `b'a'` is a `u8`. Nothing wraps around, so
   a hash needs a mask: `(h * 31) & 0xFFFFFFFF`.

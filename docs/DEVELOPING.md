@@ -31,7 +31,7 @@ krait/
                         port.rs: what can go through a port, and what `on_thread` gets;
                         foreign.rs: objects of Python and JavaScript, as calls of operations;
                         patterns.rs: what the arms of a `match` say;
-                        texts.rs: `f"..."`
+                        texts.rs: `f"..."` and `a + b` of texts
     range.rs            interval analysis + linear prover: finds facts and contract proofs
     evidence.rs         finds proofs for the checker; reads, writes and prints evidence
     proof.rs            the proof checker: derives obligations, accepts or refuses proofs
@@ -263,8 +263,8 @@ and `//!` become doc tokens.
   `match` stays and gives the names.
 - `f"a{x:>5}"` comes from the lexer as `Text`, the tokens of the value, `TextNext` and `TextEnd`, so tools that
   go through tokens see the names in it. It becomes a call of the builtin `JOIN` with a `SHOW` for each value.
-  Their names have a `.`, so that no function of a program can hide them. `s = f"{s}{x}"`
-  becomes a `str_push` (`Rewrite::Appended`).
+  Their names have a `.`, so that no function of a program can hide them. `a + b` of texts becomes `ADD`, and
+  `s = s + x` a `str_push`, once the checker knows the types (`Rewrite::Joined`, `Rewrite::Appended`).
 - `|x: i64| -> i64 { ... }` closures; `||` is the empty parameter list.
 - The parser is speculative where syntax is ambiguous (`f<T>(...)` calls vs
   `Name<T> { ... }` literals, `a < b` comparisons).
@@ -913,8 +913,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   temporary folder: every kind of dependency, versions, conflicts, types shared between
   packages, the lock and the cache, publishing, two runs at once, and registries that try to
   get out of their folder.
-- **`tests/format_model.py`**: values with random layouts in `f"..."` and `format`, and templates with braces
-  that say nothing, against Python.
+- **`tests/format_model.py`**: values with random layouts in `f"..."` and `format`, templates with braces that say
+  nothing, and random programs that add texts to each other, against Python.
 - **`tests/text_model.py`**: the methods of `String`, `std::path` and `std::json` against
   Python, on texts with characters of one to four bytes, and the time for a long text. The methods
   also on bytes that are not all UTF-8, and where a slice of those stops.

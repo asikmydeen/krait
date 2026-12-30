@@ -348,7 +348,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 |---|---|
 | `parser.rs`, `fmt.rs` | the case; `$K fmt` on it, and again on the result |
 | `check.rs` | cases in `fail` and `pass`; `tests/state_fuzz.py`, `tests/literal_fuzz.py` |
-| `text.rs`, `check/texts.rs`, and `krait_laid` and `krait_join` in `codegen_c.rs` | `cargo test --release text`; `tests/format_model.py 60 S`; `tests/pass/text_values.kr` |
+| `text.rs`, `check/texts.rs`, and `krait_laid` and `krait_join` in `codegen_c.rs` | `cargo test --release text`; `tests/format_model.py 60 S`; `tests/pass/text_values.kr`, `tests/pass/text_add.kr` |
 | `check/patterns.rs`, `matches.rs`, `interp/patterns.rs` | `tests/pattern_model.py 100 S`; `tests/pass/match_*.kr`, `tests/pass/let_patterns.kr`; `tests/gpu/fuzz.py` |
 | `range.rs`, `evidence.rs` | `cargo test --release`; `tests/prove_fuzz.py`, `tests/assign_fuzz.py`, `tests/assert_fuzz.py $K` |
 | `proof.rs`, `logic.rs` | the same, and `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `formal/check.py`, `formal/test_guards.py` |

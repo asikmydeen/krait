@@ -186,6 +186,7 @@ str_mut_method E_BORROW
 str_outlives_string E_TYPE_MISMATCH
 stray_tail E_SYNTAX
 struct_contains_itself E_CHECK
+text_add E_CHECK E_IMMUTABLE E_TYPE_MISMATCH
 text_kept E_BORROW
 text_key_type E_TYPE_MISMATCH
 text_values E_CHECK E_MOVED_VALUE E_TYPE_MISMATCH E_UNKNOWN_NAME

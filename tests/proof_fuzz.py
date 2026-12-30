@@ -146,7 +146,7 @@ class Gen:
         n = r.choice(["near(y)", "3", "min(abs(x), 9)", "max(0, a % 7)", "y % 5", "buffer_len(k)", "str_len(t)"])
         to = "&mut g" if b == "g" else "k"
         change = r.choice([f"{b} = buffer_filled({n}, {self.atom()});", f"swap({to}, {self.atom()});", f"y = handed_on({to}, x);", f"{w} += 1;", f"{w} = near({w});", "bump(&mut x);",
-                           "{ let h = &mut g; h = buffer_filled(2, 0); }", "str_push(t, \"w\");", "longer(&mut t);", "t = f\"{t}{x:>3}\";", "y = cut(&mut t);", "t = str_from(\"abc\");", "", ""])
+                           "{ let h = &mut g; h = buffer_filled(2, 0); }", "str_push(t, \"w\");", "longer(&mut t);", "t = t + word;", "t += f\"{y}\";", "t = f\"{t}{x:>3}\";", "t = word + \"!\";", "y = cut(&mut t);", "t = str_from(\"abc\");", "", ""])
         use = r.choice([f"y = buffer_get({b}, {w});", f"buffer_set({b}, {w}, 1);", f"y = at(&{b}, {w});", f"y = str_byte(t, {w}) as i64;", f"{{ {w} = 1; }} y = buffer_get({b}, {w});",
                         f"y = {{ {change} 1 }} + buffer_get({b}, {w});", f"y = buffer_get({b}, {w}) + {{ {change} 1 }}; y = buffer_get({b}, {w});"])
         known = r.choice([f"{w} >= 0 && {w} < buffer_len({b})", f"{w} >= 0 && {w} < str_len(t)", f"{w} > 0 && {w} <= buffer_len({b})", f"buffer_len({b}) > 3", f"{w} < buffer_len({b})"])

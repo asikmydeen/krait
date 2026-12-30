@@ -2928,6 +2928,7 @@ pub fn is_pure_builtin(name: &str) -> bool {
             | "int_to_str"
             | "float_to_str"
             | crate::ast::JOIN
+            | crate::ast::ADD
             | crate::ast::SHOW
             | "float_shortest"
             | "format"
@@ -3263,7 +3264,7 @@ impl<'a> CGen<'a> {
                 "str_bytes" => crate::check::bytes_type(),
                 "str_positions" => crate::check::positions_type(),
                 "str_new" | "str_from" | "str_from_bytes" | "str_push" | "str_concat" | "str_slice" | "str_raw_slice" | "str_upper" | "str_lower"
-                | "str_trim" | "int_to_str" | "float_to_str" | "float_shortest" | crate::ast::JOIN | crate::ast::SHOW => Type::String,
+                | "str_trim" | "int_to_str" | "float_to_str" | "float_shortest" | crate::ast::JOIN | crate::ast::ADD | crate::ast::SHOW => Type::String,
                 "cstr_from" | "cstr_from_string" => Type::CStr,
                 "null_ptr" | "ptr_offset" | "ptr_read_ptr" | "buffer_ptr" => Type::Ptr,
                 "ptr_read_i64" => Type::I64,
@@ -4592,7 +4593,7 @@ impl<'a> CGen<'a> {
                         "str_from" | "str_new" | "str_push" | "str_concat" | "str_trim" | "str_upper" | "str_lower" | "str_len" | "str_find" | "str_contains" | "str_eq" | "str_bytes" => true,
                         "len" | "buffer_len" | "buffer_empty" | "int_to_str" | "float_shortest" | "hash" | "clock_ms" | "monotonic_ms" | "arg_count" | "env" => true,
                         "sqrt" | "floor" | "sin" | "cos" | "pow" | "min" | "max" => true,
-                        crate::ast::JOIN | crate::ast::SHOW => true,
+                        crate::ast::JOIN | crate::ast::ADD | crate::ast::SHOW => true,
                         "float_to_str" => args.len() == 1,
                         "buffer_get" | "buffer_filled" => self.checked.proved_bounds.contains(&key),
                         _ => false,
@@ -5574,7 +5575,7 @@ impl<'a> CGen<'a> {
                 let c = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 Ok(format!("krait_env_var({})", c))
             }
-            crate::ast::JOIN => {
+            crate::ast::JOIN | crate::ast::ADD => {
                 let [first, ..] = args else { return Ok("krait_string_new()".to_string()) };
                 // One that is new already is the whole.
                 if args.len() == 1 && matches!(&first.kind, ExprKind::Call(n, _) if n == crate::ast::SHOW) {

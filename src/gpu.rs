@@ -2136,10 +2136,10 @@ fn assigned(b: &Block, out: &mut Vec<String>) {
     }
 }
 
-/// Why a function that calls `name` cannot be here. What an `f"..."` calls has no
+/// Why a function that calls `name` cannot be here. What an `f"..."` or a sum of texts calls has no
 /// name in the program.
 fn calls(name: &str) -> String {
-    if [JOIN, SHOW].contains(&name) { "it makes a text".to_string() } else { format!("it calls `{name}`") }
+    if [JOIN, ADD, SHOW].contains(&name) { "it makes a text".to_string() } else { format!("it calls `{name}`") }
 }
 
 /// Variables that `e` may change through a reference: all it lends, and what

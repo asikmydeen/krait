@@ -1,0 +1,61 @@
+// `a + b` makes a new text of two; `s = s + x` and `s += x` add to the one there is.
+mod std;
+use std::vec::Vec;
+use std::map::Map;
+
+struct Page { title: String, lines: i64 }
+
+fn both(a: str, b: str) -> String { a + "-" + b }
+
+fn sum<T>(a: T, b: T) -> T { a + b }
+
+fn grow(s: &mut String, by: str) { s += by; s = s + "."; }
+
+fn main() {
+    let (a, b) = (str_from("one"), "two");
+    // Neither is given away.
+    let c = a + b;
+    println(c, a + a, a, b + "é", both(a, b), both("x", &c));
+    println("a" + "b" == "ab", ("a" + b).len(), (a + b).upper() + "!", sum(str_from("x"), str_from("y")), sum(1, 2));
+
+    let mut s = str_new();
+    for i in 0..4 { s = s + int_to_str(i) + ","; s += "é"; }
+    println(s);
+    // A copy keeps what it was.
+    let kept = s.clone();
+    s = s + s;
+    s += s.slice(0, 1);
+    s = s + kept.trim() + f"{s.len()}";
+    println(s, kept);
+    s = "in front " + s.slice(0, 1);
+    println(s);
+    // What the new part changes comes too late for the first.
+    let mut t = str_from("t");
+    t = t + { t = str_from("u"); "v" } + t;
+    println(t);
+
+    let mut page = Page { title: str_from("a"), lines: 1 };
+    page.title = page.title + "b";
+    page.title += int_to_str(page.lines);
+    grow(&mut page.title, "!");
+    println(page);
+    let mut pair = (str_from("p"), 1);
+    pair.0 += "q";
+    let mut all: Vec<String> = std::vec::empty();
+    all.push(str_from("v"));
+    all.push(all[0] + "w");
+    let i = 1;
+    let shared = all.slice(0, 2);
+    all[i] = all[i] + all[0];
+    all[i - 1] += "x";
+    println(pair, all.join(" "), shared.join(" "));
+    let mut names = ["n", "m"];
+    let mut own = [str_from("n"), names[1] + "k"];
+    own[0] += own[1];
+    println(own, names[0] + names[1]);
+
+    // In a loop this takes as long as the text gets, not the square of it.
+    let mut long = str_new();
+    for i in 0..200000 { long = long + "ab" + "c"; }
+    println(long.len(), long.slice(599994, 600000));
+}

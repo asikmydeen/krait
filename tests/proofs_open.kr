@@ -120,5 +120,6 @@ fn j3(b: bool, i: i64) { match (b, i) { (true, 0) => {} (true, n) => { assert(n 
 fn j4(n: i64) { match (n, { if n > 0 { return; } 4 }) { (0, _) => {} (k, m) => { assert(k > 0, "no"); assert(m == 5, "no"); } } }
 fn j5(k: i64) { match Num::One(k) { Num::One(0..=3) => { assert(k == 3, "no"); } _ => { assert(k > 100, "no"); } } }
 // What is added to a text makes it longer.
+fn k1(a: str, b: str) { let mut t = str_from(a); if t.len() < 4 { t = t + b; assert(t.len() < 4, "no"); } }
 fn k2(a: str, n: i64) { let mut t = str_from(a); if t.len() < 4 { t = f"{t}{n}"; assert(t.len() < 4, "no"); } }
 fn main() {}
