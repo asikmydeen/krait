@@ -143,7 +143,7 @@ finish() { # what comes next
 }
 # A test that is not behind an `on` would run in every process, and nobody would hear of its failure.
 no_on() {
-    echo "error: tests/run.sh: there is no \`on\` before $1" >&2
+    echo "error: tests/run.sh: there is no \`on\` for $1" >&2
     exit 2
 }
 # Whether the open case has this name.
@@ -1386,7 +1386,7 @@ seen() { # what, a command
     local what="$1"
     shift
     open_is "$what" || LANE=${LANE:-screen} on "$what" || return 0
-    windows_open || return 0
+    [ "$case_kind" != screen ] || windows_open || return 0
     "$@" >"$TMP/note" 2>&1 && return
     echo "FAIL ($what)"
     sed 's/^/    | /' "$TMP/note"

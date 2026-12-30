@@ -375,6 +375,8 @@ Done when: `fuzz.py` makes programs with each of them, both backends agree, `ord
 
 Done when: the parts together run exactly the cases of the whole (the names are compared), and the slowest part takes under 30 minutes.
 
+**Built.** `tests/run.sh NAME..`, `-j N`, `--part I/N`, `--list` and `--times FILE`. Each of the 2,413 cases (macOS) has a name, and the same ones run as before. Two things differ from the plan. Single cases are shared out, not groups: each process takes the next one that is free, the long ones first. And what cannot run beside others runs one at a time: files with fixed names, and after all else clocks, servers and windows. `audit_check.py` uses all cores now. CI has four parts for each system, and the first compares the names in the parts with the whole. Measured: `-j 12` took 25.5 minutes on a Mac with 18 cores under a load of about 90 from other work, 16 of them for `audit_check.py` before it used all cores; the first of four parts with `-j 4` took 9.5 minutes in a Linux VM with 10 cores. The time of a part on the machines of GitHub is not measured: this was not pushed. SPEC and ROADMAP say what `Scope::race` and `CancelToken` do.
+
 ## Not planned, and why
 
 | Point of the report | Reason |
