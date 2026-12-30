@@ -902,7 +902,8 @@ void player_start(krait_port *to) {
 - Sending never waits for the program. It gives false, and nothing happens, if the queue is full or closed, or the program has
   dropped its port. Numbers allocate nothing. There is a lock, held for a copy of the value and, if the program
   sleeps, for the call of the system that wakes it.
-- The first value wakes a task that waits.
+- The first value wakes a task that waits. A window that waits shows the message in the next frame, with
+  [`inbox.send_later_all`](STDLIB.md#stdui).
 - Several kinds of messages: one port for each, or a `Port<String>`. A function for the wrong type stops the program (`E_RUNTIME_TYPE`).
 - While C keeps a port, a program that waits for it is no deadlock. After the last `krait_port_drop` it can be one.
 - Files in `sources` of `krait.toml` and in `--cc-flags` find `krait_port.h` by themselves. For C that is built in another
@@ -1017,7 +1018,7 @@ VoiceOver navigation and a general widget library have separate requirements.
 | Python objects, conversions, functions, errors, waiting, threads | `tests/native/python_*.kr` |
 | JavaScript objects, conversions, functions, errors, waiting | `tests/native/javascript_*.kr`, `tests/native/python_javascript.kr` |
 | Errors with their places | `tests/native_fail/`, `tests/fail/python_*.kr`, `tests/fail/javascript_*.kr` |
-| Ports that C sends to | `tests/native/port_*.kr`, `tests/native_fail/port_*.kr` |
+| Ports that C sends to | `tests/native/port_*.kr`, `tests/native_fail/port_*.kr`, `tests/ui/window/port.kr` |
 | C interface, callbacks, `krait bind` | `tests/pass/ffi.kr`, `tests/pass/cstr.kr`, `tests/native/sqlite3.kr`, `tests/native/sqlite_cb.kr`, `tests/native/cstruct.kr` |
 | Libraries for C and Python | `tests/library/` |
 | Rust: values, types, closures, type parameters, waiting | `tests/native/rust_*.kr`, `tests/native_fail/rust_*.kr`, `tests/fail/rust_*.kr` |

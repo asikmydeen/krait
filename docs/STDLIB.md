@@ -961,7 +961,8 @@ fn main() {
 started before `run_with` can send some, too. When the window is closed, `run_with` returns, and the tasks go on as those of any program: until `main`
 returns. An error in a task ends the program, unless in an [`attempt`](#stdtask). Computing that takes long stops the window, also in a
 task: put it on a thread, as in `inbox.send_later({ let task = on_thread(|| -> i64 { count(path) }); async { Msg::Counted(task.await) } })`, or
-let it `std::task::pause()` now and then. An answer may come when nobody wants it any more. For that keep a number in the
+let it `std::task::pause()` now and then. `inbox.send_later_all(port, |x: i64| -> Msg { Msg::Came(x) })` sends each value that comes to a
+[`Port`](#ports), from a thread or from C, until that is closed. An answer may come when nobody wants it any more. For that keep a number in the
 model, give it to the task, and compare it with that in the message.
 
 | Function of `std::ui::test` | Meaning |
@@ -1349,6 +1350,7 @@ fn main() {
 - What is sent moves to the other thread, or is copied whole if something else has a part of it, as with `spawn`. It can
   be all that a thread can be given: no task, no `Channel` and no handle of C (`E_THREAD`). A port can go through a port.
 - C sends from its own threads, with the functions of [`krait_port.h`](INTEROP.md#messages-from-other-threads).
+- A window gets what comes with [`inbox.send_later_all`](#stdui).
 - `receive` ends with `close`. A thread that was given a port is done as well when nobody else has it any more: its
   `receive` gives `Maybe::No` then, and `send_waiting` false. On the thread that made the port that is a deadlock, unless
   something else goes on: `E_RUNTIME_DEADLOCK`. As long as another thread or C has it, waiting is no deadlock.

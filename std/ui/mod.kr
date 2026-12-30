@@ -3,7 +3,7 @@
 
 use std::map::Map;
 use std::result::Maybe;
-use std::task::{Channel, Shared, Task};
+use std::task::{Channel, Port, Shared, Task};
 use std::ui::edit::Paper;
 use std::ui::layout::Boxes;
 use std::ui::moving::{Mover, Snap};
@@ -285,6 +285,13 @@ impl<M> Inbox<M> {
     fn send_later(&self, task: Task<M>) {
         let inbox = self.clone();
         async { inbox.send(task.await); };
+    }
+
+    /// The same with every value that comes to a port, until that is closed. So a thread, or C, can tell
+    /// the window something at any time: `inbox.send_later_all(port, |code: i64| -> Msg { Msg::Ended(code) });`
+    fn send_later_all<T>(&self, port: Port<T>, then: fn(T) -> M) {
+        let inbox = self.clone();
+        async { while let Maybe::Yes(x) = port.receive() { inbox.send(then(x)); } };
     }
 
     /// `update` gets this message each time so many milliseconds have passed, until the timer is stopped. What draws takes `on_frame`.

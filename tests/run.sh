@@ -1411,7 +1411,7 @@ window() {
     windows_open || return 0
     local want="$W/$3_expected.txt"
     [ "$SYSTEM" = Linux ] && [ -f "${want%.txt}.linux.txt" ] && want="${want%.txt}.linux.txt"
-    "$BIN" build "$W/$2.kr" -o "$TMP/window" >"$TMP/note" 2>&1 &&
+    "$BIN" build "$W/$2.kr" -o "$TMP/window" --cc-flags "$(cc_flags_of "$W/$2.kr")" >"$TMP/note" 2>&1 &&
         KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/shot#" "$W/$3.txt" | tr '\n' ';')" on_screen "$TMP/window" ${4:+"$4"} >"$TMP/said" 2>&1
     sed "s#$TMP/##" "$TMP/said" | cmp -s - "$want" && return
     echo "FAIL ($1)"
@@ -1512,6 +1512,8 @@ if [ "$windows" != no ]; then
     window "window with tasks" tasks tasks
     # A call of C that takes 700 ms, on a thread that a task waits for: input arrives and is shown meanwhile.
     window "window with a worker" worker worker
+    # A thread of C sends to a port: the messages come at once, and between them nothing computes.
+    window "window with a port" port port
     # Several frames while the system is busy: the newest one has to be on the screen, not only drawn.
     if [ "$SYSTEM" = Darwin ]; then window "newest frame of a window" newest newest; fi
     # Icons and images: the script writes them, and looks at what the window made of them.

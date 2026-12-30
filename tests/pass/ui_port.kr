@@ -1,0 +1,49 @@
+// What a thread sends to a port comes to `update` as messages.
+mod std;
+use std::task::Port;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Model { log: Vec<String>, percent: i64 }
+enum Msg { Load, Percent(i64), Line(String) }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Load => {
+            let percent: Port<i64> = Port::new(16);
+            let lines: Port<String> = Port::new(16);
+            let to = percent.clone();
+            let out = lines.clone();
+            let t = spawn(|| {
+                for i in 1..5 { to.send(i * 25); }
+                to.close();
+                out.send(str_from("loaded"));
+                out.close();
+            });
+            let after = inbox.clone();
+            async { t.await; after.send(Msg::Line(str_from("the thread is done"))); };
+            inbox.send_later_all(percent, |p: i64| -> Msg { Msg::Percent(p) });
+            inbox.send_later_all(lines, |s: String| -> Msg { Msg::Line(s) });
+        }
+        Msg::Percent(p) => { m.percent += p; }
+        Msg::Line(s) => { m.log.push(s); }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        button(on_click = Msg::Load) { text("Load") }
+        text(int_to_str(m.percent))
+        for line in m.log { text(line) }
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open_with(Model { log: Vec::new(), percent: 0 }, Inbox::new(), update, view);
+    w.click("Load");
+    while w.model.percent < 250 || w.model.log.len() < 2 { w.wait(); }
+    println(w.has_text("250"), w.has_text("loaded"));
+    w.click("Load");
+    while w.model.percent < 500 || w.model.log.len() < 4 { w.wait(); }
+    println(w.has_text("500"), w.model.log.len());
+}
