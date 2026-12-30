@@ -1,0 +1,54 @@
+# Windows and pages: `ui { }`
+
+```krait
+mod std;
+use std::result::Result;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Model { draft: String, items: Vec<String>, news: String }
+enum Msg { Draft(String), Add, Remove(i64), Load, Loaded(Result<String, String>) }
+
+async fn load() -> Result<String, String> { Result::Ok(std::http::get("https://example.com/news")?.body()) }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {      // only this changes the model
+    match msg {
+        Msg::Draft(s) => { m.draft = s; }
+        Msg::Add => { m.items.push(m.draft.clone()); m.draft = str_new(); }
+        Msg::Remove(i) => { m.items.remove(i); }
+        Msg::Load => { inbox.send_later(async { Msg::Loaded(load().await) }); }    // the window goes on
+        Msg::Loaded(r) => { m.news = r.unwrap_or(str_from("no news")); }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {      // only computes: no printing, files, clock
+    ui {
+        row(gap = 8) {
+            input(label = "Item", value = m.draft, on_input = Msg::Draft, on_submit = Msg::Add, flex_grow = 1.0)
+            button(on_click = Msg::Add, disabled = m.draft == "") { text("Add") }
+        }
+        for i in 0..m.items.len() key m.items[i] {
+            row { text(m.items[i]) button(label = "Remove", on_click = Msg::Remove(i)) { icon("trash") } }
+        }
+        if m.news != "" { text(m.news, color = "gray") }
+    }
+}
+
+fn empty() -> Model { Model { draft: str_new(), items: Vec::new(), news: str_new() } }
+fn main() { std::ui::run_with("Shopping", empty(), Inbox::new(), update, view); }
+
+fn test_add() {      // `krait test f.kr` needs no screen
+    let mut w = std::ui::test::open_with(empty(), Inbox::new(), update, view);
+    w.type_into("Item", "tea");
+    w.click("Add");
+    assert(w.has_text("tea") && w.value("Item") == "", "added");
+}
+```
+
+- Elements: `column row grid stack scroll list text button input textarea checkbox select image icon
+  dialog window menu item`. A `list(label = "All", row_height = 24, height = 300)` with one `for` takes a million rows.
+- Properties are those of CSS with `_`: `max_width = 320`, `padding = "8px 4px"`. `class = "p-4"` is from the CSS files or Tailwind
+  in `krait.toml`: `[ui]`, `styles = ["app.css"]`.
+- `krait build f.kr --target web -o dist` makes a page of the same program. It needs `WASI_SDK_PATH`.
+- What blocks in `update`, such as a C call, blocks the window. `KRAIT_UI_TIMES=1` says what the longest frame did.
+- More: `docs/STDLIB.md`, `std::ui`.
