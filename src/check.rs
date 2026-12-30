@@ -133,11 +133,19 @@ impl Checked {
         }
     }
 
+    fn gives_in(&self, e: &Expr, hidden: &[String], out: &mut Vec<String>) {
+        match &e.kind {
+            ExprKind::Var(n) if self.moves.contains(&(e as *const Expr as usize)) && !hidden.contains(n) => out.push(n.clone()),
+            _ => e.children().into_iter().for_each(|x| self.gives_in(x, hidden, out)),
+        }
+    }
+
     fn block_writes(&self, b: &Block, steady: &HashSet<usize>, hidden: &mut Vec<String>, out: &mut Vec<String>) {
         let outside = hidden.len();
         for s in &b.stmts {
             for x in crate::range::stmt_exprs(s) {
                 self.writes_in(x, steady, hidden, out);
+                self.gives_in(x, hidden, out);
             }
             match &s.kind {
                 StmtKind::Let { name, .. } => hidden.push(name.clone()),

@@ -1,0 +1,24 @@
+// A text that is read first and given away by a later value of the same statement: the first
+// one still shows it. In C the block of the later value comes before the rest.
+
+struct Pair { left: i64, right: String }
+
+fn loud(word: String, is_long: bool) {
+    println(word, if is_long { word } else { str_from("-") });
+}
+
+fn both(word: String) -> String {
+    format("{} {}", [word, if len(word) == 3 { word } else { str_from("no") }])
+}
+
+fn pair(word: String, n: i64) -> Pair {
+    Pair { left: len(word) + n, right: match n { 0 => str_from("none"), _ => word } }
+}
+
+fn main() {
+    loud(str_from("two"), true);
+    loud(str_from("one"), false);
+    println(both(str_from("abc")), both(str_from("abcd")));
+    let p = pair(str_from("four"), 1);
+    println(p.left, p.right);
+}
