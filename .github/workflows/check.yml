@@ -19,9 +19,14 @@ concurrency:
 jobs:
   # What a machine cannot test is a failure here (KRAIT_REQUIRE_ALL), so a
   # missing dependency does not look like a pass.
+  # The cases of `tests/run.sh` are dealt out to four machines. Each other step runs on one of them.
   linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     env:
       KRAIT_REQUIRE_ALL: "1"
     steps:
@@ -37,15 +42,23 @@ jobs:
           libwayland-client0 libwayland-cursor0 libxkbcommon0
           libvulkan-dev libx11-dev
       - run: cargo build --release --locked
-      - run: cargo test --release --locked
+      - name: The four parts have the cases of the whole
+        if: matrix.part == 1
+        run: diff <(tests/run.sh --list | LC_ALL=C sort) <(for i in 1 2 3 4; do tests/run.sh --part $i/4 --list; done | LC_ALL=C sort)
+      - if: matrix.part == 1
+        run: cargo test --release --locked
       # The release has a build for Windows, which no other job compiles.
-      - run: rustup target add x86_64-pc-windows-msvc && cargo check --release --locked --target x86_64-pc-windows-msvc
-      - run: bash tests/run.sh
+      - if: matrix.part == 2
+        run: rustup target add x86_64-pc-windows-msvc && cargo check --release --locked --target x86_64-pc-windows-msvc
+      - run: tests/run.sh -j "$(nproc)" --part ${{ matrix.part }}/4
       # The shaders that a window has are made of these sources, and what it says of Vulkan is in its headers.
-      - run: python3 -B runtime/window/shaders/make.py --check && python3 -B runtime/window/check_vulkan.py
-      - run: bash tests/sanitize_check.sh
+      - if: matrix.part == 2
+        run: python3 -B runtime/window/shaders/make.py --check && python3 -B runtime/window/check_vulkan.py
+      - if: matrix.part == 3
+        run: bash tests/sanitize_check.sh
       # The examples with crates of crates.io. Nothing else needs the network.
-      - run: python3 -B tests/guide_check.py --crates
+      - if: matrix.part == 4
+        run: python3 -B tests/guide_check.py --crates
 
   # Random programs, new ones in every run. Side by side: one after the other they
   # take longer than all the rest.
@@ -114,7 +127,11 @@ jobs:
 
   macos:
     runs-on: macos-latest
-    timeout-minutes: 180
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     env:
       KRAIT_REQUIRE_ALL: "1"
     steps:
@@ -122,6 +139,8 @@ jobs:
       - name: Dependencies
         run: brew install z3 node python@3.15
       - run: cargo build --release --locked
-      - run: cargo test --release --locked
-      - run: bash tests/run.sh
-      - run: bash tests/leak_check.sh
+      - if: matrix.part == 1
+        run: cargo test --release --locked
+      - run: tests/run.sh -j "$(sysctl -n hw.ncpu)" --part ${{ matrix.part }}/4
+      - if: matrix.part == 2
+        run: bash tests/leak_check.sh
