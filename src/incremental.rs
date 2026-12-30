@@ -3,7 +3,7 @@
 use crate::ast::{FnDecl, Item, Program};
 use crate::lock::sha256;
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,7 +12,8 @@ thread_local!(static ENABLED: Cell<bool> = const { Cell::new(false) });
 pub fn enable() { ENABLED.set(true); }
 
 const LIMIT: usize = 8 * 1024 * 1024;
-const SCHEMA: &str = "krait-interface-reads-v2";
+const SCHEMA: &str = "krait-interface-reads-v3";
+const BUCKETS: usize = 32;
 
 struct Record { stamp: String, reads: Vec<String> }
 
@@ -23,6 +24,7 @@ pub struct Index {
     previous: BTreeMap<String, Record>,
     next: BTreeMap<String, Record>,
     reused: usize,
+    dirty: BTreeSet<usize>,
 }
 
 impl Index {
@@ -35,9 +37,15 @@ impl Index {
         let implementation = env!("CARGO_PKG_VERSION");
         let key = sha256(format!("{implementation} {SCHEMA} {project:?}").as_bytes());
         let path = dir.join(key);
-        let previous = Self::load(&path).unwrap_or_default();
+        crate::cache::private_dir(&path).ok()?;
+        let mut previous = BTreeMap::new();
+        for bucket in 0..BUCKETS {
+            if let Some(records) = Self::load(&path.join(bucket.to_string())) {
+                if records.keys().all(|id| Self::bucket(id) == bucket) { previous.extend(records); }
+            }
+        }
         let mut index = Self { path, functions: HashMap::new(), interfaces: BTreeMap::new(), previous,
-            next: BTreeMap::new(), reused: 0 };
+            next: BTreeMap::new(), reused: 0, dirty: BTreeSet::new() };
         for item in &program.items {
             match item {
                 Item::Fn(f) => { index.function(f, format!("fn {}", f.name), &f.name); }
@@ -103,6 +111,7 @@ impl Index {
                 return;
             }
         }
+        self.dirty.insert(Self::bucket(&id));
         let mut reads = Vec::new();
         scan(f, &mut reads);
         out.extend(reads.iter().cloned());
@@ -112,10 +121,10 @@ impl Index {
 
     fn load(path: &Path) -> Option<BTreeMap<String, Record>> {
         let f = fs::File::open(path).ok()?;
-        if f.metadata().ok()?.len() > LIMIT as u64 { return None; }
+        if f.metadata().ok()?.len() > (LIMIT / BUCKETS) as u64 { return None; }
         let mut text = String::new();
-        f.take(LIMIT as u64 + 1).read_to_string(&mut text).ok()?;
-        if text.len() > LIMIT { return None; }
+        f.take((LIMIT / BUCKETS) as u64 + 1).read_to_string(&mut text).ok()?;
+        if text.len() > LIMIT / BUCKETS { return None; }
         let (checksum, body) = text.split_once('\n')?;
         if sha256(body.as_bytes()) != checksum { return None; }
         let mut all = BTreeMap::new();
@@ -130,25 +139,41 @@ impl Index {
         Some(all)
     }
 
-    pub fn save(self) {
-        let mut body = String::new();
+    // Stable placement by declaration name. A body edit does not replace any
+    // other bucket. A mixed generation is fine because each read set validates
+    // its own body and every lookup against the current program.
+    fn bucket(id: &str) -> usize {
+        id.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b))) as usize % BUCKETS
+    }
+
+    pub fn save(mut self) {
+        if std::env::var_os("KRAIT_DEBUG").is_some() {
+            eprintln!("[incremental] reused {} of {} declaration read sets", self.reused, self.next.len());
+        }
+        self.dirty.extend(self.previous.keys().map(|id| Self::bucket(id)));
+        if self.dirty.is_empty() { return; }
+        let mut bodies: BTreeMap<usize, String> = self.dirty.iter().map(|b| (*b, String::new())).collect();
         for (id, record) in &self.next {
+            let Some(body) = bodies.get_mut(&Self::bucket(id)) else { continue };
             if std::iter::once(id).chain(&record.reads).any(|s| s.contains(['\t', '\n', '\r'])) { continue; }
+            if body.len() > LIMIT / BUCKETS { continue; }
             body.push_str(id);
             body.push('\t'); body.push_str(&record.stamp);
             for r in &record.reads { body.push('\t'); body.push_str(r); }
             body.push('\n');
-            if body.len() + 65 > LIMIT { return; }
         }
-        if std::env::var_os("KRAIT_DEBUG").is_some() {
-            eprintln!("[incremental] reused {} of {} declaration read sets", self.reused, self.next.len());
+        for (bucket, body) in bodies {
+            let path = self.path.join(bucket.to_string());
+            if body.is_empty() || body.len() + 65 > LIMIT / BUCKETS {
+                let _ = fs::remove_file(&path);
+                continue;
+            }
+            let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+            let Ok(mut f) = fs::File::create_new(&tmp) else { continue };
+            let complete = writeln!(f, "{}", sha256(body.as_bytes())).and_then(|_| f.write_all(body.as_bytes())).is_ok();
+            drop(f);
+            if complete { let _ = fs::rename(&tmp, path); }
+            let _ = fs::remove_file(tmp);
         }
-        if self.reused == self.next.len() && self.previous.is_empty() { return; }
-        let tmp = self.path.with_extension(format!("{}.tmp", std::process::id()));
-        let Ok(mut f) = fs::File::create_new(&tmp) else { return };
-        let complete = writeln!(f, "{}", sha256(body.as_bytes())).and_then(|_| f.write_all(body.as_bytes())).is_ok();
-        drop(f);
-        if complete { let _ = fs::rename(&tmp, &self.path); }
-        let _ = fs::remove_file(tmp);
     }
 }

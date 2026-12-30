@@ -14,7 +14,8 @@ static kw_win** kw_all = kw_only;
 static size_t kw_all_count = 1;
 /* With the lock: */
 static kw_event* kw_queue;
-static size_t kw_count, kw_room;
+static size_t kw_head, kw_count, kw_room;
+static kw_event* kw_queued(size_t i) { return &kw_queue[(kw_head + i) & (kw_room - 1)]; }
 static void (*kw_waits)(void);                  /* what to call for a program that waits for an event */
 static double kw_stopped_at;
 /* Only for the program: */
@@ -45,15 +46,19 @@ static bool kw_all_waits(void) { return kw_all_count == 1 && kw_all[0]->is_held;
 static void kw_push(kw_event e) {
     pthread_mutex_lock(&kw_lock);
     /* Of many moves in a row only the last one counts. */
-    bool is_same = kw_count && kw_queue[kw_count - 1].kind == e.kind && kw_queue[kw_count - 1].window == e.window;
-    if (is_same && e.kind == EV_MOVE) kw_count--;
-    if (is_same && e.kind == EV_SCROLL) {
-        e.key += kw_queue[kw_count - 1].key;
-        e.mods += kw_queue[kw_count - 1].mods;
-        kw_count--;
+    kw_event* last = kw_count ? kw_queued(kw_count - 1) : NULL;
+    if (last && last->kind == e.kind && last->window == e.window && (e.kind == EV_MOVE || e.kind == EV_SCROLL)) {
+        if (e.kind == EV_SCROLL) { e.key += last->key; e.mods += last->mods; }
+        free(last->text);
+        *last = e;
+    } else {
+        if (kw_count == kw_room) {
+            size_t old = kw_room;
+            kw_queue = kw_grown(kw_queue, kw_count, &kw_room, sizeof *kw_queue);
+            if (kw_head) memcpy(kw_queue + old, kw_queue, kw_head * sizeof *kw_queue);
+        }
+        *kw_queued(kw_count++) = e;
     }
-    kw_queue = kw_grown(kw_queue, kw_count, &kw_room, sizeof *kw_queue);
-    kw_queue[kw_count++] = e;
     if (kw_all_waits()) pthread_mutex_unlock(&kw_lock); else kw_go_on();
 }
 static void kw_hold(int64_t window, bool on) {
@@ -74,7 +79,7 @@ static void kw_hold(int64_t window, bool on) {
 static bool kw_has_event(int kind, int64_t window) {
     bool has_one = false;
     pthread_mutex_lock(&kw_lock);
-    for (size_t i = 0; i < kw_count; i++) has_one |= kw_queue[i].kind == kind && (window < 0 || kw_queue[i].window == window);
+    for (size_t i = 0; i < kw_count; i++) has_one |= kw_queued(i)->kind == kind && (window < 0 || kw_queued(i)->window == window);
     pthread_mutex_unlock(&kw_lock);
     return has_one;
 }
@@ -276,8 +281,9 @@ int64_t kw_next(void) {
         kw_e = (kw_event){ 0 };
         pthread_mutex_lock(&kw_lock);
         if (kw_count && !kw_all_waits()) {
-            kw_e = kw_queue[0];
-            memmove(kw_queue, kw_queue + 1, --kw_count * sizeof *kw_queue);
+            kw_e = *kw_queued(0);
+            kw_head = (kw_head + 1) & (kw_room - 1);
+            kw_count--;
         }
         pthread_mutex_unlock(&kw_lock);
         if (kw_e.kind >= EV_OWN) sys_own(&kw_e);
@@ -379,7 +385,7 @@ void kw_window_close(int64_t number) {
     /* A question about a place in it has somebody who waits, so that is answered. So is that of the system, which the program asked. */
     kept = 0;
     for (size_t i = 0; i < kw_count; i++) {
-        if (kw_queue[i].window == number && kw_queue[i].kind != EV_WHERE && kw_queue[i].kind != EV_ANSWER) free(kw_queue[i].text); else kw_queue[kept++] = kw_queue[i];
+        if (kw_queued(i)->window == number && kw_queued(i)->kind != EV_WHERE && kw_queued(i)->kind != EV_ANSWER) free(kw_queued(i)->text); else *kw_queued(kept++) = *kw_queued(i);
     }
     kw_count = kept;
     /* The system does not wait for a frame that never comes. */

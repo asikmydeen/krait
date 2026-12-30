@@ -20,6 +20,7 @@ extern fn krait_win_show();
 extern fn krait_win_window(number: i64);
 extern fn krait_win_window_open(number: i64, title: str, w: i64, h: i64, can_resize: bool, can_close: bool);
 extern fn krait_win_window_close(number: i64);
+extern fn krait_win_cancel_quit();
 extern fn krait_win_window_title(title: str);
 extern fn krait_win_event_window() -> i64;
 extern fn krait_win_is_free() -> bool;
@@ -51,6 +52,7 @@ extern fn krait_win_fade(by: f64);
 extern fn krait_win_font(size: i64, weight: i64, italic: i64, family: i64, spacing: i64, white_space: i64);
 extern fn krait_win_caret_at(text: str, byte: i64) -> i64;
 extern fn krait_win_byte_at(text: str, x: i64) -> i64;
+extern fn krait_win_visual_step(text: str, byte: i64, by: i64, room: i64, line: i64) -> i64;
 extern fn krait_win_step(text: str, byte: i64, by: i64, is_word: bool) -> i64;
 extern fn krait_win_text(text: str, x: i64, y: i64, w: i64, line_height: i64, color: i64, align: i64, under: i64, most: i64, has_ellipsis: bool);
 extern fn krait_win_caret_is(x: i64, y: i64, w: i64, h: i64);
@@ -125,6 +127,7 @@ const TICK: i64 = 18;
 const MENU: i64 = 19;
 const ANSWER: i64 = 20;
 const WHERE: i64 = 22;
+const QUIT: i64 = 23;
 
 /// The Insert key, which `KeyCode` does not have.
 const INSERT: i64 = 14;
@@ -231,6 +234,7 @@ struct App<S, M> {
     inbox: Inbox<M>,
     update: fn(&mut S, M, &Inbox<M>),
     view: fn(&S) -> Ui<M>,
+    before_quit: Maybe<fn(&mut S) -> bool>,
     /// The window that is meant now, and all others.
     pane: Pane,
     others: Vec<Pane>,
@@ -255,12 +259,20 @@ fn run_with<S, M>(title: str, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &
 }
 
 fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) {
+    run_windows(options, model, inbox, update, view, Maybe::No);
+}
+
+fn run_guarded<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>, before_quit: fn(&mut S) -> bool) {
+    run_windows(options, model, inbox, update, view, Maybe::Yes(before_quit));
+}
+
+fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>, before_quit: Maybe<fn(&mut S) -> bool>) {
     let glass = std::ui::glass_number(&options.glass);
     krait_win_options(options.least_width, options.least_height, glass, options.has_title_bar);
     krait_win_open(options.title, max(options.width, 1), max(options.height, 1));
     inbox.call.set(|| { krait_win_call(); });
     let mut a = App<S, M> {
-        model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, pane: new_pane(0, options.title, glass > 0, options.has_title_bar), others: Vec::new(), front: 0,
+        model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, before_quit: before_quit, pane: new_pane(0, options.title, glass > 0, options.has_title_bar), others: Vec::new(), front: 0,
         asked: Vec::new(), numbers: Vec::new(), count: 0, menus: str_from(""), has_own_all: false,
     };
     a.frame.boxes.is_measured = true;
@@ -299,9 +311,33 @@ impl<S, M> App<S, M> {
             if kind == WHERE { krait_win_where(false, 0, 0, 0, 0); }
             return true;
         }
-        if kind == CLOSE && number == 0 { return false; }
+        if kind == QUIT || kind == CLOSE && number == 0 {
+            if self.may_quit() { return false; }
+            if kind == QUIT { krait_win_cancel_quit(); }
+            return true;
+        }
         if kind == DOWN || kind == KEY || kind == FOCUS && krait_win_event_key() == 1 { self.front = number; }
         self.handle(kind);
+        true
+    }
+
+    /// A model-wide decision can keep all windows open until every document is saved.
+    /// Without it, each secondary window that handles close must leave the view before quitting.
+    fn may_quit(&mut self) -> bool {
+        if let Maybe::Yes(decide) = self.before_quit {
+            if decide(&mut self.model) { return true; }
+            self.bring();
+            return false;
+        }
+        let numbers = self.all_numbers();
+        for id in numbers {
+            if id != 0 && self.turn_to(id) && self.frame.panes[self.frame.pane].can_close {
+                self.send(self.frame.window, std::ui::CLOSE, str_new(), false);
+                if self.turn_to(id) { return false; }
+            }
+        }
+        // A close handler can open another document.
+        for i in 1..self.frame.panes.len() { if self.frame.panes[i].can_close { return false; } }
         true
     }
 
@@ -537,7 +573,13 @@ impl<S, M> App<S, M> {
             4 => { self.scroll(krait_win_event_x(), krait_win_event_y(), krait_win_event_key(), krait_win_event_mods()); if self.pane.marks > 0 { self.mark(); } }
             5 => { self.key(krait_win_event_key(), krait_win_event_mods(), krait_win_event_text()); }
             6 => { self.typed(krait_win_event_text()); }
-            7 => { self.pane.edit.marked = krait_win_event_text(); self.move_caret(); }
+            7 => {
+                self.pane.edit.marked = krait_win_event_text();
+                // The next key can arrive before a frame. Its paragraph offsets must already
+                // describe the new composition, including a cancellation.
+                if self.is_area() { self.update_area_text(); }
+                self.move_caret();
+            }
             8 => { self.bring(); }
             13 => { self.pane.is_active = krait_win_event_key() == 1; self.move_caret(); }
             22 => { self.tell_where(krait_win_event_key(), krait_win_event_mods(), krait_win_event_clicks()); }
@@ -1414,6 +1456,8 @@ impl<S, M> App<S, M> {
                     let leans = !is_back && self.pane.edit.leans;
                     self.pane.edit.go(to, has_shift);
                     self.pane.edit.leans = leans;
+                } else if !is_word {
+                    self.go_sideways(all, if is_back { -1 } else { 1 }, has_shift);
                 } else {
                     self.pane.edit.go(if self.pane.edit.has_selection() && !has_shift { if is_back { self.pane.edit.from() } else { self.pane.edit.to() } } else { self.step(all, if is_back { -1 } else { 1 }, is_word) }, has_shift);
                 }
@@ -1474,15 +1518,63 @@ impl<S, M> App<S, M> {
         start + krait_win_step(all.slice(start, end), at - start, by, is_word)
     }
 
+    /// Plain Left/Right follow the shaped line. Deletion still uses logical grapheme boundaries.
+    fn go_sideways(&mut self, all: String, by: i64, extend: bool) {
+        let n = self.frame.focused;
+        self.set_font(n);
+        let caret = self.pane.edit.caret;
+        let anchor = self.pane.edit.anchor;
+        let area = self.is_area();
+        if caret != anchor && !extend {
+            let (c, cr) = self.place_of_byte(caret, self.pane.edit.leans);
+            let (a, ar) = self.place_of_byte(anchor, false);
+            let caret_first = cr < ar || cr == ar && c < a;
+            let use_caret = caret_first == (by < 0);
+            let leans = use_caret && self.pane.edit.leans;
+            self.pane.edit.go(if use_caret { caret } else { anchor }, false);
+            self.pane.edit.leans = leans;
+            return;
+        }
+        if !area {
+            let at = krait_win_visual_step(all, caret, by, -1, 0);
+            if at >= 0 { self.pane.edit.go(at, extend); }
+            return;
+        }
+        let i = self.frame.paper_of(n);
+        let p = self.frame.papers[i].at(caret);
+        let base = self.frame.papers[i].starts[p];
+        let part = all.slice(base, self.frame.papers[i].end(p));
+        let (_, row) = self.place_of_byte(caret, self.pane.edit.leans);
+        let line = row - self.frame.papers[i].rows[p];
+        let room = self.frame.papers[i].room;
+        let at = krait_win_visual_step(part, caret - base, by, room, line);
+        if at >= 0 {
+            let _x = krait_win_place_in(part, at, room, false);
+            let leans = krait_win_place_line() > line;
+            self.pane.edit.go(base + at, extend);
+            self.pane.edit.leans = leans;
+        } else if row + by >= 0 && row + by < self.frame.papers[i].lines() {
+            let next = self.byte_in(row + by, if by < 0 { 1000000000 } else { -1 });
+            let leans = self.pane.edit.leans;
+            self.pane.edit.go(next, extend);
+            self.pane.edit.leans = leans;
+        }
+    }
+
     /// Where the caret is in a `textarea`: how far from the left, and in which line.
     fn place(&self) -> (i64, i64) {
+        self.place_of_byte(self.pane.edit.caret + self.pane.edit.marked.len(), self.pane.edit.leans)
+    }
+
+    fn place_of_byte(&self, byte: i64, leans: bool) -> (i64, i64) {
         let n = self.frame.focused;
-        let i = self.frame.paper_of(n);
         self.set_font(n);
-        let at = min(self.pane.edit.caret + self.pane.edit.marked.len(), self.frame.papers[i].text.len());
+        if !self.is_area() { return (krait_win_caret_at(self.frame.text[n], byte), 0); }
+        let i = self.frame.paper_of(n);
+        let at = min(byte, self.frame.papers[i].text.len());
         let p = self.frame.papers[i].at(at);
         let start = self.frame.papers[i].starts[p];
-        let x = krait_win_place_in(self.frame.papers[i].text.slice(start, self.frame.papers[i].end(p)), at - start, self.frame.papers[i].room, self.pane.edit.leans);
+        let x = krait_win_place_in(self.frame.papers[i].text.slice(start, self.frame.papers[i].end(p)), at - start, self.frame.papers[i].room, leans);
         (x, self.frame.papers[i].rows[p] + krait_win_place_line())
     }
 
@@ -1602,13 +1694,18 @@ impl<S, M> App<S, M> {
         8 + (if self.pane.edit.can_undo(self.frame.text[n]) { 1 } else { 0 }) + (if self.pane.edit.can_redo(self.frame.text[n]) { 2 } else { 0 }) + (if self.pane.edit.has_selection() { 4 } else { 0 })
     }
 
+    fn update_area_text(&mut self) {
+        let n = self.frame.focused;
+        let at = min(self.pane.edit.caret, self.length());
+        self.frame.write_area(n, if self.pane.edit.marked == "" { self.frame.text[n].clone() } else { std::ui::edit::joined(self.frame.text[n].slice(0, at), self.pane.edit.marked, self.frame.text[n].slice(at, self.length())) });
+    }
+
     fn keep_caret_in_sight(&mut self) {
         let n = self.frame.focused;
         self.set_font(n);
         let (x, y, w, h) = self.content(n);
         if self.is_area() {
-            let at = min(self.pane.edit.caret, self.length());
-            self.frame.write_area(n, if self.pane.edit.marked == "" { self.frame.text[n].clone() } else { std::ui::edit::joined(self.frame.text[n].slice(0, at), self.pane.edit.marked, self.frame.text[n].slice(at, self.length())) });
+            self.update_area_text();
             let high = self.frame.fonts[self.frame.font_of[n]].line_height();
             let (left, row) = self.place();
             if self.pane.has_moved { self.frame.scroll_to(n, self.frame.top[n] + into_sight(row * high, (row + 1) * high, self.frame.top[n], self.frame.top[n] + h)); }
@@ -1828,17 +1925,14 @@ impl<S, M> App<S, M> {
         let wide = w + 1000000 * PIXEL;
         if text.len() == 0 && !has_mark { krait_win_text(self.frame.placeholder[n], x, y, wide, high, color / 256 * 256 + color % 256 / 2, 1, 0, 1, false); }
         if has_focus && self.pane.edit.caret != self.pane.edit.anchor && !has_mark {
-            let a = krait_win_caret_at(text, min(self.pane.edit.caret, self.pane.edit.anchor));
-            let b = krait_win_caret_at(text, max(self.pane.edit.caret, self.pane.edit.anchor));
-            krait_win_fill(start + a, y, b - a, high, self.selection(), 0.0);
+            krait_win_select(text, self.pane.edit.from(), self.pane.edit.to(), false, false, start, y, wide, high, self.selection());
         }
         if has_mark {
             let at = min(self.pane.edit.caret, text.len());
             let shown = std::ui::edit::joined(text.slice(0, at), self.pane.edit.marked, text.slice(at, text.len()));
             krait_win_text(shown, start, y, wide, high, color, 1, 0, 1, false);
-            let a = krait_win_caret_at(shown, at);
             let b = krait_win_caret_at(shown, at + self.pane.edit.marked.len());
-            krait_win_fill(start + a, y + high - 2 * PIXEL, b - a, PIXEL, color, 0.0);
+            krait_win_select(shown, at, at + self.pane.edit.marked.len(), false, true, start, y, wide, high, color);
             paint_caret(start + b, y, high, color);
         } else {
             krait_win_text(text, start, y, wide, high, color, 1, 0, 1, false);

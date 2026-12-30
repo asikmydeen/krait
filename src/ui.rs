@@ -415,6 +415,8 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
     if !is_loaded && !program.ui {
         return Ok(Said::default());
     }
+    // Styles and icons can read additional project files during lowering.
+    crate::watch::outside_summary();
     let looks = Looks {
         packages: graph.packages.iter().map(|p| (p.styles.clone(), p.dir.join("krait.toml").display().to_string(), p.has_tailwind)).collect(),
         of_file: program.file_packages.clone(),

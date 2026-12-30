@@ -395,6 +395,12 @@ if ! "$BIN" check std/wire.kr --lib --no-traps --require-proved --allow-effects 
 fi
 if command -v cc >/dev/null 2>&1; then
     total=$((total + 1))
+    if ! python3 -B tests/net/connect_candidates.py "$BIN" >"$TMP/w.log" 2>&1; then
+        echo "FAIL (connect candidates, deadline and cleanup)"
+        sed 's/^/    /' "$TMP/w.log"
+        fail=$((fail + 1))
+    fi
+    total=$((total + 1))
     if ! python3 -B tests/net_test.py --short >"$TMP/w.log" 2>&1; then
         echo "FAIL (network)"
         sed 's/^/    /' "$TMP/w.log" | head -60
@@ -1104,6 +1110,9 @@ if [ "$windows" = yes ]; then
     window "dialog in a window" dialog dialog
     # Several windows: each with its own size, focus, dialog, menu and question, and closed while something is open in it.
     window "several windows" windows windows
+    window "veto and save on application quit" quit quit
+    window "visual selection in input and textarea" bidi bidi
+    seen "shaped caret and queued input" sh "$W/input.sh" "$TMP/window-input"
     seen "pictures of several windows" python3 -B "$W/windows.py" "$TMP/shot1.png" "$TMP/shot2.png" "$TMP/shot3.png"
     # The menu bar, context menus, dropdowns and shortcuts. No menu is shown, only what would be in it.
     window "menus of a window" menu menu

@@ -35,6 +35,22 @@ with tempfile.TemporaryDirectory(prefix="krait wasi ") as folder:
     build(here / "main.kr", module)
     assert subprocess.check_output([runtime, module], input=sample, text=True) == expected
     assert subprocess.check_output([krait, "run", "--interp", here / "main.kr"], input=sample, text=True) == expected
+    # Exercise the same 32 dynamic lanes with both Wasm compilation modes. The
+    # independent integer oracle keeps the widening and wrapping rules explicit.
+    for name, flags in [("scalar", "-O3 -mno-simd128"), ("simd", "-O3 -msimd128")]:
+        shifts = tmp / (name + ".wasm")
+        build(here.parent / "pass/narrow_shift_lanes.kr", shifts, "--cc-flags", flags)
+        for seed in (13, 81):
+            sums = []
+            for shift in (0, 1, 5, 7, 8, 15):
+                sums.append(sum((i + 1) * ((((seed + 37*i) << shift) & 255)
+                                + (((seed*211 + 401*i) << shift) & 65535)) for i in range(32)))
+            assert subprocess.check_output([runtime, shifts, str(seed)], text=True).splitlines() == list(map(str, sums))
+    # A C array of pointers uses four-byte slots in this host.
+    columns = here.parent / "native/pointer_columns.kr"
+    table = tmp / "columns.wasm"
+    build(columns, table, "--cc-flags", "tests/native/pointer_size.c")
+    assert subprocess.check_output([runtime, table]) == columns.with_suffix(".out").read_bytes()
     # The library, with what it has for other languages left out.
     source = tmp / "library.kr"
     source.write_text('''mod std;

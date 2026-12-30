@@ -53,8 +53,35 @@ pub fn remember_qualified(file: &str, parsed: &Rc<Program>, program: &Program) {
     });
 }
 
-pub fn start() {
+pub fn observe_inputs() {
     INPUTS.with(|s| *s.borrow_mut() = Some(Vec::new()));
+    SUMMARY_INPUTS.with(|s| s.set(true));
+}
+
+thread_local!(static SUMMARY_INPUTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+pub fn recording_summary() -> bool {
+    SUMMARY_INPUTS.with(|s| s.get()) && INPUTS.with(|s| s.borrow().is_some())
+}
+
+pub fn mark_leaf(path: &Path, signature: &str) {
+    INPUTS.with(|s| {
+        let mut inputs = s.borrow_mut();
+        if let Some(i) = inputs.as_mut().and_then(|v| v.iter_mut().find(|i| i.path == path)) {
+            if let State::File(target, _) = &i.state {
+                i.leaf = Some(crate::check_cache::leaf_key(target, signature));
+            }
+        }
+    });
+}
+
+pub fn outside_summary() {
+    if SUMMARY_INPUTS.with(|s| s.get()) { INPUTS.with(|s| *s.borrow_mut() = None); }
+}
+
+pub fn start() {
+    observe_inputs();
+    SUMMARY_INPUTS.with(|s| s.set(false));
     SYNTAX.with(|s| {
         s.borrow_mut().get_or_insert_with(SyntaxCache::default).files.retain(|_, f| std::mem::take(&mut f.used));
     });
@@ -97,11 +124,27 @@ pub fn parse(file: &str, target: &Path, source: String, id: u32) -> Result<crate
 /// Called before a read or a resolution probe, including probes that find nothing.
 pub fn note(path: &Path) {
     INPUTS.with(|s| {
-        if let Some(inputs) = s.borrow_mut().as_mut() {
-            if !path.starts_with(crate::loader::BUNDLED) && !inputs.iter().any(|i| i.path == path) {
+        let mut recording = s.borrow_mut();
+        if let Some(inputs) = recording.as_mut() {
+            if path.starts_with(crate::loader::BUNDLED) {
+                // Normally these are embedded modules. A relative KRAIT_PATH can
+                // also put a genuine disk probe under the same spelling.
+                if SUMMARY_INPUTS.with(|s| s.get()) { *recording = None; }
+                return;
+            }
+            if !inputs.iter().any(|i| i.path == path) {
                 let metadata = fs::metadata(path);
+                if SUMMARY_INPUTS.with(|s| s.get()) && (inputs.len() >= 1024
+                    || metadata.as_ref().is_ok_and(|m| !m.is_file() || m.len() > 4 * 1024 * 1024
+                        || path.file_name().is_some_and(|n| n == "krait.toml")
+                        || m.len() + inputs.iter().map(|i| match &i.state {
+                            State::File(_, Ok(b)) => b.len() as u64, _ => 0
+                        }).sum::<u64>() > 16 * 1024 * 1024)) {
+                    *recording = None;
+                    return;
+                }
                 inputs.push(Input {
-                    path: path.to_path_buf(), state: state(path, &metadata),
+                    path: path.to_path_buf(), state: state(path, &metadata), leaf: None,
                     #[cfg(unix)]
                     stamp: stamp(&metadata),
                 });
@@ -189,6 +232,7 @@ fn stamp(metadata: &Stat) -> Option<Stamp> {
 
 struct Input {
     path: PathBuf,
+    leaf: Option<String>,
     state: State,
     #[cfg(unix)]
     stamp: Option<Stamp>,
@@ -208,6 +252,57 @@ impl Input {
         if state(&self.path, &metadata) == self.state { return None; }
         Some(metadata.ok().and_then(|m| m.modified().ok()).unwrap_or_else(SystemTime::now))
     }
+}
+
+/// Ordinary check records cover readable input bytes, their canonical paths and missing probes.
+/// A manifest, a non-file input or an unusual I/O error falls outside this cache.
+fn input_digest(path: &Path, state: &State) -> Option<String> {
+    match state {
+        State::Missing((ErrorKind::NotFound, _)) => Some("-".into()),
+        State::File(target, Ok(bytes)) if path.file_name()? != "krait.toml" && bytes.len() <= 4 * 1024 * 1024 => {
+            let mut hash = crate::lock::Sha256::new();
+            let name = target.as_os_str().as_encoded_bytes();
+            hash.update(&(name.len() as u64).to_le_bytes());
+            hash.update(name);
+            hash.update(bytes);
+            Some(hash.finish())
+        }
+        _ => None,
+    }
+}
+
+pub fn observations() -> Option<String> {
+    INPUTS.with(|s| {
+        let observed = s.borrow();
+        let inputs = observed.as_ref()?;
+        if inputs.is_empty() || inputs.len() > 1024 { return None; }
+        let mut out = String::new();
+        for i in inputs {
+            let path = i.path.to_str()?;
+            if path.contains(['\n', '\r', '\t']) { return None; }
+            out.push_str(&input_digest(&i.path, &i.state)?);
+            out.push('\t'); out.push_str(i.leaf.as_deref().unwrap_or("-"));
+            out.push('\t'); out.push_str(path); out.push('\n');
+        }
+        Some(out)
+    })
+}
+
+pub fn leaf_input(path: &Path) -> Option<(PathBuf, String, String)> {
+    let metadata = fs::metadata(path);
+    if !metadata.as_ref().is_ok_and(|m| m.is_file() && m.len() <= 4 * 1024 * 1024) { return None; }
+    let input = state(path, &metadata);
+    let digest = input_digest(path, &input)?;
+    match input {
+        State::File(target, Ok(bytes)) => Some((target, String::from_utf8(bytes).ok()?, digest)),
+        _ => None,
+    }
+}
+
+pub fn current_digest(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path);
+    if metadata.as_ref().is_ok_and(|m| !m.is_file() || m.len() > 4 * 1024 * 1024) { return None; }
+    input_digest(path, &state(path, &metadata))
 }
 
 pub fn wait_for_change() -> SystemTime {

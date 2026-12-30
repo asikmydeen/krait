@@ -63,12 +63,8 @@ pub fn executable(b: &Build) -> Result<PathBuf, String> {
     let cc = crate::cc::compiler()?;
     let root = root().ok_or("no cache directory: set HOME or KRAIT_CACHE")?;
 
-    let mut stamp = format!("{} {} {:?}", env!("CARGO_PKG_VERSION"), cc.display(), modified(&cc));
-    for name in ["CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET"] {
-        if let Some(v) = std::env::var_os(name) {
-            stamp.push_str(&format!(" {}={:?}", name, v));
-        }
-    }
+    let toolchain = crate::cc::fingerprint(&cc);
+    let mut stamp = format!("{} {}", env!("CARGO_PKG_VERSION"), toolchain.as_deref().unwrap_or("uncached"));
     // An archive can change while its name stays.
     for file in &b.packages.inputs {
         stamp.push_str(&format!(" {:?}", modified(file)));
@@ -85,7 +81,7 @@ pub fn executable(b: &Build) -> Result<PathBuf, String> {
 
     // A linked library can change without the program changing, so programs
     // with libraries or extra flags are linked every time.
-    let reusable = b.links.is_empty() && b.cc_flags.is_empty();
+    let reusable = toolchain.is_some() && b.links.is_empty() && b.cc_flags.is_empty();
     if reusable && fits() {
         // The C file's time says when the entry was last used.
         if age(&entry.join("program.c")) > HOUR {

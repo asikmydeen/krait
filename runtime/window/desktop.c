@@ -1819,7 +1819,7 @@ void kw_items_end(int64_t anchor, int64_t caret) {
     ds_own()->has_fresh_items = true;
     /* If the question still waits, there is something before it that these items do not know of. */
     bool is_later = false;
-    for (size_t i = 0; i < kw_count; i++) is_later |= kw_queue[i].kind == EV_READ && kw_queue[i].window == kw_on->number;
+    for (size_t i = 0; i < kw_count; i++) is_later |= kw_queued(i)->kind == EV_READ && kw_queued(i)->window == kw_on->number;
     if (!is_later) ds_own()->is_asked_to_read = false;
     pthread_cond_broadcast(&kw_drawn);
     pthread_mutex_unlock(&kw_lock);
@@ -2029,7 +2029,7 @@ static void ds_play(void* of) {
     /* A slow computer does first what came before. What moves all the time is not waited for. */
     pthread_mutex_lock(&kw_lock);
     bool is_done = kw_waits || kw_count;
-    for (size_t i = 0; i < kw_count; i++) is_done &= kw_queue[i].kind == EV_TICK;
+    for (size_t i = 0; i < kw_count; i++) is_done &= kw_queued(i)->kind == EV_TICK;
     pthread_mutex_unlock(&kw_lock);
     if (!is_done && !ds_glides_left && kw_real_clock() - since < 10) { ds_play_after(0.002); return; }
     const char* step = ds_steps[ds_step];
@@ -2058,6 +2058,9 @@ static void ds_play(void* of) {
         ds_glides_left = 0;
     } else if (IS("type")) { ds_push((kw_event){ .kind = EV_TEXT, .text = strdup(n == 1 ? " " : rest) });
     } else if (IS("mark")) { ds_push((kw_event){ .kind = EV_MARK, .text = strdup(n > 1 ? w[1] : "") });
+    } else if (IS("cancelmark") && n > 1) {
+        ds_push((kw_event){ .kind = EV_MARK, .text = strdup("") });
+        ds_push((kw_event){ .kind = EV_KEY, .key = atoll(w[1]) });
     } else if (IS("key")) { ds_push((kw_event){ .kind = EV_KEY, .key = n > 1 ? atoll(w[1]) : 0, .mods = n > 2 ? atoll(w[2]) : 0, .text = strdup(n > 3 ? w[3] : "") });
     } else if (IS("stroke") && n > 2) {
         /* `stroke 8 n`, or `stroke 4 #6` for a key with a number: as the keyboard sends it. */
@@ -2139,7 +2142,7 @@ static void ds_play(void* of) {
     } else if (IS("settle")) {
         if (!kw_is_settled()) { ds_play_after(0.02); free(copy); return; }
     } else if (IS("shot")) { ds_push((kw_event){ .kind = EV_SHOT, .text = strdup(n > 1 ? w[1] : "") }); wait = 0.2;
-    } else if (IS("quit")) { kw_push((kw_event){ .kind = EV_CLOSE }); }
+    } else if (IS("quit")) { kw_push((kw_event){ .kind = EV_QUIT }); }
 #undef IS
     free(copy);
     ds_step++;
@@ -2309,6 +2312,8 @@ static void* ds_program(void* of) {
 
 static bool ds_choose_system(void);             /* linux.c */
 /* What `main` does in a program that can have a window. */
+void kw_cancel_quit(void) {}
+
 int kw_main(int (*run)(void), size_t stack) {
     static ds_program_of program;
     program.run = run;

@@ -1,0 +1,166 @@
+{
+  "steps": 30000000,
+  "seed": 7,
+  "checksum": 444595307398,
+  "rounds": 8,
+  "host": "macOS-27.3-arm64-arm-64bit",
+  "cpu": "arm64",
+  "tools": {
+    "krait": "krait 0.4.0",
+    "blood": "blood 0.0.27 (#fcb6d629, store vintage #b6a0044a)"
+  },
+  "cc": "cc",
+  "summary": {
+    "krait": {
+      "kernel_ms": {
+        "median": 59.5,
+        "min": 57,
+        "max": 61
+      },
+      "process_ms": {
+        "median": 66.102,
+        "min": 63.425,
+        "max": 75.531
+      },
+      "empty_process_ms": {
+        "median": 9.175,
+        "min": 6.304,
+        "max": 11.823
+      }
+    },
+    "blood": {
+      "kernel_ms": {
+        "median": 60.0,
+        "min": 58,
+        "max": 62
+      },
+      "process_ms": {
+        "median": 69.826,
+        "min": 65.945,
+        "max": 72.04
+      },
+      "empty_process_ms": {
+        "median": 12.244,
+        "min": 6.547,
+        "max": 14.289
+      }
+    }
+  },
+  "samples": [
+    {
+      "krait": {
+        "kernel_ms": 59,
+        "process_ms": 66.706,
+        "empty_process_ms": 11.64
+      },
+      "blood": {
+        "kernel_ms": 58,
+        "process_ms": 68.065,
+        "empty_process_ms": 12.338
+      }
+    },
+    {
+      "blood": {
+        "kernel_ms": 59,
+        "process_ms": 71.103,
+        "empty_process_ms": 12.15
+      },
+      "krait": {
+        "kernel_ms": 59,
+        "process_ms": 75.531,
+        "empty_process_ms": 6.552
+      }
+    },
+    {
+      "krait": {
+        "kernel_ms": 61,
+        "process_ms": 66.802,
+        "empty_process_ms": 6.304
+      },
+      "blood": {
+        "kernel_ms": 62,
+        "process_ms": 68.139,
+        "empty_process_ms": 6.739
+      }
+    },
+    {
+      "blood": {
+        "kernel_ms": 60,
+        "process_ms": 65.945,
+        "empty_process_ms": 6.547
+      },
+      "krait": {
+        "kernel_ms": 60,
+        "process_ms": 65.499,
+        "empty_process_ms": 7.122
+      }
+    },
+    {
+      "krait": {
+        "kernel_ms": 57,
+        "process_ms": 64.354,
+        "empty_process_ms": 11.328
+      },
+      "blood": {
+        "kernel_ms": 60,
+        "process_ms": 69.963,
+        "empty_process_ms": 13.519
+      }
+    },
+    {
+      "blood": {
+        "kernel_ms": 60,
+        "process_ms": 71.678,
+        "empty_process_ms": 6.673
+      },
+      "krait": {
+        "kernel_ms": 57,
+        "process_ms": 63.425,
+        "empty_process_ms": 6.488
+      }
+    },
+    {
+      "krait": {
+        "kernel_ms": 60,
+        "process_ms": 65.116,
+        "empty_process_ms": 11.229
+      },
+      "blood": {
+        "kernel_ms": 61,
+        "process_ms": 72.04,
+        "empty_process_ms": 14.289
+      }
+    },
+    {
+      "blood": {
+        "kernel_ms": 59,
+        "process_ms": 69.688,
+        "empty_process_ms": 14.104
+      },
+      "krait": {
+        "kernel_ms": 60,
+        "process_ms": 71.986,
+        "empty_process_ms": 11.823
+      }
+    }
+  ],
+  "provenance": {
+    "date_utc": "2026-12-30T09:30:55.878231+00:00",
+    "context": "Shared host, no core pinning, fresh executable builds, one full warmup, alternating order within eight paired rounds. Entire-process and in-program simulation times recorded separately.",
+    "cpu_model": "Apple M5 Pro",
+    "cc_version": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+    "krait_commit": "bc12cfdf59476ae846dc699416b0a573aa28c15e",
+    "krait_tool_sha256": "5f99a296337efa888b52f188b2e5bf4a28fb4e8c3e811388295b4e741da4390c",
+    "blood_release_tag": "v0.0.27",
+    "blood_tag_commit": "635fdfc3b31d20361847ba01d5da6d3fd8193937",
+    "blood_archive_url": "https://github.com/anomalyco/blood/releases/download/v0.0.27/blood-0.0.27-macos-arm64.tar.gz",
+    "blood_archive_sha256": "cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a",
+    "blood_tool_sha256": "46658db85fb6f459f9c483be2286b0ebd7692dee026e1f2144df73248adda9cc",
+    "inputs_sha256": {
+      "blood_runtime.py": "4a025856e1136d3f8481eab8ea7800bdbfa7b07d5489be9ec004839079f39c6b",
+      "blood_runtime.blood": "34bca79c85f84061e2ead96cfc2076f6b9c49b1d43272bfe92d8eb30887a6fbe",
+      "blood_runtime.kr": "08d9a6278ef9bd431e35678585eb53cd817d6dc73201c545f7704e6ce2f6582d"
+    },
+    "command": "python3 -B benchmarks/comparison/blood_runtime.py --krait target/release/krait --blood /path/to/blood --seed 7 --steps 30000000 --rounds 8"
+  }
+}

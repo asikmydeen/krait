@@ -1,0 +1,28 @@
+// Reads an order, works out what it costs, and writes it with the total.
+mod std;
+mod json;
+use json::Value;
+use std::result::Result;
+
+fn cost(order: &Value) -> Result<i64, String> {
+    let mut sum = 0;
+    for item in order.get_list("items")? {
+        // `get_int` is for what has to be there, `as_int` for what can be missing.
+        sum += item.get_int("price")? * item.get("count").as_int().unwrap_or(1);
+    }
+    Result::Ok(sum)
+}
+
+fn main() -> Result<(), String> {
+    let text = "{\"id\": 7, \"items\": [{\"name\": \"Tea\", \"price\": 1250, \"count\": 2}, {\"name\": \"Milk\", \"price\": 199}]}";
+    let order = json::parse(text)?;
+    println(order.get("items").at(0).get_text("name")?, order.get_int("id")?);
+    println(order.with("total", Value::Int(cost(&order)?)).without("items").to_text());
+
+    let coffee = json::object().with("name", json::text("Coffee")).with("price", Value::Float(9.5));
+    println(coffee.pretty());
+
+    println(cost(&json::parse("{\"items\": [{\"price\": \"12\"}]}")?));
+    json::parse("{\"id\": 7,}")?;
+    Result::Ok(())
+}

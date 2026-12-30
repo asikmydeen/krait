@@ -14,6 +14,7 @@ mod audit;
 mod bind;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod cache;
+mod check_cache;
 mod cc;
 mod wasi;
 mod web;
@@ -397,7 +398,18 @@ fn main() -> ExitCode {
     };
     let need_main = cmd != "test" && !line.has("--lib");
     if cmd == "check" {
-        return if check_once(&file, json, need_main, &policies, &mut timings) { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        let eligible = !policies.any() && !line.has("--incremental") && !line.has("--timings");
+        let cache = eligible.then(|| check_cache::Entry::for_file(&file, need_main)).flatten();
+        if let Some(entry) = &cache {
+            if let Some(functions) = entry.hit() {
+                if json {
+                    println!("{}", summary_json(&file, "ok", (0, 0, 0), functions, 0, ""));
+                } else { println!("{}: ok", file); }
+                return ExitCode::SUCCESS;
+            }
+            watch::observe_inputs();
+        }
+        return if check_once(&file, json, need_main, &policies, &mut timings, cache.as_ref()) { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
 
     let for_page = line.value("--target") == Some("web");
@@ -1219,16 +1231,24 @@ fn audit_source(file: &str, program: &ast::Program, checked: &check::Checked) ->
     codegen_c::generate(program, checked, opts)
 }
 
+fn summary_json(file: &str, status: &str, (proved, unproved, assumed): (usize, usize, usize), fns: usize, specified: usize, more: &str) -> String {
+    format!(
+            "{{\"event\":\"summary\",\"schema\":1,\"file\":{},\"status\":{},\"contracts\":{{\"proved\":{},\"unproved\":{},\"assumed\":{}}},\"functions\":{},\"with_ensures\":{}{}}}",
+            json_str(file), json_str(status), proved, unproved, assumed, fns, specified, more
+    )
+}
+
 /// The last thing `check` and `audit` print: what was found, and how much of
 /// the program that covers.
-fn print_summary(file: &str, json: bool, status: &str, program: &ast::Program, checked: &check::Checked, found: Option<&audit::Audit>, details: bool) {
+fn print_summary(file: &str, json: bool, status: &str, program: &ast::Program, checked: &check::Checked, found: Option<&audit::Audit>, details: bool) -> (usize, usize) {
     let count = |assumed: bool, proved: bool| {
         checked.reports.iter().filter(|r| r.kind != "assert" && (r.kind == "requires") == assumed && matches!(r.status, ContractStatus::Proved) == proved).count()
     };
     let (proved, unproved) = (count(false, true), count(false, false));
     let assumed = checked.reports.iter().filter(|r| r.kind == "requires").count();
-    let fns = own_fns(program).filter(|f| !is_entry(f)).count();
-    let specified = own_fns(program).filter(|f| !is_entry(f) && !f.ensures.is_empty()).count();
+    let (fns, specified) = own_fns(program).filter(|f| !is_entry(f)).fold((0, 0), |(all, with), f| {
+        (all + 1, with + usize::from(!f.ensures.is_empty()))
+    });
     let mut effects: Vec<&str> = found.map(|f| f.effects.iter().map(|e| e.effect).collect()).unwrap_or_default();
     effects.dedup();
     if json {
@@ -1236,11 +1256,8 @@ fn print_summary(file: &str, json: bool, status: &str, program: &ast::Program, c
             let list: Vec<String> = effects.iter().map(|e| json_str(e)).collect();
             format!(",\"traps\":{},\"effects\":[{}]", f.traps.len(), list.join(","))
         });
-        println!(
-            "{{\"event\":\"summary\",\"schema\":1,\"file\":{},\"status\":{},\"contracts\":{{\"proved\":{},\"unproved\":{},\"assumed\":{}}},\"functions\":{},\"with_ensures\":{}{}}}",
-            json_str(file), json_str(status), proved, unproved, assumed, fns, specified, more.unwrap_or_default()
-        );
-        return;
+        println!("{}", summary_json(file, status, (proved, unproved, assumed), fns, specified, &more.unwrap_or_default()));
+        return (fns, specified);
     }
     println!("{}: {}", file, status);
     if details {
@@ -1251,6 +1268,7 @@ fn print_summary(file: &str, json: bool, status: &str, program: &ast::Program, c
             println!("  effects: {}", if effects.is_empty() { "none".to_string() } else { effects.join(", ") });
         }
     }
+    (fns, specified)
 }
 
 /// A stable code per diagnostic, derived from the phase and the message.
@@ -1406,7 +1424,7 @@ fn source_snippet(file: &str, line: usize, col: usize) -> Option<String> {
         return None;
     }
     let src = loader::read_module(std::path::Path::new(file)).ok()?;
-    let text = src.lines().nth(line - 1)?;
+    let text = lexer::source_lines(&src).nth(line - 1)?.1;
     if text.trim().is_empty() {
         return None;
     }
@@ -1563,26 +1581,31 @@ fn check_loaded(file: &str, program: ast::Program, need_main: bool, graph: &regi
     lowered(file, program, graph, |program| check_lowered(file, program, need_main, graph, timings))
 }
 
+/// The empty entry point used when checking a library on its own.
+fn empty_main() -> ast::FnDecl {
+    ast::FnDecl {
+        name: "main".to_string(),
+        doc: Vec::new(),
+        c_symbol: None,
+        foreign: None,
+        is_extern: false,
+        is_async: false,
+        type_params: Vec::new(),
+        params: Vec::new(),
+        ret: ast::Type::Unit,
+        refined_params: Vec::new(),
+        refined_result: false,
+        requires: Vec::new(),
+        ensures: Vec::new(),
+        decreases: Vec::new(),
+        body: ast::Block { stmts: Vec::new(), span: ast::Span::default() },
+        span: ast::Span::default(),
+    }
+}
+
 fn check_lowered(file: &str, mut program: ast::Program, need_main: bool, graph: &registry::graph::Graph, timings: &mut Timings) -> Result<Compiled, Vec<Diag>> {
     if !need_main && !program.items.iter().any(|i| matches!(i, ast::Item::Fn(f) if f.name == "main")) {
-        program.items.push(ast::Item::Fn(ast::FnDecl {
-            name: "main".to_string(),
-            doc: Vec::new(),
-            c_symbol: None,
-            foreign: None,
-            is_extern: false,
-            is_async: false,
-            type_params: Vec::new(),
-            params: Vec::new(),
-            ret: ast::Type::Unit,
-            refined_params: Vec::new(),
-            refined_result: false,
-            requires: Vec::new(),
-            ensures: Vec::new(),
-            decreases: Vec::new(),
-            body: ast::Block { stmts: Vec::new(), span: ast::Span::default() },
-            span: ast::Span::default(),
-        }));
+        program.items.push(ast::Item::Fn(empty_main()));
     }
     // Messages mention what the library has, so an error is looked for in all of the modules
     // that the program uses.
@@ -1750,7 +1773,7 @@ fn compile_as(file: &str, json: bool, need_main: bool, timings: &mut Timings) ->
 
 /// `krait check`: reports every error and everything that breaks a policy, then
 /// the summary. This is the only place that decides whether a check passed.
-fn check_once(file: &str, json: bool, need_main: bool, policies: &Policies, timings: &mut Timings) -> bool {
+fn check_once(file: &str, json: bool, need_main: bool, policies: &Policies, timings: &mut Timings, cache: Option<&check_cache::Entry>) -> bool {
     let Ok(Compiled { program, checked }) = compile_as(file, json, need_main, timings) else { return false };
     let mut audited = None;
     if policies.need_audit() {
@@ -1766,7 +1789,12 @@ fn check_once(file: &str, json: bool, need_main: bool, policies: &Policies, timi
         }
     }
     let ok = policies.enforce(file, json, &program, &checked, audited.as_ref()) == 0;
-    print_summary(file, json, if ok { "ok" } else { "rejected" }, &program, &checked, audited.as_ref(), policies.any());
+    let (functions, specified) = print_summary(file, json, if ok { "ok" } else { "rejected" }, &program, &checked, audited.as_ref(), policies.any());
+    if let Some(entry) = cache {
+        if ok && specified == 0 && checked.reports.is_empty() && !program.ui && !program.foreign && !range::used_solver() {
+            entry.save(functions);
+        }
+    }
     ok
 }
 
@@ -1804,7 +1832,7 @@ fn watch_check(explicit: Option<&str>, json: bool, need_main: bool, policies: &P
                         if checks == 0 { return ExitCode::FAILURE; }
                         false
                     }
-                    _ => check_once(&file, json, need_main, policies, &mut timings),
+                    _ => check_once(&file, json, need_main, policies, &mut timings, None),
                 };
                 (file, if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
             }

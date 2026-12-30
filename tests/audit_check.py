@@ -63,6 +63,8 @@ EFFECTS = [
     ('let t = spawn(|| { println(1); }); join(t);', "print threads"),
     ('let s = stdin_read_all();', "input"),
     ('println(std::io::Reader::stdin().line().is_ok());', "input print"),
+    ('let ok = std::fs::read_dir(".").is_ok();', "files"),
+    ('let names = list_dir(".");', "files"),
     ('let ok = std::io::Reader::open("/dev/null").is_ok();', "files"),
     ('let r = std::io::Reader::text("x").chunk(1);', ""),
     ('file_write("/dev/null", file_read("/dev/null", 0, 5));', "files"),

@@ -27,7 +27,11 @@ The first pass matches container prefixes, builds the block tree and collects
 reference definitions, including definitions appearing after their use. The
 second pass resolves inline delimiters, links, code spans and images. The tree
 and delimiter stacks use Krait vectors. Rendering walks the tree iteratively.
-Peak memory includes the input, block tree and HTML output for one document.
+The parser reuses already normalized input. Once parsing finishes, it releases the
+source bytes. Rendering writes resolved inline spans into the output batch, releases
+each visited node’s text, and flushes at a completed line after 64 KiB. A single
+large block can exceed that threshold. The entire input is validated as UTF-8
+before any HTML reaches stdout.
 [Block parser](blocks.kr) · [Inline parser](inlines.kr) · [Link syntax](syntax.kr)
 
 The character tables are compiled into the executable. To regenerate them from

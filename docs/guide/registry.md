@@ -54,5 +54,6 @@ fn main() -> Result<(), String> {
 - `json::Value` is `Null`, `Bool`, `Int`, `Float`, `Text`, `List` or `Object`: use `match`.
 - A CSV file of any size, row by row and faster: `let mut r = csv::open(path)?;`,
   `let n = r.column("n")?;`, `while r.read()? { sum += r.int_at(n)?; }`, `r.at(i)` for text.
-- Large JSON straight into structs: `json::reader(text)`, `json::writer()`.
+- For unique names use `json::parse_strict(text)`.
+- Large JSON into structs: `json::reader(text)`, `json::writer()`.
 - Your own package: `src/lib.kr`, then `krait publish`. See `docs/PACKAGES.md`.

@@ -1,0 +1,16 @@
+click 3 20
+key 9 1
+menu Copy
+copied
+key 9
+type !
+key 4
+click 3 60
+key 9 1
+menu Copy
+copied
+key 9
+type !
+mark に
+cancelmark 4
+quit

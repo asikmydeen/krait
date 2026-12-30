@@ -1,0 +1,24 @@
+// Returning Err through ? and catching a run-time error have different result boundaries.
+mod std;
+use std::result::Result;
+use std::task::attempt;
+
+fn read(ok: bool) -> Result<i64, i64> { if ok { Result::Ok(3) } else { Result::Err(7) } }
+
+fn caught(ok: bool) -> i64 {
+    match attempt(|| -> Result<i64, i64> { Result::Ok(read(ok)? + 1) }) {
+        Result::Ok(inner) => match inner { Result::Ok(n) => n, Result::Err(e) => e + 1 },
+        Result::Err(_) => -1,
+    }
+}
+
+fn with_default(r: Result<i64, i64>) -> i64 { match r { Result::Ok(n) => n, Result::Err(_) => 9 } }
+
+fn outcomes(ok: bool) {
+    let f = || -> Result<i64, i64> { Result::Ok(read(ok)? + 1) };
+    let a = async { let x = read(ok)?; Result::Ok(x + 1) };
+    let b = async -> Result<i64, i64> { Result::Ok(read(ok)? + 1) };
+    println(caught(ok), with_default(f()), with_default(a.await), with_default(b.await));
+}
+
+fn main() { outcomes(false); outcomes(true); }

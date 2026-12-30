@@ -187,7 +187,7 @@ pub fn effect_of(name: &str) -> Option<&'static str> {
         | "defined" | "exit" | "_exit" | "_setjmp" | "_longjmp" | "raise" | "signal" => return None,
         n if n.starts_with("krait_rust_") => "extern",
         "krait_input_stdin" | "krait_read_line" | "krait_stdin_read_all" => "input",
-        "krait_input_open" => "files",
+        "krait_input_open" | "krait_list_dir" | "krait_dir_entries" => "files",
         n if n.starts_with("krait_input_") => return None,
         n if n.starts_with("krait_ui_") => return None,
         n if n.starts_with("krait_win_") || n.starts_with("krait_page_") => "window",

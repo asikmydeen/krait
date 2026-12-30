@@ -1,0 +1,137 @@
+{
+  "versions": {
+    "krait": "krait 0.4.0",
+    "blood": "blood 0.0.27 (#fcb6d629, store vintage #b6a0044a)"
+  },
+  "system": "macOS-27.3-arm64-arm-64bit",
+  "rounds": 7,
+  "groups": 32,
+  "leaves_per_group": 64,
+  "median_ms": {
+    "krait": {
+      "fresh": 37.784,
+      "unchanged": 34.578,
+      "unrelated_body": 34.109,
+      "called_signature_error": 51.566,
+      "fixed": 33.823
+    },
+    "blood": {
+      "fresh": 160.441,
+      "unchanged": 14.984,
+      "unrelated_body": 30.785,
+      "called_signature_error": 24.224,
+      "fixed": 12.148
+    }
+  },
+  "samples_ms": {
+    "krait": {
+      "fresh": [
+        42.712,
+        37.434,
+        37.428,
+        37.784,
+        39.341,
+        38.273,
+        36.756
+      ],
+      "unchanged": [
+        34.185,
+        33.116,
+        35.153,
+        34.578,
+        34.579,
+        34.254,
+        36.749
+      ],
+      "unrelated_body": [
+        32.354,
+        34.109,
+        34.432,
+        33.434,
+        33.139,
+        34.957,
+        37.862
+      ],
+      "called_signature_error": [
+        49.731,
+        54.378,
+        49.111,
+        52.53,
+        51.599,
+        51.566,
+        51.07
+      ],
+      "fixed": [
+        33.422,
+        32.938,
+        35.845,
+        35.034,
+        33.648,
+        33.823,
+        34.499
+      ]
+    },
+    "blood": {
+      "fresh": [
+        171.568,
+        157.417,
+        159.412,
+        162.738,
+        160.441,
+        157.701,
+        162.261
+      ],
+      "unchanged": [
+        14.984,
+        16.052,
+        15.318,
+        14.095,
+        13.749,
+        16.131,
+        12.729
+      ],
+      "unrelated_body": [
+        34.043,
+        32.062,
+        30.178,
+        28.206,
+        29.374,
+        30.785,
+        45.354
+      ],
+      "called_signature_error": [
+        23.558,
+        24.027,
+        24.616,
+        24.838,
+        23.888,
+        24.224,
+        25.402
+      ],
+      "fixed": [
+        12.068,
+        12.932,
+        12.557,
+        12.016,
+        12.731,
+        12.028,
+        12.148
+      ]
+    }
+  },
+  "provenance": {
+    "cpu_model": "Apple M5 Pro",
+    "krait_commit": "bc12cfdf59476ae846dc699416b0a573aa28c15e",
+    "krait_tool_sha256": "5f99a296337efa888b52f188b2e5bf4a28fb4e8c3e811388295b4e741da4390c",
+    "blood_release_tag": "v0.0.27",
+    "blood_tag_commit": "635fdfc3b31d20361847ba01d5da6d3fd8193937",
+    "blood_archive_url": "https://github.com/anomalyco/blood/releases/download/v0.0.27/blood-0.0.27-macos-arm64.tar.gz",
+    "blood_archive_sha256": "cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a",
+    "blood_tool_sha256": "46658db85fb6f459f9c483be2286b0ebd7692dee026e1f2144df73248adda9cc",
+    "date_utc": "2026-12-30T09:32:07.468914+00:00",
+    "context": "Shared host, unpinned. Fresh process per CLI check. Each round starts a new project and private caches; each compiler uses its own normal check policy. The installed Blood standard store and OS file cache are warm. Both reject the invalid caller and accept its repair.",
+    "functions": 2082,
+    "driver_sha256": "872348a4a811e850422676a6b30c7fc7b5926a0beeb2a297d64cca76443ffdd4",
+    "command": "python3 -B benchmarks/comparison/blood_check.py --krait target/release/krait --blood /path/to/blood --groups 32 --leaves 64 --rounds 7"
+  }
+}

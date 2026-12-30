@@ -7,6 +7,8 @@ extern void kw_call(void);
 extern void kw_window(int64_t number), kw_window_open(int64_t number, const char* title, int64_t n, int64_t w, int64_t h, bool can_resize, bool can_close), kw_window_close(int64_t number), kw_window_title(const char* title, int64_t n);
 extern int64_t kw_event_window(void);
 extern bool kw_is_free(void);
+extern void kw_cancel_quit(void);
+static void krait_win_cancel_quit(void) { kw_cancel_quit(); }
 extern int64_t kw_next(void), kw_event_x(void), kw_event_y(void), kw_event_key(void), kw_event_mods(void), kw_event_clicks(void), kw_width(void), kw_height(void);
 extern const char *kw_event_text(void), *kw_paste(void);
 extern void kw_radius(int64_t a, int64_t b, int64_t c, int64_t d), kw_border(int64_t i, int64_t width, int64_t color), kw_stop(int64_t color, double part, int64_t px, int64_t how);
@@ -17,6 +19,8 @@ extern void kw_clip_to(int64_t x, int64_t y, int64_t w, int64_t h), kw_unclip(vo
 extern void kw_with_font(int64_t size, int64_t weight, int64_t italic, int64_t family, int64_t spacing, int64_t white_space);
 extern int64_t kw_measure(const char* p, int64_t n, int64_t room), kw_narrow(void), kw_wide(void), kw_above(void), kw_below(void);
 extern int64_t kw_caret_at(const char* p, int64_t n, int64_t byte), kw_byte_at(const char* p, int64_t n, int64_t x), kw_step(const char* p, int64_t n, int64_t byte, int64_t by, bool is_word);
+extern int64_t kw_visual_step(const char* p, int64_t n, int64_t byte, int64_t by, int64_t room, int64_t line);
+static int64_t krait_win_visual_step(krait_str t, int64_t byte, int64_t by, int64_t room, int64_t line) { return kw_visual_step(t.ptr, t.len, byte, by, room, line); }
 extern void kw_text(const char* p, int64_t n, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t under, int64_t most, bool has_ellipsis);
 extern void kw_caret_is(int64_t x, int64_t y, int64_t w, int64_t h), kw_cursor(int64_t c), kw_copy(const char* p, int64_t n);
 extern bool kw_is_read(void), kw_leans(void);

@@ -444,6 +444,7 @@ good, an answer that breaks the rules or that ends too early, or no time left.
 | `with_body(text)` | the body, with its length | none |
 | `with_stream(write)` | a body in pieces, from a closure with a `Writer` | |
 | `timeout(ms)` | the time for all of it, from connecting to the last byte | 30 s |
+| `retry_writes(allow)` | let the native client replay a buffered PUT or DELETE once on a reused connection | false |
 | `follow(n)` | how many redirects to follow; 0 gives the redirect itself | 10 |
 | `max_body(bytes)` | a longer answer is an error | 64 MiB |
 | `send()` | gives the whole answer | |
@@ -453,7 +454,10 @@ A redirect to another host does not take `Authorization` and `Cookie` along, and
 `http` is an error.
 
 A `Client` keeps connections open and uses them again, which saves most of the time for small requests.
-Its copies share them.
+Its copies share them. On a stale connection, the native client can retry GET, HEAD and OPTIONS
+once if no response bytes arrived. After a possible write, failure to obtain a valid response head
+starts with `request outcome unknown:`. The application can reconcile the write with the server.
+Connection setup errors occur before sending. Streaming request bodies are sent once.
 
 ```krait
 mod std;
@@ -591,7 +595,7 @@ fn main() -> Result<(), String> {
 | Function or method | Meaning |
 |---|---|
 | `std::net::listen(address) -> Result<Listener, String>` | `accept()` waits for the next connection; `port()`, `close()` |
-| `std::net::connect(address) -> Result<Stream, String>` | tries all addresses of a name, 30 seconds at most; `connect_within(address, ms)` |
+| `std::net::connect(address) -> Result<Stream, String>` | after resolving a name, tries its addresses under one 30-second deadline. The first attempt can keep waiting while later addresses start. At most four are in flight per call. `connect_within(address, ms)` changes the deadline |
 | `read(most) -> Result<String, String>` | waits for something and gives it; an empty text is the end |
 | `read_into(buffer, from, most) -> Result<i64, String>` | the same into a `Buffer<u8>`, without a copy |
 | `write(text)`, `write_from(buffer, from, to)` | sends all of it |

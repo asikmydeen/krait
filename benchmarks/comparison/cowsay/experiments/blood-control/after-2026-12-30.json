@@ -1,0 +1,1445 @@
+{
+  "utc": "2026-12-30T19:35:57.098626+00:00",
+  "host": "macOS-27.3-arm64-arm-64bit",
+  "cpu": "Apple M5 Pro",
+  "logical_cpus": 18,
+  "context": "shared unpinned host, fresh processes, file stdin, /dev/null stdout, one complete verification per renderer before timing",
+  "versions": {
+    "krait": "krait 0.4.0",
+    "blood": "blood 0.0.27 (#fcb6d629, store vintage #b6a0044a)"
+  },
+  "cc": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "perl_version": "v5.34.1",
+  "hashes": {
+    "krait_compiler": "9be2f144c3c157a9f1c9e0b443960e7bd54ddaf0605afa0efa5bf19f82b007a5",
+    "blood_compiler": "46658db85fb6f459f9c483be2286b0ebd7692dee026e1f2144df73248adda9cc",
+    "perl": "cd02c3a3f8b15b2eb85cb340e7ac048350749e4cee58393e3586402b32b6d294",
+    "krait_source": "2807048f1382318b565a6a587ad19075be885e9b4c925940d54e6e76b4db5a91",
+    "blood_source": "4a648a98e5964ba798f36b83adb97514ba826cd48e907fa313ce7c8f295e1bc5",
+    "krait_program": "4a411ab9d6732c04a0c38dd3eef6bf5c6dd8aa51ba22152b24e7f54c08ecb57a",
+    "blood_program": "10cb00fc38caa96f5cb808a7aa8119872920405bdb6732f11984b84246faa6af",
+    "input": "af39ab4f83af1841fa6a702ad488950e317f321339eeb7a0c29205ca17a3692e"
+  },
+  "file_reservation_control": {
+    "source_sha256": "78a620ea2547546b69844e83a50d3d7254e369ff8cd896b4767663fc11efa5be",
+    "program_sha256": "abd2a10ba10cae221b5cba4cb8f96e8608c301d99570013995b8f797ccbd9588"
+  },
+  "cow_files": {
+    "cowsay": "9a35a2eb25a581f7956d46a2333dfd689364b021a57af80e139f6c8b329def36",
+    "cows/default.cow": "da4d563fdbb2334a7b70a2c916c299696ffc53f546e456d6c3d3a9b3c69a7142"
+  },
+  "parity": {
+    "cases_per_binary": 33,
+    "output_bytes": 11579163,
+    "output_sha256": "3ade8bcbe805048ba3ece194f9b1efc749375283c6fa7052fdcc2c1a6471385e"
+  },
+  "input_bytes": 10000000,
+  "opt_level": 2,
+  "order_seed": 74077,
+  "samples": [
+    {
+      "order": [
+        "perl",
+        "blood",
+        "blood_sized",
+        "krait"
+      ],
+      "values": {
+        "perl": {
+          "wall_ms": 3498.507541,
+          "cpu_ms": 2463.972,
+          "rss_bytes": 180584448
+        },
+        "blood": {
+          "wall_ms": 51.456333,
+          "cpu_ms": 11.549999999999999,
+          "rss_bytes": 27983872
+        },
+        "blood_sized": {
+          "wall_ms": 32.967791,
+          "cpu_ms": 10.426,
+          "rss_bytes": 12222464
+        },
+        "krait": {
+          "wall_ms": 22.745666,
+          "cpu_ms": 9.781999999999998,
+          "rss_bytes": 2883584
+        }
+      }
+    },
+    {
+      "order": [
+        "krait",
+        "perl",
+        "blood",
+        "blood_sized"
+      ],
+      "values": {
+        "krait": {
+          "wall_ms": 19.500917,
+          "cpu_ms": 9.969,
+          "rss_bytes": 2801664
+        },
+        "perl": {
+          "wall_ms": 2571.471333,
+          "cpu_ms": 2195.8700000000003,
+          "rss_bytes": 182501376
+        },
+        "blood": {
+          "wall_ms": 25.389458,
+          "cpu_ms": 10.61,
+          "rss_bytes": 28098560
+        },
+        "blood_sized": {
+          "wall_ms": 22.398334,
+          "cpu_ms": 8.793,
+          "rss_bytes": 12369920
+        }
+      }
+    },
+    {
+      "order": [
+        "blood",
+        "krait",
+        "blood_sized",
+        "perl"
+      ],
+      "values": {
+        "blood": {
+          "wall_ms": 19.608,
+          "cpu_ms": 11.743,
+          "rss_bytes": 28098560
+        },
+        "krait": {
+          "wall_ms": 16.696708,
+          "cpu_ms": 9.383,
+          "rss_bytes": 3194880
+        },
+        "blood_sized": {
+          "wall_ms": 20.003,
+          "cpu_ms": 9.087,
+          "rss_bytes": 12353536
+        },
+        "perl": {
+          "wall_ms": 2370.792417,
+          "cpu_ms": 2197.7070000000003,
+          "rss_bytes": 186630144
+        }
+      }
+    },
+    {
+      "order": [
+        "blood_sized",
+        "blood",
+        "perl",
+        "krait"
+      ],
+      "values": {
+        "blood_sized": {
+          "wall_ms": 64.067,
+          "cpu_ms": 7.82,
+          "rss_bytes": 12238848
+        },
+        "blood": {
+          "wall_ms": 29.624291,
+          "cpu_ms": 9.391,
+          "rss_bytes": 27967488
+        },
+        "perl": {
+          "wall_ms": 2206.457708,
+          "cpu_ms": 2075.927,
+          "rss_bytes": 188481536
+        },
+        "krait": {
+          "wall_ms": 15.917208,
+          "cpu_ms": 8.346,
+          "rss_bytes": 2801664
+        }
+      }
+    },
+    {
+      "order": [
+        "blood_sized",
+        "krait",
+        "perl",
+        "blood"
+      ],
+      "values": {
+        "blood_sized": {
+          "wall_ms": 13.446791,
+          "cpu_ms": 7.717999999999999,
+          "rss_bytes": 12206080
+        },
+        "krait": {
+          "wall_ms": 14.86775,
+          "cpu_ms": 8.427,
+          "rss_bytes": 3047424
+        },
+        "perl": {
+          "wall_ms": 2174.436459,
+          "cpu_ms": 2063.6130000000003,
+          "rss_bytes": 181059584
+        },
+        "blood": {
+          "wall_ms": 16.570917,
+          "cpu_ms": 9.540999999999999,
+          "rss_bytes": 27983872
+        }
+      }
+    },
+    {
+      "order": [
+        "blood_sized",
+        "perl",
+        "krait",
+        "blood"
+      ],
+      "values": {
+        "blood_sized": {
+          "wall_ms": 14.417459,
+          "cpu_ms": 8.283999999999999,
+          "rss_bytes": 12304384
+        },
+        "perl": {
+          "wall_ms": 2228.437333,
+          "cpu_ms": 2105.375,
+          "rss_bytes": 180535296
+        },
+        "krait": {
+          "wall_ms": 16.105709,
+          "cpu_ms": 8.924,
+          "rss_bytes": 3260416
+        },
+        "blood": {
+          "wall_ms": 16.697917,
+          "cpu_ms": 9.117999999999999,
+          "rss_bytes": 28098560
+        }
+      }
+    },
+    {
+      "order": [
+        "blood_sized",
+        "blood",
+        "krait",
+        "perl"
+      ],
+      "values": {
+        "blood_sized": {
+          "wall_ms": 16.663042,
+          "cpu_ms": 7.8,
+          "rss_bytes": 12337152
+        },
+        "blood": {
+          "wall_ms": 18.606541,
+          "cpu_ms": 9.133,
+          "rss_bytes": 28114944
+        },
+        "krait": {
+          "wall_ms": 15.795458,
+          "cpu_ms": 8.837000000000002,
+          "rss_bytes": 3260416
+        },
+        "perl": {
+          "wall_ms": 2190.699334,
+          "cpu_ms": 2077.4269999999997,
+          "rss_bytes": 186433536
+        }
+      }
+    },
+    {
+      "order": [
+        "blood",
+        "krait",
+        "perl",
+        "blood_sized"
+      ],
+      "values": {
+        "blood": {
+          "wall_ms": 15.606167,
+          "cpu_ms": 9.341,
+          "rss_bytes": 28114944
+        },
+        "krait": {
+          "wall_ms": 14.000583,
+          "cpu_ms": 8.24,
+          "rss_bytes": 2883584
+        },
+        "perl": {
+          "wall_ms": 2195.954667,
+          "cpu_ms": 2072.034,
+          "rss_bytes": 180617216
+        },
+        "blood_sized": {
+          "wall_ms": 47.342625,
+          "cpu_ms": 7.533999999999999,
+          "rss_bytes": 12320768
+        }
+      }
+    },
+    {
+      "order": [
+        "blood_sized",
+        "perl",
+        "blood",
+        "krait"
+      ],
+      "values": {
+        "blood_sized": {
+          "wall_ms": 13.732083,
+          "cpu_ms": 7.648999999999999,
+          "rss_bytes": 12304384
+        },
+        "perl": {
+          "wall_ms": 2330.294792,
+          "cpu_ms": 2184.6899999999996,
+          "rss_bytes": 180436992
+        },
+        "blood": {
+          "wall_ms": 16.257709,
+          "cpu_ms": 9.642999999999999,
+          "rss_bytes": 27967488
+        },
+        "krait": {
+          "wall_ms": 16.071334,
+          "cpu_ms": 9.594999999999999,
+          "rss_bytes": 3096576
+        }
+      }
+    },
+    {
+      "order": [
+        "perl",
+        "blood_sized",
+        "krait",
+        "blood"
+      ],
+      "values": {
+        "perl": {
+          "wall_ms": 2357.510792,
+          "cpu_ms": 2207.8669999999997,
+          "rss_bytes": 180666368
+        },
+        "blood_sized": {
+          "wall_ms": 16.332667,
+          "cpu_ms": 8.495,
+          "rss_bytes": 12369920
+        },
+        "krait": {
+          "wall_ms": 17.550542,
+          "cpu_ms": 9.783,
+          "rss_bytes": 2998272
+        },
+        "blood": {
+          "wall_ms": 18.047291,
+          "cpu_ms": 9.08,
+          "rss_bytes": 27967488
+        }
+      }
+    },
+    {
+      "order": [
+        "blood",
+        "blood_sized",
+        "perl",
+        "krait"
+      ],
+      "values": {
+        "blood": {
+          "wall_ms": 16.757459,
+          "cpu_ms": 10.703,
+          "rss_bytes": 27983872
+        },
+        "blood_sized": {
+          "wall_ms": 17.800333,
+          "cpu_ms": 7.701,
+          "rss_bytes": 12337152
+        },
+        "perl": {
+          "wall_ms": 2031.966708,
+          "cpu_ms": 1961.675,
+          "rss_bytes": 180355072
+        },
+        "krait": {
+          "wall_ms": 17.423375,
+          "cpu_ms": 8.165,
+          "rss_bytes": 2899968
+        }
+      }
+    },
+    {
+      "order": [
+        "perl",
+        "krait",
+        "blood",
+        "blood_sized"
+      ],
+      "values": {
+        "perl": {
+          "wall_ms": 2050.2875,
+          "cpu_ms": 1969.85,
+          "rss_bytes": 180568064
+        },
+        "krait": {
+          "wall_ms": 14.977459,
+          "cpu_ms": 8.668,
+          "rss_bytes": 3047424
+        },
+        "blood": {
+          "wall_ms": 14.751875,
+          "cpu_ms": 8.947000000000001,
+          "rss_bytes": 27967488
+        },
+        "blood_sized": {
+          "wall_ms": 14.200292,
+          "cpu_ms": 7.655,
+          "rss_bytes": 12173312
+        }
+      }
+    },
+    {
+      "order": [
+        "blood_sized",
+        "krait",
+        "blood",
+        "perl"
+      ],
+      "values": {
+        "blood_sized": {
+          "wall_ms": 13.212625,
+          "cpu_ms": 7.122,
+          "rss_bytes": 12320768
+        },
+        "krait": {
+          "wall_ms": 14.374291,
+          "cpu_ms": 8.005999999999998,
+          "rss_bytes": 2883584
+        },
+        "blood": {
+          "wall_ms": 15.426667,
+          "cpu_ms": 9.027999999999999,
+          "rss_bytes": 27967488
+        },
+        "perl": {
+          "wall_ms": 2078.269042,
+          "cpu_ms": 1966.568,
+          "rss_bytes": 184385536
+        }
+      }
+    },
+    {
+      "order": [
+        "blood",
+        "perl",
+        "blood_sized",
+        "krait"
+      ],
+      "values": {
+        "blood": {
+          "wall_ms": 14.266875,
+          "cpu_ms": 7.959999999999998,
+          "rss_bytes": 27951104
+        },
+        "perl": {
+          "wall_ms": 1940.204791,
+          "cpu_ms": 1870.337,
+          "rss_bytes": 182468608
+        },
+        "blood_sized": {
+          "wall_ms": 11.948666,
+          "cpu_ms": 6.388999999999999,
+          "rss_bytes": 12091392
+        },
+        "krait": {
+          "wall_ms": 14.681917,
+          "cpu_ms": 7.108,
+          "rss_bytes": 2506752
+        }
+      }
+    },
+    {
+      "order": [
+        "blood",
+        "perl",
+        "krait",
+        "blood_sized"
+      ],
+      "values": {
+        "blood": {
+          "wall_ms": 13.182583,
+          "cpu_ms": 8.453000000000001,
+          "rss_bytes": 27852800
+        },
+        "perl": {
+          "wall_ms": 2027.151,
+          "cpu_ms": 1936.979,
+          "rss_bytes": 182272000
+        },
+        "krait": {
+          "wall_ms": 12.653375,
+          "cpu_ms": 7.1259999999999994,
+          "rss_bytes": 2408448
+        },
+        "blood_sized": {
+          "wall_ms": 12.110083,
+          "cpu_ms": 6.637,
+          "rss_bytes": 12075008
+        }
+      }
+    },
+    {
+      "order": [
+        "krait",
+        "blood",
+        "perl",
+        "blood_sized"
+      ],
+      "values": {
+        "krait": {
+          "wall_ms": 13.265,
+          "cpu_ms": 7.593999999999999,
+          "rss_bytes": 2605056
+        },
+        "blood": {
+          "wall_ms": 14.457,
+          "cpu_ms": 8.324,
+          "rss_bytes": 27967488
+        },
+        "perl": {
+          "wall_ms": 1947.45075,
+          "cpu_ms": 1887.556,
+          "rss_bytes": 182337536
+        },
+        "blood_sized": {
+          "wall_ms": 12.917167,
+          "cpu_ms": 7.07,
+          "rss_bytes": 12222464
+        }
+      }
+    },
+    {
+      "order": [
+        "krait",
+        "blood_sized",
+        "perl",
+        "blood"
+      ],
+      "values": {
+        "krait": {
+          "wall_ms": 14.377083,
+          "cpu_ms": 7.855999999999998,
+          "rss_bytes": 2899968
+        },
+        "blood_sized": {
+          "wall_ms": 12.257292,
+          "cpu_ms": 6.952999999999999,
+          "rss_bytes": 12206080
+        },
+        "perl": {
+          "wall_ms": 2046.925417,
+          "cpu_ms": 1953.49,
+          "rss_bytes": 182321152
+        },
+        "blood": {
+          "wall_ms": 15.209208,
+          "cpu_ms": 8.871,
+          "rss_bytes": 27967488
+        }
+      }
+    },
+    {
+      "order": [
+        "krait",
+        "perl",
+        "blood_sized",
+        "blood"
+      ],
+      "values": {
+        "krait": {
+          "wall_ms": 14.171834,
+          "cpu_ms": 8.355999999999998,
+          "rss_bytes": 2408448
+        },
+        "perl": {
+          "wall_ms": 2370.776916,
+          "cpu_ms": 2236.9300000000003,
+          "rss_bytes": 180387840
+        },
+        "blood_sized": {
+          "wall_ms": 82.750125,
+          "cpu_ms": 8.251,
+          "rss_bytes": 12222464
+        },
+        "blood": {
+          "wall_ms": 16.964917,
+          "cpu_ms": 9.527999999999999,
+          "rss_bytes": 28098560
+        }
+      }
+    },
+    {
+      "order": [
+        "perl",
+        "blood_sized",
+        "blood",
+        "krait"
+      ],
+      "values": {
+        "perl": {
+          "wall_ms": 2003.941416,
+          "cpu_ms": 1919.201,
+          "rss_bytes": 184320000
+        },
+        "blood_sized": {
+          "wall_ms": 13.627834,
+          "cpu_ms": 7.1659999999999995,
+          "rss_bytes": 12189696
+        },
+        "blood": {
+          "wall_ms": 20.347708,
+          "cpu_ms": 9.475999999999999,
+          "rss_bytes": 27967488
+        },
+        "krait": {
+          "wall_ms": 13.023875,
+          "cpu_ms": 7.345999999999999,
+          "rss_bytes": 2883584
+        }
+      }
+    },
+    {
+      "order": [
+        "blood",
+        "blood_sized",
+        "krait",
+        "perl"
+      ],
+      "values": {
+        "blood": {
+          "wall_ms": 18.632125,
+          "cpu_ms": 8.042,
+          "rss_bytes": 27983872
+        },
+        "blood_sized": {
+          "wall_ms": 13.153875,
+          "cpu_ms": 7.506,
+          "rss_bytes": 12206080
+        },
+        "krait": {
+          "wall_ms": 13.556333,
+          "cpu_ms": 7.89,
+          "rss_bytes": 2686976
+        },
+        "perl": {
+          "wall_ms": 2055.574833,
+          "cpu_ms": 1940.5900000000001,
+          "rss_bytes": 182190080
+        }
+      }
+    },
+    {
+      "order": [
+        "perl",
+        "blood",
+        "krait",
+        "blood_sized"
+      ],
+      "values": {
+        "perl": {
+          "wall_ms": 2340.562042,
+          "cpu_ms": 2182.841,
+          "rss_bytes": 180600832
+        },
+        "blood": {
+          "wall_ms": 17.408875,
+          "cpu_ms": 9.693,
+          "rss_bytes": 28114944
+        },
+        "krait": {
+          "wall_ms": 17.323333,
+          "cpu_ms": 9.800999999999998,
+          "rss_bytes": 2899968
+        },
+        "blood_sized": {
+          "wall_ms": 15.667833,
+          "cpu_ms": 8.763,
+          "rss_bytes": 12353536
+        }
+      }
+    },
+    {
+      "order": [
+        "krait",
+        "blood_sized",
+        "blood",
+        "perl"
+      ],
+      "values": {
+        "krait": {
+          "wall_ms": 15.442208,
+          "cpu_ms": 8.643999999999998,
+          "rss_bytes": 2768896
+        },
+        "blood_sized": {
+          "wall_ms": 14.002125,
+          "cpu_ms": 8.056000000000001,
+          "rss_bytes": 12206080
+        },
+        "blood": {
+          "wall_ms": 16.812542,
+          "cpu_ms": 10.445,
+          "rss_bytes": 27967488
+        },
+        "perl": {
+          "wall_ms": 2094.570458,
+          "cpu_ms": 1984.827,
+          "rss_bytes": 182452224
+        }
+      }
+    },
+    {
+      "order": [
+        "krait",
+        "blood",
+        "blood_sized",
+        "perl"
+      ],
+      "values": {
+        "krait": {
+          "wall_ms": 13.90025,
+          "cpu_ms": 7.8069999999999995,
+          "rss_bytes": 2408448
+        },
+        "blood": {
+          "wall_ms": 14.938458,
+          "cpu_ms": 8.136,
+          "rss_bytes": 27852800
+        },
+        "blood_sized": {
+          "wall_ms": 12.441291,
+          "cpu_ms": 7.353,
+          "rss_bytes": 12206080
+        },
+        "perl": {
+          "wall_ms": 2024.989,
+          "cpu_ms": 1924.5269999999998,
+          "rss_bytes": 181649408
+        }
+      }
+    },
+    {
+      "order": [
+        "perl",
+        "krait",
+        "blood_sized",
+        "blood"
+      ],
+      "values": {
+        "perl": {
+          "wall_ms": 2071.694,
+          "cpu_ms": 1964.484,
+          "rss_bytes": 186368000
+        },
+        "krait": {
+          "wall_ms": 14.944459,
+          "cpu_ms": 8.498999999999999,
+          "rss_bytes": 2850816
+        },
+        "blood_sized": {
+          "wall_ms": 13.649417,
+          "cpu_ms": 7.313999999999999,
+          "rss_bytes": 12206080
+        },
+        "blood": {
+          "wall_ms": 15.831375,
+          "cpu_ms": 9.627,
+          "rss_bytes": 27951104
+        }
+      }
+    }
+  ],
+  "summary": {
+    "medians": {
+      "perl": {
+        "wall_ms": 2134.5034585000003,
+        "cpu_ms": 2024.2200000000003,
+        "rss_bytes": 182231040.0
+      },
+      "blood": {
+        "wall_ms": 16.727688,
+        "cpu_ms": 9.366,
+        "rss_bytes": 27967488.0
+      },
+      "blood_sized": {
+        "wall_ms": 14.101208499999998,
+        "cpu_ms": 7.678,
+        "rss_bytes": 12222464.0
+      },
+      "krait": {
+        "wall_ms": 14.960958999999999,
+        "cpu_ms": 8.391499999999999,
+        "rss_bytes": 2883584.0
+      }
+    },
+    "paired_wall_ratios": {
+      "krait_over_blood": {
+        "median": 0.924497170701581,
+        "percentile_bootstrap_95": [
+          0.8515252957976337,
+          0.959855515417578
+        ]
+      },
+      "perl_over_krait": {
+        "median": 142.18289448299288,
+        "percentile_bootstrap_95": [
+          138.3631936352507,
+          146.25188471692087
+        ]
+      },
+      "perl_over_blood": {
+        "median": 132.33802568298591,
+        "percentile_bootstrap_95": [
+          121.25744768344651,
+          134.71925218843447
+        ]
+      },
+      "krait_over_blood_sized": {
+        "median": 1.0497958629424216,
+        "percentile_bootstrap_95": [
+          0.9556819520989176,
+          1.1028474606532939
+        ]
+      },
+      "blood_sized_over_blood": {
+        "median": 0.8728094555296186,
+        "percentile_bootstrap_95": [
+          0.8375110877469663,
+          0.9049927216223199
+        ]
+      },
+      "perl_over_blood_sized": {
+        "median": 149.4879629154689,
+        "percentile_bootstrap_95": [
+          131.47055225570455,
+          156.27142822932407
+        ]
+      }
+    }
+  },
+  "empty": [
+    {
+      "perl": {
+        "wall_ms": 25.805625,
+        "cpu_ms": 16.494,
+        "rss_bytes": 7061504
+      },
+      "blood": {
+        "wall_ms": 11.416333,
+        "cpu_ms": 3.299,
+        "rss_bytes": 1720320
+      },
+      "blood_sized": {
+        "wall_ms": 9.265125,
+        "cpu_ms": 3.535,
+        "rss_bytes": 1736704
+      },
+      "krait": {
+        "wall_ms": 9.295541,
+        "cpu_ms": 3.242,
+        "rss_bytes": 1753088
+      }
+    },
+    {
+      "krait": {
+        "wall_ms": 8.607792,
+        "cpu_ms": 2.971,
+        "rss_bytes": 1753088
+      },
+      "perl": {
+        "wall_ms": 20.86375,
+        "cpu_ms": 14.133999999999999,
+        "rss_bytes": 7159808
+      },
+      "blood": {
+        "wall_ms": 8.956125,
+        "cpu_ms": 3.136,
+        "rss_bytes": 1720320
+      },
+      "blood_sized": {
+        "wall_ms": 8.129292,
+        "cpu_ms": 2.748,
+        "rss_bytes": 1736704
+      }
+    },
+    {
+      "blood": {
+        "wall_ms": 8.267125,
+        "cpu_ms": 2.715,
+        "rss_bytes": 1720320
+      },
+      "krait": {
+        "wall_ms": 8.16875,
+        "cpu_ms": 2.6189999999999998,
+        "rss_bytes": 1753088
+      },
+      "blood_sized": {
+        "wall_ms": 8.351042,
+        "cpu_ms": 2.937,
+        "rss_bytes": 1736704
+      },
+      "perl": {
+        "wall_ms": 22.825542,
+        "cpu_ms": 15.880999999999998,
+        "rss_bytes": 7143424
+      }
+    },
+    {
+      "blood_sized": {
+        "wall_ms": 9.357042,
+        "cpu_ms": 3.4079999999999995,
+        "rss_bytes": 1736704
+      },
+      "blood": {
+        "wall_ms": 12.811834,
+        "cpu_ms": 3.62,
+        "rss_bytes": 1736704
+      },
+      "perl": {
+        "wall_ms": 25.48475,
+        "cpu_ms": 17.048000000000002,
+        "rss_bytes": 7192576
+      },
+      "krait": {
+        "wall_ms": 9.220292,
+        "cpu_ms": 2.81,
+        "rss_bytes": 1753088
+      }
+    },
+    {
+      "blood_sized": {
+        "wall_ms": 9.169958,
+        "cpu_ms": 3.0820000000000003,
+        "rss_bytes": 1736704
+      },
+      "krait": {
+        "wall_ms": 9.03575,
+        "cpu_ms": 3.064,
+        "rss_bytes": 1753088
+      },
+      "perl": {
+        "wall_ms": 21.975209,
+        "cpu_ms": 15.123000000000001,
+        "rss_bytes": 6979584
+      },
+      "blood": {
+        "wall_ms": 7.97325,
+        "cpu_ms": 2.5789999999999997,
+        "rss_bytes": 1720320
+      }
+    },
+    {
+      "blood_sized": {
+        "wall_ms": 8.184417,
+        "cpu_ms": 2.902,
+        "rss_bytes": 1736704
+      },
+      "perl": {
+        "wall_ms": 20.014375,
+        "cpu_ms": 13.623,
+        "rss_bytes": 7061504
+      },
+      "krait": {
+        "wall_ms": 8.50175,
+        "cpu_ms": 2.8609999999999998,
+        "rss_bytes": 1753088
+      },
+      "blood": {
+        "wall_ms": 8.382542,
+        "cpu_ms": 2.7729999999999997,
+        "rss_bytes": 1720320
+      }
+    },
+    {
+      "blood_sized": {
+        "wall_ms": 8.601042,
+        "cpu_ms": 3.061,
+        "rss_bytes": 1736704
+      },
+      "blood": {
+        "wall_ms": 8.470167,
+        "cpu_ms": 3.0599999999999996,
+        "rss_bytes": 1720320
+      },
+      "krait": {
+        "wall_ms": 9.070042,
+        "cpu_ms": 3.088,
+        "rss_bytes": 1753088
+      },
+      "perl": {
+        "wall_ms": 20.468709,
+        "cpu_ms": 14.099,
+        "rss_bytes": 7110656
+      }
+    },
+    {
+      "blood": {
+        "wall_ms": 8.291458,
+        "cpu_ms": 2.705,
+        "rss_bytes": 1720320
+      },
+      "krait": {
+        "wall_ms": 9.013375,
+        "cpu_ms": 2.5669999999999997,
+        "rss_bytes": 1753088
+      },
+      "perl": {
+        "wall_ms": 20.299333,
+        "cpu_ms": 13.847999999999999,
+        "rss_bytes": 7143424
+      },
+      "blood_sized": {
+        "wall_ms": 7.777292,
+        "cpu_ms": 2.5689999999999995,
+        "rss_bytes": 1736704
+      }
+    },
+    {
+      "blood_sized": {
+        "wall_ms": 8.009792,
+        "cpu_ms": 2.6319999999999997,
+        "rss_bytes": 1736704
+      },
+      "perl": {
+        "wall_ms": 19.000875,
+        "cpu_ms": 12.75,
+        "rss_bytes": 7061504
+      },
+      "blood": {
+        "wall_ms": 7.887792,
+        "cpu_ms": 2.566,
+        "rss_bytes": 1720320
+      },
+      "krait": {
+        "wall_ms": 8.92025,
+        "cpu_ms": 2.787,
+        "rss_bytes": 1753088
+      }
+    },
+    {
+      "perl": {
+        "wall_ms": 20.628792,
+        "cpu_ms": 14.148,
+        "rss_bytes": 7061504
+      },
+      "blood_sized": {
+        "wall_ms": 8.993875,
+        "cpu_ms": 3.127,
+        "rss_bytes": 1736704
+      },
+      "krait": {
+        "wall_ms": 8.853667,
+        "cpu_ms": 3.093,
+        "rss_bytes": 1753088
+      },
+      "blood": {
+        "wall_ms": 8.445125,
+        "cpu_ms": 2.819,
+        "rss_bytes": 1720320
+      }
+    },
+    {
+      "blood": {
+        "wall_ms": 8.317458,
+        "cpu_ms": 2.622,
+        "rss_bytes": 1720320
+      },
+      "blood_sized": {
+        "wall_ms": 8.391375,
+        "cpu_ms": 2.779,
+        "rss_bytes": 1736704
+      },
+      "perl": {
+        "wall_ms": 20.664083,
+        "cpu_ms": 13.879,
+        "rss_bytes": 7110656
+      },
+      "krait": {
+        "wall_ms": 7.441042,
+        "cpu_ms": 2.342,
+        "rss_bytes": 1753088
+      }
+    },
+    {
+      "perl": {
+        "wall_ms": 19.485,
+        "cpu_ms": 13.165999999999999,
+        "rss_bytes": 6979584
+      },
+      "krait": {
+        "wall_ms": 7.754084,
+        "cpu_ms": 2.673,
+        "rss_bytes": 1753088
+      },
+      "blood": {
+        "wall_ms": 7.650166,
+        "cpu_ms": 2.528,
+        "rss_bytes": 1720320
+      },
+      "blood_sized": {
+        "wall_ms": 8.524416,
+        "cpu_ms": 3.307,
+        "rss_bytes": 1736704
+      }
+    },
+    {
+      "blood_sized": {
+        "wall_ms": 10.38825,
+        "cpu_ms": 3.595,
+        "rss_bytes": 1736704
+      },
+      "krait": {
+        "wall_ms": 8.8575,
+        "cpu_ms": 2.996,
+        "rss_bytes": 1753088
+      },
+      "blood": {
+        "wall_ms": 8.83225,
+        "cpu_ms": 2.9869999999999997,
+        "rss_bytes": 1736704
+      },
+      "perl": {
+        "wall_ms": 20.289209,
+        "cpu_ms": 13.838999999999999,
+        "rss_bytes": 6930432
+      }
+    },
+    {
+      "blood": {
+        "wall_ms": 8.346708,
+        "cpu_ms": 2.729,
+        "rss_bytes": 1720320
+      },
+      "perl": {
+        "wall_ms": 22.228333,
+        "cpu_ms": 15.081,
+        "rss_bytes": 7077888
+      },
+      "blood_sized": {
+        "wall_ms": 10.236708,
+        "cpu_ms": 3.1999999999999997,
+        "rss_bytes": 1736704
+      },
+      "krait": {
+        "wall_ms": 8.647834,
+        "cpu_ms": 2.872,
+        "rss_bytes": 1753088
+      }
+    },
+    {
+      "blood": {
+        "wall_ms": 8.543917,
+        "cpu_ms": 3.2259999999999995,
+        "rss_bytes": 1720320
+      },
+      "perl": {
+        "wall_ms": 22.869708,
+        "cpu_ms": 15.116999999999999,
+        "rss_bytes": 6946816
+      },
+      "krait": {
+        "wall_ms": 8.67575,
+        "cpu_ms": 3.1519999999999997,
+        "rss_bytes": 1753088
+      },
+      "blood_sized": {
+        "wall_ms": 8.095209,
+        "cpu_ms": 2.727,
+        "rss_bytes": 1736704
+      }
+    },
+    {
+      "krait": {
+        "wall_ms": 8.180791,
+        "cpu_ms": 3.23,
+        "rss_bytes": 1753088
+      },
+      "blood": {
+        "wall_ms": 9.854,
+        "cpu_ms": 3.1299999999999994,
+        "rss_bytes": 1720320
+      },
+      "perl": {
+        "wall_ms": 22.296042,
+        "cpu_ms": 15.248999999999999,
+        "rss_bytes": 7077888
+      },
+      "blood_sized": {
+        "wall_ms": 10.325542,
+        "cpu_ms": 3.351,
+        "rss_bytes": 1736704
+      }
+    },
+    {
+      "krait": {
+        "wall_ms": 10.409083,
+        "cpu_ms": 3.0689999999999995,
+        "rss_bytes": 1753088
+      },
+      "blood_sized": {
+        "wall_ms": 9.325917,
+        "cpu_ms": 3.714,
+        "rss_bytes": 1736704
+      },
+      "perl": {
+        "wall_ms": 25.195834,
+        "cpu_ms": 16.979000000000003,
+        "rss_bytes": 7012352
+      },
+      "blood": {
+        "wall_ms": 48.579,
+        "cpu_ms": 3.92,
+        "rss_bytes": 1720320
+      }
+    },
+    {
+      "krait": {
+        "wall_ms": 41.246958,
+        "cpu_ms": 3.312,
+        "rss_bytes": 1769472
+      },
+      "perl": {
+        "wall_ms": 30.572916,
+        "cpu_ms": 17.411999999999995,
+        "rss_bytes": 7176192
+      },
+      "blood_sized": {
+        "wall_ms": 12.100792,
+        "cpu_ms": 3.714,
+        "rss_bytes": 1736704
+      },
+      "blood": {
+        "wall_ms": 11.893209,
+        "cpu_ms": 3.241,
+        "rss_bytes": 1736704
+      }
+    },
+    {
+      "perl": {
+        "wall_ms": 28.793792,
+        "cpu_ms": 17.936999999999998,
+        "rss_bytes": 7077888
+      },
+      "blood_sized": {
+        "wall_ms": 9.661042,
+        "cpu_ms": 3.4090000000000003,
+        "rss_bytes": 1736704
+      },
+      "blood": {
+        "wall_ms": 9.355125,
+        "cpu_ms": 2.651,
+        "rss_bytes": 1720320
+      },
+      "krait": {
+        "wall_ms": 9.417583,
+        "cpu_ms": 2.995,
+        "rss_bytes": 1753088
+      }
+    },
+    {
+      "blood": {
+        "wall_ms": 9.453209,
+        "cpu_ms": 2.967,
+        "rss_bytes": 1720320
+      },
+      "blood_sized": {
+        "wall_ms": 10.196209,
+        "cpu_ms": 3.573,
+        "rss_bytes": 1736704
+      },
+      "krait": {
+        "wall_ms": 9.01475,
+        "cpu_ms": 2.6029999999999998,
+        "rss_bytes": 1753088
+      },
+      "perl": {
+        "wall_ms": 22.679125,
+        "cpu_ms": 15.099,
+        "rss_bytes": 7012352
+      }
+    },
+    {
+      "perl": {
+        "wall_ms": 21.471416,
+        "cpu_ms": 14.462,
+        "rss_bytes": 7094272
+      },
+      "blood": {
+        "wall_ms": 10.733834,
+        "cpu_ms": 3.511,
+        "rss_bytes": 1720320
+      },
+      "krait": {
+        "wall_ms": 9.7005,
+        "cpu_ms": 2.868,
+        "rss_bytes": 1753088
+      },
+      "blood_sized": {
+        "wall_ms": 9.535333,
+        "cpu_ms": 2.9739999999999998,
+        "rss_bytes": 1736704
+      }
+    },
+    {
+      "krait": {
+        "wall_ms": 9.072292,
+        "cpu_ms": 3.2819999999999996,
+        "rss_bytes": 1753088
+      },
+      "blood_sized": {
+        "wall_ms": 9.3105,
+        "cpu_ms": 3.135,
+        "rss_bytes": 1736704
+      },
+      "blood": {
+        "wall_ms": 9.2565,
+        "cpu_ms": 3.479,
+        "rss_bytes": 1720320
+      },
+      "perl": {
+        "wall_ms": 23.93925,
+        "cpu_ms": 14.289,
+        "rss_bytes": 6995968
+      }
+    },
+    {
+      "krait": {
+        "wall_ms": 13.304542,
+        "cpu_ms": 3.3109999999999995,
+        "rss_bytes": 1769472
+      },
+      "blood": {
+        "wall_ms": 9.047458,
+        "cpu_ms": 3.3009999999999997,
+        "rss_bytes": 1720320
+      },
+      "blood_sized": {
+        "wall_ms": 9.276666,
+        "cpu_ms": 3.758,
+        "rss_bytes": 1736704
+      },
+      "perl": {
+        "wall_ms": 22.187583,
+        "cpu_ms": 15.274999999999999,
+        "rss_bytes": 7110656
+      }
+    },
+    {
+      "perl": {
+        "wall_ms": 25.722542,
+        "cpu_ms": 17.737999999999996,
+        "rss_bytes": 7110656
+      },
+      "krait": {
+        "wall_ms": 9.392541,
+        "cpu_ms": 3.3440000000000003,
+        "rss_bytes": 1753088
+      },
+      "blood_sized": {
+        "wall_ms": 9.0025,
+        "cpu_ms": 3.4909999999999997,
+        "rss_bytes": 1736704
+      },
+      "blood": {
+        "wall_ms": 8.875959,
+        "cpu_ms": 3.397,
+        "rss_bytes": 1720320
+      }
+    }
+  ],
+  "mac_native_counter_pairs": [
+    {
+      "krait": {
+        "instructions": 92736124,
+        "cycles": 27781191
+      },
+      "blood": {
+        "instructions": 92624146,
+        "cycles": 29776045
+      },
+      "blood_sized": {
+        "instructions": 82395596,
+        "cycles": 26206184
+      }
+    },
+    {
+      "blood_sized": {
+        "instructions": 82041913,
+        "cycles": 24310532
+      },
+      "blood": {
+        "instructions": 93734491,
+        "cycles": 31592844
+      },
+      "krait": {
+        "instructions": 92759669,
+        "cycles": 30187392
+      }
+    },
+    {
+      "krait": {
+        "instructions": 92841670,
+        "cycles": 31351697
+      },
+      "blood": {
+        "instructions": 92299475,
+        "cycles": 29829991
+      },
+      "blood_sized": {
+        "instructions": 81214522,
+        "cycles": 24688462
+      }
+    },
+    {
+      "blood_sized": {
+        "instructions": 81022636,
+        "cycles": 22806049
+      },
+      "blood": {
+        "instructions": 91491695,
+        "cycles": 29116295
+      },
+      "krait": {
+        "instructions": 92440724,
+        "cycles": 28014919
+      }
+    },
+    {
+      "krait": {
+        "instructions": 91740279,
+        "cycles": 24888521
+      },
+      "blood": {
+        "instructions": 93673761,
+        "cycles": 33215711
+      },
+      "blood_sized": {
+        "instructions": 81875500,
+        "cycles": 23461264
+      }
+    },
+    {
+      "blood_sized": {
+        "instructions": 81303724,
+        "cycles": 23173211
+      },
+      "blood": {
+        "instructions": 91181655,
+        "cycles": 28452076
+      },
+      "krait": {
+        "instructions": 92595440,
+        "cycles": 29496841
+      }
+    }
+  ]
+}

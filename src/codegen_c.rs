@@ -315,6 +315,8 @@ pub struct CGen<'a> {
     protos: String,
     bodies: String,
     locals: Vec<Vec<(String, Type)>>,
+    /// Outer-scope cleanup for explicit returns of this function, in first-use order.
+    return_tails: HashMap<String, usize>,
     /// Enclosing loops: (locals depth at entry, hoist-stack depth at entry, id).
     loop_stack: Vec<(usize, usize, usize)>,
     /// Code to run when a scope ends, before its drops (one list per scope).
@@ -500,6 +502,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         protos: String::new(),
         bodies: String::new(),
         locals: Vec::new(),
+        return_tails: HashMap::new(),
         loop_stack: Vec::new(),
         finalizers: Vec::new(),
         cur_ret: Type::Unit,
@@ -759,6 +762,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     let mentions = |name: &str| [&gen.protos, &gen.closures, &gen.workers, &gen.bodies].iter().any(|c| c.contains(name));
     if mentions("krait_exec(") || mentions("krait_exec_status(") {
         out.push_str(include_str!("../runtime/process.c"));
+    }
+    if mentions("krait_list_dir(") || mentions("krait_dir_entries") {
+        out.push_str(DIRECTORY);
+        out.push('\n');
     }
     if mentions("krait_file_part(") || mentions("krait_remove_file(") {
         out.push_str(FILES);
@@ -1847,37 +1854,6 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   fclose(f);\n\
          \x20   return true;\n\
          }\n\
-         static krait_string krait_list_dir(krait_str path) {\n\
-         \x20   char* p = krait_cstr(path);\n\
-         \x20   DIR* d = opendir(p);\n\
-         \x20   krait_free(p);\n\
-         \x20   krait_string out = krait_string_new();\n\
-         \x20   if (!d) return out;\n\
-         \x20   size_t cap = 16, n = 0;\n\
-         \x20   char** names = (char**)krait_malloc(cap * sizeof(char*));\n\
-         \x20   if (!names) krait_no_memory();\n\
-         \x20   struct dirent* ent;\n\
-         \x20   while ((ent = readdir(d)) != NULL) {\n\
-         \x20       if (strcmp(ent->d_name, \".\") == 0 || strcmp(ent->d_name, \"..\") == 0) continue;\n\
-         \x20       if (n == cap) { cap *= 2; char** more = (char**)krait_malloc(cap * sizeof(char*)); if (!more) krait_no_memory(); memcpy(more, names, n * sizeof(char*)); krait_free(names); names = more; }\n\
-         \x20       names[n] = krait_cstr((krait_str){ ent->d_name, (int64_t)strlen(ent->d_name) });\n\
-         \x20       n++;\n\
-         \x20   }\n\
-         \x20   closedir(d);\n\
-         \x20   for (size_t x = 1; x < n; x++) {\n\
-         \x20       char* key = names[x];\n\
-         \x20       size_t y = x;\n\
-         \x20       while (y > 0 && strcmp(names[y - 1], key) > 0) { names[y] = names[y - 1]; y--; }\n\
-         \x20       names[y] = key;\n\
-         \x20   }\n\
-         \x20   for (size_t x = 0; x < n; x++) {\n\
-         \x20       if (x > 0) out = krait_string_push(out, \"\\n\", 1);\n\
-         \x20       out = krait_string_push(out, names[x], (int64_t)strlen(names[x]));\n\
-         \x20       krait_free(names[x]);\n\
-         \x20   }\n\
-         \x20   krait_free(names);\n\
-         \x20   return out;\n\
-         }\n\
          static int64_t krait_file_size(krait_str path) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   struct stat st;\n\
@@ -2938,6 +2914,7 @@ fn abi_ctype(t: &Type) -> String {
 
 const BLOCKS: &str = include_str!("../runtime/blocks.c");
 const FLOATS: &str = include_str!("../runtime/floats.c");
+const DIRECTORY: &str = include_str!("../runtime/directory.c");
 const FILES: &str = include_str!("../runtime/files.c");
 const INPUT: &str = include_str!("../runtime/input.c");
 const POSITIONS: &str = include_str!("../runtime/positions.c");
@@ -2954,13 +2931,13 @@ pub const WINDOW: &str = include_str!("../runtime/window.c");
 
 /// `c` without the parts of the runtime of which `audit` knows what they do.
 pub fn without_runtimes(c: &str) -> String {
-    [TASKS, INPUT, NET, PAGE_NET, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
+    [TASKS, INPUT, DIRECTORY, NET, PAGE_NET, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
 }
 
 /// Whether a C function comes with the runtime, in the file that calls it. Such a function
 /// can also take a `str` or a `&mut String`, and return a `String`.
 pub fn in_runtime(symbol: &str) -> bool {
-    ["krait_input_", "krait_ui_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p)) || on_tasks(symbol)
+    ["krait_input_", "krait_ui_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p)) || symbol == "krait_dir_entries" || on_tasks(symbol)
 }
 
 /// Whether it needs `task.c`, too.
@@ -3342,6 +3319,7 @@ impl<'a> CGen<'a> {
             }
         }
 
+        self.return_tails.clear();
         self.block_into(&f.body, &mut body)?;
 
         // Fall-through epilogue.
@@ -3480,6 +3458,7 @@ impl<'a> CGen<'a> {
 
     fn block_into(&mut self, b: &'a Block, out: &mut String) -> Result<(), String> {
         out.push_str("    {\n");
+        let start = out.len();
         self.push_scope();
         let outer = self.following;
         self.stmts_into(&b.stmts, out)?;
@@ -3488,6 +3467,9 @@ impl<'a> CGen<'a> {
             self.ending = self.in_main && self.locals.len() == 2;
             self.emit_scope_end(out, "        ")?;
             self.ending = false;
+        }
+        if self.current_decl.is_some_and(|f| std::ptr::eq(b, &f.body)) && !self.return_tails.is_empty() {
+            self.finish_returns(out, start);
         }
         self.pop_scope();
         out.push_str("    }\n");
@@ -3687,9 +3669,20 @@ impl<'a> CGen<'a> {
                 if let Some(f) = self.current_decl {
                     self.ensures_into(f, &mut rest)?;
                 }
-                self.emit_all_drops(&mut rest)?;
+                let mut tail = String::new();
+                // Keep unwind cleanups attached to their C owners. A hidden outer owner is
+                // known by a pointer that exists only in the shadowing scope.
+                let share = !self.unwinds && !self.in_main && !self.in_closure && !self.in_task
+                    && !self.in_parallel_body && !self.forking && self.hidden.is_empty();
+                self.emit_all_drops(&mut rest, share.then_some(&mut tail))?;
                 self.gone = None;
-                if rest.is_empty() {
+                let shared = tail.lines().count() >= 2;
+                if !shared { rest.push_str(&tail); }
+                if shared {
+                    let next = self.return_tails.len();
+                    let id = self.return_tails.entry(tail).or_insert(next);
+                    let _ = writeln!(out, "        {{\n            {ct} __kresult = {code};\n{rest}\x1f{id}\x1f        }}");
+                } else if rest.is_empty() {
                     // Without a variable C compilers write a struct to where the caller wants it.
                     let _ = writeln!(out, "        return {};", code);
                 } else {
@@ -7147,7 +7140,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
                 let _ = writeln!(out, "            {}", drop);
             }
         }
-        self.drop_scopes(locals_depth, out)
+        self.drop_scopes(locals_depth, out, None)
     }
 
     fn count_reads(&self, e: &Expr, facts: &mut Facts) {
@@ -8398,9 +8391,50 @@ impl<'a> CGen<'a> {
         }
     }
 
+    /// Share a return tail only when the finished body contains it twice. Its operands are in
+    /// the enclosing function and body scopes. Every exit has already handled nested owners,
+    /// pending expressions and postconditions. A moved result has no drop in its tail.
+    fn finish_returns(&mut self, out: &mut String, start: usize) {
+        let mut tails = vec![String::new(); self.return_tails.len()];
+        for (tail, id) in self.return_tails.drain() { tails[id] = tail; }
+        // A later body declaration may hide a parameter that an earlier return still drops.
+        let hides_param = self.locals[1].iter().any(|(n, _)| self.locals[0].iter().any(|(p, _)| p == n));
+        // A unit separator cannot occur in a generated C literal: c_string escapes it.
+        let body = out.split_off(start);
+        let mut parts = body.split('\x1f');
+        let mut uses = vec![0usize; tails.len()];
+        if !hides_param {
+            for id in parts.clone().skip(1).step_by(2) {
+                uses[id.parse::<usize>().unwrap()] += 1;
+            }
+        }
+        let shared = uses.iter().any(|&n| n > 1);
+        if shared {
+            let _ = writeln!(out, "        {} __kreturn;", self.reg.ctype(&self.cur_ret));
+        }
+        out.push_str(parts.next().unwrap());
+        while let Some(id) = parts.next() {
+            let i: usize = id.parse().unwrap();
+            if uses[i] > 1 {
+                let _ = writeln!(out, "            __kreturn = __kresult; goto __kexit_{i};");
+            } else {
+                out.push_str(&tails[i]);
+                out.push_str("            return __kresult;\n");
+            }
+            out.push_str(parts.next().unwrap());
+        }
+        if shared {
+            out.push_str("        if (0) {\n");
+            for (i, tail) in tails.iter().enumerate().filter(|(i, _)| uses[*i] > 1) {
+                let _ = writeln!(out, "        __kexit_{i}:\n{tail}            return __kreturn;");
+            }
+            out.push_str("        }\n");
+        }
+    }
+
     /// Drops every live variable in all active scopes (used before `return`),
     /// including hoisted temporaries of enclosing statements.
-    fn emit_all_drops(&mut self, out: &mut String) -> Result<(), String> {
+    fn emit_all_drops(&mut self, out: &mut String, tail: Option<&mut String>) -> Result<(), String> {
         for scope_fin in self.finalizers.clone().iter().rev() {
             for f in scope_fin.iter().rev() {
                 let _ = writeln!(out, "            {}", f);
@@ -8411,21 +8445,22 @@ impl<'a> CGen<'a> {
                 let _ = writeln!(out, "            {}", drop);
             }
         }
-        self.drop_scopes(0, out)
+        self.drop_scopes(0, out, tail)
     }
 
     /// Drops the variables of all scopes from number `from` on.
-    fn drop_scopes(&mut self, from: usize, out: &mut String) -> Result<(), String> {
+    fn drop_scopes(&mut self, from: usize, out: &mut String, tail: Option<&mut String>) -> Result<(), String> {
         self.ending = self.in_main && from == 0;
-        let done = self.drop_scopes_from(from, out);
+        let done = self.drop_scopes_from(from, out, tail);
         self.ending = false;
         done
     }
 
-    fn drop_scopes_from(&mut self, from: usize, out: &mut String) -> Result<(), String> {
+    fn drop_scopes_from(&mut self, from: usize, out: &mut String, mut tail: Option<&mut String>) -> Result<(), String> {
         let scopes = self.locals.clone();
         let mut seen: HashSet<String> = HashSet::new();
         for (i, scope) in scopes.iter().enumerate().skip(from).rev() {
+            let out = if i < 2 { tail.as_deref_mut().unwrap_or(out) } else { &mut *out };
             for (name, ty) in scope.iter().rev() {
                 if !seen.insert(name.clone()) {
                     let old = self.hidden.iter().find(|(at, _, n, _)| *at == i && n == name).map(|h| h.3.clone());

@@ -593,7 +593,7 @@ keeps it in its cache. Nothing of a browser is in there.
   there is a reader. Wayland shows a key only to the window, so the window asks the reader first about each key, while one listens: `Insert+t` says the time and types nothing. A reader that hangs
   delays each key by up to a second, and none is lost.
 - **Texts that are typed** are in `std/ui/edit.kr`: the caret, what is selected, and what can be undone, which is a change for each word. A `textarea` is measured
-  paragraph by paragraph, so after a letter only one of them is measured again. Nothing blinks or redraws while the window has no focus.
+  paragraph by paragraph, so after a letter only one of them is measured again. Left and Right use the grapheme positions of the shaped line, including Hebrew and mixed text. Backspace and Delete remove a logical grapheme. The Mac keeps byte offsets and line caret positions for the last editing layout. Nothing blinks or redraws while the window has no focus.
 - **Menus** are those of the system, so keys, search by letters and VoiceOver work in them as everywhere. `menu`, `item` and `separator` are nodes of the `Frame` as other elements
   are, but without a box (`std/ui/menu.kr`). The menu bar is made anew when something in it changed, a context menu and a dropdown when they open. A choice is a click
   on the item, for which the view is asked as for a button. Lines at the start or the end of a menu, or next to each other, are left out, so an `if` around a group needs no more. A `select` is laid out as a
@@ -713,7 +713,7 @@ model, and a program for each window, which would make several models. With an e
   window that is meant now is out in the fields of the `Frame` (`choose`), so all code about one window is the same as before. With only the main window nothing is looked up.
 - **After a run of the view** each node that is new or different is laid out with the size of its own window, and only windows with such a node are drawn. Styles and looks are shared, unless a length is a part of the
   window: then they are known by that size too. `std/ui/window.kr` has the same split, a `Pane` for each window and one `App`.
-- **One queue has the events of all windows**, each with the number of its window. No two windows of a program ever have the same number, so an event of one that is gone finds nothing. When a window goes, its
+- **One queue has the events of all windows**, each with the number of its window. A ring keeps typing, composition and key events in order while taking one event costs a fixed amount of work. Only adjacent pointer moves or scrolls for the same window can be combined. No two windows of a program ever have the same number, so an event of one that is gone finds nothing. When a window goes, its
   events are dropped, but a question about a place in a text gets its answer, since another thread waits for that, and so does a question to the user: the answer is no.
 - **No window waits for the screen of another.** With one window the program waits until the screen can take the next frame. With several it asks for each (`kw_is_free` in `runtime/window/events.c`), draws those
   that are free, and gets an event when another one is. One that nobody can see is not drawn until somebody can.

@@ -184,6 +184,204 @@ def test_selection():
                krait(*args, *backend, "--filter", names[2], "--exact"))
 
 
+def plain_check_cache():
+    if os.name != "posix":
+        return
+    from unittest.mock import patch
+    cache = Path("check-cache").resolve()
+    path = Path("check-project")
+    path.mkdir()
+    main = path / "main.kr"
+    main.write_text("mod child;\nfn main() { println(child::foo(3)); }\n")
+    nested = path / "child"
+    nested.mkdir()
+    module = nested / "mod.kr"
+    good = "fn foo(x: i64) -> i64 { x + 1 }\n"
+    module.write_text(good)
+    env = {"KRAIT_CACHE": str(cache)}
+
+    def compare(label, status, flags=()):
+        cached = krait("check", str(main), "--json", *flags, env=env)
+        plain = krait("check", str(main), "--json", "--timings", *flags, env=env)
+        expect(label, (status, plain[1]), (cached[0], cached[1]))
+
+    with patch.dict(os.environ):
+        for k in ("KRAIT_SMT", "KRAIT_DEBUG", "KRAIT_WILD_GUESSES"):
+            os.environ.pop(k, None)
+        compare("fresh eligible check", 0)
+        records = list((cache / "plain-check-v1").glob("*"))
+        expect("one summary saved", 1, len(records))
+        compare("unchanged summary", 0)
+        if records:
+            records[0].write_text("truncated")
+        compare("damaged summary runs the checker", 0)
+        other = path / "other.kr"
+        other.write_text("fn main() {}\n")
+        krait("check", str(other), "--json", env=env)
+        if records:
+            misplaced = [f for f in (cache / "plain-check-v1").glob("*") if f != records[0]]
+            expect("separate standalone records", 1, len(misplaced))
+            if misplaced:
+                records[0].write_bytes(misplaced[0].read_bytes())
+            compare("displaced summary runs the checker", 0)
+        old_stamp = module.stat()
+        module.write_text(good.replace("x + 1", "x + z"))
+        os.utime(module, ns=(old_stamp.st_atime_ns, old_stamp.st_mtime_ns))
+        compare("same-size same-mtime invalid module", 1)
+        module.write_text(good)
+        compare("restored module", 0)
+        shadow = path / "child.kr"
+        shadow.write_text("fn foo(x: bool) -> bool { x }\n")
+        compare("new higher-priority module", 1)
+        shadow.unlink()
+        compare("missing probe restored", 0)
+        compare("policy runs separately", 1, ["--require-contracts"])
+        module.write_text("fn foo(x: i64) -> i64 ensures { result == x } { x }\n")
+        compare("proved contract after edit", 0)
+        module.write_text("fn foo(x: i64) -> i64 ensures { result > x } { x }\n")
+        compare("unproved contract after edit", 0)
+        compare("policy observes unproved contract", 1, ["--require-proved"])
+        module.write_text(good)
+        (path / "krait.toml").write_text("!invalid manifest")
+        compare("nearer manifest invalidates saved success", 1)
+        (path / "krait.toml").unlink()
+        compare("removed manifest", 0)
+        # KRAIT_PATH can contain the internal bundled path spelling as an ordinary directory.
+        root = Path("resolver-root")
+        root.mkdir()
+        entry = root / "main.kr"
+        entry.write_text("mod from_path; fn main() { println(from_path::foo(0)); }\n")
+        prefix = Path("<krait>")
+        prefix.mkdir()
+        dynamic = prefix / "from_path.kr"
+        dynamic.write_text(good)
+        custom = {**env, "KRAIT_PATH": str(prefix)}
+        expect("relative search root is usable", 0, krait("check", str(entry), env=custom)[0])
+        dynamic.write_text(good.replace("x + 1", "x + z"))
+        expect("relative search root edit is seen", 1, krait("check", str(entry), env=custom)[0])
+
+
+def selective_check():
+    if os.name != "posix":
+        return
+    from unittest.mock import patch
+    project = Path("leaf-project")
+    project.mkdir()
+    main = project / "main.kr"
+    leaf = project / "part.kr"
+    entry = "mod part;\n" + "".join(f"fn helper{i}(x: i64) -> i64 {{ x + 1 }}\n" for i in range(64))
+    entry += "fn main() { let n = part::next(1); }\n"
+    main.write_text(entry)
+    header = "fn next(x: i64) -> i64"
+    original = header + " { x + 1 }\n"
+    leaf.write_text(original)
+    cache = Path("scalar-leaf-cache").resolve()
+    env = {"KRAIT_CACHE": str(cache)}
+
+    def check(label, code):
+        cached = krait("check", str(main), "--json", env=env)
+        full = krait("check", str(main), "--json", "--timings", env=env)
+        expect(label, (code, full[1], ""), cached)
+
+    def has_leaf():
+        records = list((cache / "plain-check-v1").glob("*"))
+        if len(records) != 1:
+            return False
+        return any(len(parts) == 3 and len(parts[1]) == 64 and parts[2] == str(leaf)
+                   for line in records[0].read_text().splitlines()
+                   if (parts := line.split("\t")))
+
+    with patch.dict(os.environ):
+        for name in ("KRAIT_SMT", "KRAIT_DEBUG", "KRAIT_WILD_GUESSES", "KRAIT_PATH"):
+            os.environ.pop(name, None)
+        check("fresh scalar project", 0)
+        expect("scalar leaf indexed", True, has_leaf())
+        for case, source, status in [
+                ("arithmetic edit", header + " { x * 2 }", 0),
+                ("bad return and diagnostic", header + " { x == 1 }", 1),
+                ("unknown name and diagnostic", header + " { missing }", 1),
+                ("recursive body", header + " { next(x) }", 0),
+                ("ordinary leaf restored", original, 0),
+                ("signature changed under caller", "fn next(x: bool) -> i64 { 1 }", 1),
+                ("new source declaration", original + "fn another() -> i64 { 2 }", 0),
+                ("leaf eligible again", original, 0)]:
+            leaf.write_text(source)
+            check(case, status)
+        main.write_text(entry + "fn uses_contract(x: i64) -> i64 ensures { result == x } { x }\n")
+        leaf.write_text(header + " { x - 1 }")
+        check("another changed input and new contract", 0)
+        main.write_text(entry + "fn move_it(x: String) -> String { x }\n")
+        check("ownership-bearing project on the full path", 0)
+        expect("ownership-bearing project has no selective records", False, has_leaf())
+
+
+
+def native_cache_inputs():
+    if os.name != "posix":
+        return
+    from shutil import which
+    cc = which(os.environ.get("CC") or "cc")
+    if not cc:
+        return
+    tool = Path("cache-tool").resolve()
+    tool.mkdir()
+    helper = tool / "value.c"
+    helper.write_text("#ifndef MODE\n#define MODE 0\n#endif\nint build_mode(void) { return MODE; }\n")
+    counter = tool / "builds"
+    wrapper = tool / "cc"
+    wrapper.write_text("#!" + sys.executable + "\nimport os, sys\nfrom pathlib import Path\n"
+                       + f"with Path({str(counter)!r}).open('a') as f: f.write('build\\n')\n"
+                       + "mode = os.getenv('NIX_CFLAGS_COMPILE') or os.getenv('NIX_LDFLAGS_test_target') or '0'\n"
+                       + f"os.execv({cc!r}, [{cc!r}, *sys.argv[1:], {str(helper)!r}, '-DMODE=' + mode])\n")
+    wrapper.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NIX_") and k != "KRAIT_CC_ID"}
+    env.update(CC=str(wrapper), KRAIT_CACHE=str(tool / "cache"))
+    prog = tool / "mode.kr"
+    prog.write_text("extern fn build_mode() -> i32;\nfn main() { println(build_mode()); }\n")
+
+    def result(argv):
+        r = subprocess.run([KRAIT, *argv], env=env, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout, r.stderr
+
+    for value in ("1", "2", "1"):
+        env["NIX_CFLAGS_COMPILE"] = value
+        expect("wrapper compile inputs " + value, (0, value + "\n", ""), result(["run", prog]))
+    del env["NIX_CFLAGS_COMPILE"]
+    env["NIX_LDFLAGS_test_target"] = "3"
+    expect("target-specific wrapper link inputs", (0, "3\n", ""), result(["run", prog]))
+    del env["NIX_LDFLAGS_test_target"]
+    expect("removed wrapper setting", (0, "0\n", ""), result(["run", prog]))
+    before = counter.read_text()
+    expect("warm identical environment", (0, "0\n", ""), result(["run", prog]))
+    expect("warm run avoided compilation", before, counter.read_text())
+    changed = tool / "new-cc"
+    changed.write_text(wrapper.read_text().replace("or '0'", "or '6'"))
+    changed.chmod(0o755)
+    changed.replace(wrapper)
+    expect("replacement compiler at same path", (0, "6\n", ""), result(["run", prog]))
+    helper.write_text("int build_mode(void) { return 4; }\n")
+    env["KRAIT_CC_ID"] = "new-private-helper"
+    expect("wrapper identity changed", (0, "4\n", ""), result(["run", prog]))
+    env["KRAIT_CC_ID"] = "off"
+    result(["run", prog])
+    helper.write_text("int build_mode(void) { return 5; }\n")
+    expect("wrapper opted out", (0, "5\n", ""), result(["run", prog]))
+    for k in ("CC", "KRAIT_CC_ID", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT",
+              "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD"):
+        env.pop(k, None)
+    env["PATH"] = str(tool) + os.pathsep + env["PATH"]
+    prog.write_text("fn test_simple() -> bool { 1 + 1 == 2 }\n")
+    for value, hit in (("1", False), ("1", True), ("2", False), ("2", True), ("1", True)):
+        env["NIX_HARDENING_ENABLE_test_target"] = value
+        status, out, err = result(["test", prog, "--reuse", "--json"])
+        expect("native verdict with wrapper setting " + value, (0, hit, ""),
+               (status, '"cached":true' in out, err))
+    env["KRAIT_CC_ID"] = "off"
+    for _ in range(2):
+        status, out, err = result(["test", prog, "--reuse", "--json"])
+        expect("wrapper opts out of verdicts", (0, False, ""), (status, '"cached":true' in out, err))
+
+
 def test_reuse():
     src = Path("reuse.kr")
     original = ('const result: i64 = 7;\n'
@@ -358,7 +556,38 @@ def arguments_in_bytes():
     expect("a command in bytes", (2, b"", True), (status, out, err.decode().startswith("error: unknown command `A\ufffdB`\n")))
 
 
+def source_endings():
+    path = Path("endings.kr")
+    run = lambda *args: subprocess.run([KRAIT, *args, path], capture_output=True, timeout=60)
+    diagnostics = []
+    for ending in (b"\n", b"\r\n", b"\r"):
+        literal = b'r#"a' + ending + b'//inside"#'
+        path.write_bytes(ending.join([b'fn main() {', b'  // ordinary comment', b'  println(' + literal + b');', b'}']))
+        expect("check source line endings", 0, run("check").returncode)
+        formatted = run("fmt")
+        expect("keep original raw bytes and real comment", (0, True, 1),
+               (formatted.returncode, literal in formatted.stdout, formatted.stdout.count(b"// ordinary comment")))
+        path.write_bytes(formatted.stdout)
+        expect("format line endings twice", formatted.stdout, run("fmt").stdout)
+        for args in (["run"], ["run", "--interp"]):
+            r = run(*args)
+            expect("literal bytes after formatting", (0, b"a" + ending + b"//inside\n", b""),
+                   (r.returncode, r.stdout, r.stderr))
+        body = ending.join([b"{", b"// }", b"  return 1;", b"}"])
+        path.write_bytes(b"extern js fn value() -> i64 " + body + ending + b"fn main() {}")
+        formatted = run("fmt")
+        expect("keep foreign source bytes", (0, True), (formatted.returncode, body in formatted.stdout))
+        path.write_bytes(formatted.stdout)
+        expect("format embedded source twice", formatted.stdout, run("fmt").stdout)
+        path.write_bytes(ending.join([b"fn main() {", b"// comment", '    println("🥝", absent);'.encode(), b"}"]))
+        r = run("check", "--json")
+        d = json.loads(r.stdout)
+        diagnostics.append((r.returncode, d["code"], d["line"], d["col"]))
+    expect("check has the same scalar source location", [(1, diagnostics[0][1], 3, 18)] * 3, diagnostics)
+
+
 def main():
+    source_endings()
     f, other = "f.kr", "g.kr"
     for name, text in ((f, DIVIDES), (other, DIVIDES), ("args.kr", ARGS), ("h.h", "int one(void);\n")):
         with open(name, "w") as out:
@@ -542,6 +771,9 @@ def main():
     nobody_reads()
     check_timings()
     test_selection()
+    plain_check_cache()
+    selective_check()
+    native_cache_inputs()
     test_reuse()
     dependency_path()
     package()

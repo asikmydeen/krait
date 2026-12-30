@@ -30,7 +30,14 @@ stubborn true
 hide
 window 0 Notes, 900 x 640
 window 1 Inspector, 240 x 120, has the focus
+hide
+window 0 Notes, 900 x 640
+window 1 Inspector, 240 x 120, has the focus
 stubborn false
 hide
 window 0 Notes, 900 x 640, has the focus
+open 0
+open 1
+close 0
+close 1
 end

@@ -78,7 +78,7 @@ fn python(code: &[char]) -> usize {
 }
 
 fn line(code: &[char]) -> usize {
-    code.iter().position(|c| *c == '\n').unwrap_or(code.len())
+    code.iter().position(|c| matches!(c, '\n' | '\r')).unwrap_or(code.len())
 }
 
 fn js(code: &[char], last: char, before: &[char]) -> usize {
@@ -106,7 +106,7 @@ fn starts_regex(last: char, before: &[char]) -> bool {
 fn regex(code: &[char]) -> usize {
     let mut in_class = false;
     let mut at = 1;
-    while at < code.len() && code[at] != '\n' {
+    while at < code.len() && !matches!(code[at], '\r' | '\n') {
         match code[at] {
             '\\' => at += 1,
             '[' => in_class = true,

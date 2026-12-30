@@ -180,7 +180,7 @@ fn link(parts: &mut Vec<Piece>, bracket: &Bracket, target: &Target, raw: bool) {
     if !bracket.image { parts.push(piece(str_from("</a>"), str_new())); }
 }
 
-fn render(s: str, refs: &Map<String, Target>, raw: bool) -> String {
+fn render_to(out: &mut String, s: str, refs: &Map<String, Target>, raw: bool) {
     let mut parts: Vec<Piece> = Vec::new();
     let mut runs: Vec<Delimiter> = Vec::new();
     let mut brackets: Vec<Bracket> = Vec::new();
@@ -297,11 +297,9 @@ fn render(s: str, refs: &Map<String, Target>, raw: bool) -> String {
         }
     }
     emphasis(&mut parts, &mut runs, 0);
-    let mut out = str_new();
     for j in 0..parts.len() {
         str_push(out, parts[j].before);
         str_push(out, parts[j].body);
         str_push(out, parts[j].after);
     }
-    out
 }

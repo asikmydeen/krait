@@ -393,26 +393,39 @@ fn enter(doc: &Document, n: &Node, raw: bool, out: &mut String) {
             if c != 32 && (c < 9 || c > 13) { break; }
             end -= 1;
         }
-        let content = inlines::render(n.content.slice(0, end), &doc.refs, raw);
         let item = n.parent;
         if n.kind == PARA && doc.nodes[item].kind == ITEM && doc.nodes[doc.nodes[item].parent].tight {
-            str_push(out, content);
+            inlines::render_to(out, n.content.slice(0, end), &doc.refs, raw);
             return;
         }
         newline(out);
-        let tag = if n.kind == PARA { str_from("p") } else { format("h{}", [int_to_str(n.number)]) };
-        str_push(out, format("<{}>{}</{}>\n", [tag.clone(), content, tag]));
+        let digit = if n.kind == HEADING { int_to_str(n.number) } else { str_new() };
+        if n.kind == PARA {
+            str_push(out, "<p>");
+        } else {
+            str_push(out, "<h");
+            str_push(out, digit);
+            str_push(out, ">");
+        }
+        inlines::render_to(out, n.content.slice(0, end), &doc.refs, raw);
+        if n.kind == PARA {
+            str_push(out, "</p>\n");
+        } else {
+            str_push(out, "</h");
+            str_push(out, digit);
+            str_push(out, ">\n");
+        }
     } else if n.kind == CODE {
         newline(out);
         str_push(out, "<pre><code");
         if n.info.len() > 0 {
             str_push(out, " class=\"");
             if !n.info.starts_with("language-") { str_push(out, "language-"); }
-            str_push(out, text::escaped(n.info));
+            text::append_escaped(out, n.info);
             str_push(out, "\"");
         }
         str_push(out, ">");
-        str_push(out, text::escaped(n.content.slice(0, n.keep)));
+        text::append_escaped(out, n.content.slice(0, n.keep));
         str_push(out, "</code></pre>\n");
     } else if n.kind == HTML {
         newline(out);
@@ -438,7 +451,7 @@ fn enter(doc: &Document, n: &Node, raw: bool, out: &mut String) {
     }
 }
 
-fn render(s: str, raw: bool) -> String {
+fn parse(s: str) -> Document {
     let mut doc = Document { nodes: Vec::new(), open: Vec::new(), refs: Map::new() };
     doc.nodes.push(node(ROOT, -1, 0));
     doc.open.push(0);
@@ -455,26 +468,35 @@ fn render(s: str, raw: bool) -> String {
     for i in 0..doc.nodes.len() {
         if doc.nodes[i].kind == LIST { doc.nodes[i].tight = list_tight(&doc.nodes, i); }
     }
+    doc
+}
+
+fn write(doc: Document, raw: bool) {
+    let mut tree = doc;
     let mut out = str_new();
-    let mut id = doc.nodes[0].first;
+    let mut id = tree.nodes[0].first;
     while id >= 0 {
-        enter(&doc, &doc.nodes[id], raw, &mut out);
-        if doc.nodes[id].first >= 0 { id = doc.nodes[id].first; continue; }
+        enter(&tree, &tree.nodes[id], raw, &mut out);
+        // A completed line is also a safe boundary for newline() on the next block.
+        if out.len() >= 65536 && out.ends_with("\n") { print(out); out = str_new(); }
+        tree.nodes[id].content = str_new();
+        tree.nodes[id].info = str_new();
+        if tree.nodes[id].first >= 0 { id = tree.nodes[id].first; continue; }
         while id > 0 {
-            let kind = doc.nodes[id].kind;
+            let kind = tree.nodes[id].kind;
             if kind == QUOTE {
                 newline(&mut out);
                 str_push(out, "</blockquote>\n");
             } else if kind == ITEM {
                 str_push(out, "</li>\n");
             } else if kind == LIST {
-                if doc.nodes[id].number < 0 { str_push(out, "</ul>\n"); } else { str_push(out, "</ol>\n"); }
+                if tree.nodes[id].number < 0 { str_push(out, "</ul>\n"); } else { str_push(out, "</ol>\n"); }
             }
-            if doc.nodes[id].next >= 0 { break; }
-            id = doc.nodes[id].parent;
+            if tree.nodes[id].next >= 0 { break; }
+            id = tree.nodes[id].parent;
         }
         if id == 0 { break; }
-        id = doc.nodes[id].next;
+        id = tree.nodes[id].next;
     }
-    out
+    print(out);
 }

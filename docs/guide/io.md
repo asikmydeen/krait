@@ -44,7 +44,7 @@ The rest:
     std::fs::write_lines(path: str, lines: &Vec<String>) -> bool
     file_exists(path: str) is_file(path: str) is_dir(path: str) -> bool
     file_size(path: str) -> i64     remove_file(path: str) create_dir(path: str) -> bool
-    list_dir(path: str) -> String   sorted names, one per line
+    std::fs::read_dir(path) -> Result<Vec<String>, String>
     exec(command: str) -> String    what `sh -c` prints; exec_status(command) -> i64
     monotonic_ms() -> i64           clock_ms() -> i64, since 1970
     sleep_ms(ms: i64)               rand_i64(low: i64, high: i64) -> i64, below high

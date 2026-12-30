@@ -797,6 +797,39 @@ int64_t kw_byte_in(const char* p, int64_t n, int64_t line, int64_t x, int64_t ro
 }
 bool kw_leans(void) { return pg_found_leans; }
 
+/* Build stops from the positioned clusters, in the same coordinates as pg_caret. The next
+   logical cluster owns its leading edge where two runs meet. */
+int64_t kw_visual_step(const char* p, int64_t n, int64_t byte, int64_t by, int64_t room, int64_t line) {
+    pg_text* t = pg_text_of(p, n);
+    const pg_lines* lines = pg_lines_of(t, room);
+    if (line < 0 || (size_t)line >= lines->count) return -1;
+    const pg_line* l = &lines->list[line];
+    pg_lay_line(t, l);
+    int64_t x = pg_to_64(pg_x_of(t, pg_place_of(t, byte))), best = by < 0 ? INT64_MIN : INT64_MAX;
+    size_t chosen = SIZE_MAX;
+    for (size_t j = 0; j < pg_piece_count; j++) {
+        const pg_piece* piece = &pg_pieces[j];
+        bool rtl = piece->level & 1;
+        int64_t start = piece->x + (rtl ? piece->wide : 0);
+        for (uint32_t k = piece->first; k < piece->end; k++) {
+            uint32_t a = t->clusters[k].at, b = t->clusters[k+1].at;
+            int64_t width = t->flags[a] & PG_TAB ? piece->wide : t->clusters[k].width;
+            int signs = pg_signs_in(t, k), seen = 0;
+            for (uint32_t at = a; at <= b; at++) {
+                if (at == b && k+1 != l->end) break;
+                if (!(t->flags[at] & PG_SIGN)) continue;
+                int64_t offset = at == b ? width : width * (at == a ? 0 : ++seen) / signs;
+                int64_t pos = pg_to_64(start + (rtl ? -offset : offset));
+                if ((by < 0 ? pos < x && pos >= best : pos > x && pos <= best) && (pos != best || at < chosen)) {
+                    chosen = at; best = pos;
+                }
+            }
+            start += rtl ? -width : width;
+        }
+    }
+    return chosen == SIZE_MAX ? -1 : pg_byte_of(t, chosen);
+}
+
 /* The end of the sign or word before (-1) or after (1) a place, which can be several characters. */
 int64_t kw_step(const char* p, int64_t n, int64_t byte, int64_t by, bool is_word) {
     size_t length = n > 0 ? (size_t)n : 0;

@@ -69,6 +69,12 @@ const STD: &[(&str, &str)] = &[
     ("wire", include_str!("../std/wire.kr")),
 ];
 
+/// A file sharing a standard module name can switch between project and std classification
+/// when its contents change. Recheck those edits in their full project.
+pub fn may_be_std(stem: &std::ffi::OsStr) -> bool {
+    STD.iter().any(|(name, _)| Path::new(name).file_name() == Some(stem))
+}
+
 /// For every module file by id, whether it is no code of the program: the standard library
 /// that this compiler was built with, of which a changed copy counts as the program's own, or
 /// what `krait install rust` wrote for a crate.
@@ -77,8 +83,10 @@ pub fn std_files() -> Vec<bool> {
         .iter()
         .map(|file| {
             let path = Path::new(file);
-            let mut bundled = STD.iter().filter(|(name, _)| path.ends_with(format!("{}.kr", name)));
-            path.starts_with(BUNDLED) || is_crate(path) || bundled.any(|(_, src)| crate::watch::read_to_string(path).is_ok_and(|text| text == *src))
+            path.starts_with(BUNDLED) || is_crate(path) || file.strip_suffix(".kr").is_some_and(|stem| {
+                STD.iter().filter(|(name, _)| Path::new(stem).ends_with(name))
+                    .any(|(_, src)| crate::watch::read_to_string(path).is_ok_and(|text| text == *src))
+            })
         })
         .collect()
 }
@@ -150,6 +158,7 @@ pub fn is_crate(file: &Path) -> bool {
 /// The paths in a file that begin with `rust::`, without that, and where they are. With
 /// `use rust::reqwest;`, those that begin with `reqwest::` do as well.
 fn crate_paths(toks: &[lexer::Token], program: &Program) -> Vec<(Vec<String>, Span)> {
+    if !toks.iter().any(|t| matches!(&t.tok, Tok::Ident(n) if n == RUST_PREFIX)) { return Vec::new(); }
     let mut paths = Vec::new();
     let mut names: HashMap<&str, &[String]> = HashMap::from([(RUST_PREFIX, &[][..])]);
     for item in &program.items {
@@ -336,6 +345,9 @@ pub(crate) fn load_sources(root: &Path, source: Option<&str>, graph: &Graph, ove
             Some(module)
         });
         let Some(Wanted { path, prefix, parent, package }) = next else { break };
+        // Observe aliases before deduplication for cached CLI summaries. Overlay revisions
+        // count only modules whose bytes actually came from disk.
+        crate::watch::note(&path);
         let canonical = canonical(&path);
         if by_file.contains_key(&canonical) {
             continue;
@@ -414,7 +426,7 @@ pub(crate) fn load_sources(root: &Path, source: Option<&str>, graph: &Graph, ove
 /// Code of Python that is in braces as a file of its own has it: what indents its lines
 /// there goes.
 fn dedented(code: &str) -> String {
-    let mut lines = code.lines();
+    let mut lines = crate::lexer::source_lines(code).take_while(|(at, _)| *at < code.len()).map(|(_, line)| line);
     let first = lines.next().unwrap_or_default().trim_start();
     let rest: Vec<&str> = lines.collect();
     let indent = rest.iter().find(|l| !l.trim().is_empty()).map_or("", |l| &l[..l.len() - l.trim_start().len()]);
@@ -888,6 +900,9 @@ fn resolve(units: Vec<Unit>, by_file: &HashMap<PathBuf, usize>, graph: &Graph, m
     let mut errors = Vec::new();
     let mut all: Vec<ModuleInfo> = Vec::new();
 
+    if crate::watch::recording_summary() {
+        crate::check_cache::mark_leaves(units.iter().map(|u| (u.path.as_path(), &*u.program)));
+    }
     for unit in &units {
         let mut items = HashMap::new();
         let mut traits = HashMap::new();
@@ -1540,6 +1555,10 @@ impl<'a> Rewriter<'a, '_> {
     }
 
     fn value_name(&mut self, name: &mut String, span: Span, kind: SiteKind) {
+        if self.sites.is_none() && !name.contains("::") {
+            if !self.is_local(name) { *name = self.name(std::slice::from_ref(name), span, false); }
+            return;
+        }
         let segs: Vec<_> = name.split("::").map(str::to_owned).collect();
         let target = self.name(&segs, span, false);
         if self.sites.is_some() && !self.is_local(name) {

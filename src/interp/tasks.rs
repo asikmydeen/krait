@@ -33,6 +33,8 @@ pub struct Task {
     /// A run-time error ends only this task.
     guarded: bool,
     done: Cell<bool>,
+    reading: Cell<bool>,
+    input_cancelled: Cell<bool>,
     error: RefCell<Option<RuntimeError>>,
     /// Those that wait for its end.
     awaiting: Queue,
@@ -902,9 +904,22 @@ impl<'a> Walk<'_, '_, 'a> {
 
     /// `Interp::read`, while other tasks go on. One reads at a time, so that each has all of a line.
     async fn read(&self, from: &Shared, ask: Ask) -> Result<Value, RuntimeError> {
+        self.me.reading.set(true);
+        let value = self.read_registered(from, ask).await;
+        self.me.reading.set(false);
+        value
+    }
+
+    async fn read_registered(&self, from: &Shared, ask: Ask) -> Result<Value, RuntimeError> {
+        let stopped = || self.with(|it| { it.went = -2; text(Vec::new()) });
         let line = from.borrow().turns.clone();
         while from.borrow().busy {
+            if self.me.input_cancelled.get() { return Ok(stopped()); }
             self.wait_in(&line).await?;
+        }
+        if self.me.input_cancelled.get() {
+            self.turns.call(&line);
+            return Ok(stopped());
         }
         from.borrow_mut().busy = true;
         let mut done = Ok(true);
@@ -916,6 +931,10 @@ impl<'a> Walk<'_, '_, 'a> {
         if let Err(e) = done {
             from.borrow_mut().give_back();
             return Err(e);
+        }
+        if self.me.input_cancelled.get() {
+            from.borrow_mut().give_back();
+            return Ok(stopped());
         }
         Ok(self.with(|it| it.has_read(from, &ask)))
     }
@@ -941,13 +960,13 @@ impl<'a> Walk<'_, '_, 'a> {
                 self.sleep(0).await?;
             }
         }
-        while self.turns.doors.reads(from) {
+        while self.turns.doors.reads(from) && !self.me.input_cancelled.get() {
             self.turns.outside.borrow_mut().push((from.clone(), self.me.clone()));
             self.park().await;
             self.turns.outside.borrow_mut().retain(|(_, t)| !Rc::ptr_eq(t, &self.me));
             self.mind()?;
         }
-        let more = from.borrow().source.is_some();
+        let more = !self.me.input_cancelled.get() && from.borrow().source.is_some();
         Ok(more)
     }
 
@@ -956,6 +975,7 @@ impl<'a> Walk<'_, '_, 'a> {
     async fn look(&self, from: &Shared) -> Result<bool, RuntimeError> {
         let mut nap = NAPS.0;
         loop {
+            if self.me.input_cancelled.get() { return Ok(false); }
             let there = from.borrow_mut().there();
             if let Some(more) = there {
                 return Ok(more);
@@ -1031,6 +1051,11 @@ impl<'a> Walk<'_, '_, 'a> {
         let args: Vec<Value> = args.into_iter().map(deref_value).collect();
         Ok(match (decl.c_symbol.as_deref().unwrap_or(&decl.name), args.as_slice()) {
             ("krait_task_join" | "krait_task_join_for", [Value::Task(t), Value::Int(ms)]) => Value::Bool(self.join(&t.task, *ms).await?),
+            ("krait_task_cancel_input", [Value::Task(t)]) => {
+                t.task.input_cancelled.set(true);
+                if t.task.reading.get() && !t.task.done.get() { self.turns.wake(&t.task); }
+                Value::Unit
+            }
             ("krait_task_done", [Value::Task(t)]) => Value::Bool(t.task.done.get()),
             // Whoever wants the value of a task that failed fails in the same way.
             ("krait_task_check", [Value::Task(t)]) => match &*t.task.error.borrow() {

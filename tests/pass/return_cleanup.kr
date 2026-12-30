@@ -1,0 +1,51 @@
+mod std;
+use std::result::Result;
+
+fn step(n: i64, at: i64) -> Result<i64, i64> {
+    if n == at { return Result::Err(at); }
+    Result::Ok(n)
+}
+
+fn pick(n: i64) -> Result<String, i64> {
+    let a = str_concat(str_from("a"), int_to_str(n));
+    let b = str_concat(str_from("b"), int_to_str(n));
+    let c = str_concat(str_from("c"), int_to_str(n));
+    let first = step(n, 0)?;
+    if n == 1 { return Result::Err(first); }
+    let second = step(first, 2)?;
+    if n == 3 {
+        let a = str_concat(str_from("inner"), int_to_str(n));
+        return Result::Ok(str_concat(c, a));
+    }
+    if n == 4 { return Result::Ok(a); }
+    if n == 5 { return Result::Ok(b); }
+    Result::Ok(str_concat(c, int_to_str(second)))
+}
+
+fn say(n: i64) {
+    let a = str_concat(str_from("first"), int_to_str(n));
+    let b = str_concat(str_from("last"), int_to_str(n));
+    if n == 0 { println(a); return; }
+    if n == 1 { println(b); return; }
+    println(a, b);
+}
+
+fn shadow(a: String, b: String, n: i64) -> String {
+    if n == 0 { return str_from("zero"); }
+    if n == 1 { return str_from("one"); }
+    let a = str_concat(str_from("shadow"), int_to_str(n));
+    str_concat(b, a)
+}
+
+fn main() {
+    for n in 0..7 {
+        match pick(n) {
+            Result::Ok(value) => println(value),
+            Result::Err(e) => println(e),
+        }
+    }
+    for n in 0..3 {
+        say(n);
+        println(shadow(str_concat(str_from("outer"), int_to_str(n)), str_from("b"), n));
+    }
+}

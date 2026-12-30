@@ -1,0 +1,10 @@
+mod std;
+use std::vec::Vec;
+
+fn consume(v: Vec<i64>, count: i64) { println(v.len(), count); }
+
+fn main() {
+    let mut numbers: Vec<i64> = Vec::new();
+    numbers.push(1);
+    consume(numbers, numbers.len());
+}

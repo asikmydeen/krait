@@ -119,6 +119,12 @@ def utf16(text):
     return len(text.encode("utf-16-le")) // 2
 
 
+for ending in ("\n", "\r\n", "\r"):
+    lines = ["fn main() {", "    // note", '    println("🥝", absent);', "}"]
+    diags = change(ending.join(lines))
+    pos = {"line": 2, "character": utf16(lines[2].split("absent")[0])}
+    check("line endings and UTF-16 diagnostic", any(d["range"]["start"] == pos for d in diags), diags)
+
 # Top-level symbols and methods come from the unsaved document even when type checking fails.
 outline = [
     'const WORD: str = "🥝"; fn add() -> i64 { return 3; }',

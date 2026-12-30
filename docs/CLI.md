@@ -212,7 +212,10 @@ main thread and stack, which some C libraries require.
 
 The cache is `~/Library/Caches/krait` on macOS and `~/.cache/krait` elsewhere
 (`$XDG_CACHE_HOME/krait` when that is set); `KRAIT_CACHE` names another
-directory. It keeps the 200 most recently used programs, and deleting it is
+directory. Native cache keys include the selected executable, its filesystem identity, tool
+search paths, SDK settings and Nix wrapper variables (including target-specific settings).
+A wrapper that consults other build inputs can set `KRAIT_CC_ID` to an identity covering
+those inputs, or to `off` to rebuild on every run. The cache keeps the 200 most recently used programs, and deleting it is
 always safe.
 
 ### `krait build [<file.kr>] [-o <output>] [--emit-c <path>] [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"] [--no-check] [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>] [--target <triple>] [--static] [--json]`
@@ -248,9 +251,26 @@ platforms.
 Parses, resolves modules, monomorphizes and type/borrow/contract-checks the
 program. Prints `<file>: ok` on success.
 
+Ordinary successful Unix checks of standalone programs with no contract reports can reuse
+the function count from the previous check. The compiler validates the exact bytes and
+resolved paths of the recorded inputs and rechecks missing module candidates. Manifests,
+UI, foreign code, external solver queries, verification policies, debugging, `--timings` and
+`--incremental` use their normal checking paths. The cache under `plain-check-v1` only
+serves the CLI summary. Compilation and evidence generation run their own checks.
+
+A project of at least 64 declarations can also recheck a changed leaf on its own when all
+its files contain only modules and scalar free functions with straight-line bodies. The
+changed file must contain exactly one function that returns an expression of its scalar
+parameters and literals. Its canonical path, name, parameters, result type and every other
+project input must still match. The normal checker validates the new body. A changed
+signature, recursion in the edited body, contracts, ownership-bearing types, or any local
+diagnostic switches to the full project check. This optimization never supplies facts to
+code generation or evidence verification.
+
 `--incremental` keeps declaration read sets for library reachability under `KRAIT_CACHE`.
 Each index belongs to one project entry, compiler release and index format. The keys
-are qualified function names and implementation member names. The compiler checks
+are qualified function names and implementation member names. An edit rewrites only buckets
+containing changed or removed read sets. The 32 buckets together hold at most 8 MiB per entry. The compiler checks
 the current resolved body and the declarations each lookup can read, including
 method candidates and generic defaults. An unavailable index or invalid record falls
 back to the normal scan. Every invocation still parses and resolves the sources and runs
@@ -464,7 +484,7 @@ functions. It checks source and contracts on every invocation. A hit prints
 `ok (cached)` or adds `"cached":true` to the test's JSON result. The key includes
 the compiler binary, project entry path, backend, function bodies and contracts,
 transitive callees and scalar constants. Moving source spans can cost a hit.
-Native keys also include the selected C compiler's path, size and modification time.
+Native keys include the same toolchain fingerprint as the executable cache.
 
 Tests using recursion, external state, printing, foreign calls or unrecognized
 operations execute each time. Native runs with foreign code, linked libraries,

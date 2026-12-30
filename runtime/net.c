@@ -537,48 +537,104 @@ static void* krait_net_accept(void* listener) {
 }
 
 /* ---- Connecting. */
-static krait_net* krait_net_reach(const struct sockaddr* to, socklen_t size, int64_t until, const char* text) {
+/* Opens a non-blocking candidate. A pending one has to become writable before SO_ERROR
+   says what happened. Until a winner is chosen these sockets belong only to this task. */
+static krait_net* krait_net_start(const struct sockaddr* to, socklen_t size, int* error) {
     int fd = socket(to->sa_family, SOCK_STREAM, 0);
-    if (fd < 0) { krait_net_say("connect to", text, strerror(errno)); return NULL; }
+    if (fd < 0) { *error = errno; return NULL; }
     bool tcp = to->sa_family != AF_UNIX;
     krait_net_prepare(fd, tcp);
+    *error = connect(fd, to, size) == 0 ? 0 : errno;
+    if (*error && *error != EINPROGRESS && *error != EINTR) { close(fd); return NULL; }
     krait_net* s = krait_net_new(fd);
     if (tcp && size <= sizeof s->other) memcpy(&s->other, to, size);
-    s->until = until;
-    int error = connect(fd, to, size) == 0 ? 0 : errno;
-    if (error == EINPROGRESS || error == EINTR) {
-        socklen_t room = sizeof error;
-        int64_t n = krait_net_wait(s, true);
-        error = n == KRAIT_NET_LATE ? ETIMEDOUT : n < 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &room) != 0 ? errno : error;
-    }
-    s->until = 0;
-    if (!error) return s;
-    krait_net_say("connect to", text, strerror(error));
-    krait_net_free(s);
-    return NULL;
+    return s;
 }
 
-/* Tries one address after the other, each for its share of `ms`. */
+static int krait_net_connected(krait_net* s) {
+    if (s->watch.registration_error) return s->watch.registration_error;
+    int error = 0;
+    socklen_t room = sizeof error;
+    return getsockopt(s->watch.fd, SOL_SOCKET, SO_ERROR, &error, &room) < 0 ? errno : error;
+}
+
+/* The first candidate keeps its full deadline. Later candidates launch at intervals up to
+   250 ms, sooner for short budgets or many addresses. At capacity rotate the oldest fallback.
+   An immediate refusal releases a slot at once. No additional task or thread is needed. */
+static krait_net* krait_net_race(struct addrinfo* next, int64_t end, int* error) {
+    enum { MOST = 4 };
+    krait_net* pending[MOST];
+    int count = 0;
+    int64_t left = 0, launch = 0;
+    for (struct addrinfo* a = next; a; a = a->ai_next) left++;
+    krait_loop* l = krait_loop_get();
+    krait_task* me = l->now;
+    krait_net* winner = NULL;
+    bool attempted = false;
+    while (next || count) {
+        if (me->doomed && !me->ending) { *error = ECANCELED; break; }
+        int64_t now = krait_task_now();
+        if (attempted && end && now >= end) { *error = ETIMEDOUT; break; }
+        for (int i = 0; i < count;) {
+            krait_net* s = pending[i];
+            if (!(s->watch.ready & 2)) { i++; continue; }
+            if (!(*error = krait_net_connected(s))) { winner = s; break; }
+            krait_net_free(s);
+            memmove(pending + i, pending + i + 1, (size_t)(--count - i) * sizeof *pending);
+            launch = 0;
+        }
+        if (winner) break;
+        if (next && (!count || now >= launch)) {
+            if (count == MOST) {
+                krait_net_free(pending[1]);
+                memmove(pending + 1, pending + 2, (MOST - 2) * sizeof *pending);
+                count--;
+            }
+            krait_net* s = krait_net_start(next->ai_addr, next->ai_addrlen, error);
+            attempted = true;
+            next = next->ai_next;
+            left--;
+            if (!s) { launch = 0; continue; }
+            if (!*error) { winner = s; break; }
+            krait_watch_register(l, &s->watch, true);
+            pending[count++] = s;
+            int64_t delay = INT64_C(250000000);
+            if (end) delay = krait_min_i(delay, (end - now) / (left + 1));
+            launch = now + delay;
+            continue;
+        }
+        if (!count) break;
+        /* Register the common wake target only while parked. The scheduler can poll while
+           registering other descriptors, when a wake would incorrectly queue a running task. */
+        for (int i = 0; i < count; i++) pending[i]->watch.connecting = me;
+        int64_t until = next ? launch : end;
+        me->late = false;
+        if (until) krait_timer_add(l, me, until);
+        l->watching++;
+        krait_task_park(l);
+        l->watching--;
+        for (int i = 0; i < count; i++) pending[i]->watch.connecting = NULL;
+    }
+    for (int i = 0; i < count; i++) if (pending[i] != winner) krait_net_free(pending[i]);
+    return winner;
+}
+
 static void* krait_net_connect(krait_str address, int64_t ms) {
     krait_net_place p;
     if (!krait_net_split(address, &p, "connect to")) return NULL;
-    int64_t end = ms < 0 ? 0 : krait_task_now() + krait_min_i(ms, INT64_C(1000000000000)) * 1000000;
+    /* The public timeout begins after DNS. Unix sockets use the same one-candidate path. */
+    struct sockaddr_un to;
+    struct addrinfo local = { 0 };
     if (p.path) {
-        struct sockaddr_un to;
-        krait_net* s = krait_net_unix(p.path, &to, "connect to", p.text) ? krait_net_reach((struct sockaddr*)&to, sizeof to, end, p.text) : NULL;
-        if (!s) krait_net_mind();
-        return s;
-    }
-    if (!krait_net_find(&p, "connect to")) return NULL;
-    int left = 0;
-    for (struct addrinfo* a = p.all; a; a = a->ai_next) left++;
-    krait_net* s = NULL;
-    for (struct addrinfo* a = p.all; a && !s; a = a->ai_next, left--) {
-        int64_t now = krait_task_now();
-        s = krait_net_reach(a->ai_addr, a->ai_addrlen, end ? (end > now ? now + (end - now) / left : now) : 0, p.text);
-    }
-    freeaddrinfo(p.all);
-    if (!s) krait_net_mind();
+        if (!krait_net_unix(p.path, &to, "connect to", p.text)) return NULL;
+        local.ai_addr = (struct sockaddr*)&to;
+        local.ai_addrlen = sizeof to;
+    } else if (!krait_net_find(&p, "connect to")) return NULL;
+    int64_t end = ms < 0 ? 0 : krait_task_now() + krait_min_i(ms, INT64_C(1000000000000)) * 1000000;
+    int error = EHOSTUNREACH;
+    krait_net* s = krait_net_race(p.path ? &local : p.all, end, &error);
+    if (!p.path) freeaddrinfo(p.all);
+    if (!s) { krait_net_say("connect to", p.text, strerror(error)); krait_net_mind(); }
     return s;
 }
 

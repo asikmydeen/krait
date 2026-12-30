@@ -296,21 +296,28 @@ impl Way {
     /// One request and the head of its answer.
     fn ask(&self, c: &Call, url: &Url, end: i64) -> Result<Reply, String> {
         let key = format("{} {}", [str_from(if url.secure { "https" } else { "http" }), str_lower(url.address)]);
-        let again = c.method == "GET" || c.method == "HEAD" || c.method == "PUT" || c.method == "DELETE" || c.method == "OPTIONS";
+        let again = c.method == "GET" || c.method == "HEAD" || c.method == "OPTIONS"
+            || c.replay_writes && (c.method == "PUT" || c.method == "DELETE");
         let used = self.take(key);
+        let mut replaying = false;
         if let Maybe::Yes(stream) = used {
             // The other side may end it at the same moment, which is nobody's fault.
             match self.talk(c, url, key, stream, end) {
                 Result::Ok(reply) => return Result::Ok(reply),
                 Result::Err(e) => {
                     if !e.starts_with(" ") || !again || std::result::is_yes(&c.write) {
-                        return Result::Err(str_trim(e));
+                        return Result::Err(request_error(c.method, e));
                     }
+                    replaying = true;
                 }
             }
         }
-        let stream = self.connect(url, end)?;
-        std::result::map_err(self.talk(c, url, key, stream, end), |e: String| -> String { str_trim(e) })
+        let stream = match self.connect(url, end) {
+            Result::Ok(open) => open,
+            Result::Err(e) => return Result::Err(if replaying { request_error(c.method, e) } else { e }),
+        };
+        let method = c.method.clone();
+        std::result::map_err(self.talk(c, url, key, stream, end), |e: String| -> String { request_error(method, e) })
     }
 
     fn connect(&self, url: &Url, end: i64) -> Result<Stream, String> {
@@ -364,6 +371,7 @@ impl Way {
         // error in sending counts only when there is no answer.
         let trouble = if sent { str_new() } else { krait_net_why() };
         let limits = Limits { line: 65536, head: 65536, fields: 200, body: 0 };
+        let mut heard = false;
         loop {
             let a = std::wire::read_answer(&line.input, line.from, line.to, &limits);
             if a.status > 1 {
@@ -376,8 +384,9 @@ impl Way {
                 if n < 0 {
                     stream.close();
                     let why = if str_len(trouble) > 0 { trouble } else if n == ENDED { str_from("the connection ended") } else { krait_net_why() };
-                    return Result::Err(format("{}no answer from {}: {}", [str_from(if line.to == 0 && n != LATE { " " } else { "" }), c.url, why]));
+                    return Result::Err(format("{}no answer from {}: {}", [str_from(if !heard && n != LATE { " " } else { "" }), c.url, why]));
                 }
+                heard = true;
                 continue;
             }
             // Something that comes before the answer.
@@ -473,6 +482,12 @@ impl Way {
         stream.set_deadline(-1);
         Result::Ok(talk_on(line.socket, line.input, a.body, line.to, true))
     }
+}
+
+/// Once a request has reached the transport an incomplete reply leaves a write uncertain.
+fn request_error(method: str, error: str) -> String {
+    if method == "GET" || method == "HEAD" || method == "OPTIONS" { return str_trim(error); }
+    format("request outcome unknown: {}", [str_trim(error)])
 }
 
 fn has_close(b: &Buffer<u8>, from: i64, to: i64) -> bool {

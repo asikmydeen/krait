@@ -1,6 +1,8 @@
 // C calls back into Krait: sqlite3_exec invokes a Krait closure once per row.
 // link: sqlite3
+// cc-flags: tests/native/pointer_size.c
 
+extern fn callback_pointer_size() -> i64;
 extern fn sqlite3_open(filename: CStr, db: &mut Ptr) -> i32;
 extern fn sqlite3_close(db: Ptr) -> i32;
 extern fn sqlite3_exec(db: Ptr, sql: CStr, cb: fn(Ptr, i32, Ptr, Ptr) -> i32, arg: Ptr, errmsg: &mut Ptr) -> i32;
@@ -12,7 +14,7 @@ fn main() {
     let rows = |_user: Ptr, ncols: i32, values: Ptr, _names: Ptr| -> i32 {
         let mut i = 0;
         while i < ncols {
-            let cell = ptr_read_ptr(ptr_offset(values, i * 8));
+            let cell = ptr_read_ptr(ptr_offset(values, i * callback_pointer_size()));
             println(format("col {} = {}", [int_to_str(i), str_from(ptr_read_str(cell))]));
             i = i + 1;
         }

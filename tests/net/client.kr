@@ -69,7 +69,12 @@ fn again(url: str, n: i64) -> Result<(), String> {
         }
         if option("sleep").len() > 0 { sleep_ms(option("sleep").to_int()); }
     }
-    match c.post(url, "text") { Result::Ok(r) => println("status", r.status(), r.body()), Result::Err(e) => println("error", e) }
+    let mut method = option("method");
+    if method.len() == 0 { method = str_from("POST"); }
+    let mut last = std::http::request(method, url).with_body("text");
+    if method == "PUT" { last = last.with_header("If-Match", "v1"); }
+    if option("retry") == "yes" { last = last.retry_writes(true); }
+    match c.send(last) { Result::Ok(r) => println("status", r.status(), r.body()), Result::Err(e) => println("error", e) }
     Result::Ok(())
 }
 

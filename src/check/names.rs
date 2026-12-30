@@ -49,7 +49,7 @@ impl FnCtx<'_> {
                 out.push((name.clone(), signature(name, tparams, params, ret)));
             }
         }
-        for (name, v) in self.scopes.iter().flatten() {
+        for (name, v) in self.scopes.iter().flat_map(|s| s.iter()) {
             if let Type::Fn(params, ret) = &v.ty {
                 let params: Vec<String> = params.iter().map(|t| t.to_string()).collect();
                 let ret = if **ret == Type::Unit { String::new() } else { format!(" -> {}", ret) };

@@ -1160,8 +1160,29 @@ def part_client():
             s.sendall(text)
             read_request(s)
         tiny.serve = second_time
-        same("a connection that ends with the next request", client("again", f"http://127.0.0.1:{tiny.port}/", 3), "status 200 ok\n" * 3 + f"error no answer from http://127.0.0.1:{tiny.port}/: the connection ended\n")
+        same("a connection that ends with the next request", client("again", f"http://127.0.0.1:{tiny.port}/", 3), "status 200 ok\n" * 3 + f"error request outcome unknown: no answer from http://127.0.0.1:{tiny.port}/: the connection ended\n")
         same("GET is sent again, POST is not", tiny.count, 3)
+    for replay, interim in ((False, False), (True, False), (True, True)):
+        with Tiny(None) as tiny:
+            applied = []
+            def lose_first_write(s, n):
+                if n == 1:
+                    read_request(s)
+                    s.sendall(text)
+                head, _ = read_request(s)
+                applied.append(head)
+                if n == 1 and interim:
+                    s.sendall(b"HTTP/1.1 103 Early Hints\r\n\r\n")
+                if n > 1:
+                    s.sendall(b"HTTP/1.1 412 Precondition Failed\r\nContent-Length: 0\r\n\r\n")
+            tiny.serve = lose_first_write
+            url = f"http://127.0.0.1:{tiny.port}/"
+            result = client("again", url, 1, "method=PUT", "retry=yes" if replay else "retry=no")
+            repeated = replay and not interim
+            expected = "status 412 \n" if repeated else f"error request outcome unknown: no answer from {url}: the connection ended\n"
+            same("conditional PUT with an unanswered write", result, "status 200 ok\n" + expected)
+            same("conditional PUT attempts reaching peer", len(applied), 2 if repeated else 1)
+            check("conditional header retained", all("If-Match: v1" in h for h in applied), applied)
     with Tiny(None) as tiny:
         tiny.serve = always(text + b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nevil", keep=True)
         same("more than was asked for", client("again", f"http://127.0.0.1:{tiny.port}/", 2), "status 200 ok\n" * 3)

@@ -1,0 +1,195 @@
+mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+extern type File { drop: fclose }
+extern fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+extern fn pread(fd: i32, to: Ptr, count: i64, offset: i64) -> i64;
+extern fn tmpfile() -> File;
+extern fn fwrite(text: CStr, size: i64, count: i64, f: &File) -> i64;
+extern fn fseek(f: &File, position: i64, whence: i32) -> i32;
+extern fn fread(to: Ptr, size: i64, count: i64, f: &File) -> i64;
+const CHUNK: i64 = 65536;
+// Width 40, default cow, one ASCII paragraph with a single space between words.
+const WIDTH: i64 = 39; // Text::Wrap reserves one column.
+const SPACES: str = "                                       ";
+const TOP: str = "_________________________________________";
+const BOTTOM: str = "-----------------------------------------";
+
+fn line_end(text: str, start: i64, end: i64) -> i64 {
+    if end - start <= WIDTH { return end; }
+    let limit = start + WIDTH;
+    let mut at = limit;
+    while at > start && text.byte(at) != b' ' { at -= 1; }
+    if at == start { limit } else { at }
+}
+
+fn next_start(text: str, stop: i64, end: i64) -> i64 {
+    if stop < end && text.byte(stop) == b' ' { stop + 1 } else { stop }
+}
+
+fn text_end(text: str, last: bool) -> i64 {
+    let n = text.len();
+    if last && n > 0 && text.byte(n - 1) == b'\n' { n - 1 } else { n }
+}
+
+// Nonfinal chunks leave a row plus two bytes for newline and last-row lookahead.
+fn measure(text: str, last: bool, widest: &mut i64) -> i64 {
+    let end = text_end(text, last);
+    let mut start = 0;
+    while start < end && (last || end - start > WIDTH + 2) {
+        let stop = line_end(text, start, end);
+        widest = max(widest, stop - start);
+        start = next_start(text, stop, end);
+        if widest == WIDTH { break; }
+    }
+    start
+}
+
+struct Balloon { widest: i64, first: bool, lines: String }
+
+fn top(widest: i64) -> Balloon {
+    let border = if widest == 0 { 1 } else { widest + 2 };
+    print(" ");
+    print(TOP.slice(0, border));
+    print(" \n");
+    if widest == 0 { print("<   >\n"); }
+    Balloon { widest: widest, first: true, lines: str_new() }
+}
+
+impl Balloon {
+    fn emit(&mut self, text: str, last: bool) -> i64 {
+        let end = text_end(text, last);
+        let mut start = 0;
+        while start < end && (last || end - start > WIDTH + 2) {
+            let stop = line_end(text, start, end);
+            let after = next_start(text, stop, end);
+            let final_row = last && after == end;
+            if self.first && final_row { str_push(self.lines, "< "); }
+            else if self.first { str_push(self.lines, "/ "); }
+            else if final_row { str_push(self.lines, "\\ "); }
+            else { str_push(self.lines, "| "); }
+            str_push(self.lines, text.slice(start, stop));
+            str_push(self.lines, SPACES.slice(0, self.widest - (stop - start)));
+            if self.first && final_row { str_push(self.lines, " >\n"); }
+            else if self.first { str_push(self.lines, " \\\n"); }
+            else if final_row { str_push(self.lines, " /\n"); }
+            else { str_push(self.lines, " |\n"); }
+            if self.lines.len() >= 65536 {
+                print(self.lines);
+                self.lines = str_new();
+            }
+            self.first = false;
+            start = after;
+        }
+        start
+    }
+    fn finish(&self) {
+        print(self.lines);
+        let border = if self.widest == 0 { 1 } else { self.widest + 2 };
+        print(" ");
+        print(BOTTOM.slice(0, border));
+        print(" \n");
+        // Default cow from Tony Monroe's cowsay 3.03 (Artistic License or GPL).
+        print("        \\   ^__^\n         \\  (oo)\\_______\n            (__)\\       )\\/\\\n                ||----w |\n                ||     ||\n");
+    }
+}
+
+/// Keep the boundary bytes for the next chunk so a space, newline or EOF can decide the last row.
+fn feed(out: &mut Balloon, tail: &mut String, piece: str) {
+    str_push(tail, piece);
+    let at = out.emit(tail, false);
+    tail = tail.slice(at, tail.len());
+}
+
+fn finish_stream(input: &Reader, out: &mut Balloon, tail: String) -> Result<(), String> {
+    let mut pending = tail;
+    while let Maybe::Yes(piece) = input.chunk(CHUNK)? {
+        feed(out, &mut pending, piece);
+    }
+    out.emit(pending, true);
+    out.finish();
+    Result::Ok(())
+}
+
+fn save(file: &File, part: str) -> Result<(), String> {
+    if fwrite(cstr_from(part), 1, part.len(), file) != part.len() {
+        return Result::Err(str_from("cannot write temporary file"));
+    }
+    Result::Ok(())
+}
+
+enum Prefix { Seekable(i64), Spool(File) }
+
+/// Save only the unresolved prefix of a pipe. A seekable descriptor can replay it in place.
+fn discover(input: &Reader, prefix: &Prefix, part: String, remaining: String, widest: &mut i64) -> Result<i64, String> {
+    let mut total = 0;
+    let mut carry = remaining;
+    let mut next = part;
+    loop {
+        total += next.len();
+        if let Prefix::Spool(f) = prefix { save(&f, next)?; }
+        str_push(carry, next);
+        let at = measure(carry, false, widest);
+        if widest == WIDTH { break; }
+        carry = carry.slice(at, carry.len());
+        match input.chunk(CHUNK)? {
+            Maybe::No => { measure(carry, true, widest); break; }
+            Maybe::Yes(s) => { next = s; }
+        }
+    }
+    Result::Ok(total)
+}
+
+fn replay(input: &Reader, prefix: &Prefix, first: str, second: String, carry: String, widest: &mut i64) -> Result<(), String> {
+    if let Prefix::Spool(f) = prefix { save(&f, first)?; }
+    let bytes = first.len() + discover(input, prefix, second, carry, widest)?;
+    if let Prefix::Spool(f) = prefix {
+        if fseek(&f, 0, 0) != 0 { return Result::Err(str_from("cannot rewind temporary file")); }
+    }
+    let mut out = top(widest);
+    let mut tail = str_new();
+    let buf: Buffer<u8> = buffer_filled(CHUNK, 0);
+    let mut pos = 0;
+    while pos < bytes {
+        let count = min(CHUNK, bytes - pos);
+        let n = match prefix {
+            Prefix::Seekable(offset) => pread(0, buffer_ptr(buf), count, offset + pos),
+            Prefix::Spool(f) => fread(buffer_ptr(buf), 1, count, &f),
+        };
+        if n <= 0 { return Result::Err(str_from("cannot replay cowsay input")); }
+        feed(&mut out, &mut tail, str_from_bytes(buf, n));
+        pos += n;
+    }
+    finish_stream(input, &mut out, tail)
+}
+
+fn main() -> Result<(), String> {
+    let offset = lseek(0, 0, 1); // SEEK_CUR. Positioned replay preserves Reader's own read-ahead.
+    let input = Reader::stdin();
+    let first = input.chunk(CHUNK)?.unwrap_or(str_new());
+    let mut widest = 0;
+    let at = measure(first, false, &mut widest);
+    if widest == WIDTH {
+        let mut out = top(widest);
+        let start = out.emit(first, false);
+        return finish_stream(&input, &mut out, first.slice(start, first.len()));
+    }
+    match input.chunk(CHUNK)? {
+        Maybe::No => {
+            measure(first, true, &mut widest);
+            let mut out = top(widest);
+            out.emit(first, true);
+            out.finish();
+            Result::Ok(())
+        }
+        Maybe::Yes(second) => {
+            let carry = first.slice(at, first.len());
+            let prefix = if offset >= 0 { Prefix::Seekable(offset) } else {
+                let f = tmpfile();
+                if ptr_is_null(f as Ptr) { return Result::Err(str_from("cannot open temporary file")); }
+                Prefix::Spool(f)
+            };
+            replay(&input, &prefix, first, second, carry, &mut widest)
+        }
+    }
+}

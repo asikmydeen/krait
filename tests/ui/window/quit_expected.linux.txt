@@ -1,0 +1,6 @@
+close right draft2
+close right draft2
+keep draft1 draft2
+keep draft1 draft2!
+save draft1 draft2!
+end

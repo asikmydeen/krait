@@ -647,7 +647,12 @@ Green tea
 ```
 
 - **It is there as long as the view has it**, as a `dialog` is. Its button and `cmd+w` send `on_close`, and if the model does not react, it stays. Without `on_close` it
-  has no such button. When the user closes the main window, that is the one of `std::ui::run`, the program ends.
+  has no such button. Closing the main window or quitting the application sends `on_close` to each closable child in view order.
+  A child that stays open vetoes the request. Children already closed by their handlers stay closed.
+- For one decision about all documents, use `std::ui::run_guarded(options, model, inbox, update, view, before_quit)`.
+  Its last argument is a function `fn(&mut Model) -> bool`. It can save every draft and return true, or return false to keep working.
+  This callback takes the place of the child close handlers for an application-wide request. Closing an individual child still sends its own message.
+  On a web page the browser controls tab closure and does not call this function.
 - **There is one model**, one `update` and one `view`. A message from any window brings all of them up to date, and only those with something new are drawn. In a `for` a
   `key` says which window is which, so give it one: else another window goes than the one that was closed.
 - **How it opens**: with `width` and `height`, by default 900 x 640, and never smaller than `min_width` and `min_height`, 200 x 120. `glass` and `has_title_bar` are what
@@ -936,7 +941,15 @@ No nested objects/arrays: for these and for large files there is the package `js
 | `escape(s: str) -> String` | escape `"`, `\`, newline, tab, carriage return |
 | `quote(s: str) -> String` | `"` + escaped text + `"` |
 | `object(keys: &Vec<String>, values: &Vec<String>) -> String` | render `{"k":"v",...}` with both sides quoted |
-| `parse(text: str) -> JsonObject` | parse a flat object; stops at the first error, returning what was parsed |
+| `parse(text: str) -> JsonObject` | returns members read before the first error. Lookup returns the first duplicate. Iteration keeps all members in order |
+| `parse_strict(text: str) -> Result<JsonObject, String>` | require one complete UTF-8 flat object with unique names and JSON scalar values |
+
+The strict flat parser accepts literal UTF-8 and the escapes for quotes, slash,
+backslash, newline, carriage return and tab. Other escapes (including `\u`),
+nested values, invalid scalar spellings and trailing input return an error.
+The registry package supports Unicode escapes and nested objects. Its default
+parser keeps the last value for a repeated key. Use `json::parse_strict` in
+package 0.2.3 to reject repeated decoded names at any depth.
 
 `JsonObject` methods: `len()`, `contains(key: str)`, `get(key: str)`
 (empty string when absent), `key_at(i)`, `value_at(i)`.
@@ -1100,7 +1113,10 @@ function through a starter of type `fn(CancelToken) -> Task<Result<(), String>>`
 The starter runs under the scope's error handler on its first turn. Its worker
 can return `Err` or raise a runtime error. The first observed failure stops
 new polls. Each async worker receives a private cancellation token at startup.
-On cancellation the scope signals it and calls every pending child's `wake()`
+On cancellation the scope signals it and wakes a registered worker blocked in
+`Reader.line()` or `Reader.chunk()`. Its read returns `Err("input cancelled")`.
+Any partial line or chunk goes back to the input and other readers can continue.
+Further reads by the cancelled worker return the same error. The scope calls every pending child's `wake()`
 before joining the first worker. Use a wake hook such as `|| { gate.close(); }`
 for a worker blocked on that channel. Then each worker joins before its own
 cleanup and before the scope returns. An unstarted worker never calls its
@@ -1260,6 +1276,7 @@ The texts of floats do not depend on the locale. Reading takes a number such as 
 | `is_file(path: str) -> bool` / `is_dir(path: str) -> bool` | type tests |
 | `remove_file(path: str) -> bool` | delete a file |
 | `create_dir(path: str) -> bool` | create one directory |
+| `std::fs::read_dir(path: str) -> Result<Vec<String>, String>` | each entry as a separate name sorted by bytes, including names containing line breaks. Reports an unreadable directory as an error |
 | `list_dir(path: str) -> String` | sorted entries, one per line (empty when unreadable) |
 
 ### Time and randomness

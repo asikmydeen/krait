@@ -26,7 +26,7 @@ struct Source<'a> {
 impl<'a> Source<'a> {
     fn new(text: &'a str) -> Result<Self> {
         let tokens = lex(text).map_err(|_| "cannot read source tokens")?;
-        let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+        let starts = crate::lexer::source_lines(text).map(|(at, _)| at).collect();
         Ok(Self { lines: Lines::new(text), text, tokens, starts })
     }
 

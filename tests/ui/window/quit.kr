@@ -1,0 +1,44 @@
+mod std;
+use std::task::Shared;
+use std::ui::{Inbox, Ui};
+
+struct Notes { left: String, right: String, ready: bool, saved: Shared<String> }
+enum Msg { Left(String), Right(String), CloseLeft, CloseRight, Allow }
+
+fn update(m: &mut Notes, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Left(s) => { m.left = s; }
+        Msg::Right(s) => { m.right = s; }
+        Msg::CloseLeft => { println("close left", m.left); }
+        Msg::CloseRight => { println("close right", m.right); }
+        Msg::Allow => { m.ready = true; }
+    }
+}
+
+fn view(m: &Notes) -> Ui<Msg> {
+    ui {
+        button(height = 40, width = 160, on_click = Msg::Allow) { text("Save and quit") }
+        window("Left", width = 200, height = 120, on_close = Msg::CloseLeft) {
+            input(label = "Left note", value = m.left, height = 40, on_input = Msg::Left)
+        }
+        window("Right", width = 200, height = 120, on_close = Msg::CloseRight) {
+            input(label = "Right note", value = m.right, height = 40, on_input = Msg::Right)
+        }
+    }
+}
+
+fn before_quit(m: &mut Notes) -> bool {
+    if !m.ready { println("keep", m.left, m.right); return false; }
+    let draft = format("{} {}", [m.left.clone(), m.right.clone()]);
+    assert(m.saved.get().len() == 0, "saved once");
+    m.saved.set(draft.clone());
+    println("save", draft);
+    true
+}
+
+fn main() {
+    let saved = Shared::new(str_new());
+    std::ui::run_guarded(std::ui::options("Notes"), Notes { left: str_new(), right: str_new(), ready: false, saved: saved.clone() }, Inbox::new<Msg>(), update, view, before_quit);
+    assert(saved.get() == "draft1 draft2!", "both drafts saved");
+    println("end");
+}

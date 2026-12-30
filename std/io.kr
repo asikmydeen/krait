@@ -76,6 +76,7 @@ fn gave(text: String, input: &Input) -> Result<Maybe<String>, String> {
     if gave > 0 {
         return Result::Ok(Maybe::Yes(text));
     }
+    if gave == -2 { return Result::Err(str_from("input cancelled")); }
     if gave < 0 {
         return Result::Err(krait_input_why(input));
     }

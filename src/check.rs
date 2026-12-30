@@ -3,6 +3,7 @@
 use crate::ast::*;
 use crate::range::LocalTypes;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 mod foreign;
 mod keeps;
@@ -217,7 +218,8 @@ struct VarInfo {
     decided: Option<Span>,
 }
 
-type Scopes = Vec<HashMap<String, VarInfo>>;
+/// Branches share the enclosing scopes until one changes a binding.
+type Scopes = Vec<Rc<HashMap<String, VarInfo>>>;
 
 #[derive(Clone)]
 struct Borrow {
@@ -609,7 +611,7 @@ impl<'a> FnCtx<'a> {
         }
         let shows = type_contains(&ty, &self.checked.structs, &self.checked.enums, &|t| *t == Type::Str);
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), VarInfo { ty, origin: None, moved: None, mutable, borrows: false, shows, veils: false, decided: None });
+            Rc::make_mut(scope).insert(name.to_string(), VarInfo { ty, origin: None, moved: None, mutable, borrows: false, shows, veils: false, decided: None });
         }
     }
 
@@ -668,14 +670,14 @@ impl<'a> FnCtx<'a> {
     fn lookup_mut(&mut self, name: &str) -> Option<&mut VarInfo> {
         for scope in self.scopes.iter_mut().rev() {
             if scope.contains_key(name) {
-                return scope.get_mut(name);
+                return Rc::make_mut(scope).get_mut(name);
             }
         }
         None
     }
 
     fn push_scope(&mut self) {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(Rc::default());
     }
 
     fn pop_scope(&mut self) {
@@ -714,6 +716,32 @@ impl<'a> FnCtx<'a> {
     fn add_borrow(&mut self, root: &str, mutable: bool, ref_var: Option<String>) {
         let depth = self.scopes.len();
         self.borrows.push(Borrow { root: root.to_string(), mutable, depth, ref_var });
+    }
+
+    /// Inferred pair-of-pair types can grow exponentially with only one binding per level.
+    /// Stop at construction, before later variable lookups and diagnostics must copy the tree.
+    fn tuple_type(&mut self, e: &Expr, items: &[Expr]) -> Type {
+        fn fits(t: &Type, left: &mut usize) -> bool {
+            if *left == 0 { return false; }
+            *left -= 1;
+            match t {
+                Type::Tuple(ts) | Type::App(_, ts) => ts.iter().all(|x| fits(x, left)),
+                Type::Array(x, _) | Type::Ref(x, _) => fits(x, left),
+                Type::Fn(args, result) => args.iter().all(|x| fits(x, left)) && fits(result, left),
+                _ => true,
+            }
+        }
+        let mut parts = Vec::with_capacity(items.len());
+        let mut remaining = 16383;
+        for item in items {
+            let ty = self.expr(item);
+            if !fits(&ty, &mut remaining) {
+                self.err(e.span, "inferred tuple type exceeds 16384 type nodes; use a named struct for the repeated parts".to_string());
+                return Type::Never;
+            }
+            parts.push(ty);
+        }
+        Type::Tuple(parts)
     }
 
     /// Checks an expression and returns its type.
@@ -1817,7 +1845,7 @@ impl<'a> FnCtx<'a> {
                 ty.clone()
             }
             ExprKind::TupleLit(items) if items.is_empty() => Type::Unit,
-            ExprKind::TupleLit(items) => Type::Tuple(items.iter().map(|e| self.expr(e)).collect()),
+            ExprKind::TupleLit(items) => self.tuple_type(e, items),
             ExprKind::ArrayLit(elems) => {
                 if elems.is_empty() {
                     self.err(e.span, "empty array literal needs a type annotation".to_string());
@@ -2431,11 +2459,11 @@ impl<'a> FnCtx<'a> {
         &mut self,
         pat: &Pattern,
         enum_name: &Option<String>,
-        variants: &[(String, Vec<Type>)],
+        variants: &HashMap<&str, &[Type]>,
         scrutinee: &Expr,
         scrutinee_ty: &Type,
-        covered: &mut Vec<String>,
-        seen_literals: &mut Vec<String>,
+        covered: &mut HashSet<String>,
+        seen_literals: &mut HashSet<String>,
         has_wildcard: &mut bool,
         arm_span: Span,
     ) -> Vec<(String, Type)> {
@@ -2449,10 +2477,9 @@ impl<'a> FnCtx<'a> {
                     self.err(arm_span, "a literal pattern cannot match an enum".to_string());
                 }
                 let key = expr_source(lit);
-                if seen_literals.contains(&key) {
+                if !seen_literals.insert(key.clone()) {
                     self.err(arm_span, format!("duplicate match arm for `{}`", key));
                 }
-                seen_literals.push(key);
                 let lt = self.expr(lit);
                 if !lends(&lt, scrutinee_ty) && !lends(scrutinee_ty, &lt) {
                     self.err(lit.span, format!("match pattern: expected `{}`, found `{}`", scrutinee_ty, lt));
@@ -2482,8 +2509,8 @@ impl<'a> FnCtx<'a> {
                     return bindings.iter().filter(|b| *b != "_").map(|b| (b.clone(), Type::Never)).collect();
                 }
                 let mut out = Vec::new();
-                match variants.iter().find(|(v, _)| v == variant) {
-                    Some((_, payload)) => {
+                match variants.get(variant.as_str()) {
+                    Some(payload) => {
                         if bindings.len() != payload.len() {
                             self.err(
                                 arm_span,
@@ -2502,10 +2529,9 @@ impl<'a> FnCtx<'a> {
                     }
                     None => self.err(arm_span, format!("enum `{}` has no variant `{}`", penum, variant)),
                 }
-                if covered.contains(variant) {
+                if !covered.insert(variant.clone()) {
                     self.err(arm_span, format!("duplicate match arm for `{}`", variant));
                 }
-                covered.push(variant.clone());
                 out
             }
             Pattern::Or(alts) => {
@@ -3306,8 +3332,9 @@ impl<'a> FnCtx<'a> {
                 };
                 let known = || enum_name.as_ref().and_then(|n| self.checked.enums.get(n)).cloned();
                 let variants = open.or_else(known).unwrap_or_default();
-                let mut seen_literals: Vec<String> = Vec::new();
-                let mut covered: Vec<String> = Vec::new();
+                let by_name = variants.iter().rev().map(|(v, payload)| (v.as_str(), payload.as_slice())).collect();
+                let mut seen_literals = HashSet::new();
+                let mut covered = HashSet::new();
                 let mut has_wildcard = false;
                 let mut all_return = !arms.is_empty();
                 // Only one arm runs, so each starts from the same moves.
@@ -3320,7 +3347,7 @@ impl<'a> FnCtx<'a> {
                     let bindings = self.check_pattern(
                         &arm.pattern,
                         &enum_name,
-                        &variants,
+                        &by_name,
                         scrutinee,
                         &st,
                         &mut covered,
@@ -3329,8 +3356,8 @@ impl<'a> FnCtx<'a> {
                         arm.span,
                     );
                     // An arm that takes nothing out leaves the value where it is.
-                    if let (true, Some(v)) = (bindings.is_empty(), kept.and_then(|n| self.lookup_mut(n))) {
-                        v.moved = None;
+                    if let Some(name) = kept.filter(|n| bindings.is_empty() && self.lookup(n).is_some_and(|v| v.moved.is_some())) {
+                        self.lookup_mut(name).unwrap().moved = None;
                     }
                     for (b, t) in bindings {
                         self.locals.arms.insert((arm as *const MatchArm as usize, b.clone()), t.clone());
@@ -3363,8 +3390,8 @@ impl<'a> FnCtx<'a> {
                         None if st != Type::Never => {
                             // `true` and `false` together cover a bool.
                             let bool_complete = st == Type::Bool
-                                && seen_literals.iter().any(|l| l == "true")
-                                && seen_literals.iter().any(|l| l == "false");
+                                && seen_literals.contains("true")
+                                && seen_literals.contains("false");
                             if !bool_complete {
                                 self.err(s.span, "non-exhaustive match; add a `_` arm".to_string());
                             }
@@ -3496,15 +3523,18 @@ impl<'a> FnCtx<'a> {
 /// moved it.
 fn absorb_moves(into: &mut Scopes, from: &Scopes) {
     for (a, b) in into.iter_mut().zip(from) {
-        for (name, info) in a.iter_mut() {
-            info.moved = info.moved.or_else(|| b.get(name)?.moved);
+        if Rc::ptr_eq(a, b) { continue; }
+        for (name, moved) in b.iter().filter_map(|(n, v)| v.moved.map(|span| (n, span))) {
+            if a.get(name).is_some_and(|info| info.moved.is_none()) {
+                Rc::make_mut(a).get_mut(name).unwrap().moved = Some(moved);
+            }
         }
     }
 }
 
 fn any_newly_moved(before: &Scopes, after: &Scopes) -> bool {
     before.iter().zip(after).any(|(a, b)| {
-        a.iter().any(|(name, info)| info.moved.is_none() && b.get(name).is_some_and(|v| v.moved.is_some()))
+        !Rc::ptr_eq(a, b) && a.iter().any(|(name, info)| info.moved.is_none() && b.get(name).is_some_and(|v| v.moved.is_some()))
     })
 }
 
@@ -4512,7 +4542,7 @@ pub fn check(
                 refinements: &refinements,
                 refined_calls: Vec::new(),
                 checked: &checked,
-                scopes: vec![HashMap::new()],
+                scopes: vec![Rc::default()],
                 borrows: Vec::new(),
                 literal_at: HashMap::new(),
                 ret: f.ret.clone(),

@@ -1,0 +1,82 @@
+--- base.c
++++ row.c
+@@ -1633,6 +1633,24 @@
+     return (int64_t){0}; /* unreachable: checker requires a return on every path */
+ }
+ 
++/* Only this renderer calls this helper. Its checked slices read the input and static
++   padding; neither can overlap the separate owning output string, even on growth. */
++static inline void cow_append_row(krait_string* lines, krait_str text, krait_str padding,
++                                  const char* prefix, const char* suffix) {
++    /* Each row has two prefix bytes, at most 39 body and padding bytes combined, and
++       three suffix bytes. The previous row flushed and reset at 65536 bytes. */
++    int64_t n = 2 + text.len + padding.len + 3;
++    int64_t end = lines->len + n;
++    if (end > krait_string_own(lines->ptr))
++        lines->ptr = krait_string_room(lines->ptr, lines->len, n);
++    char* row = lines->ptr + lines->len;
++    KRAIT_COPY_TEXT(row, prefix, 2);
++    KRAIT_COPY_TEXT(row + 2, text.ptr, (size_t)text.len);
++    KRAIT_COPY_TEXT(row + 2 + text.len, padding.ptr, (size_t)padding.len);
++    KRAIT_COPY_TEXT(row + n - 3, suffix, 3);
++    lines->len = end;
++}
++
+ static inline krait_unit krait_f_render(krait_str v_text) {
+     {
+         int64_t v_end = ((int64_t)(v_text).len);
+@@ -1671,36 +1689,24 @@
+         while (((int64_t)(v_start) < (int64_t)(v_end))) { {
+         int64_t v_stop = krait_f_line_5f_end(v_text, v_start, v_end);
+         int64_t v_after = krait_f_next_5f_start(v_text, v_stop, v_end);
+-        if (((((int64_t)(v_start) == (int64_t)(INT64_C(0)))) && (((int64_t)(v_after) == (int64_t)(v_end))))) {
+-        krait_string_add(&(v_lines), ((krait_str){ "< ", 2 }).ptr, ((krait_str){ "< ", 2 }).len);
+-        } else {
+-        if (((int64_t)(v_start) == (int64_t)(INT64_C(0)))) {
+-        krait_string_add(&(v_lines), ((krait_str){ "/ ", 2 }).ptr, ((krait_str){ "/ ", 2 }).len);
+-        } else {
+-        if (((int64_t)(v_after) == (int64_t)(v_end))) {
+-        krait_string_add(&(v_lines), ((krait_str){ "\\ ", 2 }).ptr, ((krait_str){ "\\ ", 2 }).len);
+-        } else {
+-        krait_string_add(&(v_lines), ((krait_str){ "| ", 2 }).ptr, ((krait_str){ "| ", 2 }).len);
+-        }
+-        }
+-        }
+-            krait_str __t_7 = krait_str_slice(v_text, v_start, v_stop, "render", 7);
+-        krait_string_add(&(v_lines), (__t_7).ptr, (__t_7).len);
+-            krait_str __t_8 = krait_str_slice((krait_str){ "                                       ", 39 }, INT64_C(0), krait_sub_i(v_widest, krait_sub_i(v_stop, v_start, "render", 8), "render", 9), "render", 10);
+-        krait_string_add(&(v_lines), (__t_8).ptr, (__t_8).len);
+-        if (((((int64_t)(v_start) == (int64_t)(INT64_C(0)))) && (((int64_t)(v_after) == (int64_t)(v_end))))) {
+-        krait_string_add(&(v_lines), ((krait_str){ " >\n", 3 }).ptr, ((krait_str){ " >\n", 3 }).len);
+-        } else {
+-        if (((int64_t)(v_start) == (int64_t)(INT64_C(0)))) {
+-        krait_string_add(&(v_lines), ((krait_str){ " \\\n", 3 }).ptr, ((krait_str){ " \\\n", 3 }).len);
+-        } else {
+-        if (((int64_t)(v_after) == (int64_t)(v_end))) {
+-        krait_string_add(&(v_lines), ((krait_str){ " /\n", 3 }).ptr, ((krait_str){ " /\n", 3 }).len);
+-        } else {
+-        krait_string_add(&(v_lines), ((krait_str){ " |\n", 3 }).ptr, ((krait_str){ " |\n", 3 }).len);
+-        }
+-        }
+-        }
++        const char* prefix = "| ";
++        const char* suffix = " |\n";
++        if (v_start == 0 && v_after == v_end) {
++            prefix = "< ";
++            suffix = " >\n";
++        } else if (v_start == 0) {
++            prefix = "/ ";
++            suffix = " \\\n";
++        } else if (v_after == v_end) {
++            prefix = "\\ ";
++            suffix = " /\n";
++        }
++        krait_str row_text = krait_str_slice(v_text, v_start, v_stop, "render", 7);
++        int64_t row_width = krait_sub_i(v_stop, v_start, "render", 8);
++        int64_t pad_width = krait_sub_i(v_widest, row_width, "render", 9);
++        krait_str padding = krait_str_slice((krait_str){ "                                       ", 39 },
++                                             0, pad_width, "render", 10);
++        cow_append_row(&v_lines, row_text, padding, prefix, suffix);
+         if (((int64_t)(((int64_t)(((krait_str){ (v_lines).ptr, (v_lines).len })).len)) >= (int64_t)(INT64_C(65536)))) {
+         (void)(((krait_put(((krait_str){ (v_lines).ptr, (v_lines).len })), (krait_unit)0)));
+         {

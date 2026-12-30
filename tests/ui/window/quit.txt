@@ -1,0 +1,18 @@
+window 1
+click 50 20
+type draft1
+window 2
+click 50 20
+type draft2
+close
+stroke 8 w
+stroke 8 q
+wait 50
+quit
+wait 100
+type !
+window 0
+close
+wait 50
+click 40 20
+quit

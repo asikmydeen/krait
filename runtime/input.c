@@ -62,11 +62,24 @@ static void krait_input_over(krait_input* in, int why) {
 /* What there is so far of what somebody reads, and from where. */
 typedef struct { krait_input* from; krait_string text; bool locked; } krait_reading;
 
+static bool krait_input_cancelled(void) {
+#ifdef KRAIT_TASKS
+    return krait_here && krait_here->now->input_cancelled;
+#else
+    return false;
+#endif
+}
+
 static krait_input* krait_input_begin(krait_reading* r, void* input) {
     krait_input* in = (krait_input*)input;
 #ifdef KRAIT_TASKS
     krait_input_tasks* of = krait_input_of(in);
-    while (of->busy) krait_task_line_wait(&of->turns);
+    krait_loop_get()->now->reading = true;
+    while (of->busy && !krait_input_cancelled()) krait_task_line_wait(&of->turns);
+    if (krait_input_cancelled()) {
+        if (!of->busy) krait_task_line_next(krait_loop_get(), &of->turns);
+        return NULL;
+    }
     of->busy = true;
 #endif
     r->from = in;
@@ -74,7 +87,10 @@ static krait_input* krait_input_begin(krait_reading* r, void* input) {
     if (in == &krait_stdin) {
 #ifdef KRAIT_TASKS
         /* The tasks of this thread go on while another one reads. */
-        while (pthread_mutex_trylock(&krait_stdin_lock) != 0) krait_task_sleep(1);
+        while (pthread_mutex_trylock(&krait_stdin_lock) != 0) {
+            if (krait_input_cancelled()) return NULL;
+            krait_task_sleep(1);
+        }
 #else
         pthread_mutex_lock(&krait_stdin_lock);
 #endif
@@ -92,6 +108,7 @@ static krait_string krait_input_end(krait_reading* r) {
     if (was.locked) pthread_mutex_unlock(&krait_stdin_lock);
 #endif
 #ifdef KRAIT_TASKS
+    krait_loop_get()->now->reading = false;
     krait_input_tasks* of = krait_input_of(was.from);
     of->busy = false;
     if (of->turns.waiting.first) krait_task_line_next(krait_loop_get(), &of->turns);
@@ -103,7 +120,12 @@ static krait_string krait_input_end(krait_reading* r) {
    has goes back, so that the next one starts where it did. */
 static void krait_input_left(krait_reading* r) {
     krait_input* in = r->from;
-    if (!in) return;
+    if (!in) {
+#ifdef KRAIT_TASKS
+        krait_loop_get()->now->reading = false;
+#endif
+        return;
+    }
     if (r->text.len) {
         int64_t n = r->text.len, rest = in->len - in->at;
         char* all = (char*)malloc((size_t)(KRAIT_INPUT_BACK + krait_max_i(n + rest, KRAIT_INPUT_ROOM)));
@@ -120,6 +142,12 @@ static void krait_input_left(krait_reading* r) {
     }
     krait_string text = krait_input_end(r);
     krait_drop_string(&text);
+}
+
+static krait_string krait_input_stopped(krait_reading* r) {
+    krait_input_left(r);
+    krait_input_went = -2;
+    return krait_string_new();
 }
 
 /* ---- Reading. */
@@ -165,7 +193,7 @@ static void krait_input_rest(krait_input* in, bool refused) {
     krait_watch* w = &krait_input_of(in)->watch;
     if (!w->known) krait_watch_open(w, in->fd);
     /* Other programs may read from the same pipe, so what woke this task can be gone. */
-    for (; !w->ended && look != KRAIT_INPUT_READY; look = krait_input_look(in->fd)) {
+    for (; !w->ended && !krait_input_cancelled() && look != KRAIT_INPUT_READY; look = krait_input_look(in->fd)) {
         l->asking++;
         w->ready &= ~1;
         if (look == KRAIT_INPUT_SILENT) krait_task_nap(20);
@@ -183,6 +211,7 @@ static int64_t krait_input_read(krait_input* in, char* to, int64_t most) {
     bool refused = false;
     while (in->fd >= 0) {
         if (in->slow) krait_input_rest(in, refused);
+        if (krait_input_cancelled()) return 0;
         ssize_t n = read(in->fd, to, (size_t)(most < 1 << 30 ? most : 1 << 30));
         if (n > 0) return n;
         if (n < 0 && errno == EINTR) continue;
@@ -224,12 +253,14 @@ static void krait_input_take(krait_reading* r, int64_t n) {
 static krait_string krait_input_line(void* input) {
     krait_reading r KRAIT_OWNER(krait_input_left) = { 0 };
     krait_input* in = krait_input_begin(&r, input);
+    if (!in) return krait_input_stopped(&r);
     const char* end = NULL;
     while (!end && krait_input_more(in)) {
         const char* from = in->bytes + in->at;
         end = (const char*)memchr(from, '\n', (size_t)(in->len - in->at));
         krait_input_take(&r, end ? end - from : in->len - in->at);
     }
+    if (krait_input_cancelled()) return krait_input_stopped(&r);
     if (end) {
         in->at++;
         if (r.text.len && r.text.ptr[r.text.len - 1] == '\r') r.text.len--;
@@ -256,6 +287,7 @@ static int64_t krait_input_cut(const char* p, int64_t n) {
 static krait_string krait_input_chunk(void* input, int64_t most) {
     krait_reading r KRAIT_OWNER(krait_input_left) = { 0 };
     krait_input* in = krait_input_begin(&r, input);
+    if (!in) return krait_input_stopped(&r);
     if (most < 1) most = 1;
     while (r.text.len < most && krait_input_more(in)) {
         krait_input_take(&r, krait_min_i(in->len - in->at, most - r.text.len));
@@ -269,6 +301,7 @@ static krait_string krait_input_chunk(void* input, int64_t most) {
         krait_copy(in->bytes + in->at, r.text.ptr + r.text.len, (size_t)cut);
         break;
     }
+    if (krait_input_cancelled()) return krait_input_stopped(&r);
     int went = r.text.len ? 1 : in->why ? -1 : 0;
     krait_string chunk = krait_input_end(&r);
     krait_input_went = went;
@@ -343,6 +376,7 @@ static void krait_stdin_fail(const char* fn, int line) {
 
 static krait_string krait_read_line(const char* fn, int line) {
     krait_string s = krait_input_line(&krait_stdin);
+    if (krait_input_went == -2) krait_fail("unsupported", fn, "input cancelled", line);
     if (krait_input_went < 0) krait_stdin_fail(fn, line);
     while (s.len && s.ptr[s.len - 1] == '\r') s.len--;
     return s;
@@ -351,6 +385,10 @@ static krait_string krait_read_line(const char* fn, int line) {
 static krait_string krait_stdin_read_all(const char* fn, int line) {
     krait_reading r KRAIT_OWNER(krait_input_left) = { 0 };
     krait_input* in = krait_input_begin(&r, &krait_stdin);
+    if (!in) {
+        krait_input_stopped(&r);
+        krait_fail("unsupported", fn, "input cancelled", line);
+    }
     struct stat st;
     /* A file is as large as the system says, and one byte more shows that it ends there. */
     bool known = in->fd >= 0 && fstat(in->fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
@@ -363,6 +401,10 @@ static krait_string krait_stdin_read_all(const char* fn, int line) {
     for (int64_t n = 1; n > 0; r.text.len += n) {
         if (r.text.len == cap) r.text.ptr = krait_string_moved(r.text.ptr, r.text.len, cap = krait_string_cap(2 * cap));
         n = krait_input_read(in, r.text.ptr + r.text.len, cap - r.text.len);
+    }
+    if (krait_input_cancelled()) {
+        krait_input_stopped(&r);
+        krait_fail("unsupported", fn, "input cancelled", line);
     }
     bool failed = in->why != 0;
     if (failed) krait_drop_string(&r.text);

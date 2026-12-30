@@ -48,8 +48,9 @@ fn identity<T>(x: T) -> T { x }
     reused, total = compare("cold", 0)
     assert reused == 0 and total >= 6
     assert compare("fresh process warm", 0) == (total, total)
-    index, = (cache / "krait-interface-reads-v2").iterdir()
-    names = {line.split("\t")[0] for line in index.read_text().splitlines()[1:]}
+    directory, = (cache / "krait-interface-reads-v3").iterdir()
+    indexes = list(directory.iterdir())
+    names = {line.split("\t")[0] for index in indexes for line in index.read_text().splitlines()[1:]}
     assert {"fn main", "fn value::identity", "fn value::first"} <= names
 
     for label, entry, source, status in [
@@ -64,12 +65,20 @@ fn identity<T>(x: T) -> T { x }
         assert 0 < used < count, (label, used, count)
         assert compare(label + " warm", status) == (count, count)
 
-    for content in [b"not an index", index.read_bytes()[:-5], b"f" * 65 + b"\ncorrupt"]:
-        index.write_bytes(content)
+    indexes = list(directory.iterdir())
+    for damage in [lambda _: b"not an index", lambda body: body[:-5], lambda _: b"f" * 65 + b"\ncorrupt"]:
+        for index in indexes:
+            index.write_bytes(damage(index.read_bytes()))
         assert compare("corruption falls back", 0) == (0, total)
         assert compare("corruption repaired", 0) == (total, total)
-    index.unlink()
-    assert compare("missing file falls back", 0) == (0, total)
+    for index in indexes:
+        index.unlink()
+    assert compare("missing files fall back", 0) == (0, total)
+    before = {i: i.stat().st_ino for i in directory.iterdir()}
+    main.write_text(application.replace("{ 8 }", "{ 9 }"))
+    compare("edit one declaration", 0)
+    changed = [i for i in before if i.stat().st_ino != before[i]]
+    assert 0 < len(changed) < len(before), changed
 
     main.write_text("mod std;\n" + application.replace("println(independent()", "let mut nums = std::vec::new(1, 0); nums.push(5); println(nums.get(0), independent()"))
     used, count = compare("library reachability", 0)
@@ -78,3 +87,17 @@ fn identity<T>(x: T) -> T { x }
     main.write_text(main.read_text().replace("nums.get(0)", "nums.missing_method()"))
     compare("library method diagnostic", 1)
 print("incremental check matches fresh diagnostics")
+
+# Type size doubles while the source grows by one binding.
+with tempfile.TemporaryDirectory() as tmp:
+    project = Path(tmp)
+    src = project / "tuple.kr"
+    for depth, status in ((9, 0), (18, 1)):
+        bindings = [f"let x{i} = (x{i-1}, x{i-1});" for i in range(1, depth + 1)]
+        src.write_text("fn main() { let x0: i64 = 1;\n" + "\n".join(bindings) + "\n}\n")
+        r = subprocess.run([compiler, "check", str(src), "--json"], cwd=project, env={**os.environ, "KRAIT_CACHE": str(project / "cache")},
+                           capture_output=True, text=True, timeout=30)
+        assert r.returncode == status, (depth, r)
+        if status:
+            assert "inferred tuple type exceeds 16384 type nodes" in r.stdout, r.stdout
+print("nested tuple inference stays bounded")

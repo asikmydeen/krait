@@ -111,7 +111,7 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("fn", &["fs::write", "write_file"], "write `file_write(path, text)`"),
     ("fn", &["File::create", "BufWriter::new"], "write `file_write(path, text)`, and `file_append(path, text)` for what comes behind it"),
     ("fn", &["io::stdout", "stdout"], "write `print(text)`, which has a buffer already"),
-    ("fn", &["fs::read_dir"], "write `list_dir(path)`, with one name on each line"),
+    ("fn", &["fs::read_dir"], "write `std::fs::read_dir(path)` for the sorted entries"),
     ("fn", &["io::stdin", "stdin"], INPUT),
     ("fn", &["File::open", "OpenOptions::new", "BufReader::new", "io::open", "fs::open", "open", "fopen", "fs::createReadStream"], READER),
     ("fn", &["input", "readline", "read_int", "gets"], "write `read_line()` for one line, or `std::io::Reader::stdin()` for all of them"),

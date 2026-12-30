@@ -238,7 +238,10 @@ static int krait_fault_main(int argc, char** argv) {
         /* What is left once may be something that a library keeps, and Python keeps the most. */
         bool clean = krait_fault_try(at, left);
         bool hit = krait_fault_hit;
-        for (int again = 0; !clean && again < (left[0] || left[1] ? 3 : 12); again++) clean = krait_fault_try(at, left);
+        /* On CPython 3.12 a deep callback error can take over 16 repetitions to reach a
+           steady allocation count. Keep the same allowance as a successful run. */
+        int object_retries = KRAIT_FAULT_PY ? 32 : 12;
+        for (int again = 0; !clean && again < (left[0] || left[1] ? 3 : object_retries); again++) clean = krait_fault_try(at, left);
         /* What waits for the clock does not get to all of them each time. */
         if (hit) tried++;
         if (!clean) {
@@ -289,7 +292,8 @@ def with_faults(c):
     c = once(c, "static void krait_poll(krait_loop* l, bool block) {", "static void krait_fault_ask(krait_loop* l, int64_t wait);\nstatic void krait_poll(krait_loop* l, bool block) {")
     c = once(c, "krait_poll_ask(l, wait);", "krait_fault_ask(l, wait);")
     c = once(c, "    } else if (wait > 0) {\n", "    } else if (krait_fault_hit && wait > 0) {\n        krait_fault_early += wait;\n    } else if (wait > 0) {\n")
-    c = once(c, "        if (me->doomed && !me->ending) return false;\n", "        if ((me->doomed || me->stuck) && !me->ending) return false;\n")
+    c = once(c, "if ((me->doomed && !me->ending) || (me->reading && me->input_cancelled))",
+             "if (((me->doomed || me->stuck) && !me->ending) || (me->reading && me->input_cancelled))")
     c = once(c, "static void krait_task_nap(int64_t ms) {\n", "static void krait_task_nap(int64_t ms) {\n    if (krait_fault_hit && ms > 5) { krait_fault_early += (ms - 5) * 1000000; ms = 5; }\n")
     c = once(c, "return (int64_t)ts.tv_sec * 1000000000 + (int64_t)ts.tv_nsec;", "return (int64_t)ts.tv_sec * 1000000000 + (int64_t)ts.tv_nsec + krait_fault_early;")
     c = once(c, "return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);", "return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000) + krait_fault_early / 1000000;")

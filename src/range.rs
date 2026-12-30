@@ -2908,6 +2908,7 @@ struct Executable {
 
 #[derive(Default)]
 struct Solver {
+    asked: bool,
     command: OnceCell<Option<Executable>>,
     answers: HashMap<String, bool>,
 }
@@ -2920,6 +2921,7 @@ thread_local!(static SOLVER: RefCell<Solver> = RefCell::new(Solver::default()));
 pub fn reset_solver() {
     SOLVER.with(|s| {
         let mut s = s.borrow_mut();
+        s.asked = false;
         let Some(before) = s.command.take() else { return };
         // Nobody knows whether it is the same without a file to look at.
         if s.command() != before.as_ref() || before.is_some_and(|b| b.stamp.is_none()) {
@@ -3096,7 +3098,10 @@ fn smt_script(st: &State, goal: &Expr) -> Option<String> {
     Some(script)
 }
 
+pub fn used_solver() -> bool { SOLVER.with(|s| s.borrow().asked) }
+
 fn run_solver(script: &str) -> Option<bool> {
+    SOLVER.with(|s| s.borrow_mut().asked = true);
     if let Some(answer) = SOLVER.with(|s| s.borrow().answers.get(script).copied()) {
         return Some(answer);
     }

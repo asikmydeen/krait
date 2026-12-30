@@ -120,9 +120,8 @@ pub fn records(file: &str, program: &Program, checked: &Checked, names: &[String
                       "MACOSX_DEPLOYMENT_TARGET", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD"] {
                 if std::env::var_os(n).is_some_and(|v| !v.is_empty()) { return None; }
             }
-            let cc = crate::cc::compiler().ok()?.canonicalize().ok()?;
-            let metadata = cc.metadata().ok()?;
-            identity.push_str(&format!(" {cc:?} {} {:?}", metadata.len(), metadata.modified().ok()?));
+            let cc = crate::cc::compiler().ok()?;
+            identity.push_str(&crate::cc::fingerprint(&cc)?);
         }
         cache::private_dir(&dir).ok()?;
         prune(&dir);

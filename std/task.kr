@@ -17,6 +17,7 @@ extern type Line { clone: krait_task_line_share, drop: krait_task_line_free }
 
 extern fn krait_task_join(task: &Handle, ms: i64) -> bool;
 extern fn krait_task_join_for(task: &Handle, ms: i64) -> bool;
+extern fn krait_task_cancel_input(task: &Handle);
 extern fn krait_task_done(task: &Handle) -> bool;
 extern fn krait_task_check(task: &Handle);
 extern fn krait_task_pause();
@@ -267,7 +268,12 @@ impl Scope {
                 Maybe::No => Poll::Fail(str_from("scoped async task did not start")),
             }
         };
-        let cancel = || { signal.cancel(); wake(); };
+        let interrupted = pending.clone();
+        let cancel = || {
+            signal.cancel();
+            if let Maybe::Yes(task) = interrupted.get() { krait_task_cancel_input(&task.handle); }
+            wake();
+        };
         let finish = |why: &Exit| {
             if let Maybe::Yes(task) = pending.get() {
                 pending.set(Maybe::No);

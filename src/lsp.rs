@@ -495,10 +495,10 @@ struct Lines(Vec<Line>);
 
 impl Lines {
     fn new(text: &str) -> Self {
-        Self(text.split('\n').map(|line| {
+        Self(crate::lexer::source_lines(text).map(|(_, line)| {
             let mut extra = Vec::new();
             let mut len = 0;
-            for c in line.strip_suffix('\r').unwrap_or(line).chars() {
+            for c in line.chars() {
                 if c.len_utf16() == 2 { extra.push(len); }
                 len += 1;
             }
@@ -571,7 +571,7 @@ fn folding_ranges(text: &str) -> Vec<Json> {
             }
             // Foreign bodies arrive as one lexer token, with both outer braces consumed.
             Tok::Raw(body) => {
-                let newlines = body.bytes().filter(|&b| b == b'\n').count();
+                let newlines = crate::lexer::source_lines(&body).count() - 1;
                 if newlines > 0 { pairs.push((start, start + newlines)); }
             }
             _ => {}
@@ -721,7 +721,7 @@ fn symbol(program: &Program, _checked: &Checked, word: &str) -> Option<(String, 
 
 /// The word between spaces at this place, if it is in a text of one line.
 fn class_at(text: &str, line0: usize, ch0: usize) -> Option<String> {
-    let line = text.lines().nth(line0)?;
+    let line = crate::lexer::source_lines(text).nth(line0)?.1;
     let mut word = String::new();
     let (mut in_text, mut is_escaped, mut has_cursor, mut units) = (false, false, false, 0);
     for c in line.chars() {
@@ -745,7 +745,7 @@ fn class_at(text: &str, line0: usize, ch0: usize) -> Option<String> {
 }
 
 fn word_at(text: &str, line0: usize, ch0: usize) -> Option<String> {
-    let line = text.lines().nth(line0)?;
+    let line = crate::lexer::source_lines(text).nth(line0)?.1;
     let chars: Vec<char> = line.chars().collect();
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
     let mut units = 0;

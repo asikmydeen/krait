@@ -127,7 +127,7 @@ FOLLOWED = {
     "fn fs::write": 'file_write("x", "text");',
     "fn File::create": 'file_write("x", "text"); file_append("x", "more");',
     "fn io::stdout": 'print("text");',
-    "fn fs::read_dir": 'for name in list_dir(".").lines() { println(name); }',
+    "fn fs::read_dir": 'for name in std::fs::read_dir(".").unwrap() { println(name); }',
     "fn io::stdin": READS.format("std::io::Reader::stdin()"),
     "fn File::open": READS.format('std::io::Reader::open("x")?'),
     "fn input": "println(read_line()); let input = std::io::Reader::stdin();",
@@ -262,6 +262,8 @@ def other_languages():
                 # Without `std` this is a module of Node.js, which only a run looks for.
                 if not name.startswith("node::"):
                     paths.append((f"let x = {name}(1);", f"unresolved path `{name}`; {hint}"))
+                if name == "fs::read_dir":
+                    continue  # std::fs::read_dir exists; its supported call is checked below.
                 inside.append((f"let x = std::{name}(1);", f"unresolved path `std::{name}`; {hint}"))
             else:
                 start, of = ON[on]

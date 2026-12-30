@@ -1,0 +1,22 @@
+{"revision":"before","host":"macOS-27.3-arm64-arm-64bit","compiler":"krait 0.4.0","cc":"Apple clang version 21.0.0 (clang-2100.5.3.3)","wasm_cc":"clang version 23.1.6-wasi-sdk (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4)","opt_level":2,"compiler_sha256":"5f99a296337efa888b52f188b2e5bf4a28fb4e8c3e811388295b4e741da4390c"}
+{"revision":"before","kind":"return","owners":2,"early_exits":1,"drop_sites":4,"pick_c_bytes":1568,"native_text_bytes":5380,"wasm_code_bytes":31453,"wasm_file_bytes":184741}
+{"revision":"before","kind":"return","owners":2,"early_exits":2,"drop_sites":6,"pick_c_bytes":2021,"native_text_bytes":5496,"wasm_code_bytes":31581,"wasm_file_bytes":184869}
+{"revision":"before","kind":"return","owners":4,"early_exits":2,"drop_sites":12,"pick_c_bytes":2951,"native_text_bytes":6632,"wasm_code_bytes":32530,"wasm_file_bytes":185818}
+{"revision":"before","kind":"return","owners":4,"early_exits":4,"drop_sites":20,"pick_c_bytes":4009,"native_text_bytes":6344,"wasm_code_bytes":32944,"wasm_file_bytes":186232}
+{"revision":"before","kind":"return","owners":8,"early_exits":12,"drop_sites":104,"pick_c_bytes":11625,"native_text_bytes":17164,"wasm_code_bytes":38554,"wasm_file_bytes":191842}
+{"revision":"before","kind":"propagate","owners":2,"early_exits":1,"drop_sites":4,"pick_c_bytes":2210,"native_text_bytes":5380,"wasm_code_bytes":31453,"wasm_file_bytes":184741}
+{"revision":"before","kind":"propagate","owners":2,"early_exits":2,"drop_sites":6,"pick_c_bytes":3305,"native_text_bytes":5496,"wasm_code_bytes":31581,"wasm_file_bytes":184869}
+{"revision":"before","kind":"propagate","owners":4,"early_exits":2,"drop_sites":12,"pick_c_bytes":4235,"native_text_bytes":6632,"wasm_code_bytes":32530,"wasm_file_bytes":185818}
+{"revision":"before","kind":"propagate","owners":4,"early_exits":4,"drop_sites":20,"pick_c_bytes":6577,"native_text_bytes":6344,"wasm_code_bytes":32944,"wasm_file_bytes":186232}
+{"revision":"before","kind":"propagate","owners":8,"early_exits":12,"drop_sites":104,"pick_c_bytes":19378,"native_text_bytes":8952,"wasm_code_bytes":38554,"wasm_file_bytes":191842}
+{"revision":"after","host":"macOS-27.3-arm64-arm-64bit","compiler":"krait 0.4.0","compiler_sha256":"3f92e1aac1b3c129f8f48ddca3803f00760682ef8f0715be1f74f5c557c9a735","cc":"Apple clang version 21.0.0 (clang-2100.5.3.3)","wasm_cc":"clang version 23.1.6-wasi-sdk (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4)","opt_level":2}
+{"revision":"after","kind":"return","owners":2,"early_exits":1,"drop_sites":2,"pick_c_bytes":1691,"native_text_bytes":5132,"wasm_code_bytes":31343,"wasm_file_bytes":184631}
+{"revision":"after","kind":"return","owners":2,"early_exits":2,"drop_sites":2,"pick_c_bytes":2089,"native_text_bytes":5164,"wasm_code_bytes":31552,"wasm_file_bytes":184840}
+{"revision":"after","kind":"return","owners":4,"early_exits":2,"drop_sites":4,"pick_c_bytes":2867,"native_text_bytes":5900,"wasm_code_bytes":32286,"wasm_file_bytes":185574}
+{"revision":"after","kind":"return","owners":4,"early_exits":4,"drop_sites":4,"pick_c_bytes":3663,"native_text_bytes":5900,"wasm_code_bytes":32306,"wasm_file_bytes":185594}
+{"revision":"after","kind":"return","owners":8,"early_exits":12,"drop_sites":8,"pick_c_bytes":8407,"native_text_bytes":7404,"wasm_code_bytes":33850,"wasm_file_bytes":187138}
+{"revision":"after","kind":"propagate","owners":2,"early_exits":1,"drop_sites":2,"pick_c_bytes":2333,"native_text_bytes":5132,"wasm_code_bytes":31343,"wasm_file_bytes":184631}
+{"revision":"after","kind":"propagate","owners":2,"early_exits":2,"drop_sites":2,"pick_c_bytes":3373,"native_text_bytes":5240,"wasm_code_bytes":31552,"wasm_file_bytes":184840}
+{"revision":"after","kind":"propagate","owners":4,"early_exits":2,"drop_sites":4,"pick_c_bytes":4151,"native_text_bytes":5900,"wasm_code_bytes":32286,"wasm_file_bytes":185574}
+{"revision":"after","kind":"propagate","owners":4,"early_exits":4,"drop_sites":4,"pick_c_bytes":6231,"native_text_bytes":5900,"wasm_code_bytes":32265,"wasm_file_bytes":185553}
+{"revision":"after","kind":"propagate","owners":8,"early_exits":12,"drop_sites":8,"pick_c_bytes":16160,"native_text_bytes":7404,"wasm_code_bytes":33729,"wasm_file_bytes":187017}

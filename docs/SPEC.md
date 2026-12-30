@@ -5,6 +5,8 @@ not listed under "Semantics" is not part of the language yet.
 
 ## 1. Program structure
 
+LF, CRLF and CR each end a source line, including a line comment. A string literal keeps the line-ending bytes written inside it.
+
 A program is a sequence of items: `fn`, `const`, `struct`, `enum`, `trait` and
 `impl` declarations (plus `mod` and `use`).
 Declarations are order-independent; a
@@ -470,6 +472,9 @@ fn main() {
 Tuples group values of any types, accessed with `.0`, `.1`, ... and
 destructured with `let (a, b) = e;` (each name may be made mutable with
 `let mut (a, b) = e;`). A one-element parenthesised type is just that type.
+An inferred tuple literal type may contain up to 16,384 expanded type nodes,
+counting the tuple itself and each occurrence of its members. A named struct
+refers to its declaration in one node.
 
 ## 10. Closures
 
@@ -988,7 +993,10 @@ on using the builtin.
 Printing: integers in decimal, booleans as `true`/`false`, strings as their
 raw bytes, and floats with exactly six fractional digits (as C's `%.6f`), or as `nan`,
 `inf` and `-inf`.
-Both backends print identically by construction.
+Both backends print identically by construction. Text elements in an array print without
+quotes. For example, the arrays `["a, b"]` and `["a", "b"]` both display as `[a, b]`.
+For a byte stream that another program can parse, the registry JSON package's
+`Value::to_text()` quotes strings and preserves array boundaries.
 
 `print` and `println` take values, not a template. A literal with `{}` in it that
 comes first, with more values after it, is an error, since the braces would be

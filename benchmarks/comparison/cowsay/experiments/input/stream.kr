@@ -1,0 +1,173 @@
+mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+extern type File { drop: fclose }
+extern fn tmpfile() -> File;
+extern fn fputs(text: CStr, f: &File) -> i32;
+extern fn fseek(f: &File, position: i64, whence: i32) -> i32;
+extern fn fread(to: Ptr, size: i64, count: i64, f: &File) -> i64;
+extern fn ferror(f: &File) -> i32;
+const CHUNK: i64 = 65536;
+// Width 40, default cow, one ASCII paragraph with a single space between words.
+const WIDTH: i64 = 39; // Text::Wrap reserves one column.
+const SPACES: str = "                                       ";
+const TOP: str = "_________________________________________";
+const BOTTOM: str = "-----------------------------------------";
+
+fn line_end(text: str, start: i64, end: i64) -> i64 {
+    if end - start <= WIDTH { return end; }
+    let limit = start + WIDTH;
+    let mut at = limit;
+    while at > start && text.byte(at) != b' ' { at -= 1; }
+    if at == start { limit } else { at }
+}
+
+fn next_start(text: str, stop: i64, end: i64) -> i64 {
+    if stop < end && text.byte(stop) == b' ' { stop + 1 } else { stop }
+}
+
+
+fn text_end(text: str, last: bool) -> i64 {
+    let n = text.len();
+    if last && n > 0 && text.byte(n - 1) == b'\n' { n - 1 } else { n }
+}
+
+// Nonfinal chunks leave a row plus two bytes for newline and last-row lookahead.
+fn measure(text: str, last: bool, widest: &mut i64) -> i64 {
+    let end = text_end(text, last);
+    let mut start = 0;
+    while start < end && (last || end - start > WIDTH + 2) {
+        let stop = line_end(text, start, end);
+        widest = max(widest, stop - start);
+        start = next_start(text, stop, end);
+        if widest == WIDTH { break; }
+    }
+    start
+}
+
+struct Balloon { widest: i64, first: bool, lines: String }
+
+fn top(widest: i64) -> Balloon {
+    let border = if widest == 0 { 1 } else { widest + 2 };
+    print(" ");
+    print(TOP.slice(0, border));
+    print(" \n");
+    if widest == 0 { print("<   >\n"); }
+    Balloon { widest: widest, first: true, lines: str_new() }
+}
+
+impl Balloon {
+    fn emit(&mut self, text: str, last: bool) -> i64 {
+        let end = text_end(text, last);
+        let mut start = 0;
+        while start < end && (last || end - start > WIDTH + 2) {
+            let stop = line_end(text, start, end);
+            let after = next_start(text, stop, end);
+            let final_row = last && after == end;
+            if self.first && final_row { str_push(self.lines, "< "); }
+            else if self.first { str_push(self.lines, "/ "); }
+            else if final_row { str_push(self.lines, "\\ "); }
+            else { str_push(self.lines, "| "); }
+            str_push(self.lines, text.slice(start, stop));
+            str_push(self.lines, SPACES.slice(0, self.widest - (stop - start)));
+            if self.first && final_row { str_push(self.lines, " >\n"); }
+            else if self.first { str_push(self.lines, " \\\n"); }
+            else if final_row { str_push(self.lines, " /\n"); }
+            else { str_push(self.lines, " |\n"); }
+            if self.lines.len() >= 65536 {
+                print(self.lines);
+                self.lines = str_new();
+            }
+            self.first = false;
+            start = after;
+        }
+        start
+    }
+    fn finish(&self) {
+        print(self.lines);
+        let border = if self.widest == 0 { 1 } else { self.widest + 2 };
+        print(" ");
+        print(BOTTOM.slice(0, border));
+        print(" \n");
+    // Default cow from Tony Monroe's cowsay 3.03 (Artistic License or GPL).
+    print("        \\   ^__^\n         \\  (oo)\\_______\n            (__)\\       )\\/\\\n                ||----w |\n                ||     ||\n");
+    }
+}
+
+// When the first read already fixes the width, carry only an unfinished row.
+fn stream(input: &Reader, first_piece: String) -> Result<(), String> {
+    let mut out = top(WIDTH);
+    let at = out.emit(first_piece, false);
+    let mut tail = first_piece.slice(at, first_piece.len());
+    while let Maybe::Yes(piece) = input.chunk(CHUNK)? {
+        str_push(tail, piece);
+        let start = out.emit(tail, false);
+        tail = tail.slice(start, tail.len());
+    }
+    out.emit(tail, true);
+    out.finish();
+    Result::Ok(())
+}
+
+fn save(file: &File, part: str) -> Result<(), String> {
+    if fputs(cstr_from(part), file) < 0 { return Result::Err(str_from("cannot write temporary file")); }
+    Result::Ok(())
+}
+
+// Short-width paragraphs need their final width before the border goes to stdout.
+fn spool(input: &Reader, first_piece: str, rest: String) -> Result<(), String> {
+    let file = tmpfile();
+    if ptr_is_null(file as Ptr) { return Result::Err(str_from("cannot open temporary file")); }
+    save(&file, first_piece)?;
+    let mut widest = 0;
+    let at = measure(first_piece, false, &mut widest);
+    let mut carry = first_piece.slice(at, first_piece.len());
+    let mut part = rest;
+    loop {
+        save(&file, part)?;
+        if widest < WIDTH {
+            str_push(carry, part);
+            let start = measure(carry, false, &mut widest);
+            if widest == WIDTH { carry = str_new(); }
+            else { carry = carry.slice(start, carry.len()); }
+        }
+        match input.chunk(CHUNK)? {
+            Maybe::No => break,
+            Maybe::Yes(s) => { part = s; }
+        }
+    }
+    if widest < WIDTH { measure(carry, true, &mut widest); }
+    if fseek(&file, 0, 0) != 0 { return Result::Err(str_from("cannot rewind temporary file")); }
+    let mut out = top(widest);
+    let buf: Buffer<u8> = buffer_filled(CHUNK, 0);
+    let mut tail = str_new();
+    loop {
+        let n = fread(buffer_ptr(buf), 1, CHUNK, &file);
+        if n == 0 { break; }
+        str_push(tail, str_from_bytes(buf, n));
+        let start = out.emit(tail, false);
+        tail = tail.slice(start, tail.len());
+    }
+    if ferror(&file) != 0 { return Result::Err(str_from("cannot read temporary file")); }
+    out.emit(tail, true);
+    out.finish();
+    Result::Ok(())
+}
+
+fn main() -> Result<(), String> {
+    let input = Reader::stdin();
+    let first_piece = input.chunk(CHUNK)?.unwrap_or(str_new());
+    let mut widest = 0;
+    measure(first_piece, false, &mut widest);
+    if widest == WIDTH { return stream(&input, first_piece); }
+    match input.chunk(CHUNK)? {
+        Maybe::Yes(rest) => spool(&input, first_piece, rest),
+        Maybe::No => {
+            measure(first_piece, true, &mut widest);
+            let mut out = top(widest);
+            out.emit(first_piece, true);
+            out.finish();
+            Result::Ok(())
+        }
+    }
+}

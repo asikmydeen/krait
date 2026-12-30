@@ -1,0 +1,24 @@
+// cc-flags: tests/native/extern_type.c
+extern type Box { drop: box_free }
+extern fn box_new() -> Box;
+extern fn box_id(b: &Box) -> i64;
+extern fn things_alive() -> i64;
+
+fn pick(n: i64) -> Box {
+    let a = box_new();
+    let b = box_new();
+    let c = box_new();
+    if n == 0 { return a; }
+    if n == 1 { return a; }
+    if n == 2 { let inner = box_new(); return inner; }
+    if n == 3 { return b; }
+    c
+}
+
+fn main() {
+    for n in 0..5 {
+        let kept = pick(n);
+        println("kept", box_id(&kept), things_alive());
+    }
+    println("alive", things_alive());
+}

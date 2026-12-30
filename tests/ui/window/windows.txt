@@ -59,9 +59,18 @@ wait 50
 close
 wait 50
 windows
+quit
+wait 100
+windows
 click 20 20
 wait 50
 close
 wait 100
 windows
-close
+window 0
+click 100 20
+wait 100
+window 0
+click 100 60
+wait 100
+quit

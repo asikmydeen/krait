@@ -1,0 +1,16 @@
+--- base.c
++++ reuse.c
+@@ -1703,12 +1703,7 @@
+         }
+         if (((int64_t)(((int64_t)(((krait_str){ (v_lines).ptr, (v_lines).len })).len)) >= (int64_t)(INT64_C(65536)))) {
+         (void)(((krait_put(((krait_str){ (v_lines).ptr, (v_lines).len })), (krait_unit)0)));
+-        {
+-            krait_string __own_9 = krait_string_new();
+-            krait_string* __ownp_9 = &(v_lines);
+-            krait_drop_String(__ownp_9);
+-            *__ownp_9 = __own_9;
+-        }
++        v_lines.len = 0;
+         }
+         v_start = v_after;
+             } __krait_continue_6: ;

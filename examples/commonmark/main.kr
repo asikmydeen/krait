@@ -45,6 +45,7 @@ fn main() -> Result<(), String> {
         input = file_read(path);
     }
     if input.valid_up_to() != input.len() { return Result::Err(str_from("input must be UTF-8")); }
-    print(blocks::render(text::normalize_input(input), raw));
+    let doc = blocks::parse(text::normalize_input(input));
+    blocks::write(doc, raw);
     Result::Ok(())
 }

@@ -1,0 +1,23 @@
+mod std;
+use std::ui::Ui;
+
+struct Fields { first: String, second: String }
+enum Msg { First(String), Second(String) }
+
+fn update(m: &mut Fields, msg: Msg) {
+    match msg {
+        Msg::First(s) => { println("first", s); m.first = s; }
+        Msg::Second(s) => { println("second", s); m.second = s; }
+    }
+}
+
+fn view(m: &Fields) -> Ui<Msg> {
+    ui {
+        column {
+            input(label = "First", value = m.first, width = 240, height = 40, on_input = Msg::First)
+            textarea(label = "Second", value = m.second, width = 240, height = 80, on_input = Msg::Second)
+        }
+    }
+}
+
+fn main() { std::ui::run("Text", Fields { first: str_from("אבג"), second: str_from("אבג") }, update, view); }

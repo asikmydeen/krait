@@ -163,6 +163,11 @@ fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, 
     std::ui::window::run_as(options, model, inbox, update, view);
 }
 
+/// A desktop app can save its model or veto a request to close all its windows.
+fn run_guarded<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>, before_quit: fn(&mut S) -> bool) {
+    std::ui::window::run_guarded(options, model, inbox, update, view, before_quit);
+}
+
 // Kinds of a `Question`.
 const OPEN_FILE: i64 = 1;
 const OPEN_FOLDER: i64 = 2;

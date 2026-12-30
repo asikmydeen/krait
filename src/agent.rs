@@ -80,13 +80,10 @@ fn revision(path: &Path, source: &str, inputs: &[(PathBuf, seen::Stamp)]) -> Res
     Ok(format!("v1-{:016x}", h.finish()))
 }
 
-fn offset(src: &str, span: Span) -> usize {
-    let start = src
-        .split_inclusive('\n')
-        .take(span.line - 1)
-        .map(str::len)
-        .sum::<usize>();
-    start + src[start..].char_indices().nth(span.col - 1).unwrap().0
+fn offset(src: &str, span: Span) -> Result<usize> {
+    let at = crate::lexer::source_lines(src).nth(span.line - 1)
+        .and_then(|(start, line)| line.char_indices().nth(span.col - 1).map(|(byte, _)| start + byte));
+    at.ok_or_else(|| ("body", "cannot locate function body in the source".into()))
 }
 
 // The lexer skips comments and treats quoted braces as literal data.
@@ -98,7 +95,7 @@ fn body_range(src: &str, tokens: &[Token], span: Span) -> Result<Range<usize>> {
             Tok::RBrace => {
                 depth -= 1;
                 if depth == 0 {
-                    return Ok(offset(src, span)..offset(src, t.span) + 1);
+                    return Ok(offset(src, span)?..offset(src, t.span)? + 1);
                 }
             }
             _ => {}

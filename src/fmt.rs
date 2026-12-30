@@ -23,13 +23,16 @@ pub struct Formatter {
 }
 
 pub fn format_program(program: &Program, source: &str) -> String {
-    let tokens = crate::lexer::lex(source).unwrap_or_default();
+    let mut comments = Vec::new();
+    let tokens = crate::lexer::lex_with_comments(source, |line, text| {
+        comments.push((line, text.iter().collect::<String>().trim_end().to_string()));
+    }).unwrap_or_default();
     let mut f = Formatter {
         out: String::new(),
         indent: 0,
-        comments: collect_comments(&without_raw(source, &tokens)),
+        comments,
         next_comment: 0,
-        source: source.lines().map(str::to_string).collect(),
+        source: crate::lexer::source_lines(source).map(|(_, line)| line.to_string()).collect(),
         tokens,
         seen: 0,
         in_ui: false,
@@ -79,53 +82,6 @@ fn shape(program: &Program) -> String {
     let mut out = parts.next().unwrap_or("").to_string();
     for part in parts {
         out.push_str(part.split_once('}').map_or(part, |(_, rest)| rest));
-    }
-    out
-}
-
-/// The source with spaces in place of the code of other languages, whose comments are part
-/// of that.
-fn without_raw<'s>(source: &'s str, tokens: &[Token]) -> std::borrow::Cow<'s, str> {
-    let raws: Vec<(Span, usize)> = tokens.iter().filter_map(|t| if let Tok::Raw(code) = &t.tok { Some((t.span, code.chars().count())) } else { None }).collect();
-    if raws.is_empty() {
-        return source.into();
-    }
-    let mut out = String::new();
-    let (mut line, mut col, mut left) = (1, 1, 0);
-    let mut raws = raws.into_iter().peekable();
-    for c in source.chars() {
-        if let Some((_, length)) = raws.next_if(|(at, _)| (at.line, at.col) == (line, col)) {
-            left = length + 2;
-        }
-        out.push(if left > 0 && c != '\n' { ' ' } else { c });
-        left = left.saturating_sub(1);
-        (line, col) = if c == '\n' { (line + 1, 1) } else { (line, col + 1) };
-    }
-    out.into()
-}
-
-/// Line comments in the source, in order, ignoring `//` inside strings.
-fn collect_comments(src: &str) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    for (i, raw) in src.lines().enumerate() {
-        let mut in_str = false;
-        let bytes: Vec<char> = raw.chars().collect();
-        let mut j = 0;
-        while j < bytes.len() {
-            match bytes[j] {
-                '"' => in_str = !in_str,
-                '\\' if in_str => j += 1,
-                // `b'"'` starts no text.
-                'r' if !in_str && !(j > 0 && (bytes[j - 1].is_alphanumeric() || bytes[j - 1] == '_')) => j += crate::lexer::raw_text(&bytes[j..]).map_or(0, |(_, length)| length - 1),
-                'b' if !in_str => j += crate::lexer::byte_literal(&bytes[j..]).map_or(0, |(_, length)| length - 1),
-                '/' if !in_str && j + 1 < bytes.len() && bytes[j + 1] == '/' => {
-                    out.push((i + 1, raw.chars().skip(j).collect::<String>().trim_end().to_string()));
-                    break;
-                }
-                _ => {}
-            }
-            j += 1;
-        }
     }
     out
 }
@@ -394,7 +350,7 @@ impl Formatter {
     fn is_line(&self, item: &Item) -> bool {
         match item {
             Item::Const(_) | Item::Mod { .. } | Item::Use { .. } | Item::Struct(StructDecl { opaque: Some(_), .. }) => true,
-            Item::Foreign { code, .. } => !code.contains('\n'),
+            Item::Foreign { code, .. } => !code.contains(['\r', '\n']),
             Item::Fn(f) => f.is_extern && !has_clauses(f) || !f.is_extern && self.is_line_fn(f),
             Item::Struct(StructDecl { span, .. }) | Item::Enum(EnumDecl { span, .. }) | Item::Impl { span, .. } | Item::Trait(TraitDecl { span, .. }) => {
                 self.is_on_one_line(*span)
@@ -408,7 +364,7 @@ impl Formatter {
             return false;
         }
         match &f.foreign {
-            Some(Foreign { source: Source::Code { text, .. }, .. }) => !text.contains('\n'),
+            Some(Foreign { source: Source::Code { text, .. }, .. }) => !text.contains(['\r', '\n']),
             Some(_) => true,
             None => self.closing(written_fn(f).1.span) == f.span.line,
         }
@@ -1084,14 +1040,12 @@ impl Formatter {
     /// `r"\d"` keeps its form.
     fn raw_spelling(&self, span: Span, text: &str) -> Option<String> {
         let first = self.source.get(span.line.checked_sub(1)?)?;
-        let rest: Vec<char> = first.chars().skip(span.col - 1).collect();
-        if rest.first() != Some(&'r') {
-            return None;
-        }
-        let more = self.source[span.line..].iter().flat_map(|l| std::iter::once('\n').chain(l.chars()));
-        let rest: Vec<char> = rest.into_iter().chain(more).collect();
-        let (found, length) = crate::lexer::raw_text(&rest)?;
-        (found == text).then(|| rest[..length].iter().collect())
+        let at = first.char_indices().nth(span.col - 1)?.0;
+        let opener = first[at..].strip_prefix('r')?;
+        let hashes = opener.len() - opener.trim_start_matches('#').len();
+        opener[hashes..].strip_prefix('"')?;
+        let fence = &opener[..hashes];
+        Some(format!("r{fence}\"{text}\"{fence}"))
     }
 
     fn expr_prec(&mut self, e: &Expr) -> (u8, String) {

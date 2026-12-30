@@ -1,3 +1,4 @@
+argument_after_move E_MOVED_VALUE
 async_changes_capture E_IMMUTABLE
 async_closure E_SYNTAX
 async_contract E_SYNTAX
@@ -184,6 +185,7 @@ try_kinds E_TYPE_MISMATCH
 try_maybe_in_result E_TYPE_MISMATCH
 try_moves E_MOVED_VALUE
 try_operand E_TYPE_MISMATCH
+try_untyped_closure E_TYPE_MISMATCH
 type_contains_itself E_CHECK
 type_default_order E_SYNTAX
 type_default_unknown E_CHECK

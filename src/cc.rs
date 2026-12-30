@@ -130,3 +130,31 @@ pub fn compiler() -> Result<PathBuf, String> {
     }
     Ok(path)
 }
+
+/// Inputs shared by native executable and passing-test caches. Compiler wrappers with
+/// private inputs can set KRAIT_CC_ID to their build identity, or "off" to skip reuse.
+pub fn fingerprint(cc: &Path) -> Option<String> {
+    if std::env::var_os("KRAIT_CC_ID").as_deref() == Some(OsStr::new("off")) { return None; }
+    let mut stamp = file_identity(cc)?;
+    let names = ["CC", "PATH", "CFLAGS", "CPPFLAGS", "CXXFLAGS", "LDFLAGS", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH",
+        "COMPILER_PATH", "GCC_EXEC_PREFIX", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET",
+        "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "KRAIT_CC_ID"];
+    let mut vars: Vec<_> = std::env::vars_os().filter(|(n, _)| n.to_str().is_some_and(|n|
+        names.contains(&n) || n.starts_with("NIX_"))).collect();
+    vars.sort();
+    stamp.push_str(&format!(" {:?} {vars:?}", std::env::current_dir().ok()?));
+    Some(crate::lock::sha256(stamp.as_bytes()))
+}
+
+/// Identity of an installed executable, including replacements at the same path.
+pub fn file_identity(file: &Path) -> Option<String> {
+    let path = file.canonicalize().ok()?;
+    let meta = path.metadata().ok()?;
+    let stamp = format!("{file:?} {path:?} {} {:?}", meta.len(), meta.modified().ok()?);
+    #[cfg(unix)]
+    let stamp = {
+        use std::os::unix::fs::MetadataExt;
+        format!("{stamp} {} {} {} {}", meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+    };
+    Some(stamp)
+}

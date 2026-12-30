@@ -1,0 +1,11 @@
+// cc-flags: tests/native/pointer_size.c
+extern fn callback_columns() -> Ptr;
+extern fn callback_pointer_size() -> i64;
+
+fn main() {
+    let cols = callback_columns();
+    for i in 0..3 {
+        let at = ptr_offset(cols, i * callback_pointer_size());
+        println(ptr_read_str(ptr_read_ptr(at)));
+    }
+}

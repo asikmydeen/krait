@@ -81,6 +81,11 @@ fn run_with<S, M>(title: str, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &
     run_as(std::ui::options(title), model, inbox, update, view);
 }
 
+/// Browsers own page teardown and cannot wait for a desktop quit decision.
+fn run_guarded<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>, before_quit: fn(&mut S) -> bool) {
+    run_as(options, model, inbox, update, view);
+}
+
 /// Of the options only the title says something here: the user has the size of a page, and nothing is behind it.
 fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) {
     krait_page_open(options.title);

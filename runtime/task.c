@@ -73,6 +73,7 @@ typedef struct krait_task {
     int64_t until;                  /* when it stops waiting, in ns */
     int64_t timer;                  /* its place among the timers, or -1 */
     bool done, late, lends;
+    bool reading, input_cancelled;  /* only the addressed task leaves its input wait */
     bool held;                      /* it can go on, but its stack is in use: see `host` */
     bool guarded;                   /* a run-time error ends only this task */
     const char *kind, *fn;          /* and these say which one it was, if `error` is not NULL */
@@ -105,8 +106,10 @@ typedef struct krait_task {
 typedef struct krait_watch {
     int fd;
     int known, ready;               /* bits: 1 to read, 2 to write */
+    int registration_error;         /* refused by epoll or kqueue, not a socket's SO_ERROR */
     bool ended;                     /* the other side is gone: reading no longer blocks */
     krait_queue waiting[2];
+    krait_task* connecting;         /* one task waiting for several private writable sockets */
 } krait_watch;
 
 typedef struct krait_loop {
@@ -419,6 +422,7 @@ static void krait_poll_open(krait_loop* l) {
 static void krait_watch_event(krait_loop* l, krait_watch* w, int bits, bool ended) {
     if (ended) { w->ended = true; bits |= 1; }
     w->ready |= bits;
+    if ((bits & 2) && w->connecting) krait_task_wake(l, w->connecting);
     for (int i = 0; i < 2; i++) if (bits & (1 << i)) krait_task_wake_all(l, &w->waiting[i]);
 }
 
@@ -452,7 +456,7 @@ static void krait_poll_ask(krait_loop* l, int64_t wait) {
         krait_watch* w = (krait_watch*)e[i].udata;
         if (e[i].filter == EVFILT_USER) { rang = true; continue; }
         /* A change that failed: the descriptor says why when it is used. */
-        if (e[i].flags & EV_ERROR) { if (w && e[i].data) krait_watch_event(l, w, 3, true); continue; }
+        if (e[i].flags & EV_ERROR) { if (w && e[i].data) { w->registration_error = (int)e[i].data; krait_watch_event(l, w, 3, true); } continue; }
         krait_watch_event(l, w, e[i].filter == EVFILT_READ ? 1 : 2, e[i].flags & EV_EOF);
     }
 #endif
@@ -1015,6 +1019,12 @@ static bool krait_task_join_for(void* task, int64_t ms) { return krait_task_join
 
 static bool krait_task_done(void* task) { return ((krait_task*)task)->done; }
 
+static void krait_task_cancel_input(void* task) {
+    krait_task* t = (krait_task*)task;
+    t->input_cancelled = true;
+    if (t->reading && !t->done) krait_task_wake(krait_loop_get(), t);
+}
+
 /* Whoever wants the value of a task that failed fails in the same way. */
 static void krait_task_check(void* task) {
     krait_task* t = (krait_task*)task;
@@ -1107,22 +1117,19 @@ static void krait_watch_open(krait_watch* w, int fd) {
     w->fd = fd;
 }
 
-/* Waits until `w` can be read, or written if `write`; false after `until`, if that is not 0,
-   and when the task has to stop: call `krait_task_mind` when that is possible.
-   Whoever a system call told that it would block has taken that bit out of `ready`. */
-static bool krait_watch_wait(krait_watch* w, bool write, int64_t until) {
-    krait_loop* l = krait_loop_get();
+/* Register without parking. A connect can watch several candidate sockets in the same loop. */
+static void krait_watch_register(krait_loop* l, krait_watch* w, bool write) {
     int bit = write ? 2 : 1;
     if (!(w->known & bit)) {
         krait_poll_open(l);
 #ifdef __wasi__
         /* Nothing there tells of a descriptor, and to use one does not wait. */
         w->known = w->ready = 3;
-        return true;
+        return;
 #elif defined(__linux__)
         struct epoll_event e = { .events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, .data = { .ptr = w } };
         w->known = 3;
-        if (epoll_ctl(l->poll, EPOLL_CTL_ADD, w->fd, &e) != 0) { w->ready |= 3; w->ended = true; return true; }
+        if (epoll_ctl(l->poll, EPOLL_CTL_ADD, w->fd, &e) != 0) { w->registration_error = errno; w->ready |= 3; w->ended = true; return; }
 #else
         if (l->change_count == (int)(sizeof l->changes / sizeof *l->changes)) krait_poll_ask(l, 0);
         EV_SET(&l->changes[l->change_count++], w->fd, write ? EVFILT_WRITE : EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, w);
@@ -1130,10 +1137,19 @@ static bool krait_watch_wait(krait_watch* w, bool write, int64_t until) {
 #endif
         w->ready &= ~bit;
     }
+}
+
+/* Waits until `w` can be read, or written if `write`; false after `until`, if that is not 0,
+   and when the task has to stop: call `krait_task_mind` when that is possible.
+   Whoever a system call told that it would block has taken that bit out of `ready`. */
+static bool krait_watch_wait(krait_watch* w, bool write, int64_t until) {
+    krait_loop* l = krait_loop_get();
+    int bit = write ? 2 : 1;
+    krait_watch_register(l, w, write);
     krait_task* me = l->now;
     while (!(w->ready & bit)) {
         /* What runs while an error leaves the task may wait. */
-        if (me->doomed && !me->ending) return false;
+        if ((me->doomed && !me->ending) || (me->reading && me->input_cancelled)) return false;
         if (w->waiting[write].first) krait_fail("unsupported", "async", write ? "two tasks write to one connection" : "two tasks read from one connection", 0);
         me->late = false;
         krait_queue_put(&w->waiting[write], me);

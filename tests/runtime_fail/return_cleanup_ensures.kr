@@ -1,0 +1,11 @@
+fn checked(n: i64, a: String, b: String) -> i64
+    ensures { result == str_len(a) + str_len(b) }
+{
+    if n == 0 { return str_len(a); }
+    if n == 1 { return str_len(b); }
+    str_len(a) + str_len(b)
+}
+
+fn main() {
+    println(checked(arg_count() - 1, str_from("one"), str_from("two")));
+}

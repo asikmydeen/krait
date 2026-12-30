@@ -1,0 +1,134 @@
+{
+  "utc": "2026-12-30T09:28:48.724612+00:00",
+  "host": "macOS-27.3-arm64-arm-64bit",
+  "cpu": "Apple M5 Pro",
+  "logical_cpus": 18,
+  "context": "shared host, unpinned, warmed by the parity run, fresh processes, stdout to /dev/null",
+  "krait": "krait 0.4.0",
+  "krait_compiler_sha256": "5f99a296337efa888b52f188b2e5bf4a28fb4e8c3e811388295b4e741da4390c",
+  "krait_fixture_sha256": "06a34ff1e2a4c143c8da316abfda2b11f23c06c909e9f019060bb44f7ea31211",
+  "krait_program_sha256": "a9966d096e8be340a2d91d5cb8e17f95feb51b07c89f2a92ccca18736fe0dd4a",
+  "opt_level": 2,
+  "cc": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "perl": "v5.34.1",
+  "perl_executable_sha256": "cd02c3a3f8b15b2eb85cb340e7ac048350749e4cee58393e3586402b32b6d294",
+  "text_wrap": "2013.0523",
+  "cowsay": "3.03",
+  "cowsay_commit": "38fed456fa0a343468fda5ace1aec8a9d7208d20",
+  "oracle_sha256": {
+    "cowsay": "9a35a2eb25a581f7956d46a2333dfd689364b021a57af80e139f6c8b329def36",
+    "cows/default.cow": "da4d563fdbb2334a7b70a2c916c299696ffc53f546e456d6c3d3a9b3c69a7142"
+  },
+  "locale": "C.UTF-8",
+  "input_bytes": 10000000,
+  "input_sha256": "af39ab4f83af1841fa6a702ad488950e317f321339eeb7a0c29205ca17a3692e",
+  "output_bytes": 11579163,
+  "output_sha256": "3ade8bcbe805048ba3ece194f9b1efc749375283c6fa7052fdcc2c1a6471385e",
+  "pairs": [
+    {
+      "order": [
+        "krait",
+        "perl"
+      ],
+      "ms": {
+        "krait": 13.424,
+        "perl": 1530.435
+      }
+    },
+    {
+      "order": [
+        "perl",
+        "krait"
+      ],
+      "ms": {
+        "perl": 1593.575,
+        "krait": 17.131
+      }
+    },
+    {
+      "order": [
+        "krait",
+        "perl"
+      ],
+      "ms": {
+        "krait": 17.033,
+        "perl": 1521.159
+      }
+    },
+    {
+      "order": [
+        "perl",
+        "krait"
+      ],
+      "ms": {
+        "perl": 1523.322,
+        "krait": 16.37
+      }
+    },
+    {
+      "order": [
+        "krait",
+        "perl"
+      ],
+      "ms": {
+        "krait": 10.668,
+        "perl": 1549.282
+      }
+    },
+    {
+      "order": [
+        "perl",
+        "krait"
+      ],
+      "ms": {
+        "perl": 1530.273,
+        "krait": 16.909
+      }
+    },
+    {
+      "order": [
+        "krait",
+        "perl"
+      ],
+      "ms": {
+        "krait": 14.611,
+        "perl": 1516.127
+      }
+    },
+    {
+      "order": [
+        "perl",
+        "krait"
+      ],
+      "ms": {
+        "perl": 1523.693,
+        "krait": 26.104
+      }
+    },
+    {
+      "order": [
+        "krait",
+        "perl"
+      ],
+      "ms": {
+        "krait": 12.566,
+        "perl": 1519.315
+      }
+    },
+    {
+      "order": [
+        "perl",
+        "krait"
+      ],
+      "ms": {
+        "perl": 1545.325,
+        "krait": 10.512
+      }
+    }
+  ],
+  "median_ms": {
+    "krait": 15.4905,
+    "perl": 1526.983
+  },
+  "median_paired_perl_over_krait": 98.41092338568689
+}

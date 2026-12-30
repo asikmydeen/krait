@@ -220,6 +220,34 @@ def alone(chrome, url, tmp):
     """What only a page has."""
     p = open_page(chrome, url, (800, 600))
     caret = lambda name: "[named(%r).value, named(%r).selectionStart, named(%r).selectionEnd]" % (name, name, name)
+    # Compare with a browser-owned control at the same on-screen position. At a bidi boundary
+    # the browser decides which visual side of a logical index it uses.
+    for sample in ("latin", "אבגד", "aאבגדz", "A👩‍🚀éZ"):
+        paths = []
+        for plain in (True, False):
+            p.js("""window.field = named('Text'); field.scrollIntoView();
+                if (%s) {
+                    const r = field.getBoundingClientRect(), c = field.cloneNode();
+                    Object.assign(c.style, {position:'fixed', left:r.x+'px', top:r.y+'px',
+                        width:r.width+'px', height:r.height+'px', boxSizing:'border-box', zIndex:100});
+                    document.body.appendChild(c); window.field = c;
+                }
+                field.focus(); field.select()""" % ('true' if plain else 'false'))
+            p.call("Input.insertText", text=sample)
+            x, y = p.js("""(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+                return [r.x+parseFloat(s.paddingLeft)+parseFloat(s.borderLeftWidth)+6,r.y+r.height/2]})(field)""")
+            p.click_at(x, y)
+            state = "[field.value, field.selectionStart, field.selectionEnd, field.selectionDirection]"
+            path = [p.js(state)]
+            for key, mods in [("ArrowRight", SHIFT), ("ArrowRight", 0), ("ArrowLeft", SHIFT), ("Backspace", 0)]:
+                p.key(key, mods)
+                path.append(p.js(state))
+            paths.append(path)
+            if plain:
+                p.js("field.remove()")
+        check("browser caret and selection for %r" % sample, "" if paths[0] == paths[1] else repr(paths))
+    p.js("named('Text').select()")
+    p.key("Backspace")
     # An input method has its own text in there, whatever else happens, and the program gets what comes out of it.
     p.click("named('Text')")
     p.type("ab")

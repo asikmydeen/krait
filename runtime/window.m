@@ -556,13 +556,35 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 @implementation KWEntry
 @end
 
+/* AppKit waits for the worker's model decision. Common modes include the termination run loop. */
+static bool kw_quit_pending;                    /* only on the main thread */
+static void kw_on_main(void (^action)(void)) {
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, action);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+/* The worker can open or close windows from a model handler while AppKit runs a
+   termination session inside a menu action. Its outer dispatch block has not returned. */
+static void kw_sync_main(void (^action)(void)) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    kw_on_main(^{ action(); dispatch_semaphore_signal(done); });
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+}
+void kw_cancel_quit(void) {
+    kw_on_main(^{
+        if (kw_quit_pending) { kw_quit_pending = false; [NSApp replyToApplicationShouldTerminate:NO]; }
+    });
+}
+
 @interface KWDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
 @end
 @implementation KWDelegate
 - (void)chose:(NSMenuItem*)i { KWEntry* e = i.representedObject; kw_push((kw_event){ .kind = EV_MENU, .window = e->window, .key = e->node, .mods = e->ident }); }
 - (BOOL)validateMenuItem:(NSMenuItem*)i { KWEntry* e = i.representedObject; return !e || !e->disabled; }
 - (BOOL)windowShouldClose:(NSWindow*)w { KWOwn* o = kw_own_of(w); if (o) kw_push((kw_event){ .kind = EV_CLOSE, .window = o->number }); return NO; }
-- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)a { kw_push((kw_event){ .kind = EV_CLOSE }); return NSTerminateCancel; }
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)a {
+    if (!kw_quit_pending) { kw_quit_pending = true; kw_push((kw_event){ .kind = EV_QUIT }); }
+    return NSTerminateLater;
+}
 - (void)has:(NSNotification*)n keys:(bool)on { KWOwn* o = kw_own_of(n.object); if (o) kw_push((kw_event){ .kind = EV_FOCUS, .window = o->number, .key = on }); }
 - (void)windowDidBecomeKey:(NSNotification*)n { [self has:n keys:true]; }
 - (void)windowDidResignKey:(NSNotification*)n { [self has:n keys:false]; }
@@ -1004,7 +1026,11 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
             return;
         }
     } else if ([what isEqualToString:@"type"]) { [view insertText:w.count == 1 ? @" " : [[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "] replacementRange:NSMakeRange(NSNotFound, 0)];
-    } else if ([what isEqualToString:@"mark"]) { [view setMarkedText:w[1] selectedRange:NSMakeRange(0, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+    } else if ([what isEqualToString:@"mark"]) { [view setMarkedText:w.count > 1 ? w[1] : @"" selectedRange:NSMakeRange(0, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+    } else if ([what isEqualToString:@"cancelmark"]) {
+        /* The input method clears its preedit and forwards a key in the same turn. */
+        [view setMarkedText:@"" selectedRange:NSMakeRange(0, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        kw_push((kw_event){ .kind = EV_KEY, .window = number, .key = w[1].longLongValue });
     } else if ([what isEqualToString:@"key"]) { kw_push((kw_event){ .kind = EV_KEY, .window = number, .key = w[1].longLongValue, .mods = w.count > 2 ? w[2].longLongValue : 0, .text = strdup(w.count > 3 ? w[3].UTF8String : "") });
     } else if ([what isEqualToString:@"stroke"]) {
         /* `stroke 8 n`, or `stroke 4 #6` for a key with a number: as the keyboard sends it, so that the menu bar gets it first. */
@@ -1012,7 +1038,11 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
         int64_t held = w[1].longLongValue;
         NSEventModifierFlags flags = (held & 1 ? NSEventModifierFlagShift : 0) | (held & 2 ? NSEventModifierFlagControl : 0) | (held & 4 ? NSEventModifierFlagOption : 0) | (held & 8 ? NSEventModifierFlagCommand : 0);
         NSEvent* e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:0];
+        /* The background test has no system key window for the Close menu's responder chain. */
+        NSMenuItem* close = [NSApp.windowsMenu itemWithTitle:@"Close"];
+        close.target = window;
         if (!(held & 8) || ![window performKeyEquivalent:e]) [view keyDown:e];
+        close.target = nil;
     } else if ([what isEqualToString:@"size"]) { [window setContentSize:NSMakeSize(w[1].doubleValue, w[2].doubleValue)];
     } else if ([what isEqualToString:@"dark"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     } else if ([what isEqualToString:@"light"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
@@ -1071,7 +1101,7 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     } else if ([what isEqualToString:@"settle"]) {
         if (!kw_is_settled()) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 50), dispatch_get_main_queue(), ^{ kw_play(steps, i); }); return; }
     } else if ([what isEqualToString:@"shot"]) { kw_push((kw_event){ .kind = EV_SHOT, .window = number, .text = strdup(w[1].UTF8String) }); wait = 0.2;
-    } else if ([what isEqualToString:@"quit"]) { kw_push((kw_event){ .kind = EV_CLOSE }); }
+    } else if ([what isEqualToString:@"quit"]) { [NSApp terminate:nil]; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ kw_play(steps, i + 1); });
 }
 
@@ -1121,6 +1151,9 @@ static sys_bitmap sys_glyph(uint64_t font_number, uint32_t glyph, double scale, 
     NSMutableArray* lines;              /* of CTLine */
     NSMutableArray<NSNumber*>* starts;  /* the first character of each, and the end */
     double narrow, wide, above, below;
+    NSData* charBytes;                    /* for edits: original byte offset at each UTF-16 index */
+    NSMutableDictionary<NSNumber*, NSArray<NSData*>*>* stops;
+    bool latinBytes;
 }
 @end
 @implementation KWText
@@ -1186,7 +1219,9 @@ static KWText* kw_text_of(const char* p, int64_t n, kw_font f, int64_t room) {
     if (t) return t;
     if (kw_texts.count > 50000) [kw_texts removeAllObjects];
     t = [KWText new];
-    NSString* s = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSISOLatin1StringEncoding];
+    NSString* s = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding];
+    t->latinBytes = !s;
+    if (!s) s = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSISOLatin1StringEncoding];
     if (f.white_space != 2 && kw_needs_collapse(s)) s = kw_collapse(s);
     CTFontRef font = kw_font_of(f);
     NSMutableDictionary* how = [@{ (id)kCTFontAttributeName : (__bridge id)font, (id)kCTForegroundColorFromContextAttributeName : @YES } mutableCopy];
@@ -1264,20 +1299,123 @@ static NSUInteger kw_bytes_to_chars(NSString* s, int64_t bytes) {
 }
 static int64_t kw_chars_to_bytes(NSString* s, NSUInteger chars) { return (int64_t)[[s substringToIndex:MIN(chars, s.length)] lengthOfBytesUsingEncoding:NSUTF8StringEncoding]; }
 
+/* Caret positions in one shaped line, sorted left to right. A byte can have two visual
+   positions at a bidi boundary; both hosts use the primary position, as they do when painting. */
+typedef struct { int64_t x; size_t at; } kw_caret_stop;
+static int kw_by_x(const void* a, const void* b) {
+    const kw_caret_stop *u = a, *v = b;
+    if (u->x != v->x) return u->x > v->x ? 1 : -1;
+    return u->at > v->at ? 1 : u->at < v->at ? -1 : 0;
+}
+/* Returns the first stop at or past x, or strictly past x when after is set. */
+static size_t kw_stop_index(const kw_caret_stop* stops, size_t count, int64_t x, bool after) {
+    size_t lo = 0, hi = count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (stops[mid].x < x || (after && stops[mid].x == x)) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/* UTF-16 offsets in Core Text and byte offsets in Krait. Keep both directions cheap during
+   repeated editing of this shaping. The two code units of a surrogate pair start at the same byte. */
+static const int64_t* kw_edit_offsets(KWText* t) {
+    static KWText* previous;
+    if (t != previous) {
+        if (previous) { previous->charBytes = nil; previous->stops = nil; }
+        previous = t;
+    }
+    if (!t->charBytes) {
+        NSUInteger n = t->text.length;
+        NSMutableData* data = [NSMutableData dataWithLength:(n + 1) * sizeof(int64_t)];
+        int64_t* bytes = data.mutableBytes;
+        int64_t at = 0;
+        for (NSUInteger i = 0; i < n; ) {
+            unichar c = [t->text characterAtIndex:i];
+            bytes[i++] = at;
+            if (t->latinBytes || c < 0x80) at++;
+            else if (CFStringIsSurrogateHighCharacter(c) && i < n) { bytes[i++] = at; at += 4; }
+            else at += c < 0x800 ? 2 : 3;
+        }
+        bytes[n] = at;
+        t->charBytes = data;
+    }
+    return t->charBytes.bytes;
+}
+static NSUInteger kw_edit_char(KWText* t, int64_t byte) {
+    const int64_t* bytes = kw_edit_offsets(t);
+    NSUInteger lo = 0, hi = t->text.length;
+    while (lo < hi) {
+        NSUInteger m = lo + (hi - lo) / 2;
+        if (bytes[m] < byte) lo = m + 1; else hi = m;
+    }
+    return lo;
+}
+static NSArray<NSData*>* kw_line_stops(KWText* t, NSUInteger line) {
+    kw_edit_offsets(t);
+    NSArray<NSData*>* known = t->stops[@(line)];
+    if (known) return known;
+    if (!t->stops) t->stops = [NSMutableDictionary new];
+    CTLineRef l = (__bridge CTLineRef)t->lines[line];
+    CFRange range = CTLineGetStringRange(l);
+    NSUInteger first = (NSUInteger)range.location, end = first + (NSUInteger)range.length;
+    NSMutableData* logical = [NSMutableData dataWithLength:(range.length + 1) * sizeof(int64_t)];
+    int64_t* positions = logical.mutableBytes;
+    for (NSUInteger i = 0; i <= (NSUInteger)range.length; i++) positions[i] = INT64_MIN;
+    /* Core Text supplies both edges in one pass. Only a boundary between two directions
+       needs a query for which of its two possible positions Core Text paints. */
+    CTLineEnumerateCaretOffsets(l, ^(double offset, CFIndex ch, bool leading, bool* stop) {
+        CFIndex at = ch + (leading ? 0 : 1);
+        if (at < range.location || at > (CFIndex)end) return;
+        int64_t* value = &positions[at - range.location];
+        int64_t x = (int64_t)llround(offset * 64);
+        if (*value == INT64_MIN) *value = x;
+        else if (*value != x) *value = (int64_t)llround(CTLineGetOffsetForStringIndex(l, at, NULL) * 64);
+    });
+    NSMutableData* data = [NSMutableData new];
+    for (NSUInteger c = first;;) {
+        if (positions[c-first] == INT64_MIN) positions[c-first] = (int64_t)llround(CTLineGetOffsetForStringIndex(l, (CFIndex)c, NULL) * 64);
+        kw_caret_stop s = { positions[c-first], c };
+        [data appendBytes:&s length:sizeof s];
+        if (c >= end) break;
+        c = MIN(end, NSMaxRange([t->text rangeOfComposedCharacterSequenceAtIndex:c]));
+    }
+    qsort(data.mutableBytes, data.length / sizeof(kw_caret_stop), sizeof(kw_caret_stop), kw_by_x);
+    return t->stops[@(line)] = @[data, logical];
+}
+static int64_t kw_cursor_x(KWText* t, NSUInteger line, NSUInteger at) {
+    CTLineRef l = (__bridge CTLineRef)t->lines[line];
+    CFRange r = CTLineGetStringRange(l);
+    if ((CFIndex)at >= r.location && (CFIndex)at <= r.location + r.length) {
+        NSData* data = kw_line_stops(t, line)[1];
+        int64_t x = ((const int64_t*)data.bytes)[at - (NSUInteger)r.location];
+        if (x != INT64_MIN) return x;
+    }
+    return (int64_t)llround(CTLineGetOffsetForStringIndex(l, (CFIndex)at, NULL) * 64);
+}
+static NSUInteger kw_nearest(KWText* t, NSUInteger line, int64_t x) {
+    NSData* data = kw_line_stops(t, line)[0];
+    const kw_caret_stop* s = data.bytes;
+    size_t n = data.length / sizeof *s, i = kw_stop_index(s, n, x, false);
+    if (!i) return s[0].at;
+    if (i == n || x - s[i-1].x < s[i].x - x) i = kw_stop_index(s, n, s[i-1].x, false);
+    return s[i].at;
+}
+
 /* Where the caret is in a text of one line, for a place in bytes, and the other way round. */
 int64_t kw_caret_at(const char* p, int64_t n, int64_t byte) {
     @autoreleasepool {
         KWText* t = kw_text_of(p, n, kw_now, -1);
         if (!t->lines.count) return 0;
-        return (int64_t)llround(CTLineGetOffsetForStringIndex((__bridge CTLineRef)t->lines[0], (CFIndex)kw_bytes_to_chars(t->text, byte), NULL) * 64);
+        return kw_cursor_x(t, 0, kw_edit_char(t, byte));
     }
 }
 int64_t kw_byte_at(const char* p, int64_t n, int64_t x) {
     @autoreleasepool {
         KWText* t = kw_text_of(p, n, kw_now, -1);
         if (!t->lines.count) return 0;
-        CFIndex i = CTLineGetStringIndexForPosition((__bridge CTLineRef)t->lines[0], CGPointMake((double)x / 64, 0));
-        return i == kCFNotFound ? 0 : kw_chars_to_bytes(t->text, (NSUInteger)i);
+        return kw_edit_offsets(t)[kw_nearest(t, 0, x)];
     }
 }
 /* The same in a text whose lines are at most `room` wide: how far from the left, and `kw_place_line`.
@@ -1288,13 +1426,13 @@ static NSUInteger kw_line_start(KWText* t, NSUInteger i) { return t->starts[i].u
 int64_t kw_place_in(const char* p, int64_t n, int64_t byte, int64_t room, bool leans) {
     @autoreleasepool {
         KWText* t = kw_text_of(p, n, kw_now, room);
-        NSUInteger at = kw_bytes_to_chars(t->text, byte), line = 0;
+        NSUInteger at = kw_edit_char(t, byte), line = 0;
         kw_found_line = 0;
         if (!t->lines.count) return 0;
         while (line + 1 < t->lines.count && kw_line_start(t, line + 1) <= at) line++;
         if (leans && line && kw_line_start(t, line) == at) line--;
         kw_found_line = (int64_t)line;
-        return (int64_t)llround(CTLineGetOffsetForStringIndex((__bridge CTLineRef)t->lines[line], (CFIndex)at, NULL) * 64);
+        return kw_cursor_x(t, line, at);
     }
 }
 int64_t kw_place_line(void) { return kw_found_line; }
@@ -1304,19 +1442,39 @@ int64_t kw_byte_in(const char* p, int64_t n, int64_t line, int64_t x, int64_t ro
         kw_found_leans = false;
         if (!t->lines.count) return 0;
         NSUInteger i = MIN((NSUInteger)MAX(line, 0), t->lines.count - 1);
-        CFIndex c = CTLineGetStringIndexForPosition((__bridge CTLineRef)t->lines[i], CGPointMake((double)x / 64, 0));
-        NSUInteger at = c == kCFNotFound ? kw_line_start(t, i) : (NSUInteger)c;
+        NSUInteger at = kw_nearest(t, i, x);
         kw_found_leans = i + 1 < t->lines.count && at >= kw_line_start(t, i + 1);
-        return kw_chars_to_bytes(t->text, at);
+        return kw_edit_offsets(t)[at];
     }
 }
 bool kw_leans(void) { return kw_found_leans; }
 
+/* Returns -1 at the physical edge. The caller can cross to an adjacent displayed row. */
+int64_t kw_visual_step(const char* p, int64_t n, int64_t byte, int64_t by, int64_t room, int64_t line) {
+    @autoreleasepool {
+        KWText* t = kw_text_of(p, n, kw_now, room);
+        if (line < 0 || (NSUInteger)line >= t->lines.count) return -1;
+        NSData* data = kw_line_stops(t, (NSUInteger)line)[0];
+        const kw_caret_stop* s = data.bytes;
+        size_t count = data.length / sizeof *s;
+        int64_t x = kw_cursor_x(t, (NSUInteger)line, kw_edit_char(t, byte));
+        size_t i = kw_stop_index(s, count, x, by > 0);
+        if (by < 0) {
+            if (!i) return -1;
+            i = kw_stop_index(s, count, s[i-1].x, false);
+        }
+        return i < count ? kw_edit_offsets(t)[s[i].at] : -1;
+    }
+}
+
 /* The end of the sign or word before (-1) or after (1) a place, which can be several characters. */
 int64_t kw_step(const char* p, int64_t n, int64_t byte, int64_t by, bool is_word) {
     @autoreleasepool {
-        NSString* s = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding];
-        NSUInteger i = kw_bytes_to_chars(s, byte), end = s.length;
+        kw_font f = kw_now;
+        f.white_space = 2;
+        KWText* t = kw_text_of(p, n, f, -1);
+        NSString* s = t->text;
+        NSUInteger i = kw_edit_char(t, byte), end = s.length;
         if (is_word) {
             NSAttributedString* a = [[NSAttributedString alloc] initWithString:s];
             i = [a nextWordFromIndex:i forward:by > 0];
@@ -1325,7 +1483,7 @@ int64_t kw_step(const char* p, int64_t n, int64_t byte, int64_t by, bool is_word
         } else if (i > 0) {
             i = [s rangeOfComposedCharacterSequenceAtIndex:i - 1].location;
         }
-        return kw_chars_to_bytes(s, i);
+        return kw_edit_offsets(t)[i];
     }
 }
 
@@ -1496,18 +1654,22 @@ void kw_select(const char* p, int64_t n, int64_t from, int64_t to, bool goes_on,
             bool is_last = i + 1 == count;
             NSUInteger start = t->lines.count ? kw_line_start(t, i) : 0, end = is_last ? t->text.length : kw_line_start(t, i + 1);
             if (b < start || a > end || (!is_last && a == end) || (i && b == start && !goes_on)) continue;
-            double left = 0, right = 0;
+            int64_t top = y + line_height * (int64_t)i;
+            if (is_mark) top += line_height - 128;
+            void (^fill)(double, double) = ^(double left, double right) {
+                int64_t l = MAX((int64_t)llround(left * 64), 0);
+                int64_t r = MIN((int64_t)llround(right * 64), w);
+                if (l < r) { kw_radius(0, 0, 0, 0); kw_fill(x + l, top, r - l, is_mark ? 64 : line_height, color, 0); }
+            };
+            double tail = 0;
+            bool rtl = false;
             if (t->lines.count) {
                 CTLineRef l = (__bridge CTLineRef)t->lines[i];
-                left = CTLineGetOffsetForStringIndex(l, (CFIndex)MAX(a, start), NULL);
-                right = CTLineGetOffsetForStringIndex(l, (CFIndex)MIN(b, end), NULL);
+                if (a < end && b > start) kw_stretches(l, (CFIndex)MAX(a, start), (CFIndex)MIN(b, end), fill);
+                tail = CTLineGetOffsetForStringIndex(l, (CFIndex)end, NULL);
+                rtl = CTLineGetOffsetForStringIndex(l, (CFIndex)start, NULL) > tail;
             }
-            if (!is_mark && (is_last ? goes_on : b > end || (b == end && goes_on))) right = (double)w / 64;
-            right = MIN(right, (double)w / 64);
-            if (right <= left) continue;
-            int64_t top = y + line_height * (int64_t)i;
-            kw_radius(0, 0, 0, 0);
-            kw_fill(x + (int64_t)llround(left * 64), is_mark ? top + line_height - 128 : top, (int64_t)llround((right - left) * 64), is_mark ? 64 : line_height, color, 0);
+            if (!rtl && !is_mark && (is_last ? goes_on : b > end || (b == end && goes_on))) fill(tail, (double)w / 64);
         }
     }
 }
@@ -1748,14 +1910,14 @@ const char* kw_primary_text(void) { return kw_held ?: ""; }
 void kw_copy(const char* p, int64_t n) {
     @autoreleasepool {
         NSString* s = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: @"";
-        dispatch_sync(dispatch_get_main_queue(), ^{ [kw_board() clearContents]; [kw_board() setString:s forType:NSPasteboardTypeString]; });
+        kw_sync_main(^{ [kw_board() clearContents]; [kw_board() setString:s forType:NSPasteboardTypeString]; });
     }
 }
 const char* kw_paste(void) {
     static char* kept;
     free(kept);
     kept = NULL;
-    dispatch_sync(dispatch_get_main_queue(), ^{ NSString* s = [kw_board() stringForType:NSPasteboardTypeString]; if (s) kept = strdup(s.UTF8String ?: ""); });
+    kw_sync_main(^{ NSString* s = [kw_board() stringForType:NSPasteboardTypeString]; if (s) kept = strdup(s.UTF8String ?: ""); });
     return kept ? kept : "";
 }
 
@@ -1860,7 +2022,7 @@ static void kw_make(kw_win* w, const char* title, NSSize size) {
     }
     [kw_owns addObject:o];
 }
-static void sys_open(kw_win* w, const char* title, double wide, double high) { dispatch_sync(dispatch_get_main_queue(), ^{ @autoreleasepool { kw_make(w, title, NSMakeSize(wide, high)); } }); }
+static void sys_open(kw_win* w, const char* title, double wide, double high) { kw_sync_main(^{ @autoreleasepool { kw_make(w, title, NSMakeSize(wide, high)); } }); }
 static void sys_title(kw_win* w, const char* title) {
     KWOwn* o = w->sys->it;
     NSString* s = @(title);
@@ -1868,7 +2030,7 @@ static void sys_title(kw_win* w, const char* title) {
 }
 static void sys_close(kw_win* w) {
     KWOwn* o = w->sys->it;
-    dispatch_sync(dispatch_get_main_queue(), ^{
+    kw_sync_main(^{
         @autoreleasepool {
             kw_stop_ticks(o);
             [o->blink invalidate];
@@ -1901,7 +2063,14 @@ static void* kw_program(void* arg) {
     int (*run)(void) = (int (*)(void))arg;
     int code = run();
     fflush(NULL);
-    if (kw_opened) { kw_say_times(); exit(code); }
+    if (kw_opened) {
+        kw_say_times();
+        kw_on_main(^{
+            if (kw_quit_pending && !code) [NSApp replyToApplicationShouldTerminate:YES];
+            exit(code);
+        });
+        return NULL;
+    }
     kw_is_ended = true;
     dispatch_semaphore_signal(kw_wanted);
     return (void*)(intptr_t)code;

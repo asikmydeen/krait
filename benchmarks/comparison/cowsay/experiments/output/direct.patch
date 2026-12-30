@@ -1,0 +1,40 @@
+--- main.kr
++++ direct.kr
+@@ -34,27 +34,21 @@
+     if end == 0 { print("<   >\n"); }
+ 
+     start = 0;
+-    let mut lines = str_new();
+     while start < end {
+         let stop = line_end(text, start, end);
+         let after = next_start(text, stop, end);
+-        if start == 0 && after == end { str_push(lines, "< "); }
+-        else if start == 0 { str_push(lines, "/ "); }
+-        else if after == end { str_push(lines, "\\ "); }
+-        else { str_push(lines, "| "); }
+-        str_push(lines, text.slice(start, stop));
+-        str_push(lines, SPACES.slice(0, widest - (stop - start)));
+-        if start == 0 && after == end { str_push(lines, " >\n"); }
+-        else if start == 0 { str_push(lines, " \\\n"); }
+-        else if after == end { str_push(lines, " /\n"); }
+-        else { str_push(lines, " |\n"); }
+-        if lines.len() >= 65536 {
+-            print(lines);
+-            lines = str_new();
+-        }
++        if start == 0 && after == end { print("< "); }
++        else if start == 0 { print("/ "); }
++        else if after == end { print("\\ "); }
++        else { print("| "); }
++        print(text.slice(start, stop));
++        print(SPACES.slice(0, widest - (stop - start)));
++        if start == 0 && after == end { print(" >\n"); }
++        else if start == 0 { print(" \\\n"); }
++        else if after == end { print(" /\n"); }
++        else { print(" |\n"); }
+         start = after;
+     }
+-    print(lines);
+     print(" ");
+     print(BOTTOM.slice(0, border));
+     print(" \n");

@@ -104,10 +104,10 @@ fn cut_latin1() {
 }
 
 fn main() -> Result<(), String> {
-    let path = "/tmp/krait_bytes_from_outside.txt";
+    let path = format("/tmp/krait_bytes_from_outside_{}.txt", [int_to_str(process_id())]);
     for how in ["A\\377B", "a\\200b", "\\200", "caf\\351 b", "\\303", "\\303b", "\\342\\202", "\\342\\202b", "\\360\\237\\230", "\\300\\257", "\\355\\240\\200", "\\364\\220\\200\\200", "\\302\\265b"] {
         println("==", how);
-        exec_status(format("printf '{}' > {}", [str_from(how), str_from(path)]));
+        exec_status(format("printf '{}' > {}", [str_from(how), path.clone()]));
         let odd = made(how);
         read_in_all_ways(path, odd)?;
         use_it(odd);

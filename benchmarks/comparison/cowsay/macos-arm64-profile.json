@@ -1,0 +1,250 @@
+{
+  "date": "2026-12-30T18:17:46.283482+00:00",
+  "context": "shared macOS, no core pinning, prewarmed by equal-output tests; stdout to /dev/null, regular files on stdin, LC_ALL=C.UTF-8. Instrument: /usr/bin/time -l. Both executables match original SHA-256. All runs are fresh processes.",
+  "cpu": "Apple M5 Pro",
+  "os": "macOS-27.3-arm64-arm-64bit",
+  "perl": "v5.34.1",
+  "text_wrap": "2013.0523",
+  "krait": "krait 0.4.0",
+  "bench_program_sha256": "a9966d096e8be340a2d91d5cb8e17f95feb51b07c89f2a92ccca18736fe0dd4a",
+  "oracle_sha256": {
+    "cowsay": "9a35a2eb25a581f7956d46a2333dfd689364b021a57af80e139f6c8b329def36",
+    "cows/default.cow": "da4d563fdbb2334a7b70a2c916c299696ffc53f546e456d6c3d3a9b3c69a7142"
+  },
+  "samples": [
+    {
+      "round": 1,
+      "input": "full",
+      "order": [
+        "krait",
+        "perl"
+      ],
+      "values": {
+        "krait": {
+          "max_rss_bytes": 12042240,
+          "retired_instructions": 85877674,
+          "cycles": 26295580,
+          "peak_footprint_bytes": 11698536
+        },
+        "perl": {
+          "max_rss_bytes": 182403072,
+          "retired_instructions": 33708217616,
+          "cycles": 6541946807,
+          "peak_footprint_bytes": 180126248
+        }
+      }
+    },
+    {
+      "round": 1,
+      "input": "empty",
+      "order": [
+        "krait",
+        "perl"
+      ],
+      "values": {
+        "krait": {
+          "max_rss_bytes": 1736704,
+          "retired_instructions": 13393452,
+          "cycles": 7671871,
+          "peak_footprint_bytes": 1376592
+        },
+        "perl": {
+          "max_rss_bytes": 7028736,
+          "retired_instructions": 101690625,
+          "cycles": 43467537,
+          "peak_footprint_bytes": 4620648
+        }
+      }
+    },
+    {
+      "round": 2,
+      "input": "empty",
+      "order": [
+        "perl",
+        "krait"
+      ],
+      "values": {
+        "perl": {
+          "max_rss_bytes": 7061504,
+          "retired_instructions": 98837022,
+          "cycles": 42550552,
+          "peak_footprint_bytes": 4669824
+        },
+        "krait": {
+          "max_rss_bytes": 1736704,
+          "retired_instructions": 13354125,
+          "cycles": 6675263,
+          "peak_footprint_bytes": 1376592
+        }
+      }
+    },
+    {
+      "round": 2,
+      "input": "full",
+      "order": [
+        "perl",
+        "krait"
+      ],
+      "values": {
+        "perl": {
+          "max_rss_bytes": 181583872,
+          "retired_instructions": 33729181088,
+          "cycles": 6584808050,
+          "peak_footprint_bytes": 179307048
+        },
+        "krait": {
+          "max_rss_bytes": 12042240,
+          "retired_instructions": 84298984,
+          "cycles": 26266498,
+          "peak_footprint_bytes": 11698536
+        }
+      }
+    },
+    {
+      "round": 3,
+      "input": "full",
+      "order": [
+        "krait",
+        "perl"
+      ],
+      "values": {
+        "krait": {
+          "max_rss_bytes": 12042240,
+          "retired_instructions": 84274442,
+          "cycles": 25061951,
+          "peak_footprint_bytes": 11698536
+        },
+        "perl": {
+          "max_rss_bytes": 182370304,
+          "retired_instructions": 33810198009,
+          "cycles": 7038834584,
+          "peak_footprint_bytes": 180093480
+        }
+      }
+    },
+    {
+      "round": 3,
+      "input": "empty",
+      "order": [
+        "krait",
+        "perl"
+      ],
+      "values": {
+        "krait": {
+          "max_rss_bytes": 1736704,
+          "retired_instructions": 13467502,
+          "cycles": 8492927,
+          "peak_footprint_bytes": 1376592
+        },
+        "perl": {
+          "max_rss_bytes": 7110656,
+          "retired_instructions": 103036532,
+          "cycles": 50822119,
+          "peak_footprint_bytes": 4718976
+        }
+      }
+    }
+  ],
+  "conditions": {
+    "full": {
+      "input_bytes": 10000000,
+      "input_sha256": "af39ab4f83af1841fa6a702ad488950e317f321339eeb7a0c29205ca17a3692e",
+      "output_bytes": 11579163,
+      "output_sha256": "3ade8bcbe805048ba3ece194f9b1efc749375283c6fa7052fdcc2c1a6471385e"
+    },
+    "empty": {
+      "input_bytes": 0,
+      "input_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_bytes": 137,
+      "output_sha256": "fb73380b978608c45172ba8369ddd81a84d8eaddeab47f1a0f4f343851e6dc3e"
+    }
+  },
+  "load_before": [
+    9.93994140625,
+    7.05810546875,
+    6.32763671875
+  ],
+  "load_after": [
+    9.3837890625,
+    6.99072265625,
+    6.30810546875
+  ],
+  "median": {
+    "full": {
+      "krait": {
+        "max_rss_bytes": 12042240,
+        "retired_instructions": 84298984,
+        "cycles": 26266498,
+        "peak_footprint_bytes": 11698536
+      },
+      "perl": {
+        "max_rss_bytes": 182370304,
+        "retired_instructions": 33729181088,
+        "cycles": 6584808050,
+        "peak_footprint_bytes": 180093480
+      }
+    },
+    "empty": {
+      "krait": {
+        "max_rss_bytes": 1736704,
+        "retired_instructions": 13393452,
+        "cycles": 7671871,
+        "peak_footprint_bytes": 1376592
+      },
+      "perl": {
+        "max_rss_bytes": 7061504,
+        "retired_instructions": 101690625,
+        "cycles": 43467537,
+        "peak_footprint_bytes": 4669824
+      }
+    }
+  },
+  "perl_stage_profile": {
+    "oracle_sha256": "9a35a2eb25a581f7956d46a2333dfd689364b021a57af80e139f6c8b329def36",
+    "input_sha256": "af39ab4f83af1841fa6a702ad488950e317f321339eeb7a0c29205ca17a3692e",
+    "output_sha256": "3ade8bcbe805048ba3ece194f9b1efc749375283c6fa7052fdcc2c1a6471385e",
+    "method": "Unchanged Perl statements with monotonic timestamps immediately before slurp_input and after each listed statement. The face phase includes construct_face and get_cow. Excludes interpreter startup, module loading and process teardown. All three timing runs redirect stdout to /dev/null after a complete byte-parity run.",
+    "phase_end_statements": {
+      "slurp": "&slurp_input;",
+      "fill_and_split": "fill(\"\", \"\", @message)));",
+      "construct_balloon": "&construct_balloon;",
+      "face_and_load_cow": "&get_cow;",
+      "print": "print $the_cow;"
+    },
+    "unit": "ms",
+    "samples": [
+      {
+        "slurp": 2.005,
+        "fill_and_split": 1458.763,
+        "construct_balloon": 51.022,
+        "face_and_load_cow": 0.126,
+        "print": 3.854
+      },
+      {
+        "slurp": 2.094,
+        "fill_and_split": 1470.316,
+        "construct_balloon": 50.35,
+        "face_and_load_cow": 0.131,
+        "print": 3.555
+      },
+      {
+        "slurp": 2.099,
+        "fill_and_split": 1464.539,
+        "construct_balloon": 47.266,
+        "face_and_load_cow": 0.213,
+        "print": 3.234
+      }
+    ]
+  },
+  "krait_render_counters": {
+    "method": "Separate untimed build with counters incremented at entry to the generated C helpers and in the 65536-byte flush branch. Its full output was checked against the archived digest.",
+    "wrapped_rows": 263158,
+    "line_end_calls": 263159,
+    "string_room_calls": 2300,
+    "string_add_calls": 1052632,
+    "bytes_appended": 11578952,
+    "full_batch_flushes": 176,
+    "krait_out_calls": 184,
+    "krait_input_read_calls": 2
+  }
+}

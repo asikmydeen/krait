@@ -18,6 +18,7 @@ import os
 import random
 import re
 import resource
+import select
 import shutil
 import subprocess
 import sys
@@ -347,6 +348,43 @@ fn main() -> Result<(), String> {
 }
 """
 
+CANCEL_READ = r"""mod std;
+use std::io::Reader;
+use std::result::Result;
+use std::task::{CancelToken, Exit, Scope, ScopeOutcome, Shared, Task, cancel_token};
+
+async fn wait_for_input(token: CancelToken, finished: Shared<i64>, chunk: bool) -> Result<(), String> {
+    let input = Reader::stdin();
+    let answer = if chunk { input.chunk(4096) } else { input.line() };
+    match answer {
+        Result::Err(e) => assert(e == "input cancelled" && token.is_cancelled(), "cancelled pending read"),
+        Result::Ok(_) => assert(false, "a cancelled read consumed the line"),
+    }
+    finished.set(finished.get() + 1);
+    Result::Ok(())
+}
+
+fn main() -> Result<(), String> {
+    let finished = Shared::new(0);
+    let cleanups = Shared::new(0);
+    let mut scope = Scope::real();
+    for i in 0..2 {
+        let f = finished.clone();
+        let c = cleanups.clone();
+        let chunk = (i == 0) == (arg(1) == "chunk");
+        scope.add_task(|t: CancelToken| -> Task<Result<(), String>> { wait_for_input(t, f.clone(), chunk) },
+            || {}, |why: &Exit| { c.set(c.get() + 1); });
+    }
+    match scope.run_for(&cancel_token(), 150) {
+        ScopeOutcome::TimedOut => {}
+        _ => assert(false, "expected timeout"),
+    }
+    println("joined", finished.get(), cleanups.get());
+    println(Reader::stdin().line()?.unwrap());
+    Result::Ok(())
+}
+"""
+
 # On a Mac the file with this name is the one that other programs have as their stdin.
 NAMED = r"""mod std;
 use std::io::Reader;
@@ -368,7 +406,14 @@ use std::result::Result;
 
 fn main() -> Result<(), String> {
     let folder = env("KRAIT_FOLDER");
-    for name in list_dir(folder).lines() { println(name, name.len(), file_size(format("{}/{}", [folder.clone(), name.clone()]))); }
+    assert(std::fs::read_dir(env("KRAIT_EMPTY"))?.len() == 0, "empty directory");
+    let entries = std::fs::read_dir(folder)?;
+    let separated = std::fs::read_dir(env("KRAIT_SEPARATE"))?;
+    assert(separated.len() == 2 && separated.get(0) == "break" && separated.get(1) == "line", "two names");
+    println(entries.len());
+    for item in std::fs::read_dir(env("KRAIT_MANY"))? { println(item); }
+    for name in entries { println(name, name.len(), file_size(format("{}/{}", [folder.clone(), name.clone()]))); }
+    println(std::fs::read_dir(format("{}/missing", [folder.clone()])).is_err());
     Result::Err(format("{} {}", [env("KRAIT_ODD"), stdin_read_all()]))
 }
 """
@@ -863,22 +908,54 @@ def threads(name, command, readers, tmp):
     check(what, tuple(map(sum, zip(*found))) == (n, n * (n - 1) // 2), f"{p.returncode} {found} {p.stderr[:300]!r}")
 
 
+def cancel_read(name, command):
+    for prefix, first in ((b"", "line"), (b"pre", "line"), (b"pre", "chunk")):
+        with subprocess.Popen([*command, first], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+            try:
+                p.stdin.write(prefix)
+                p.stdin.flush()
+                ready, _, _ = select.select([p.stdout], [], [], 10)
+                joined = p.stdout.readline() if ready else b""
+                rest, err = p.communicate(b"fix\n", timeout=10)
+                check(f"cancel two readers with open stdin and {len(prefix)} buffered bytes, {first} first, {name}",
+                      (joined, rest, err, p.returncode) == (b"joined 2 2\n", prefix + b"fix\n", b"", 0),
+                      (joined, rest, err, p.returncode))
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+
+
 def names(name, command, tmp):
     folder = Path(tmp) / f"{name}, names"
     folder.mkdir()
+    empty = Path(tmp) / f"{name}, empty"
+    empty.mkdir()
+    separate = Path(tmp) / f"{name}, separated"
+    separate.mkdir()
+    for item in ("line", "break"):
+        (separate / item).touch()
+    many_entries = Path(tmp) / f"{name}, sorted"
+    many_entries.mkdir()
+    for i in reversed(range(1024)):
+        (many_entries / f"entry{i:04}").touch()
+    sorted_names = b"".join(item + b"\n" for item in sorted(os.listdir(os.fsencode(many_entries))))
     odd = b"caf\xe9 \x80"
-    listed = b"plain 5 5\n"
+    (folder / "line\nbreak").write_bytes(b"!")
+    listed = b"line\nbreak 10 1\nplain 5 5\n"
+    count = 2
     (folder / "plain").write_bytes(b"bytes")
     try:
         with open(os.path.join(os.fsencode(folder), odd), "wb") as f:
             f.write(b"four")
         listed = odd + b" 6 4\n" + listed
+        count += 1
     except OSError:
         # A Mac has no such names.
         pass
     said = b"\xe2\x82 \xf0\x9f\x98\x80"
-    p = subprocess.run(command, input=said, capture_output=True, timeout=60, env={**os.environb, b"KRAIT_FOLDER": os.fsencode(folder), b"KRAIT_ODD": odd})
-    check(f"names and errors that are no UTF-8, {name}", (p.returncode, p.stdout, p.stderr) == (1, listed, b"error: " + odd + b" " + said + b"\n"), p)
+    p = subprocess.run(command, input=said, capture_output=True, timeout=60, env={**os.environb, b"KRAIT_FOLDER": os.fsencode(folder), b"KRAIT_EMPTY": os.fsencode(empty), b"KRAIT_MANY": os.fsencode(many_entries), b"KRAIT_SEPARATE": os.fsencode(separate), b"KRAIT_ODD": odd})
+    check(f"names and errors that are no UTF-8, {name}", (p.returncode, p.stdout, p.stderr) == (1, str(count).encode() + b"\n" + sorted_names + listed + b"true\n", b"error: " + odd + b" " + said + b"\n"), p)
 
 
 def without_input(backends):
@@ -997,7 +1074,7 @@ def main():
     krait = os.path.abspath(args.krait)
     with tempfile.TemporaryDirectory() as tmp:
         backends = {}
-        programs = {"calls": CALLS, "waits": WAITS, "steady": STEADY, "there": THERE, "shared": SHARED, "inputs": INPUTS, "named": NAMED, "gives": GIVES, "stops": STOPS, "threads": THREADS, "task_threads": TASK_THREADS, "asks": ASKS, "task_asks": TASK_ASKS, "file": FILE, "all": ALL, "one": ONE, "names": NAMES}
+        programs = {"calls": CALLS, "waits": WAITS, "steady": STEADY, "there": THERE, "shared": SHARED, "inputs": INPUTS, "named": NAMED, "gives": GIVES, "stops": STOPS, "threads": THREADS, "task_threads": TASK_THREADS, "asks": ASKS, "task_asks": TASK_ASKS, "file": FILE, "all": ALL, "one": ONE, "names": NAMES, "cancel_read": CANCEL_READ}
         for name, source in programs.items():
             file = Path(tmp) / f"{name}.kr"
             file.write_text(source)
@@ -1034,6 +1111,8 @@ def main():
             threads(name, command, 6, tmp)
         for name, command in backends["names"]:
             names(name, command, tmp)
+        for name, command in backends["cancel_read"]:
+            cancel_read(name, command)
         without_input(backends)
         if not args.cc_flags:
             logs(krait, args.large, tmp)

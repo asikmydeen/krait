@@ -35,6 +35,11 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp) / 'a"b.kr'
     dep = root.with_name("helper.kr")
     dep.write_text("fn zero() -> i64 ensures { result == 0 } { 0 }")
+    for ending in ("\n", "\r\n", "\r"):
+        raw = SOURCE.replace("\n", ending).encode()
+        root.write_bytes(raw)
+        entry = call("symbol", root, "value")[-1]["symbols"][0]
+        assert raw[entry["body_start"]:entry["body_end"]] == entry["body"].encode()
     root.write_text(SOURCE)
     query = call("symbols", root, "--json")[-1]
     assert query["checked"], query

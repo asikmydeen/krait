@@ -1,0 +1,8 @@
+mod std;
+use std::result::Result;
+
+fn read() -> Result<i64, i64> { Result::Err(7) }
+fn main() {
+    let work = || { let n = read()?; Result::Ok<i64, i64>(n) };
+    let result = work();
+}

@@ -1,0 +1,11 @@
+struct Pair { key: i64, value: i64 }
+
+fn same<T>(a: T, b: T) -> bool { a == b }
+
+fn compare(x: i64 where { x >= 0 }, y: i64 where { y >= 0 }) {
+    let a = Pair { key: 1, value: x };
+    let b = Pair { key: 1, value: y };
+    println(a == b, same(a.clone(), b.clone()), (0, a) == (0, b));
+}
+
+fn main() { compare(4, 5); compare(5, 5); }

@@ -586,14 +586,34 @@ fn render_format(tmpl: &[u8], args: &[&[u8]]) -> Result<Vec<u8>, &'static str> {
 #[cfg(unix)]
 /// Whether `call_extern` or `Interp::input` has an implementation of this C function.
 pub fn knows_extern(symbol: &str) -> bool {
-    symbol.starts_with("krait_input_")
+    symbol.starts_with("krait_input_") || symbol == "krait_dir_entries"
         || matches!(
             symbol,
             "atan2" | "hypot" | "cbrt" | "exp" | "log" | "log10" | "ceil" | "round" | "trunc" | "fmod" | "copysign" | "fmin" | "fmax" | "atoi"
         )
 }
 
+fn directory_names(path: &[u8], packed: bool) -> Value {
+    if packed && path.contains(&0) { return text(Vec::new()); }
+    let Ok(rd) = std::fs::read_dir(os_text(path)) else { return text(Vec::new()) };
+    let mut names = Vec::new();
+    for entry in rd {
+        match entry {
+            Ok(e) => names.push(e.file_name().into_encoded_bytes()),
+            Err(_) if packed => return text(Vec::new()),
+            Err(_) => {}
+        }
+    }
+    names.sort_unstable();
+    let mut result = names.join(&if packed { 0 } else { b'\n' });
+    if packed { result.push(0); }
+    text(result)
+}
+
 fn call_extern(symbol: &str, args: &[Value]) -> Option<Value> {
+    if let ("krait_dir_entries", [path]) = (symbol, args) {
+        return Some(directory_names(str_of(path)?, true));
+    }
     let num = |i: usize| -> Option<f64> {
         match args.get(i) {
             Some(Value::Int(n)) => Some(*n as f64),
@@ -2350,6 +2370,7 @@ impl<'a> Interp<'a> {
 
     /// `read_line` and `stdin_read_all` stop the program when stdin cannot be read.
     fn stdin_text(&mut self, v: Value, span: Span) -> Result<Value, RuntimeError> {
+        if self.went == -2 { return Err(self.err(span, ErrorKind::Unsupported, "input cancelled")); }
         if self.went >= 0 {
             return Ok(v);
         }
@@ -2719,14 +2740,7 @@ impl<'a> Interp<'a> {
                 Ok(Value::Bool(std::fs::write(os_text(path), &contents[..]).is_ok()))
             }
             ("file_exists", [Value::Str(path)]) => Ok(Value::Bool(std::path::Path::new(&os_text(path)).exists())),
-            ("list_dir", [Value::Str(path)]) => {
-                let mut names: Vec<Vec<u8>> = match std::fs::read_dir(os_text(path)) {
-                    Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.file_name().into_encoded_bytes()).collect(),
-                    Err(_) => Vec::new(),
-                };
-                names.sort();
-                Ok(text(names.join(&b'\n')))
-            }
+            ("list_dir", [Value::Str(path)]) => Ok(directory_names(path, false)),
             ("remove_file", [Value::Str(path)]) => {
                 while self.take_file(path, None).is_some() {}
                 Ok(Value::Bool(std::fs::remove_file(os_text(path)).is_ok()))

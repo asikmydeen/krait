@@ -1764,7 +1764,7 @@ fn connect(url: str) -> Result<WebSocket, String> {
 fn request(method: str, url: str) -> Call {
     Call {
         method: str_from(method), url: str_from(url), fields: str_new(), body: str_new(), write: Maybe::No, timeout_ms: 30_000,
-        redirects: 10, most: 67_108_864,
+        redirects: 10, most: 67_108_864, replay_writes: false,
     }
 }
 
@@ -1777,6 +1777,7 @@ struct Call {
     timeout_ms: i64,
     redirects: i64,
     most: i64,
+    replay_writes: bool,
 }
 
 impl Call {
@@ -1809,6 +1810,13 @@ impl Call {
     fn timeout(self, ms: i64) -> Call {
         let mut c = self;
         c.timeout_ms = max(ms, 1);
+        c
+    }
+
+    /// Allow one replay of a buffered PUT or DELETE on a reused native connection.
+    fn retry_writes(self, allow: bool) -> Call {
+        let mut c = self;
+        c.replay_writes = allow;
         c
     }
 

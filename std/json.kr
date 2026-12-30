@@ -120,6 +120,10 @@ fn skip_ws(s: str, i: i64) -> i64 {
 /// Reads a JSON string starting at `i` (which must be a quote).
 /// Returns the decoded text and sets `next` to the index just past it.
 fn read_string(s: str, i: i64) -> (String, i64) {
+    string_at(s, i, false)
+}
+
+fn string_at(s: str, i: i64, strict: bool) -> (String, i64) {
     if !is_byte(s, i, 34) {
         return (str_new(), -1);
     }
@@ -129,6 +133,7 @@ fn read_string(s: str, i: i64) -> (String, i64) {
     let mut j = start;
     while j < n {
         let c = str_byte(s, j);
+        if strict && c < 32 { return (str_new(), -1); }
         if c == 34 {
             str_push(out, str_slice(s, start, j));
             return (out, j + 1);
@@ -141,6 +146,9 @@ fn read_string(s: str, i: i64) -> (String, i64) {
                 break;
             }
             let short = str_byte(s, j);
+            if strict && short != 34 && short != 92 && short != 47 && short != 110 && short != 116 && short != 114 {
+                return (str_new(), -1);
+            }
             if short == 110 || short == 116 || short == 114 {
                 str_push(out, if short == 110 { "\n" } else if short == 116 { "\t" } else { "\r" });
                 start = j + 1;
@@ -215,4 +223,57 @@ fn parse(text: str) -> JsonObject {
         }
     }
     return out;
+}
+
+/// A JSON number has digits before its point, at least one digit after it and an optional exponent.
+fn number(text: str) -> bool {
+    let start = if is_byte(text, 0, b'-') { 1 } else { 0 };
+    let mut i = std::str::digits_end(text, start);
+    if i == start || i > start + 1 && is_byte(text, start, b'0') { return false; }
+    if is_byte(text, i, b'.') {
+        let first = i + 1;
+        i = std::str::digits_end(text, first);
+        if i == first { return false; }
+    }
+    if is_byte(text, i, b'e') || is_byte(text, i, b'E') {
+        i += 1;
+        if is_byte(text, i, b'+') || is_byte(text, i, b'-') { i += 1; }
+        let first = i;
+        i = std::str::digits_end(text, first);
+        if i == first { return false; }
+    }
+    i == text.len()
+}
+
+/// Reads one complete flat object. Unsupported escapes and duplicate names are errors.
+fn parse_strict(text: str) -> std::result::Result<JsonObject, String> {
+    let mut out = JsonObject { keys: std::vec::empty(), values: std::vec::empty() };
+    let mut names = std::set::new<String>();
+    if text.valid_up_to() != text.len() { return std::result::Result::Err(str_from("input must be UTF-8")); }
+    let mut i = skip_ws(text, 0);
+    if !is_byte(text, i, b'{') { return std::result::Result::Err(str_from("expected a flat object")); }
+    i = skip_ws(text, i + 1);
+    if !is_byte(text, i, b'}') {
+        loop {
+            let (key, after) = string_at(text, i, true);
+            if after < 0 { return std::result::Result::Err(str_from("expected a supported JSON string as key")); }
+            if names.contains(key) { return std::result::Result::Err(str_from("duplicate member name")); }
+            names.insert(key);
+            i = skip_ws(text, after);
+            if !is_byte(text, i, b':') { return std::result::Result::Err(str_from("expected a colon")); }
+            i = skip_ws(text, i + 1);
+            let (value, end) = if is_byte(text, i, b'"') { string_at(text, i, true) } else { read_bare(text, i) };
+            if end < 0 || !is_byte(text, i, b'"') && value != "true" && value != "false" && value != "null" && !number(value) {
+                return std::result::Result::Err(str_from("expected a supported JSON scalar"));
+            }
+            out.keys.push(key);
+            out.values.push(value);
+            i = skip_ws(text, end);
+            if is_byte(text, i, b'}') { break; }
+            if !is_byte(text, i, b',') { return std::result::Result::Err(str_from("expected a comma or closing brace")); }
+            i = skip_ws(text, i + 1);
+        }
+    }
+    if skip_ws(text, i + 1) != text.len() { return std::result::Result::Err(str_from("something follows the object")); }
+    std::result::Result::Ok(out)
 }

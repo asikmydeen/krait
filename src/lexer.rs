@@ -222,7 +222,36 @@ pub fn byte_literal(rest: &[char]) -> Option<(char, usize)> {
 /// The lifetime of what never goes away.
 pub const STATIC: &str = "'static";
 
+/// Source lines with their starting byte offsets, including the empty line after a final break.
+pub fn source_lines(src: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut rest = Some(src);
+    std::iter::from_fn(move || {
+        let line = rest.take()?;
+        let start = src.len() - line.len();
+        let end = line.find(['\r', '\n']).unwrap_or(line.len());
+        if end < line.len() {
+            let skip = if line[end..].starts_with("\r\n") { 2 } else { 1 };
+            rest = Some(&line[end + skip..]);
+        }
+        Some((start, &line[..end]))
+    })
+}
+
+/// A CRLF counts once, including inside a literal whose original characters must be kept.
+pub fn advance(c: char, previous_cr: bool, line: &mut usize, col: &mut usize) {
+    match c {
+        '\n' if previous_cr => {}
+        '\r' | '\n' => { *line += 1; *col = 1; }
+        _ => *col += 1,
+    }
+}
+
 pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
+    lex_with_comments(src, |_, _| {})
+}
+
+/// Formatting needs ordinary and documentation comments at their original positions.
+pub fn lex_with_comments(src: &str, mut comment: impl FnMut(usize, &[char])) -> Result<Vec<Token>, Vec<LexError>> {
     let chars: Vec<char> = src.chars().collect();
     let mut i = 0usize;
     let mut line = 1usize;
@@ -235,12 +264,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
 
     macro_rules! bump {
         () => {{
-            if chars[i] == '\n' {
-                line += 1;
-                col = 1;
-            } else {
-                col += 1;
-            }
+            advance(chars[i], i > 0 && chars[i - 1] == '\r', &mut line, &mut col);
             i += 1;
         }};
     }
@@ -282,24 +306,16 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
             // are ordinary comments.
             let is_doc = i + 2 < chars.len() && chars[i + 2] == '/' && !(i + 3 < chars.len() && chars[i + 3] == '/');
             let is_inner = i + 2 < chars.len() && chars[i + 2] == '!';
+            let from = i;
+            while i < chars.len() && !matches!(chars[i], '\r' | '\n') {
+                bump!();
+            }
+            comment(start.line, &chars[from..i]);
             if is_doc || is_inner {
-                let kind_len = 3;
-                let start_text = i + kind_len;
-                let mut end = start_text;
-                while end < chars.len() && chars[end] != '\n' {
-                    end += 1;
-                }
-                let text: String = chars[start_text..end].iter().collect();
+                let text: String = chars[from + 3..i].iter().collect();
                 let text = text.strip_prefix(' ').unwrap_or(&text).trim_end().to_string();
                 let tok = if is_doc { Tok::Doc(text) } else { Tok::InnerDoc(text) };
                 out.push(Token { tok, span: start });
-                while i < chars.len() && chars[i] != '\n' {
-                    bump!();
-                }
-                continue;
-            }
-            while i < chars.len() && chars[i] != '\n' {
-                bump!();
             }
             continue;
         }

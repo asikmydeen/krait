@@ -68,12 +68,18 @@ def main():
             if res.returncode == 0 or res.stdout or not res.stderr:
                 print(f"FAIL expected CLI error for {cmd[1:]}")
                 errors += 1
+    # Validate the entire document before emitting a partial HTML batch.
+    invalid = run(command, b"# Header\n" * 12000 + b"\xff")
+    if invalid.returncode != 1 or invalid.stdout or b"UTF-8" not in invalid.stderr:
+        print("FAIL late invalid UTF-8 was not rejected before output")
+        errors += 1
     regressions = [
         (b"`` then `a` and `b`", b"<p>`` then <code>a</code> and <code>b</code></p>\n"),
         (b"\xef\xbb\xbf# Title", b"<h1>Title</h1>\n"),
         (b"```language-r\nx\n```", b'<pre><code class="language-r">x\n</code></pre>\n'),
         (b"[label]: /uri\n---\n", b"<p>---</p>\n"),
         (b'` \t ` [text](url "")', b'<p><code>\t</code> <a href="url" title="">text</a></p>\n'),
+        (b"a\n" * 40000 + b"\n[far][id]\n\n[id]: /x", b"<p>" + b"a\n" * 39999 + b'a</p>\n<p><a href="/x">far</a></p>\n'),
         (b"[a]: /u ''\n![a][a]", b'<p><img src="/u" alt="a" title="" /></p>\n'),
     ]
     for source, expected in regressions:

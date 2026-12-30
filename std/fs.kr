@@ -11,3 +11,17 @@ fn write_lines(path: str, lines: &std::vec::Vec<String>) -> bool {
     }
     return file_write(path, text);
 }
+
+extern fn krait_dir_entries(path: str) -> String;
+
+/// Sorted entry names, including embedded newlines and non-UTF-8 bytes on Unix.
+fn read_dir(path: str) -> std::result::Result<std::vec::Vec<String>, String> {
+    let packed = krait_dir_entries(path);
+    if packed.len() == 0 {
+        return std::result::Result::Err(format("cannot read directory {}", [str_from(path)]));
+    }
+    if packed.len() == 1 { return std::result::Result::Ok(std::vec::Vec::new()); }
+    let mut entries = packed.split("\0");
+    entries.pop();
+    std::result::Result::Ok(entries)
+}

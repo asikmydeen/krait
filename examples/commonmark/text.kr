@@ -191,8 +191,7 @@ fn decode(s: str) -> String {
     out
 }
 
-fn escaped(s: str) -> String {
-    let mut out = str_new();
+fn append_escaped(out: &mut String, s: str) {
     let mut start = 0;
     for i in 0..s.len() {
         let c = s.byte(i);
@@ -211,6 +210,11 @@ fn escaped(s: str) -> String {
         }
     }
     str_push(out, s.slice(start, s.len()));
+}
+
+fn escaped(s: str) -> String {
+    let mut out = str_new();
+    append_escaped(&mut out, s);
     out
 }
 
@@ -250,9 +254,10 @@ fn href(s: str, raw: bool) -> String {
 }
 
 /// Ignore an initial UTF-8 BOM, normalize line endings and replace NUL characters.
-fn normalize_input(s: str) -> String {
-    let mut out = str_new();
+fn normalize_input(s: String) -> String {
     let mut start = if byte_at(s, 0) == 239 && byte_at(s, 1) == 187 && byte_at(s, 2) == 191 { 3 } else { 0 };
+    if start == 0 && s.find("\r") < 0 && s.find("\0") < 0 { return s; }
+    let mut out = str_new();
     let mut i = start;
     while i < s.len() {
         let c = s.byte(i);
