@@ -359,6 +359,9 @@ fn main() {
   without that only when something calls it for this type. A method of `impl Vec<i64>` comes before one
   of the same name in `impl<T> Vec<T>`. Generic trait impls (`impl<T> Show for Pair<T, T>`)
   work the same way: the trait is registered for each specialization.
+- An `impl` can be for some of the types only: `impl<V> Map<String, V>` has methods for each `Map` with texts as keys, and
+  `impl<T> Pair<T, T>` for a `Pair` of two of the same type. A type argument is a type parameter alone or a type without
+  one, so there is no `impl<T> Vec<Maybe<T>>`.
 - A method can have type parameters of its own, `fn map<U>(&self, f: fn(T) -> U) -> U`. A call
   gives them as `x.map<i64>(f)` or leaves them to be inferred, like those of a function.
 - A function without `self` in a generic impl is a generic function, called by its

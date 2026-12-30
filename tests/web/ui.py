@@ -491,12 +491,13 @@ def heard(chrome, args, tmp):
 def refused(args, tmp):
     """What no page can do is an error with its place."""
     path = os.path.join(tmp, "refused.kr")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(REFUSED)
-    said = subprocess.run([args.krait, "build", path, "--target", "web", "-o", os.path.join(tmp, "refused")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
-    for line, words in [(12, "a page cannot open a folder"), (20, "a page has no menu bar"), (25, "a page cannot open a `window`")]:
-        check("refused in line %d" % line, not re.search(r"error\[E_UI\]: %s; [^\n]*\n  --> \S*refused.kr:%d:" % (re.escape(words), line), said) and said)
-    check("refused", said.count("error[") != 3 and said)
+    for start in STARTS:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(REFUSED + "fn main() { %s; }\n" % start)
+        said = subprocess.run([args.krait, "build", path, "--target", "web", "-o", os.path.join(tmp, "refused")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
+        for line, words in [(12, "a page cannot open a folder"), (20, "a page has no menu bar"), (25, "a page cannot open a `window`")]:
+            check("refused in line %d with %s" % (line, start), not re.search(r"error\[E_UI\]: %s; [^\n]*\n  --> \S*refused.kr:%d:" % (re.escape(words), line), said) and said)
+        check("refused with %s" % start, said.count("error[") != 3 and said)
 
 
 REFUSED = """mod std;
@@ -526,9 +527,12 @@ fn view(m: &Model) -> Ui<Msg> {
         window("Another") { text("b") }
     }
 }
-
-fn main() { std::ui::run_with("Refused", Model { count: 0 }, Inbox::new<Msg>(), update, view); }
 """
+STARTS = [
+    'std::ui::run_with("Refused", Model { count: 0 }, Inbox::new<Msg>(), update, view)',
+    'std::ui::run_as(std::ui::options("Refused"), Model { count: 0 }, Inbox::new<Msg>(), update, view)',
+    'std::ui::run_guarded(std::ui::options("Refused"), Model { count: 0 }, Inbox::new<Msg>(), update, view, |m: &mut Model| -> bool { true })',
+]
 
 
 TASKS = [("type", "New task", "Buy tea"), ("enter", "New task"), ("click", "Buy tea"), ("click", "Done"), ("click", "Clear done"), ("click", "All"), ("type", "New task", "Zwölf € 你"), ("click", "Add"), ("size", 500, 300), ("click", "Remove Add a task of your own")]

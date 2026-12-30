@@ -58,9 +58,31 @@ pub struct TraitRegistry {
 #[derive(Clone)]
 pub struct ImplTemplate {
     pub base: String,
-    pub params: Vec<String>,
+    /// The arguments of the type: each is a type parameter of the `impl`, or a type without one.
+    pub args: Vec<Type>,
     pub trait_name: Option<String>,
     pub methods: Vec<FnDecl>,
+}
+
+impl ImplTemplate {
+    /// What its parameters are for `base<targs>`, if it is for that type.
+    pub fn fits(&self, base: &str, targs: &[Type]) -> Option<HashMap<String, Type>> {
+        if self.base != base || self.args.len() != targs.len() {
+            return None;
+        }
+        let mut with: HashMap<String, Type> = HashMap::new();
+        for (a, t) in self.args.iter().zip(targs) {
+            match a {
+                Type::Param(p) if !with.contains_key(p) => {
+                    with.insert(p.clone(), t.clone());
+                }
+                Type::Param(p) if copies::named(&with[p]) == copies::named(t) => {}
+                a if copies::named(a) == copies::named(t) => {}
+                _ => return None,
+            }
+        }
+        Some(with)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -136,7 +158,7 @@ impl Expanded {
             for m in t.methods.iter().filter(|m| !m.type_params.is_empty()) {
                 let mut m = m.clone();
                 m.name = format!("{}::{}", t.base, m.name);
-                m.type_params.splice(0..0, t.params.iter().map(|p| (p.clone(), Vec::new())));
+                m.type_params.splice(0..0, t.args.iter().filter_map(find_param).map(|p| (p, Vec::new())));
                 methods.push(m);
             }
         }
@@ -282,9 +304,7 @@ fn monomorphize(program: &Program, traits: &mut TraitRegistry, methods: &[FnDecl
         let specs = mono.specialized.clone();
         for (base, targs) in specs {
             for tpl in templates {
-                if tpl.base != base || tpl.params.len() != targs.len() {
-                    continue;
-                }
+                let Some(subst) = tpl.fits(&base, &targs) else { continue };
                 let type_name = spec_name(&base, &targs);
                 if let Some(tn) = &tpl.trait_name {
                     mono.type_traits.insert((type_name.clone(), tn.clone()));
@@ -302,8 +322,6 @@ fn monomorphize(program: &Program, traits: &mut TraitRegistry, methods: &[FnDecl
                         mono.demand.made.insert(name.clone());
                     }
                     let inst = mono.expanded(&name, |mono| {
-                        let subst: HashMap<String, Type> =
-                            tpl.params.iter().cloned().zip(targs.iter().cloned()).collect();
                         let mut inst = m.clone();
                         inst.name = name.clone();
                         subst_fn(&mut inst, &subst);
@@ -409,13 +427,18 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
                 // A generic inherent impl is a template: monomorphization
                 // instantiates it for each specialization of its type.
                 if let Type::App(base, args) = &ty {
-                    let params: Vec<String> = args
-                        .iter()
-                        .filter_map(|a| match a {
-                            Type::Param(n) => Some(n.clone()),
-                            _ => None,
-                        })
-                        .collect();
+                    let mut params: Vec<String> = Vec::new();
+                    for a in args {
+                        match a {
+                            Type::Param(n) if !params.contains(n) => params.push(n.clone()),
+                            Type::Param(_) => {}
+                            a if find_param(a).is_some() => errors.push(MonoError {
+                                span,
+                                msg: format!("`impl` for `{}` is not supported: a type argument has to be a type parameter alone, or a type without one", ty),
+                            }),
+                            _ => {}
+                        }
+                    }
                     if !params.is_empty() {
                         if trait_name.is_none() {
                             // Without `self` it is called by its path, like `Vec::new()`,
@@ -428,10 +451,16 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
                                 f.type_params.splice(0..0, params.iter().map(|p| (p.clone(), Vec::new())));
                                 Item::Fn(f)
                             }));
+                            for m in ms.iter().filter(|m| !m.type_params.is_empty() && args.iter().any(|a| !matches!(a, Type::Param(_)))) {
+                                errors.push(MonoError {
+                                    span: m.span,
+                                    msg: format!("`{}` is not supported in an `impl` for `{}`: a method with type parameters of its own needs an `impl` in which each type argument is a type parameter; write a function", m.name, ty),
+                                });
+                            }
                         }
                         registry.templates.push(ImplTemplate {
                             base: base.clone(),
-                            params,
+                            args: args.clone(),
                             trait_name: trait_name.clone(),
                             methods: ms,
                         });

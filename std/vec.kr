@@ -187,7 +187,7 @@ impl<T> Vec<T> {
 
     /// Where the first element equal to `x` is, or -1.
     fn index_of(&self, x: Lent<T>) -> i64
-    ensures { result >= -1 }
+        ensures { result >= -1 }
     {
         let mut i = 0;
         while i < self.len {

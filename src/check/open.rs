@@ -253,16 +253,15 @@ impl FnCtx<'_> {
     /// the arguments say about `ts`.
     pub(super) fn open_method(&mut self, base: &str, ts: &[Type], method: &str, args: &[Expr]) -> Type {
         let reg = self.registry;
-        let mut templates = reg.templates.iter().filter(|t| t.base == base && t.params.len() == ts.len());
-        let declared = templates.find_map(|t| Some((&t.params, t.methods.iter().find(|m| m.name == method)?)));
-        let Some((params, m)) = declared else {
+        let mut templates = reg.templates.iter().filter_map(|t| Some((t, t.fits(base, ts)?)));
+        let declared = templates.find_map(|(t, with)| Some((with, t.methods.iter().find(|m| m.name == method)?)));
+        let Some((with, m)) = declared else {
             args.iter().for_each(|a| {
                 self.argument(a, None);
             });
             // The method of one specialization, or none at all: the next round tells.
             return if method == "clone" { Type::App(base.to_string(), ts.to_vec()) } else { Type::Never };
         };
-        let with: HashMap<String, Type> = params.iter().cloned().zip(ts.iter().cloned()).collect();
         for (a, (_, p)) in args.iter().zip(m.params.iter().skip(1)) {
             let p = fill(p, &with, reg);
             let before = std::mem::replace(&mut self.unsure, true);
@@ -278,10 +277,9 @@ impl FnCtx<'_> {
     pub(super) fn uncopied(&self, of: &str, method: &str) -> Option<FnSig> {
         let reg = self.registry;
         let (base, ts) = reg.specialized.get(of)?;
-        let mut templates = reg.templates.iter().filter(|t| t.trait_name.is_none() && t.base == *base && t.params.len() == ts.len());
-        let (params, m) = templates.find_map(|t| Some((&t.params, t.methods.iter().find(|m| m.name == method && m.type_params.is_empty())?)))?;
+        let mut templates = reg.templates.iter().filter(|t| t.trait_name.is_none()).filter_map(|t| Some((t, t.fits(base, ts)?)));
+        let (with, m) = templates.find_map(|(t, with)| Some((with, t.methods.iter().find(|m| m.name == method && m.type_params.is_empty())?)))?;
         self.missing.borrow_mut().insert((of.to_string(), method.to_string()));
-        let with = params.iter().cloned().zip(ts.iter().cloned()).collect();
         let filled = |t: &Type| match fill(t, &with, reg) {
             Type::Ref(t, false) if *t == Type::Str => Type::Str,
             t => t,

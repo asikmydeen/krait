@@ -1,0 +1,71 @@
+// An `impl` for some of the types that a generic type can be.
+mod std;
+use std::result::Maybe;
+use std::vec::Vec;
+
+struct Pair<A, B> { a: A, b: B }
+
+impl<A, B> Pair<A, B> {
+    fn first(self) -> A { self.a }
+    fn kind(&self) -> str { "any" }
+}
+
+impl<V> Pair<String, V> {
+    fn named(&self) -> String { format("<{}>", [self.a]) }
+    fn with(self, name: str) -> Pair<String, V> { Pair { a: str_from(name), b: self.b } }
+    fn unnamed(value: V) -> Pair<String, V> { Pair { a: str_new(), b: value } }
+}
+
+impl<V> Pair<i64, V> {
+    fn named(&self) -> String { format("#{}", [int_to_str(self.a)]) }
+}
+
+impl<T> Pair<T, T> {
+    fn swapped(self) -> Pair<T, T> { Pair { a: self.b, b: self.a } }
+    fn same_kind(&self) -> str { "two of one type" }
+}
+
+impl<T> Pair<T, bool> {
+    fn when(self) -> Maybe<T> { if self.b { Maybe::Yes(self.a) } else { Maybe::No } }
+}
+
+trait Shown { fn shown(&self) -> String; }
+impl<V> Shown for Pair<String, V> { fn shown(&self) -> String { format("text {}", [self.a]) } }
+impl<V> Shown for Pair<i64, V> { fn shown(&self) -> String { format("number {}", [int_to_str(self.a)]) } }
+fn say<T: Shown>(x: &T) { println(x.shown()); }
+
+enum Tree<K, V> { Leaf, Node(K, V) }
+
+impl<V> Tree<String, V> {
+    fn key(&self) -> String { match self { Tree::Leaf => str_from("none"), Tree::Node(k, _) => k.clone() } }
+}
+
+// The keys of a map with texts, and what a type of the program can stand for.
+struct Tag { n: i64 }
+
+impl<V> std::map::Map<String, V> {
+    fn longest(&self) -> i64 { let mut most = 0; for k in self.keys() { most = max(most, k.len()); } most }
+}
+
+impl<V> Pair<Tag, V> { fn tag(&self) -> i64 { self.a.n } }
+impl<V> Pair<Vec<i64>, V> { fn total(&self) -> i64 { let mut s = 0; for x in &self.a { s += x; } s } }
+
+fn main() {
+    let p = Pair { a: str_from("x"), b: 3 };
+    println(p.named(), p.kind(), Pair { a: 7, b: 1.5 }.named());
+    say(&p);
+    say(&Pair { a: 4, b: str_from("y") });
+    println(p.with("other").named(), Pair::unnamed(2.5).b);
+    let two = Pair { a: 1, b: 2 }.swapped();
+    println(two.a, two.b, two.same_kind(), two.named());
+    println(Pair { a: str_from("l"), b: str_from("r") }.swapped().named());
+    println(Pair { a: 5, b: true }.when().unwrap(), Pair { a: str_from("no"), b: false }.when().is_no());
+    println(Tree::Node(str_from("k"), 1).key(), Pair { a: str_from("f"), b: 0 }.first());
+    let mut m = std::map::Map::new();
+    m.insert(str_from("four"), 1);
+    m.insert(str_from("no"), 2);
+    let mut all: Vec<i64> = Vec::new();
+    all.push(4);
+    all.push(2);
+    println(m.longest(), Pair { a: Tag { n: 9 }, b: 0 }.tag(), Pair { a: all, b: false }.total());
+}

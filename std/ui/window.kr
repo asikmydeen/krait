@@ -589,7 +589,13 @@ impl<S, M> App<S, M> {
                     // Another button, while one is down.
                 } else if self.offer_pointer(button, krait_win_event_mods(), krait_win_event_clicks()) {
                     // Some element has it now.
-                } else if button == 2 { if self.frame.is_linux { self.paste_here(); } } else if button == 1 || !self.frame.is_linux && krait_win_event_mods() / 2 % 2 == 1 { self.open_context(); } else { self.press(krait_win_event_mods() % 2 == 1, krait_win_event_clicks()); }
+                } else if button == 2 {
+                    if self.frame.is_linux { self.paste_here(); }
+                } else if button == 1 || !self.frame.is_linux && krait_win_event_mods() / 2 % 2 == 1 {
+                    self.open_context();
+                } else {
+                    self.press(krait_win_event_mods() % 2 == 1, krait_win_event_clicks());
+                }
             }
             3 => {
                 self.pane.x = krait_win_event_x();

@@ -75,6 +75,8 @@ generic_arity E_ARITY
 generic_method_types E_ARITY E_CANNOT_INFER E_TYPE_MISMATCH
 generic_type_mismatch E_TYPE_MISMATCH
 handler_keeps_text E_CHECK
+impl_some E_UNSUPPORTED
+impl_some_other E_CHECK
 infer_conflict E_TYPE_MISMATCH
 infer_never_used E_CANNOT_INFER
 infer_unknown E_CANNOT_INFER

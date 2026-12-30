@@ -70,8 +70,7 @@ impl FnCtx<'_> {
         let mut out: Vec<(String, String)> = own.collect();
         // The type has a copy only of those that something calls.
         if let Some((base, ts)) = self.registry.specialized.get(&t.to_string()) {
-            for of in self.registry.templates.iter().filter(|of| of.base == *base && of.params.len() == ts.len()) {
-                let with = of.params.iter().cloned().zip(ts.iter().cloned()).collect();
+            for (of, with) in self.registry.templates.iter().filter_map(|of| Some((of, of.fits(base, ts)?))) {
                 for m in of.methods.iter().filter(|m| m.type_params.is_empty() && !out.iter().any(|(n, _)| *n == m.name)).collect::<Vec<_>>() {
                     let params: Vec<(String, Type)> = m.params.iter().map(|(n, t)| (n.clone(), fill(t, &with, self.registry))).collect();
                     out.push((m.name.clone(), signature(&m.name, &[], &params, &fill(&m.ret, &with, self.registry))));

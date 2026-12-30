@@ -161,7 +161,7 @@ impl<'a> Demand<'a> {
 }
 
 /// `t` with the names that specialized types have.
-fn named(t: &Type) -> Type {
+pub(super) fn named(t: &Type) -> Type {
     match t {
         Type::App(b, ts) if b == LENT && ts.len() == 1 => lent(named(&ts[0])),
         Type::App(b, ts) if !is_builtin_generic(b) => Type::Named(spec_name(b, &ts.iter().map(named).collect::<Vec<_>>())),
@@ -220,9 +220,11 @@ impl Mono<'_> {
                     return Some(named(&f.ret));
                 }
                 let (base, targs) = d.applied.get(&of)?;
-                let mut all = self.traits.templates.iter().filter(|t| t.base == *base && t.params.len() == targs.len());
-                let (t, m) = all.find_map(|t| Some((t, t.methods.iter().find(|f| f.name == *m && f.type_params.is_empty())?)))?;
-                Self::with(&m.ret, &t.params, targs)
+                let mut all = self.traits.templates.iter().filter_map(|t| Some((t, t.fits(base, targs)?)));
+                let (with, m) = all.find_map(|(t, with)| Some((with, t.methods.iter().find(|f| f.name == *m && f.type_params.is_empty())?)))?;
+                let mut ret = m.ret.clone();
+                subst_type(&mut ret, &with);
+                named(&ret)
             }
             _ => return None,
         })

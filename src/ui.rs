@@ -812,13 +812,15 @@ impl Lower {
 
     /// Finds the views that `std::ui::run` and the like get by name, and what no page can do.
     fn for_page(&mut self, program: &Program) {
-        const RUNS: [&str; 3] = ["std::ui::run", "std::ui::run_with", "std::ui::run_as"];
+        // How many arguments come after the view.
+        const RUNS: [(&str, usize); 4] = [("std::ui::run", 0), ("std::ui::run_with", 0), ("std::ui::run_as", 0), ("std::ui::run_guarded", 1)];
         let mut folders = Vec::new();
         // One of the program itself has nothing to do with it.
         let mut has_own = false;
         let mut look = |e: &Expr| match &e.kind {
-            ExprKind::Call(n, args) | ExprKind::GenericCall(n, _, args) if RUNS.contains(&n.as_str()) => {
-                if let Some(Expr { kind: ExprKind::Var(view), .. }) = args.last() {
+            ExprKind::Call(n, args) | ExprKind::GenericCall(n, _, args) => {
+                let after = RUNS.iter().find(|(run, _)| run == n).map(|(_, after)| *after);
+                if let Some(Expr { kind: ExprKind::Var(view), .. }) = after.and_then(|after| args.iter().rev().nth(after)) {
                     self.tops.insert(view.clone());
                 }
             }

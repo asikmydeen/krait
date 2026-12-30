@@ -651,6 +651,7 @@ impl<S, M> Window<S, M> {
     fn copied(&self) -> String { self.clipboard.clone() }
 
     fn set_clipboard(&mut self, text: str) { self.clipboard = str_from(text); }
+
     /// Drags files over the element or text with this name, or away for `""`. Who would get them has the state `drop-target`.
     fn carry_over(&mut self, name: str) {
         let n = if name == "" { -1 } else { self.frame.taker(self.find(name)) };
