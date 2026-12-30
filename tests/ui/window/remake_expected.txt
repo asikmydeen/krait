@@ -1,0 +1,7 @@
+(300, 200)
+(300, 200)
+(30, 20) true
+(200, 300)
+none.png it is no picture that this system knows
+none.png it is no picture that this system knows
+it would have more than 16384 pixels on one side

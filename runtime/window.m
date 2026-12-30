@@ -11,6 +11,7 @@
 #include "window/events.c"
 #include "window/draw.c"
 #include "window/metal.m"
+#include "window/remake.c"
 
 static bool kw_opened;                          /* with the lock */
 /* Only for the main thread. */
@@ -2099,6 +2100,8 @@ static void* kw_program(void* arg) {
 }
 
 /* What `main` does in a program that can have a window. */
+#include "window/system.m"
+
 int kw_main(int (*run)(void), size_t stack) {
     kw_wanted = dispatch_semaphore_create(0);
     kw_ready = dispatch_semaphore_create(0);

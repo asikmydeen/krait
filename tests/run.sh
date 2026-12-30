@@ -1490,6 +1490,14 @@ if [ "$windows" != no ]; then
         window "window with icons and images" pictures/main pictures/events "$TMP/pictures"
         seen "pictures of icons and images" python3 -B "$W/pictures/pictures.py" check "$TMP/shot"
     fi
+    # Pictures that a program makes from others, for which it needs no window.
+    if SLOW=1 on "pictures from others" "what is in them"; then
+        mkdir -p "$TMP/remade"
+        python3 -B "$W/remake.py" make "$TMP/remade"
+        "$BIN" build "$W/remake.kr" -o "$TMP/remake" >"$TMP/note" 2>&1
+        check "pictures from others" 0 "$("$TMP/remake" "$TMP/remade" 2>&1 | diff - "$W/remake_expected.txt" >>"$TMP/note"; echo $?)"
+        check "what is in them" 0 "$(python3 -B "$W/remake.py" check "$TMP/remade" >"$TMP/note" 2>&1; echo $?)"
+    fi
     # Matrices, gradients, blend modes, pictures that move, and planes that go through each other.
     if LANE=screen on "graphics of a window" "pictures of graphics"; then
         mkdir -p "$TMP/pictures"

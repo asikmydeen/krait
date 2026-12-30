@@ -177,3 +177,14 @@ static void krait_win_icons(krait_str shapes) { kw_icons(shapes.ptr, shapes.len)
 static void krait_win_icon(int64_t icon, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) { kw_icon(icon, x, y, w, h, color); }
 static int64_t krait_win_picture_size(krait_str source, int64_t id) { return kw_picture_size(source.ptr, source.len, id); }
 static void krait_win_picture(krait_str source, int64_t id, int64_t x, int64_t y, int64_t w, int64_t h, int64_t left, int64_t top, int64_t wide, int64_t high) { kw_picture(source.ptr, source.len, id, x, y, w, h, left, top, wide, high); }
+/* A picture as the bytes of a file, made from those of another one. `krait_win_remade_why` says at once why there is none. */
+extern char* kw_remade(const char* p, int64_t n, int64_t w, int64_t h, int64_t quality, int64_t* count, const char** why);
+static KRAIT_PER_THREAD const char* krait_win_remade_no;
+static krait_string krait_win_remade(krait_str p, int64_t w, int64_t h, int64_t quality) {
+    int64_t n;
+    char* made = kw_remade(p.ptr, p.len, w, h, quality, &n, &krait_win_remade_no);
+    krait_string s = krait_string_from(made ? made : "", n);
+    free(made);
+    return s;
+}
+static krait_string krait_win_remade_why(void) { return krait_win_text_of(krait_win_remade_no ? krait_win_remade_no : ""); }

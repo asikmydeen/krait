@@ -290,6 +290,8 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
   `ui/icons.rs` were drawn for Krait. A new one is the `d` of a path on 24 x 24, and a unit test sees that it stays inside.
 - Images: `std/ui/pictures.kr` reads their size for tests. A window asks `runtime/window.m`, which tells it with an event when it knows. Who has the `Frame` gives it the size
   (`set_natural`), since the frame itself must read no files.
+- Pictures from others (`Picture::resized`, `to_jpeg`, `to_png`): `runtime/window/remake.c` makes them larger and smaller, the same on every system, between `sys_decode` and
+  `sys_encode` of the system. `web_ui.js` has a canvas for it, and the program stops there until that is done.
 - Classes: `Looks` in `ui.rs` reads the CSS of a package when a class of it comes up. `style::look`
   gives a row for each combination of states and widths, and `lower` puts the table into
   `std::ui::style::table_text`. An error of the checker about a computed property is named by its

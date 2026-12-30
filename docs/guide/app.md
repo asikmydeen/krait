@@ -1,4 +1,4 @@
-# What a program keeps: folders, settings, files in one step
+# What an app keeps and makes: folders, settings, files, pictures
 
 ```krait
 mod std;
@@ -35,3 +35,8 @@ Settings are one JSON file, and `localStorage` in a page. `s.problem` is not `""
     create_dirs(path: str)              create_private_dirs(path)
     read(path: str) -> Result<String, String>       where `file_read` would stop the program
     modified(path: str) -> i64          as `clock_ms()` counts, -1 when it is not there
+
+`let p = std::ui::picture(bytes)`, from a PNG, a JPEG or what else the system knows:
+
+    p.size() -> (i64, i64)              p.to_png() -> Result<String, String>, the bytes
+    p.resized(300, 0) -> Result<Picture, String>    0 keeps the shape; p.to_jpeg(quality)

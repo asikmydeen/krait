@@ -781,6 +781,22 @@ fn main() {
 - `std::ui::picture(bytes: String) -> Picture` is for one that is no file. Make it once and keep it in the model, since it goes through all the bytes.
 - Tests know the size of a PNG, JPEG, GIF or WebP. For others, and for a file that is not there, it is 0.
 
+A `Picture` can become another one, such as a small cover from a large photo, and the bytes of a file:
+
+| Function | Meaning |
+|---|---|
+| `p.size() -> (i64, i64)` | width and height in pixels, as it is shown. `(0, 0)` when the bytes do not begin as a PNG, JPEG, GIF or WebP |
+| `p.resized(width: i64, height: i64) -> Result<Picture, String>` | the same with this size in pixels, up to 16,384. If one of the two is 0, it goes by the other one, and the picture keeps its shape |
+| `p.to_jpeg(quality: i64) -> Result<String, String>` | the bytes of a JPEG. `quality` is from 1, the smallest file, to 100. What one sees through is white |
+| `p.to_png() -> Result<String, String>` | the bytes of a PNG |
+
+- They read all that a window can show. An error says that it is no picture, or that it is too large. Of one that moves it is the first picture.
+- A photo is turned as its camera was. What else the file says about it, such as the place where it was taken, is gone.
+- What `resized` gives is a PNG, so nothing is lost before `to_jpeg`.
+- They need no window, but the code for windows, so the [interpreter](CLI.md) refuses them, and `krait audit` calls the effect `window`. A large photo takes some time: in a program with a
+  window do it in a `spawn`, and `t.await` it.
+- In a page the browser makes them, and all tasks wait meanwhile.
+
 `std::ui::run(title, model, update, view)` shows the window until the user closes it, and then returns. It works in native code on
 macOS and [Linux](INSTALL.md#windows-of-a-program-on-linux). Screen readers such as VoiceOver, and Orca on Linux, find and use what is in it. What is missing [on macOS](UI_DESIGN.md#the-window-on-macos) and [on Linux](UI_DESIGN.md#the-window-on-linux) is in the design. Examples are in [examples/ui/tasks](../examples/ui/tasks/src/main.kr), with several windows in [examples/ui/notes](../examples/ui/notes/src/main.kr) and, with glass, icons and covers in 3D, in
 [examples/ui/covers](../examples/ui/covers/src/main.kr).

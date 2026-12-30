@@ -6,6 +6,7 @@
 #include "draw.c"
 #include "shaders/shaders.h"
 #include "vulkan.c"
+#include "remake.c"
 #include "pango.c"
 #include "desktop.c"
 #include "input.c"

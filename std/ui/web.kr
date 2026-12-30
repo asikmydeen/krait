@@ -493,3 +493,11 @@ fn key_code(code: i64, text: String) -> KeyCode {
         _ => if code > 100 { KeyCode::Function(code - 100) } else { KeyCode::Text(text) },
     }
 }
+
+extern fn krait_page_remade(bytes: str, w: i64, h: i64, quality: i64) -> bool;
+extern fn krait_page_made() -> String;
+
+/// The browser makes it. All tasks wait meanwhile.
+fn remade(bytes: str, w: i64, h: i64, quality: i64) -> std::result::Result<String, String> {
+    if krait_page_remade(bytes, w, h, quality) { std::result::Result::Ok(krait_page_made()) } else { std::result::Result::Err(krait_page_made()) }
+}

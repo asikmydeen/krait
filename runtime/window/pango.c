@@ -65,7 +65,9 @@ enum {
     F(void*, gdk_pixbuf_loader_new, (void)) F(void*, gdk_pixbuf_loader_new_with_type, (const char*, void**)) F(int, gdk_pixbuf_loader_write, (void*, const unsigned char*, size_t, void**)) F(int, gdk_pixbuf_loader_close, (void*, void**)) \
     F(void, gdk_pixbuf_loader_set_size, (void*, int, int)) F(void*, gdk_pixbuf_loader_get_pixbuf, (void*)) F(void*, gdk_pixbuf_loader_get_format, (void*)) F(char*, gdk_pixbuf_format_get_name, (void*)) \
     F(const char*, gdk_pixbuf_get_option, (void*, const char*)) F(int, gdk_pixbuf_get_width, (const void*)) F(int, gdk_pixbuf_get_height, (const void*)) F(int, gdk_pixbuf_get_rowstride, (const void*)) \
-    F(int, gdk_pixbuf_get_n_channels, (const void*)) F(const uint8_t*, gdk_pixbuf_read_pixels, (const void*)) F(void*, gdk_pixbuf_scale_simple, (const void*, int, int, int))
+    F(int, gdk_pixbuf_get_n_channels, (const void*)) F(const uint8_t*, gdk_pixbuf_read_pixels, (const void*)) F(void*, gdk_pixbuf_scale_simple, (const void*, int, int, int)) \
+    F(void*, gdk_pixbuf_new_from_data, (const uint8_t*, int, int, int, int, int, int, void (*)(unsigned char*, void*), void*)) \
+    F(int, gdk_pixbuf_save_to_bufferv, (void*, char**, size_t*, const char*, char**, char**, void**))
 #define PG_FIELD(ret, name, args) ret (*name) args;
 static struct {
     PG_GLIB(PG_FIELD) PG_GOBJECT(PG_FIELD) PG_GIO(PG_FIELD) PG_PANGO(PG_FIELD) PG_PANGOCAIRO(PG_FIELD) PG_CAIRO(PG_FIELD) PG_PIXBUF(PG_FIELD)
@@ -1411,6 +1413,29 @@ static void sys_save_png(const char* path, const uint8_t* bgra, int w, int h) {
     pg.cairo_surface_destroy(surface);
 }
 
+static char* sys_encode(const uint8_t* bgra, int w, int h, int quality, size_t* count) {
+    int each = quality < 0 ? 4 : 3;
+    uint8_t* pixels = malloc((size_t)w * (size_t)h * (size_t)each);
+    if (!pixels) return NULL;
+    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+        const uint8_t* from = bgra + i * 4;
+        uint8_t* to = pixels + i * (size_t)each;
+        int a = from[3];
+        for (int c = 0; c < 3; c++) to[c] = (uint8_t)(a == 255 || !a ? from[2 - c] : kw_least((from[2 - c] * 255 + a / 2) / a, 255));
+        if (each == 4) to[3] = (uint8_t)a;
+    }
+    char number[8], *made = NULL, *out = NULL;
+    snprintf(number, sizeof number, "%d", quality);
+    char *keys[] = { quality < 0 ? NULL : "quality", NULL }, *values[] = { quality < 0 ? NULL : number, NULL };
+    void* pixbuf = pg.gdk_pixbuf_new_from_data(pixels, 0, each == 4, 8, w, h, w * each, NULL, NULL);
+    size_t n = 0;
+    if (pixbuf && pg.gdk_pixbuf_save_to_bufferv(pixbuf, &made, &n, quality < 0 ? "png" : "jpeg", keys, values, NULL) && (out = malloc(n ? n : 1))) { memcpy(out, made, n); *count = n; }
+    if (pixbuf) pg.g_object_unref(pixbuf);
+    pg.g_free(made);
+    free(pixels);
+    return out;
+}
+
 /* ---- Beginning. */
 /* The families to look for, the first one first: that of a test, that of the desktop, and what fontconfig has. */
 static char* pg_family(const char* name, const char* key, void* settings, void* schema, const char* rest) {
@@ -1447,26 +1472,36 @@ static void* pg_find_language(void) {
     return pg.pango_language_from_string(language);
 }
 
-static void pg_open(void) {
-    static const char pango[] = "libpangocairo-1.0-0", pixbuf[] = "libgdk-pixbuf-2.0-0", glib[] = "libglib2.0-0", cairo[] = "libcairo2";
-    void* lib;
 #define PG_LOAD(name, what, package) *(void**)(void*)&pg.name = pg_symbol(lib, #name, what, package);
 #define PG_LOAD_GLIB(ret, name, args) PG_LOAD(name, "GLib", glib)
 #define PG_LOAD_PANGO(ret, name, args) PG_LOAD(name, "Pango", pango)
 #define PG_LOAD_CAIRO(ret, name, args) PG_LOAD(name, "Cairo", cairo)
 #define PG_LOAD_PIXBUF(ret, name, args) PG_LOAD(name, "gdk-pixbuf", pixbuf)
+/* What pictures need. A program can use them before it has a window, on any thread. */
+static void pg_open_pictures(void) {
+    static const char pixbuf[] = "libgdk-pixbuf-2.0-0", glib[] = "libglib2.0-0";
+    void* lib = pg_library("libgdk_pixbuf-2.0.so.0", "gdk-pixbuf", pixbuf);
+    PG_PIXBUF(PG_LOAD_PIXBUF)
+    lib = pg_library("libglib-2.0.so.0", "GLib", glib);
+    PG_GLIB(PG_LOAD_GLIB)
+    lib = pg_library("libgobject-2.0.so.0", "GLib", glib);
+    PG_GOBJECT(PG_LOAD_GLIB)
+}
+static void sys_open_pictures(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, pg_open_pictures);
+}
+
+static void pg_open(void) {
+    static const char pango[] = "libpangocairo-1.0-0", glib[] = "libglib2.0-0", cairo[] = "libcairo2";
+    void* lib;
     lib = pg_library("libpango-1.0.so.0", "Pango", pango);
     PG_PANGO(PG_LOAD_PANGO)
     lib = pg_library("libpangocairo-1.0.so.0", "Pango", pango);
     PG_PANGOCAIRO(PG_LOAD_PANGO)
     lib = pg_library("libcairo.so.2", "Cairo", cairo);
     PG_CAIRO(PG_LOAD_CAIRO)
-    lib = pg_library("libgdk_pixbuf-2.0.so.0", "gdk-pixbuf", pixbuf);
-    PG_PIXBUF(PG_LOAD_PIXBUF)
-    lib = pg_library("libglib-2.0.so.0", "GLib", glib);
-    PG_GLIB(PG_LOAD_GLIB)
-    lib = pg_library("libgobject-2.0.so.0", "GLib", glib);
-    PG_GOBJECT(PG_LOAD_GLIB)
+    sys_open_pictures();
     lib = pg_library("libgio-2.0.so.0", "GLib", glib);
     PG_GIO(PG_LOAD_GLIB)
 

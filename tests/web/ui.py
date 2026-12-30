@@ -25,8 +25,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "tests/ui/window"))
 from ui_page import ALT, COMMAND, CONTROL, SHIFT, Chrome, Failed, serve
 from font import test_font
+import remake
 
 # Functions for the page: what is there, as `show` and `places` of `std/ui/test.kr` write it.
 HELP = r"""
@@ -208,10 +210,10 @@ def said(p):
     return p.js("named('said').textContent")
 
 
-def wants(p, name, code, want):
+def wants(p, name, code, want, seconds=2):
     """Waits a moment until `code` is `want`."""
     try:
-        p.wait("JSON.stringify(%s)==%s" % (code, json.dumps(json.dumps(want, ensure_ascii=False, separators=(",", ":")), ensure_ascii=False)), 2)
+        p.wait("JSON.stringify(%s)==%s" % (code, json.dumps(json.dumps(want, ensure_ascii=False, separators=(",", ":")), ensure_ascii=False)), seconds)
     except Failed:
         check(name, "%s is %r, and should be %r" % (code, p.js(code), want))
 
@@ -327,6 +329,19 @@ def alone(chrome, url, tmp):
         p.js("0")
     p.call("DOM.setFileInputFiles", files=[path], backendNodeId=chosen[-1]["params"]["backendNodeId"])
     wants(p, "a file", "named('said').textContent.replace(/^.*\\//,'')", "note.txt: what is in it: ü")
+    # A picture that the program makes from another one, which only the browser can do.
+    path = os.path.join(tmp, "steps.png")
+    with open(path, "wb") as f:
+        f.write(remake.png(remake.W, remake.H, remake.steps))
+    before = len(chrome.events)
+    p.click("named('Open')")
+    for _ in range(200):
+        chosen = [e for e in chrome.events[before:] if e["method"] == "Page.fileChooserOpened"]
+        if chosen:
+            break
+        p.js("0")
+    p.call("DOM.setFileInputFiles", files=[path], backendNodeId=chosen[-1]["params"]["backendNodeId"])
+    wants(p, "a picture from another one", "named('said').textContent", "30 x 20, a JPEG as well, not the same; it is no picture that this browser knows", 20)
     # Without a dialog of the browser for it, a file that is saved goes to where all go.
     p.js("window.showSaveFilePicker=undefined")
     chrome.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=tmp)

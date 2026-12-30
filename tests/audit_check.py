@@ -71,6 +71,8 @@ EFFECTS = [
     ('let when = std::fs::modified("a");', "files"),
     ('let music = std::dirs::music().is_ok();', "env files"),
     ('let s = std::settings::open("App");', "env files"),
+    ('let p = std::ui::picture(str_from("x")).to_png().is_ok();', "window"),
+    ('let p = std::ui::picture(str_from("x")).size();', ""),
     ('let ok = std::io::Reader::open("/dev/null").is_ok();', "files"),
     ('let r = std::io::Reader::text("x").chunk(1);', ""),
     ('file_write("/dev/null", file_read("/dev/null", 0, 5));', "files"),

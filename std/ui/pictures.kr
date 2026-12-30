@@ -136,3 +136,21 @@ fn fitted(fit: i64, at: &[Size; 2], room: [i64; 2], own: [i64; 2]) -> [i64; 4] {
 
 /// A part of what is left, which is less than 0 for what is larger than the room.
 fn placed(s: &Size, left: i64) -> i64 { s.px + left * (s.part / 100) / (std::ui::layout::WHOLE / 100) }
+
+impl Picture {
+    /// How many pixels it has, as it is shown, or 0 and 0 when the bytes begin as none of the four: PNG, JPEG, GIF or WebP.
+    fn size(&self) -> (i64, i64) { size_of(self.bytes) }
+
+    /// The same picture with this width and height in pixels. If one of them is 0, it goes by the other one, and the
+    /// picture keeps its shape. It is a PNG, so nothing is lost before `to_jpeg`.
+    fn resized(&self, width: i64, height: i64) -> std::result::Result<Picture, String> {
+        assert(width >= 0 && height >= 0 && width + height > 0, "a picture needs a width or a height");
+        std::result::Result::Ok(std::ui::picture(std::ui::window::remade(self.bytes, width, height, -1)?))
+    }
+
+    /// The bytes of a JPEG. `quality` is from 1, the smallest file, to 100. What one sees through is white.
+    fn to_jpeg(&self, quality: i64) -> std::result::Result<String, String> { std::ui::window::remade(self.bytes, 0, 0, min(max(quality, 1), 100)) }
+
+    /// The bytes of a PNG.
+    fn to_png(&self) -> std::result::Result<String, String> { std::ui::window::remade(self.bytes, 0, 0, -1) }
+}

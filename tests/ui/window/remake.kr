@@ -1,0 +1,50 @@
+// Pictures made from others, without a window. `remake.py` makes the first ones and looks at the others.
+mod std;
+use std::result::Result;
+use std::ui::Picture;
+
+fn keep(folder: str, name: str, made: Result<String, String>) {
+    match made {
+        Result::Ok(bytes) => { file_write(std::path::join(folder, name), bytes); }
+        Result::Err(why) => println(name, why),
+    }
+}
+
+fn load(folder: str, name: str) -> Picture { std::ui::picture(file_read(std::path::join(folder, name))) }
+
+fn main() {
+    let folder = arg(1);
+    let steps = load(folder, "steps.png");
+    println(steps.size());
+    keep(folder, "same.png", steps.to_png());
+    keep(folder, "half.png", steps.resized(150, 100).unwrap().to_png());
+    keep(folder, "wide.png", steps.resized(700, 0).unwrap().to_png());
+    keep(folder, "thin.png", steps.resized(0, 7).unwrap().to_png());
+    keep(folder, "good.jpg", steps.to_jpeg(95));
+    keep(folder, "poor.jpg", steps.to_jpeg(5));
+    let good = load(folder, "good.jpg");
+    println(good.size());
+    keep(folder, "back.png", good.to_png());
+    keep(folder, "small.png", good.resized(30, 0).unwrap().to_png());
+    println(good.resized(30, 0).unwrap().size(), good.resized(30, 0).unwrap().id != good.id);
+
+    let clear = load(folder, "clear.png");
+    keep(folder, "clear2.png", clear.resized(10, 10).unwrap().to_png());
+    keep(folder, "white.jpg", clear.to_jpeg(100));
+    keep(folder, "white.png", load(folder, "white.jpg").to_png());
+
+    // A photo that the camera has turned is as one sees it: `exif` says that it was held upright.
+    let exif = file_read(std::path::join(folder, "exif"));
+    let turned = std::ui::picture(format("{}{}{}", [str_raw_slice(good.bytes, 0, 2), exif, str_raw_slice(good.bytes, 2, good.bytes.len())]));
+    println(turned.size());
+    keep(folder, "turned.png", turned.to_png());
+
+    // On a thread, as a program does it whose window goes on.
+    let t = spawn(|| { keep(folder, "thread.png", load(folder, "steps.png").resized(60, 40).unwrap().to_png()); });
+    join(t);
+
+    let none = std::ui::picture(str_from("GIF89a and then nothing that anybody can read"));
+    keep(folder, "none.png", none.to_png());
+    keep(folder, "none.png", std::ui::picture(str_from("")).to_jpeg(50));
+    match steps.resized(20000, 1) { Result::Ok(p) => println("too large"), Result::Err(why) => println(why) }
+}

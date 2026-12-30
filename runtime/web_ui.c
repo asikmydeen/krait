@@ -80,3 +80,19 @@ static void krait_page_call(void) {
 }
 /* The page calls this, and then `ring`. */
 __attribute__((export_name("krait_web_event"))) void krait_web_event(void) { krait_page_call(); }
+/* A picture as another file: `remade` waits until the browser has it, and `made` is its bytes, or why there is none. */
+KRAIT_PAGE("ui_remake") int32_t krait_page_js_remake(const char* p, int32_t n, int32_t w, int32_t h, int32_t quality);
+KRAIT_PAGE("ui_made_size") int32_t krait_page_js_made_size(void);
+KRAIT_PAGE("ui_made") void krait_page_js_made(char* to);
+static bool krait_page_remade(krait_str p, int64_t w, int64_t h, int64_t quality) {
+    /* More than any browser can have, and it says so. */
+    if (w > 1 << 30) w = 1 << 30;
+    if (h > 1 << 30) h = 1 << 30;
+    return krait_page_js_remake(p.ptr, (int32_t)p.len, (int32_t)w, (int32_t)h, (int32_t)quality) != 0;
+}
+static krait_string krait_page_made(void) {
+    krait_string s = krait_string_alloc(krait_page_js_made_size());
+    s.len = krait_page_js_made_size();
+    krait_page_js_made(s.ptr);
+    return s;
+}

@@ -370,6 +370,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/fault_test.py $K` with them; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |
 | `std/ui/layout.kr` | `tests/ui/css_compare.py --runs 10000` (3 min, needs Chrome), then with `--runs 400 --save` if places changed on purpose; `tests/ui_fuzz.py`; `benchmarks/ui/layout.kr` before and after |
 | `src/ui/svg.rs`, `src/ui/icons.rs`, `std/ui/pictures.kr` | `cargo test --release svg`; `tests/pass/ui_icon.kr`, `ui_image.kr`; `tests/ui/css_compare.py --pictures`; on a Mac `tests/ui/window/pictures/`, and look at the picture |
+| `runtime/window/remake.c`, `sys_encode` in `system.m` and `pango.c` | on a Mac and on Linux `tests/ui/window/remake.kr` with `remake.py`, as `tests/run.sh` does it; `tests/web/ui.py $K` for `ui_remake` in `web_ui.js` |
 | `std/ui/menu.kr` | `tests/pass/ui_menu.kr`, `ui_menu_icon.kr`, `tests/fail/ui_menu.kr`; on a Mac `tests/ui/window/menu.kr`, and open the menus by hand: a test shows none |
 | `std/ui/reader.kr` | `tests/pass/ui_spoken.kr`; on a Mac `tests/ui/window/reader.kr` |
 | `std/ui/{matrix,motion,space,moving}.kr` | `tests/pass/ui_looks.kr`, `tests/pass/ui_moving.kr`; on a Mac `tests/ui/window/looks.kr` and `graphics.kr`, and look at their pictures; `tests/ui/class_compare.py --moves` |

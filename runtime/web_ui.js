@@ -745,6 +745,30 @@ export function page(tables) {
       setTimeout(() => URL.revokeObjectURL(a.href), 60000)
     }
 
+    // ---- Pictures that the program makes from others: `made` is the file, or why there is none.
+
+    let made = new Uint8Array(0)
+    async function remake(at, n, w, h, quality) {
+      try {
+        const all = await createImageBitmap(new Blob([new Uint8Array(host.memory().buffer).slice(at, at + n)]))
+        if (!w && !h) { w = all.width; h = all.height }
+        w ||= Math.max(1, Math.round(all.width * h / all.height))
+        h ||= Math.max(1, Math.round(all.height * w / all.width))
+        if (Math.max(w, h) > 16384) throw "it would have more than 16384 pixels on one side"
+        const canvas = new OffscreenCanvas(w, h), c = canvas.getContext("2d")
+        if (quality >= 0) { c.fillStyle = "#fff"; c.fillRect(0, 0, w, h) }
+        c.imageSmoothingQuality = "high"
+        c.drawImage(all, 0, 0, w, h)
+        made = new Uint8Array(await (await canvas.convertToBlob(quality < 0 ? { type: "image/png" } : { type: "image/jpeg", quality: quality / 100 })).arrayBuffer())
+        return 1
+      } catch (e) {
+        made = encoder.encode(typeof e == "string" ? e : "it is no picture that this browser knows")
+        return 0
+      }
+    }
+    // The program stops there until it is done: see `web.js`.
+    remake.waits = true
+
     const encoder = new TextEncoder()
     let encoded = null
     return {
@@ -758,6 +782,9 @@ export function page(tables) {
       ui_text(to) { new Uint8Array(host.memory().buffer).set(encoded, to) },
       ui_taken() { if (event.source) event.source.preventDefault(); if (event.kind == POINTER) swallows = true },
       ui_step: step,
+      ui_remake: remake,
+      ui_made_size: () => made.length,
+      ui_made(to) { new Uint8Array(host.memory().buffer).set(made, to) },
       ui_ask(number, kind, ...parts) { const s = i => host.text(parts[2 * i], parts[2 * i + 1]); const all = [s(0), s(1), s(2), s(3)]; queueMicrotask(() => ask(number, kind, ...all)) },
     }
   }

@@ -27,7 +27,7 @@ fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
         Msg::Open => inbox.open_file("A text", "txt, md", |path: Maybe<String>| -> Msg { Msg::File(path) }),
         Msg::Keep => inbox.save_file("Where to?", "kept.txt", |path: Maybe<String>| -> Msg { Msg::Save(path) }),
         Msg::File(path) => {
-            m.said = match path { Maybe::Yes(p) => format("{}: {}", [p.clone(), file_read(p)]), Maybe::No => str_from("no file") };
+            m.said = match path { Maybe::Yes(p) => if p.ends_with(".png") { remade(file_read(p)) } else { format("{}: {}", [p.clone(), file_read(p)]) }, Maybe::No => str_from("no file") };
         }
         Msg::Save(path) => { if let Maybe::Yes(p) = path { m.said = str_from(if file_write(p, "saved\n") { "saved" } else { "not saved" }); } }
         Msg::Reverse => { let old = m.rows.clone(); m.rows = Vec::new(); for i in 0..old.len() { m.rows.push(old[old.len() - 1 - i].clone()); } }
@@ -41,6 +41,15 @@ fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
         Msg::Tab(n) => { m.tab = n; }
         Msg::Stop => { let i = m.rows.len(); println(m.rows[i].id); }
     }
+}
+
+/// What becomes of a picture that is made smaller, and of one that is none.
+fn remade(bytes: String) -> String {
+    let small = std::ui::picture(bytes).resized(30, 0).unwrap();
+    let photo = std::ui::picture(small.to_jpeg(80).unwrap());
+    let (w, h) = small.size();
+    let why = match std::ui::picture(str_from("nothing")).to_png() { std::result::Result::Ok(b) => b, std::result::Result::Err(why) => why };
+    format("{} x {}, {}, {}; {}", [int_to_str(w), int_to_str(h), str_from(if photo.size() == small.size() { "a JPEG as well" } else { "no JPEG" }), str_from(if photo.to_png().unwrap() == small.bytes { "the same" } else { "not the same" }), why])
 }
 
 fn new_row(i: i64) -> Row { Row { id: i, name: format("row {}", [int_to_str(i)]) } }

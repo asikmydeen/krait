@@ -2329,3 +2329,13 @@ fn key_code(code: i64, text: String) -> KeyCode {
         _ => if code > 100 { KeyCode::Function(code - 100) } else { KeyCode::Text(text) },
     }
 }
+
+extern fn krait_win_remade(bytes: str, w: i64, h: i64, quality: i64) -> String;
+extern fn krait_win_remade_why() -> String;
+
+/// A picture as another file, or why there is none: see `Picture::resized`. A `quality` below 0 is for a PNG.
+fn remade(bytes: str, w: i64, h: i64, quality: i64) -> std::result::Result<String, String> {
+    let made = krait_win_remade(bytes, w, h, quality);
+    let why = krait_win_remade_why();
+    if why == "" { std::result::Result::Ok(made) } else { std::result::Result::Err(why) }
+}
