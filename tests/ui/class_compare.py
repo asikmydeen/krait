@@ -58,11 +58,22 @@ def pick(r, all, pattern, most):
     return [r.choice(fitting) for _ in range(r.randrange(most + 1))] if fitting else []
 
 
+def few(classes):
+    """Those of `classes` that ask for no more than ten states and widths together: an element may have 1,024 combinations of them."""
+    asked, out = set(), []
+    for c in classes:
+        more = asked | set(re.findall(r"((?:[^:\[\]]|\[[^\]]*\])+):", c))
+        if len(more) <= 10:
+            asked = more
+            out.append(c)
+    return out
+
+
 class Node:
     state = None
 
     def __init__(self, kind, classes, children, text=""):
-        self.kind, self.classes, self.children, self.text = kind, classes, children, text
+        self.kind, self.classes, self.children, self.text = kind, few(classes), children, text
 
     def html(self):
         inside = html.escape(self.text) if self.kind == "text" else "".join(c.html() for c in self.children)
