@@ -760,7 +760,7 @@ impl<'a> CGen<'a> {
                         let v = format!("({v} < 0 ? kg_sub_l(c, 0, {v}) : {v})");
                         if rep(&t) == Rep::L { v } else { cast_to(rep(&t), &v) }
                     }
-                    _ => return self.gno(format!("it calls `{name}`"), e.span),
+                    _ => return self.gno(calls(name), e.span),
                 }
             }
             ExprKind::Float(_) => return self.gno("it computes with floating-point numbers", e.span),
@@ -908,7 +908,7 @@ impl<'a> CGen<'a> {
 
     fn gcall(&mut self, l: &mut Low<'a>, name: &str, args: &[&'a Expr], span: Span) -> Res<String> {
         let sig = self.checked.fns.get(name).cloned();
-        let Some(sig) = sig else { return self.gno(format!("it calls `{name}`"), span) };
+        let Some(sig) = sig else { return self.gno(calls(name), span) };
         let mut parts = Vec::new();
         let mut lends = false;
         for (i, (a, t)) in args.iter().zip(&sig.params).enumerate() {
@@ -939,7 +939,7 @@ impl<'a> CGen<'a> {
             }
             return self.gissue(l, m, vars, &ret, span);
         }
-        let Some(k) = l.fns.iter().position(|f| f.name == name) else { return self.gno(format!("it calls `{name}`"), span) };
+        let Some(k) = l.fns.iter().position(|f| f.name == name) else { return self.gno(calls(name), span) };
         let call = format!("kg_f{k}({})", std::iter::once("c".to_string()).chain(parts).collect::<Vec<_>>().join(", "));
         if lends || ret == Type::Unit {
             return self.gkeep(l, &ret, &call, span);
@@ -2134,6 +2134,12 @@ fn assigned(b: &Block, out: &mut Vec<String>) {
             _ => {}
         }
     }
+}
+
+/// Why a function that calls `name` cannot be here. What an `f"..."` calls has no
+/// name in the program.
+fn calls(name: &str) -> String {
+    if [JOIN, SHOW].contains(&name) { "it makes a text".to_string() } else { format!("it calls `{name}`") }
 }
 
 /// Variables that `e` may change through a reference: all it lends, and what

@@ -229,8 +229,8 @@ FOLLOWED = {
     "use io::Write": 'fn main() { print("text"); file_append("x", "text"); }',
     "use sync::mpsc": "use std::task::Channel; fn main() { let c = Channel::new(1); c.send(1); }",
     "use sync::Mutex": "use std::task::Shared; fn main() { println(Shared::new(1).get()); }",
-    "macro println": 'println(1, 2); println(format("{} is {}", [str_from("a"), str_from("b")]));',
-    "macro format": 'println(format("{} is {}", [str_from("a"), str_from("b")]));',
+    "macro println": 'println(1, 2); let (a, b) = (1, 2); println(f"{a} is {b}");',
+    "macro format": 'let (a, b) = (1, "b"); println(f"{a} is {b}");',
     "macro vec": "let mut v = std::vec::empty(); v.push(1); let a = [1, 2, 3];",
     "macro assert": 'assert(true, "message");',
     "macro assert_eq": 'assert(1 == 1, "message");',
@@ -405,11 +405,11 @@ def templates():
     """`println("{} is {}", 1, 2)` shows the `format` it stands for, which compiles."""
     start = 'let n: u8 = 5; let s = str_from("s"); let t: f32 = 1.5; '
     cases = [
-        ('println("{} is {}", 1, "x")', 'println(format("{} is {}", [int_to_str(1), str_from("x")]))'),
-        ('print("{}\\n", s)', 'print(format("{}\\n", [s.clone()]))'),
-        ('println("{} {}", n, t)', 'println(format("{} {}", [int_to_str(n as i64), float_to_str(t as f64)]))'),
-        ('println("{}", 2.5, 3)', 'println(format("{}", [float_to_str(2.5)]), 3)'),
-        ('println("{}", 1 < 2)', 'println(format("{}", [str_from(if 1 < 2 { "true" } else { "false" })]))'),
+        ('println("{} is {}", 1, "x")', 'println(f"1 is x")'),
+        ('print("{}\\n", s)', 'print(f"{s}\\n")'),
+        ('println("{} {}", n, t)', 'println(f"{n} {t}")'),
+        ('println("{}", 2.5, 3)', 'println(f"{2.5}", 3)'),
+        ('println("{}", 1 < 2)', 'println(f"{1 < 2}")'),
     ]
     say = "`{}` prints this as it is, with the `{{}}`, and the values after it; write `{}`"
     together("template", [start + a + ";" for a, _ in cases], [say.format(a.split("(")[0], b) for a, b in cases])
@@ -505,10 +505,10 @@ SYNTAX = [
      "extern struct P { x: i32 } extern fn f(p: &mut P) -> i32; fn main() { let mut p = P { x: 1 }; println(f(&mut p), p.x); }"),
     ("fn f(v: &mut std::vec::Vec<i64>) { } fn main() { let mut v = std::vec::empty();\nf(v); }", "write `&mut v`",
      "fn f(v: &mut std::vec::Vec<i64>) { } fn main() { let mut v = std::vec::empty(); f(&mut v); }"),
-    ('fn main() { let s = str_from("s");\nprintln(format("{} {}", 1, s)); }', 'write `format("{} {}", [int_to_str(1), s.clone()])`',
-     'fn main() { let s = str_from("s"); println(format("{} {}", [int_to_str(1), s.clone()])); }'),
-    ('fn main() { let s = "s";\nprintln(format("{} {}", [2.5, 1.5])); }', 'write `format("{} {}", [float_to_str(2.5), float_to_str(1.5)])`',
-     'fn main() { println(format("{} {}", [float_to_str(2.5), float_to_str(1.5)])); }'),
+    ('fn main() { let s = str_from("s");\nprintln(format("{} {}", 1, s)); }', 'write `f"1 {s}"`',
+     'fn main() { let s = str_from("s"); println(f"1 {s}"); }'),
+    ('fn main() { let s = "s";\nprintln(format("{} {}", [2.5, 1.5])); }', 'write `f"{2.5} {1.5}"`',
+     'fn main() { println(f"{2.5} {1.5}"); }'),
 ]
 
 

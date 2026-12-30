@@ -1522,7 +1522,7 @@ and while it waits for input.
 | `int_to_str(n) -> String` | decimal string of an `i64` or `u64` |
 | `float_to_str(x, decimals) -> String` | with that many decimals, 0 to 100, or six when they are left out; rounded to the closest, and to the even digit when two are as close |
 | `float_shortest(x) -> String` | the fewest digits that read back as `x`: `0.1`, `100`, `1.5e-7`, `1e21`; for files and other programs |
-| `format(template: str, args: [String; N]) -> String` | replace `{}` in order with `args`, which are only read; `{{` and `}}` are literal braces |
+| `format(template: str, args: [String; N]) -> String` | replace `{}` in order with `args`, which are only read, and `{:>5}` with a layout as in an `f"..."` ([SPEC §11](SPEC.md#11-expressions)); `{{` and `}}` are literal braces. Most of the time `f"{a} is {b}"` is shorter |
 | `cstr_from(s: str) -> CStr` | NUL-terminated C string |
 | `cstr_from_string(s: String) -> CStr` | same from an owned string |
 

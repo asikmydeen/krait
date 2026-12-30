@@ -30,7 +30,8 @@ krait/
                         keeps.rs: whether a closure in a function can keep a text it was lent;
                         port.rs: what can go through a port, and what `on_thread` gets;
                         foreign.rs: objects of Python and JavaScript, as calls of operations;
-                        patterns.rs: what the arms of a `match` say
+                        patterns.rs: what the arms of a `match` say;
+                        texts.rs: `f"..."`
     range.rs            interval analysis + linear prover: finds facts and contract proofs
     evidence.rs         finds proofs for the checker; reads, writes and prints evidence
     proof.rs            the proof checker: derives obligations, accepts or refuses proofs
@@ -47,6 +48,7 @@ krait/
     libc.rs             the functions of the C library: their headers and types
     port.rs             the values in ports, in C: what needs their type
     matches.rs          a `match` that a `switch` in C cannot do
+    text.rs             layouts such as `>8.2`, for `f"..."` and `format`
     fork.rs             recursion on several threads (`--parallel`)
     gpu.rs              recursion as a state machine for the GPU (`--gpu`)
     split.rs            one closed form of recursion, for native and compute code
@@ -259,6 +261,10 @@ and `//!` become doc tokens.
   per name (`LET` in `ast.rs`). The checker looks at the pattern and leaves only the value
   (`Rewrite::Matched`), so what comes after it sees fields. If there is a variant in the pattern, the
   `match` stays and gives the names.
+- `f"a{x:>5}"` comes from the lexer as `Text`, the tokens of the value, `TextNext` and `TextEnd`, so tools that
+  go through tokens see the names in it. It becomes a call of the builtin `JOIN` with a `SHOW` for each value.
+  Their names have a `.`, so that no function of a program can hide them. `s = f"{s}{x}"`
+  becomes a `str_push` (`Rewrite::Appended`).
 - `|x: i64| -> i64 { ... }` closures; `||` is the empty parameter list.
 - The parser is speculative where syntax is ambiguous (`f<T>(...)` calls vs
   `Name<T> { ... }` literals, `a < b` comparisons).
@@ -907,6 +913,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   temporary folder: every kind of dependency, versions, conflicts, types shared between
   packages, the lock and the cache, publishing, two runs at once, and registries that try to
   get out of their folder.
+- **`tests/format_model.py`**: values with random layouts in `f"..."` and `format`, and templates with braces
+  that say nothing, against Python.
 - **`tests/text_model.py`**: the methods of `String`, `std::path` and `std::json` against
   Python, on texts with characters of one to four bytes, and the time for a long text. The methods
   also on bytes that are not all UTF-8, and where a slice of those stops.

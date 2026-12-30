@@ -84,7 +84,7 @@ fn find<T>(v: &Vec<T>, want: T) -> Maybe<i64> {
 
 fn half(n: i64) -> Result<i64, String> {
     if n % 2 != 0 {
-        return Result::Err(format("{} is odd", [int_to_str(n)]));
+        return Result::Err(f"{n} is odd");
     }
     Result::Ok(n / 2)
 }
@@ -113,8 +113,8 @@ fn main() {    // `fn main() -> i64` gives the exit status
 - `str` is a view (a literal, a parameter), `String` owns text. A `String` passes as a `str`;
   the other way is `str_from(s)`. There is no `&str`.
 - `Maybe { Yes(x), No }` is Rust's `Option`. `?` returns the `No` or `Err`.
-- `println` takes values, and shows a float with 6 decimals. To fill in a template:
-  `format("{} is {}", [a, b])`, with `String`s.
+- `println(a, b)` takes values, and shows a float with 6 decimals. Text of values:
+  `f"{name}: {n:>5} {x:.2}"`.
 - Overflow, an index out of range and division by 0 stop the program, always. Whole numbers are
   `i64`, or `i8` to `u64`; mixed ones work. `x as u8` keeps the low bits, `b'a'` is a `u8`. Nothing wraps around, so
   a hash needs a mask: `(h * 31) & 0xFFFFFFFF`.
@@ -143,7 +143,7 @@ Functions. The first two read a whole document at once:
     print(values, ...)   println(values, ...)
     arg_count() -> i64   arg(i: i64) -> str, where arg(0) is the program
     int_to_str(n: i64) -> String   float_to_str(x: f64, decimals: i64) -> String
-    str_parse_int(s: str) -> i64   format(template: str, values: [String; N]) -> String
+    str_parse_int(s: str) -> i64   format("{:>5}", [s]) -> String
     str_from(s: str) -> String   str_push(s, part: str);  appends to `s`
     abs(x) min(a, b) max(a, b)   sqrt(x: f64) pow(x: f64, y: f64) floor(x: f64) -> f64
 

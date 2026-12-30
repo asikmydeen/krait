@@ -1,0 +1,69 @@
+// `f"..."` puts values into a text, each as `println` shows it, or with a width and decimals.
+mod std;
+use std::vec::Vec;
+use std::result::Maybe;
+
+struct Point { x: i64, w: f64, name: String }
+enum Shape { Dot, Named(String, Point) }
+
+const LIMIT: i64 = 40;
+
+fn say(what: str) -> String {
+    println("make", what);
+    str_from(what)
+}
+
+fn row(name: str, n: i64, share: f64) -> String { f"|{name:<8}|{n:>6}|{share:>8.2}|" }
+
+fn find(n: i64) -> Maybe<String> { if n > 1 { Maybe::Yes(f"found {n}") } else { Maybe::No } }
+
+fn twice(n: i64) -> Maybe<String> { Maybe::Yes(f"{find(n)?} and {find(n - 1)?}") }
+
+fn checked(n: i64) -> i64
+    requires { n >= 0 }
+{
+    assert(n < LIMIT, f"{n} is not below {LIMIT}");
+    n
+}
+
+fn label<T>(x: &T) -> String { f"<{x}>" }
+
+fn main() {
+    let (name, n, x) = (str_from("ann"), -42, 3.14159);
+    println(f"{name}: {n:>5} {x:.2}");
+    // The value stays: only its text is taken.
+    println(f"{name} {name} {name.len()}", name);
+    println(f"braces {{}} {{{n}}}, a \"quote\", a tab\tand é");
+    println(f"[{n:5}] [{n:<5}] [{n:^6}] [{n:06}] [{n:*>6}] [{n:1}]");
+    println(f"[{x}] [{x:8.3}] [{x:<8.1}] [{x:08.2}] [{-x:08.2}] [{x:.0}] [{x as f32:.3}] [{1.0 / 0.0:>5}]");
+    println(f"[{name:5}] [{name:>5}] [{name:^6}] [{name:→^6}] [{name:.2}] [{"日本語":>5.2}]");
+    println(f"[{true:6}] [{200 as u8:>4}] [{18446744073709551615:>21}] [{0 - 9223372036854775807 - 1}]");
+    // Every value that `println` shows.
+    let p = Point { x: 3, w: 1.5, name: str_from("p") };
+    println(f"{p}|{Shape::Dot:>12}|{Shape::Named(str_from("n"), p.clone()):<60}|");
+    println(f"{(1, true, "t")} {[1.5, 2.0]} {()} {[Shape::Dot, Shape::Dot]}{p.name}");
+    // Texts and braces in the value, and a text in a text.
+    println(f"{find(5).unwrap_or(str_from("none"))} {if n < 0 { "below" } else { "above" }} {Point { x: 7, w: 0.0, name: say("q") }.x}");
+    println(f"{f"{n}{f"<{name}>"}":>12}|{match n { -42 => "it", _ => "not" }}|{Shape::Dot}");
+    println(f"", f"plain", f"{name}".len(), f"{n}" == "-42", f"a{n}" < f"b");
+    // From left to right, and each once.
+    println(f"{say("one")} {say("two").len():>3} {say("three")}");
+    match twice(3) { Maybe::Yes(t) => println(t), Maybe::No => println("none") }
+    match twice(2) { Maybe::Yes(t) => println(t), Maybe::No => println("none") }
+    println(row("krait", 12, 0.5), row("a longer name", 1234567, 99.999));
+    println(checked(39), label(&n), label(&name), label(&p));
+
+    let mut all: Vec<String> = std::vec::empty();
+    for i in 8..11 { all.push(f"{i:03}"); }
+    all[0] = f"{all[0]}-{all[1]}";
+    println(all.join(" "));
+    let mut k = 1;
+    // What a later value changes does not change the text of an earlier one.
+    println(f"{k} {({ k = 5; k })} {k}");
+    let each = |x: i64| -> String { f"{name}{x}" };
+    println(each(1), each(2));
+
+    // `format` has the same widths. Its values are texts.
+    println(format("{:>5}|{:<4}|{:^5}|{:.1}|{:06}|{:*^7.2}|{}|{{:>5}}|{:}", [str_from("ab"), str_from("c"), str_from("é"), str_from("xyz"), str_from("-12"), str_from("abc"), str_from("d"), str_from("e")]));
+    println(format("{: >3}{\"a\": {}} {:a b} {", [str_from("x"), str_from("1")]));
+}

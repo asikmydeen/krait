@@ -6,6 +6,7 @@
 //! another task, and has everything else done here.
 
 use crate::ast::*;
+use crate::text::Layout;
 use crate::check::Checked;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -580,6 +581,16 @@ fn render_format(tmpl: &[u8], args: &[&[u8]]) -> Result<Vec<u8>, &'static str> {
     let (mut rest, mut args) = (tmpl, args.iter());
     while let [b, after @ ..] = rest {
         rest = after;
+        // `{:>5}`. What does not read as a layout is text, as other braces are.
+        if let (b'{', Some(b':')) = (b, after.first()) {
+            let end = after.iter().position(|b| *b == b'}');
+            let layout = end.and_then(|end| std::str::from_utf8(&after[1..end]).ok()).and_then(Layout::parse);
+            if let (Some(end), Some(layout)) = (end, layout) {
+                layout.add(layout.cut(args.next().ok_or("format: not enough arguments")?), false, &mut out);
+                rest = &after[end + 1..];
+                continue;
+            }
+        }
         match (b, after.first()) {
             (b'{', Some(b'{')) | (b'}', Some(b'}')) => out.push(*b),
             (b'{', Some(b'}')) => out.extend_from_slice(args.next().ok_or("format: not enough arguments")?),
@@ -591,6 +602,25 @@ fn render_format(tmpl: &[u8], args: &[&[u8]]) -> Result<Vec<u8>, &'static str> {
         rest = &rest[1..];
     }
     if args.next().is_some() { Err("format: too many arguments") } else { Ok(out) }
+}
+
+/// The text of `v`, as `println` has it, or with a layout: see `SHOW`.
+fn laid_out(v: &Value, layout: Option<&[u8]>) -> Vec<u8> {
+    if let Value::Ref(cell) = v {
+        return laid_out(&cell.borrow(), layout);
+    }
+    let mut out = Vec::new();
+    let Some(layout) = layout.and_then(|l| std::str::from_utf8(l).ok()).and_then(Layout::parse) else {
+        v.render(&mut out);
+        return out;
+    };
+    let mut plain = Vec::new();
+    match (v, layout.most) {
+        (Value::Float(x), Some(n)) => plain = float_text(*x, n).into_bytes(),
+        _ => v.render(&mut plain),
+    }
+    layout.add(if str_of(v).is_some() || matches!(v, Value::CStr(_)) { layout.cut(&plain) } else { &plain }, v.as_num().is_some(), &mut out);
+    out
 }
 
 /// The interpreter can stand in for a subset of libc math so FFI programs
@@ -2674,6 +2704,12 @@ impl<'a> Interp<'a> {
                 Ok(text(float_text(x.as_num().unwrap_or(0.0), *n as usize)))
             }
             ("float_shortest", [x]) if x.as_num().is_some() => Ok(text(shortest_text(x.as_num().unwrap_or(0.0)))),
+            (crate::ast::JOIN , parts) => {
+                let mut whole = Vec::with_capacity(parts.iter().filter_map(str_of).map(|p| p.len()).sum());
+                parts.iter().for_each(|p| p.render(&mut whole));
+                Ok(text(whole))
+            }
+            (crate::ast::SHOW, [v, layout @ ..]) => Ok(text(laid_out(v, layout.first().and_then(str_of)))),
             ("format", [Value::Str(tmpl), Value::Array(args)]) => {
                 let mut rendered: Vec<&[u8]> = Vec::with_capacity(args.len());
                 for a in args {

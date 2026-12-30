@@ -1,0 +1,9 @@
+// What is no value, or no layout, in an `f"..."`.
+fn main() {
+    let n = 1;
+    println(f"{} and {n:?}");
+    println(f"{n:5d}", f"{n:>{n}}");
+    println(f"{n +}");
+    println(f"{n m}");
+    println(f"{n:0>2000}");
+}

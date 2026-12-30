@@ -188,6 +188,9 @@ stray_tail E_SYNTAX
 struct_contains_itself E_CHECK
 text_kept E_BORROW
 text_key_type E_TYPE_MISMATCH
+text_values E_CHECK E_MOVED_VALUE E_TYPE_MISMATCH E_UNKNOWN_NAME
+text_values_braces E_SYNTAX
+text_values_syntax E_SYNTAX
 thread_hidden_storage E_THREAD
 thread_joined_twice E_MOVED_VALUE
 trait_bound E_MONO

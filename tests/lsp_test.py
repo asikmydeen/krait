@@ -254,6 +254,7 @@ fn main() {
 rates_text = """const FEE: i64 = 3;
 fn price(n: i64) -> i64 { return n + FEE; }
 fn twice() -> i64 { return (price)(price(1)); }
+fn note() -> String { return f"price {{FEE}}: {price(2):>4} of {FEE}"; }
 """
 other_text = "fn price() -> i64 { return 99; }\nextern js fn raw_amount() -> i64 { return 8; }\n"
 open_doc(entry.as_uri(), entry_text)
@@ -295,11 +296,11 @@ check("rename prepares exact reference", (prep.get("result") or {}).get("placeho
 message = rename_at(entry, entry_text, 7, "rates::|price", "rename", "net_price")
 expected_entry = entry_text.replace("{price,", "{net_price,").replace("rates::price", "rates::net_price").replace(" price(1)", " net_price(1)")
 check("multi-file preview matches compiler bindings, aliases and UTF-16",
-      preview(message, texts) == {entry.as_uri():expected_entry, rates.as_uri():rates_text.replace("price", "net_price")}, message)
+      preview(message, texts) == {entry.as_uri():expected_entry, rates.as_uri():rates_text.replace("price(", "net_price(").replace("(price)", "(net_price)")}, message)
 check("rename preview never writes to files", entry.read_text() == "fn main() {}\n" and rates.read_text() == "fn removed_on_disk() {}\n" and not other_rates.exists())
 const_edit = rename_at(rates, rates_text, 0, "const |FEE", "rename", "RATE")
 check("rename reaches constant in grouped imports and expressions",
-      preview(const_edit, texts) == {entry.as_uri():entry_text.replace("FEE", "RATE"), rates.as_uri():rates_text.replace("FEE", "RATE")}, const_edit)
+      preview(const_edit, texts) == {entry.as_uri():entry_text.replace("FEE", "RATE"), rates.as_uri():rates_text.replace("FEE", "RATE").replace("{{RATE}}", "{{FEE}}")}, const_edit)
 capture = rename_at(rates, rates_text, 0, "const |FEE", "rename", "local_fee")
 check("reject capture even when both values type check", "error" in capture, capture)
 for line, needle in [(4, "return |price"), (7, "|amount("), (7, '🥝 |price'), (5, "fn |main")]:

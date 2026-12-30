@@ -1,0 +1,7 @@
+// Braces of an `f"..."` that have no end or no start. The rest of the file is read as always.
+fn main() {
+    let n = 1;
+    println(f"{n and more");
+    println(f"n} \q {n:>5");
+    println(n);
+}

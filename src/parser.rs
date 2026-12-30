@@ -1496,6 +1496,38 @@ impl Parser {
         }
     }
 
+    /// The rest of an `f"..."` that begins with the text `first`: see `JOIN`.
+    fn parse_text(&mut self, first: String, span: Span) -> PResult<Expr> {
+        let string = |text, span| Expr { kind: ExprKind::Str(text), span };
+        let mut parts = vec![string(first, span)];
+        while !matches!(self.peek(), Tok::TextEnd(_)) {
+            let at = self.peek_span();
+            if matches!(self.peek(), Tok::TextNext(..)) {
+                return Err(ParseError { span: at, msg: "there is no value in these braces; write `f\"{x} of {n}\"`, or `{{}}` for the braces themselves".to_string() });
+            }
+            let saved = std::mem::replace(&mut self.no_struct_lit, false);
+            let value = self.parse_expr();
+            self.no_struct_lit = saved;
+            let mut shown = vec![value?];
+            let behind = self.peek_span();
+            let Tok::TextNext(layout, text) = self.peek().clone() else {
+                return Err(ParseError { span: behind, msg: format!("expected `}}` after the value, found {}", self.peek().describe()) });
+            };
+            self.bump();
+            if !layout.is_empty() {
+                if crate::text::Layout::parse(&layout).is_none() {
+                    return Err(ParseError { span: behind, msg: no_layout(&layout) });
+                }
+                shown.push(string(layout, behind));
+            }
+            parts.push(Expr { kind: ExprKind::Call(SHOW.to_string(), shown), span: at });
+            parts.push(string(text, behind));
+        }
+        self.bump();
+        parts.retain(|p| !matches!(&p.kind, ExprKind::Str(text) if text.is_empty()));
+        Ok(Expr { kind: ExprKind::Call(JOIN.to_string(), parts), span })
+    }
+
     /// `let P { a, .. } = e;`: see `LET`.
     fn parse_let_pattern(&mut self, mutable: bool, span: Span) -> PResult<Vec<Stmt>> {
         let pattern = self.parse_pattern()?;
@@ -1929,6 +1961,10 @@ impl Parser {
                 self.bump();
                 Ok(Expr { kind: ExprKind::Str(s), span })
             }
+            Tok::Text(first) => {
+                self.bump();
+                self.parse_text(first, span)
+            }
             Tok::True => {
                 self.bump();
                 Ok(Expr { kind: ExprKind::Bool(true), span })
@@ -2317,4 +2353,16 @@ fn hoist_indices(e: &mut Expr, temps: &mut Vec<(String, Expr)>) {
 
 fn less_than(a: Expr, b: Expr, span: Span) -> Expr {
     Expr { kind: ExprKind::Binary(BinOp::Lt, Box::new(a), Box::new(b)), span }
+}
+
+/// What is wrong with `layout`, which stands behind the `:` of a value in a text.
+pub fn no_layout(layout: &str) -> String {
+    let hint = match layout {
+        "?" | "#?" => "leave out the `:?`, since every value is shown as `println` does".to_string(),
+        "x" | "X" | "b" | "o" | "#x" | "e" => "there are only decimal numbers".to_string(),
+        l if l.contains(['{', '$']) => "a width is a number; for one that is computed, write `x.pad_left(width, \" \")` for a text `x`".to_string(),
+        l if l.ends_with(['f', 'd', 's']) && crate::text::Layout::parse(&l[..l.len() - 1]).is_some() => format!("leave out the `{}`", &l[l.len() - 1..]),
+        _ => format!("write a width such as `:>8`, `:<8`, `:^8` or `:08`, decimals `:.2`, or both `:>8.2`, with numbers up to {}", crate::text::MOST),
+    };
+    format!("`:{}` says nothing about how to show a value; {}", layout, hint)
 }

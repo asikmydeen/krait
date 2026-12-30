@@ -13,6 +13,7 @@ mod open;
 mod origin;
 pub mod port;
 mod patterns;
+mod texts;
 pub use foreign::Known;
 use open::{applied, owner, pinned, unexpanded};
 
@@ -199,6 +200,10 @@ pub enum Rewrite {
     Answer(bool),
     /// What is not in a map of numbers.
     Zero,
+    /// The text itself, of which `SHOW` makes nothing else.
+    Bare,
+    /// `f"{s}{x}"` and the like, which goes to `s`: what follows the first part is appended to that.
+    Appended,
     /// A `let` whose pattern has been looked at: only the value of its `match` is left. See `LET`.
     Matched,
     /// `&text` where a `str` is wanted, which is `text`.
@@ -1591,9 +1596,9 @@ impl<'a> FnCtx<'a> {
                         t
                     }
                     _ => {
+                        let texts = if *op == BinOp::Add { [&lt, &rt].into_iter().filter(|t| matches!(t, Type::Str | Type::String)).count() } else { 0 };
                         if !(lt.is_numeric() && rt.is_numeric()) && lt != Type::Never && rt != Type::Never {
-                            let text = *op == BinOp::Add && [&lt, &rt].into_iter().any(|t| matches!(t, Type::Str | Type::String));
-                            let hint = if text { "; write `str_push(s, \"text\");` to append, or `format(\"{}{}\", [a, b])` for `String`s" } else { "" };
+                            let hint = if texts > 0 { format!("; write `{}`", texts::template(&[l, r])) } else { String::new() };
                             let before = self.errors.len();
                             self.err(e.span, format!("cannot apply `{}` to `{}` and `{}`{}", op_text(*op), lt, rt, hint));
                             self.explain(before, e, l);
@@ -2237,6 +2242,11 @@ impl<'a> FnCtx<'a> {
                 self.check_hashed(value, &t);
                 return Type::I64;
             }
+            crate::ast::JOIN => return self.joined(args),
+            crate::ast::SHOW => {
+                self.shown(args);
+                return Type::String;
+            }
             "str_new" => return self.string_builtin(name, args, span, &[], Type::String),
             "str_from" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
             "str_push" => return self.string_builtin(name, args, span, &[Type::String, Type::Str], Type::String),
@@ -2267,6 +2277,7 @@ impl<'a> FnCtx<'a> {
                 }
                 let t0 = self.place_expr(&args[0]);
                 self.unify_arg(&t0, &Type::Str, args[0].span, "format template");
+                self.check_layouts(&args[0]);
                 // As with `println`, what is written in the brackets is only read.
                 if let ExprKind::ArrayLit(items) = &args[1].kind {
                     let mut types: Vec<Type> = items.iter().map(|x| self.place_expr(x)).collect();
@@ -3171,6 +3182,9 @@ impl<'a> FnCtx<'a> {
                 }
                 let before = self.errors.len();
                 let vt = self.expr(value);
+                if vt == Type::String && self.errors.len() == before && self.appends(target, value) {
+                    self.rewrites.insert(value as *const Expr as usize, Rewrite::Appended);
+                }
                 if self.keeps_borrow(value, &vt) {
                     self.err(
                         value.span,
@@ -4205,6 +4219,24 @@ fn rewrite_expr(e: &mut Expr, rw: &Changes) {
             Rewrite::Cast(t) => ExprKind::Cast(inner, t.clone()),
             Rewrite::Answer(yes) => ExprKind::Bool(*yes),
             Rewrite::Zero => ExprKind::Int(0),
+            Rewrite::Bare => match inner.kind {
+                ExprKind::Call(_, mut args) => args.swap_remove(0).kind,
+                kind => kind,
+            },
+            Rewrite::Appended => {
+                let span = inner.span;
+                let (name, mut all) = match inner.kind {
+                    ExprKind::Call(name, args) => (name, args),
+                    kind => return e.kind = kind,
+                };
+                if all.len() > 2 {
+                    let more = all.split_off(1);
+                    all.push(Expr { kind: ExprKind::Call(name, more), span });
+                    ExprKind::Call("str_push".to_string(), all)
+                } else {
+                    ExprKind::Call(if all.len() == 2 { "str_push".to_string() } else { name }, all)
+                }
+            }
             Rewrite::Matched => match inner.kind {
                 ExprKind::Value(mut b) => match b.stmts.pop() {
                     Some(Stmt { kind: StmtKind::Match { scrutinee, .. }, .. }) => scrutinee.kind,
@@ -5309,6 +5341,12 @@ pub fn expr_source(e: &Expr) -> String {
         ExprKind::Call(name, args) => {
             if let Some((lang, what)) = Lang::of(name) {
                 return foreign::object_source(lang, what, args);
+            }
+            match (name.as_str(), args.as_slice()) {
+                (crate::ast::JOIN, parts) => return texts::template(&parts.iter().collect::<Vec<_>>()),
+                (crate::ast::SHOW, [x]) => return expr_source(x),
+                (crate::ast::SHOW, [x, Expr { kind: ExprKind::Str(layout), .. }]) => return format!("{}:{}", expr_source(x), layout),
+                _ => {}
             }
             let args: Vec<String> = args.iter().map(expr_source).collect();
             format!("{}({})", name, args.join(", "))

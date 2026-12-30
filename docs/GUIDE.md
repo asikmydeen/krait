@@ -297,7 +297,7 @@ use std::result::Result;
 
 fn check_port(n: i64) -> Result<i64, String> {
     if n < 1 || n > 65535 {
-        return Result::Err(format("bad port {}", [int_to_str(n)]));
+        return Result::Err(f"bad port {n}");
     }
     Result::Ok(n)
 }
@@ -496,7 +496,7 @@ trait Show {
 
 impl Show for Counter {
     fn show(&self) -> String {
-        return format("Counter({})", [int_to_str(self.value)]);
+        return f"Counter({self.value})";
     }
 }
 
@@ -649,7 +649,9 @@ fn main() {
     println(str_upper(s));
     println(str_slice(s, 0, 5));
     println(int_to_str(42));
-    println(format("{} + {} = {}", [int_to_str(1), int_to_str(2), int_to_str(3)]));
+    let (a, b) = (1, 2);
+    println(f"{a} + {b} = {a + b}");                   // the text of any value
+    println(f"[{a:>4}] [{a:04}] [{2.5:.2}] [{"x":^5}]");  // [   1] [0001] [2.50] [  x  ]
     let x = str_parse_float("2.5e-3");
     println(float_to_str(x, 4), float_shortest(x));    // 0.0025 0.0025
 }

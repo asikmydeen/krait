@@ -620,8 +620,32 @@ def gen_if_let_program(rng):
     return "\n".join(lines) + "\n"
 
 
+def gen_pattern_text_program(rng):
+    """Guards, ranges, names for the whole value, patterns in patterns, `let` with a pattern,
+    and `f"..."` with widths."""
+    n = lambda low=-3, high=12: rng.randint(low, high)
+    guard = lambda name: rng.choice(["", "", f" if {name} {rng.choice(['<', '>', '!='])} {n()}", f" if {name} % 2 == {n(0, 1)}"])
+    span = lambda: rng.choice([f"{n(-3, 2)}..={n(3, 9)}", f"..{n()}", f"{n()}..", f"{n(-3, 2)}..{n(3, 9)}", str(n())])
+    layout = lambda: rng.choice(["", ":>6", ":<7", ":^5", ":04", ":*>8", ":3"])
+    shapes = [f"Shape::Dot(Point {{ x: {span()}, y }}){guard('y')} => f\"dot {{y{layout()}}}\",",
+              f"Shape::Dot(p @ Point {{ x: _, y: {span()} }}) => f\"{{p}}!\",",
+              f"Shape::Line(Point {{ x: a, .. }}, Point {{ y: b @ ({span()} | {n(20, 30)}), .. }}){guard('a')} => f\"{{a{layout()}}}|{{b{layout()}}}\",",
+              f"Shape::Named(name, Maybe::Yes(k @ {span()})) => f\"{{name}}-{{k{layout()}}}\",",
+              f"Shape::Named(name, _) if name.len() > {n(0, 3)} => f\"{{name:>5}}{{name.len()}}\","]
+    rng.shuffle(shapes)
+    values = [f"Shape::Dot(Point {{ x: {n()}, y: {n()} }})" for _ in range(4)] + [f"Shape::Line(Point {{ x: {n()}, y: 0 }}, Point {{ x: 1, y: {n()} }})" for _ in range(4)]
+    values += [f"Shape::Named(str_from(\"{rng.choice(['', 'ab', 'name'])}\"), {rng.choice(['Maybe::No', f'Maybe::Yes({n()})'])})" for _ in range(4)]
+    return "\n".join(["mod std;", "use std::result::Maybe;", "struct Point { x: i64, y: i64 }", "enum Shape { Dot(Point), Line(Point, Point), Named(String, Maybe<i64>) }",
+        f"fn step(k: i64) -> i64 {{ match k {{ {span()} if k % 3 == {n(0, 2)} => 1, m @ 0..=5 => m, m if m > {n()} => m / 2, _ => 0 - 1 }} }}",
+        "fn about(s: Shape) -> String {", "    match s {", *("        " + a for a in shapes[: rng.randint(2, 5)]), "        other => f\"other {other}\",", "    }", "}",
+        "fn main() {", *(f"    println(about({v}));" for v in values), "    let mut all = str_new();", f"    for i in {n(-2, 0)}..{n(3, 9)} {{",
+        f"        let (k, Point {{ x, .. }}) = (step(i), Point {{ x: i * {n(1, 5)}, y: i }});",
+        f"        all = f\"{{all}}{{all.len(){layout()}}}{{k}},{{x{layout()}}}\";", "    }", "    println(all, all == \"\");", "}"]) + "\n"
+
+
 TEMPLATES = [
-    (0.12, gen_arith_program),
+    (0.05, gen_pattern_text_program),
+    (0.07, gen_arith_program),
     (0.14, gen_struct_program),
     (0.13, gen_enum_program),
     (0.08, gen_closure_program),

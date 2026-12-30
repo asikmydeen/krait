@@ -11,6 +11,12 @@ pub enum Tok {
     Byte(u8),
     Float(f64),
     Str(String),
+    /// `f"n: {`, with the text in front of the first value. The tokens of the value follow.
+    Text(String),
+    /// `:>5} of {`: what stands behind the `:`, and the text up to the next value or the end.
+    TextNext(String, String),
+    /// The end of an `f"..."`, with all of its source.
+    TextEnd(String),
     /// `/// ...` - documentation for the next item.
     Doc(String),
     /// `//! ...` - documentation for the module.
@@ -98,6 +104,9 @@ impl Tok {
             Tok::Byte(n) => format!("byte `{}`", crate::ast::byte_text(*n)),
             Tok::Float(x) => format!("float `{}`", x),
             Tok::Str(_) => "string literal".to_string(),
+            Tok::Text(_) => "a text with values".to_string(),
+            Tok::TextNext(..) => "the end of a value in an `f\"...\"`".to_string(),
+            Tok::TextEnd(_) => "the end of an `f\"...\"`".to_string(),
             Tok::Doc(_) => "doc comment".to_string(),
             Tok::InnerDoc(_) => "inner doc comment".to_string(),
             Tok::Raw(_) => "code of another language".to_string(),
@@ -176,7 +185,7 @@ impl Tok {
             Tok::AmpEq => "&=",
             Tok::Dot => ".",
             Tok::At => "@",
-            Tok::Ident(_) | Tok::Int(_) | Tok::Byte(_) | Tok::Float(_) | Tok::Str(_) | Tok::Doc(_) | Tok::InnerDoc(_)
+            Tok::Ident(_) | Tok::Int(_) | Tok::Byte(_) | Tok::Float(_) | Tok::Str(_) | Tok::Text(_) | Tok::TextNext(..) | Tok::TextEnd(_) | Tok::Doc(_) | Tok::InnerDoc(_)
             | Tok::Raw(_) | Tok::Eof => "",
         }
     }
@@ -221,6 +230,71 @@ pub fn byte_literal(rest: &[char]) -> Option<(char, usize)> {
     quoted(rest.strip_prefix(&['b'])?).map(|(c, length)| (c, length + 1))
 }
 
+/// Whether `f"` starts at `rest`.
+fn starts_text(rest: &[char]) -> bool {
+    rest.starts_with(&['f', '"'])
+}
+
+/// How many characters the value has that `rest` starts with, up to the `:` or `}` behind it. It
+/// can have texts in it, but no end of a line, so that a forgotten `}` does not take the rest of
+/// the file.
+fn value_length(rest: &[char]) -> Option<usize> {
+    let (mut i, mut open) = (0, 0);
+    while i < rest.len() {
+        let in_word = i > 0 && (rest[i - 1].is_ascii_alphanumeric() || rest[i - 1] == '_');
+        let from = &rest[i..];
+        if let Some((_, length)) = raw_text(from).filter(|_| !in_word) {
+            i += length;
+            continue;
+        }
+        if let Some((_, length)) = byte_literal(from).filter(|_| !in_word) {
+            i += length;
+            continue;
+        }
+        match from {
+            ['\n' | '\r', ..] | ['/', '/', ..] => return None,
+            ['f', '"', ..] if !in_word => {
+                i += 2;
+                while *rest.get(i).filter(|c| !matches!(c, '\n' | '\r'))? != '"' {
+                    match &rest[i..] {
+                        ['{', '{', ..] | ['\\', _, ..] => i += 2,
+                        ['{', ..] => {
+                            i += 1 + value_length(&rest[i + 1..])?;
+                            i += rest[i..].iter().position(|c| *c == '}')? + 1;
+                        }
+                        _ => i += 1,
+                    }
+                }
+            }
+            ['"', ..] => {
+                i += 1;
+                while *rest.get(i).filter(|c| !matches!(c, '\n' | '\r'))? != '"' {
+                    i += 1 + usize::from(rest[i] == '\\');
+                }
+            }
+            [':', ':', ..] => i += 1,
+            ['}' | ':', ..] if open == 0 => return Some(i),
+            ['(' | '[' | '{', ..] => open += 1,
+            [')' | ']' | '}', ..] => open -= usize::from(open > 0),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The character that `\` and `c` stand for in a text.
+fn escaped(c: char) -> Option<char> {
+    Some(match c {
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        '0' => '\0',
+        '\\' | '"' => c,
+        _ => return None,
+    })
+}
+
 /// The lifetime of what never goes away.
 pub const STATIC: &str = "'static";
 
@@ -263,6 +337,8 @@ pub fn lex_with_comments(src: &str, mut comment: impl FnMut(usize, &[char])) -> 
     // After `extern python`: the language whose code the next `{` starts, and how many
     // brackets are open, those of clauses such as `requires { }` too.
     let mut raw: Option<(Lang, usize)> = None;
+    // The `f"..."` that are open: where each starts, and where its value ends.
+    let mut texts: Vec<(usize, usize)> = Vec::new();
 
     macro_rules! bump {
         () => {{
@@ -274,6 +350,82 @@ pub fn lex_with_comments(src: &str, mut comment: impl FnMut(usize, &[char])) -> 
     while i < chars.len() {
         let c = chars[i];
         let start = Span::new(line, col);
+
+        let ends = texts.last().is_some_and(|(_, end)| *end == i);
+        if ends || starts_text(&chars[i..]) {
+            let mut layout = String::new();
+            if ends {
+                if c == ':' {
+                    bump!();
+                    // With `{w}` in it, to say what is wrong with that.
+                    let mut open = 0;
+                    while i < chars.len() && !matches!(chars[i], '"' | '\n' | '\r') && (chars[i] != '}' || open > 0) {
+                        open = open + i32::from(chars[i] == '{') - i32::from(chars[i] == '}');
+                        layout.push(chars[i]);
+                        bump!();
+                    }
+                }
+                if chars.get(i) != Some(&'}') {
+                    errors.push(LexError { span: start, msg: "expected `}` after what stands behind the `:`, as in `{x:>8.2}`".to_string() });
+                    texts.pop();
+                    continue;
+                }
+                bump!();
+            } else {
+                texts.push((i, 0));
+                bump!();
+                bump!();
+            }
+            let (mut text, mut closed, mut value) = (String::new(), false, None);
+            while i < chars.len() && !closed && value.is_none() {
+                let at = Span::new(line, col);
+                match (chars[i], chars.get(i + 1)) {
+                    ('"', _) => closed = true,
+                    ('\\', Some(c)) => {
+                        text.push(escaped(*c).unwrap_or_else(|| {
+                            errors.push(LexError { span: Span::new(line, col + 1), msg: format!("unknown escape sequence `\\{0}`; write `\\\\{0}`", c) });
+                            *c
+                        }));
+                        bump!();
+                    }
+                    ('{', Some('{')) | ('}', Some('}')) => {
+                        text.push(chars[i]);
+                        bump!();
+                    }
+                    ('{', _) => value = Some(value_length(&chars[i + 1..]).map(|length| i + 1 + length)),
+                    ('}', _) => errors.push(LexError { span: at, msg: "unexpected `}` in this text; write `}}` for a brace".to_string() }),
+                    (c, _) => text.push(c),
+                }
+                if value == Some(None) {
+                    let msg = "there is no `}` behind this value; write `{{` for a brace, and all of the value on this line";
+                    errors.push(LexError { span: at, msg: msg.to_string() });
+                }
+                bump!();
+            }
+            let from = texts.last().map_or(i, |(from, _)| *from);
+            out.push(Token { tok: if ends { Tok::TextNext(layout, text) } else { Tok::Text(text) }, span: start });
+            match value {
+                Some(Some(end)) => {
+                    texts.pop();
+                    texts.push((from, end));
+                }
+                Some(None) => {
+                    // What comes after it on this line would only be more errors.
+                    texts.pop();
+                    while i < chars.len() && chars[i] != '\n' {
+                        bump!();
+                    }
+                }
+                None => {
+                    if !closed {
+                        errors.push(LexError { span: start, msg: "unterminated string literal".to_string() });
+                    }
+                    texts.pop();
+                    out.push(Token { tok: Tok::TextEnd(chars[from..i].iter().collect()), span: Span::new(line, col.saturating_sub(1)) });
+                }
+            }
+            continue;
+        }
 
         if c == '\n' || c == ' ' || c == '\t' || c == '\r' {
             bump!();
@@ -499,21 +651,13 @@ pub fn lex_with_comments(src: &str, mut comment: impl FnMut(usize, &[char])) -> 
                         break;
                     }
                     let esc = chars[i];
-                    let decoded = match esc {
-                        'n' => '\n',
-                        't' => '\t',
-                        'r' => '\r',
-                        '0' => '\0',
-                        '\\' => '\\',
-                        '"' => '"',
-                        other => {
-                            errors.push(LexError {
-                                span: Span::new(line, col),
-                                msg: format!("unknown escape sequence `\\{0}`; write `\\\\{0}`, or `r\"...\"` for a text without escapes", other),
-                            });
-                            other
-                        }
-                    };
+                    let decoded = escaped(esc).unwrap_or_else(|| {
+                        errors.push(LexError {
+                            span: Span::new(line, col),
+                            msg: format!("unknown escape sequence `\\{0}`; write `\\\\{0}`, or `r\"...\"` for a text without escapes", esc),
+                        });
+                        esc
+                    });
                     s.push(decoded);
                     bump!();
                     continue;

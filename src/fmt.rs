@@ -1051,6 +1051,20 @@ impl Formatter {
         })
     }
 
+    /// An `f"..."` keeps its form, but that the end of a line in it becomes `\n` as in other texts.
+    fn text_spelling(&self, span: Span) -> String {
+        let mut open = 0;
+        for t in &self.tokens[self.token_at(span)..] {
+            match &t.tok {
+                Tok::Text(_) => open += 1,
+                Tok::TextEnd(source) if open == 1 => return source.replace("\r\n", "\\r\\n").replace('\n', "\\n"),
+                Tok::TextEnd(_) => open -= 1,
+                _ => {}
+            }
+        }
+        String::new()
+    }
+
     /// `r"\d"` keeps its form.
     fn raw_spelling(&self, span: Span, text: &str) -> Option<String> {
         let first = self.source.get(span.line.checked_sub(1)?)?;
@@ -1088,6 +1102,7 @@ impl Formatter {
             ExprKind::Int(n) => (13, self.spelling(e.span, &Tok::Int(*n as i128)).unwrap_or_else(|| n.to_string())),
             ExprKind::Big(n) => (13, self.spelling(e.span, &Tok::Int(*n as i128)).unwrap_or_else(|| n.to_string())),
             ExprKind::Float(x) => (13, self.spelling(e.span, &Tok::Float(*x)).unwrap_or_else(|| format!("{:?}", x))),
+            ExprKind::Call(name, _) if name == JOIN => (13, self.text_spelling(e.span)),
             ExprKind::Str(s) => (13, self.raw_spelling(e.span, s).unwrap_or_else(|| quoted(s))),
             ExprKind::Bool(b) => (13, b.to_string()),
             ExprKind::Var(n) => (13, n.clone()),

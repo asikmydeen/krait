@@ -1,0 +1,21 @@
+// Layouts that the values do not have, values that have no text, and templates of `format`.
+mod std;
+use std::vec::Vec;
+
+struct P { x: i64 }
+
+const NAME: str = f"a";
+
+fn main() {
+    let (n, x, s, p, b) = (1, 2.5, str_from("t"), P { x: 1 }, true);
+    println(f"{n:.2} {p:.1} {s:05} {b:05} {x:.200} {b:.1}");
+    println(f"{unknown}");
+    let v: Vec<i64> = std::vec::empty();
+    let c = |a: i64| -> i64 { a };
+    println(f"{v} {c}");
+    println(format("{:?} {:5d}", [s.clone(), s.clone()]));
+    let short: str = f"{n}";
+    let t = f"{s}";
+    let u = s;
+    println(f"{s}", t, u, short);
+}

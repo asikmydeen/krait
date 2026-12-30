@@ -54,6 +54,7 @@ mod schema;
 mod share;
 mod sugar;
 mod suggest;
+mod text;
 mod timings;
 mod test_cache;
 mod toml;

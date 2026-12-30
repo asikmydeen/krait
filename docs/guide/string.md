@@ -1,7 +1,7 @@
 # Text
 
 `String` owns text. `str` is a view of one: a literal, or a parameter. A `String` can be
-passed as a `str`; the other way is `str_from(s)`. Methods work on both.
+passed as a `str`; the other way is `str_from(s)`.
 
 ```krait
 mod std;
@@ -29,7 +29,7 @@ fn digits(text: str) -> i64 {
 fn main() {
     println(initials("ada king lovelace"), digits("a1b22"));
     let n = 7;
-    println(format("{} of {}", [int_to_str(n), str_from("ten")]));
+    println(f"{n} of ten, {n:>4}, {2.5:.1}");
     let mut parts = Vec::new();
     parts.push(int_to_str(n).pad_left(3, "0"));
     parts.push(str_from("x"));
@@ -51,13 +51,14 @@ fn main() {
     try_to_float() -> Maybe<f64>    "-1.5", "2", ".5", "1e-3"
 
     str_new() -> String             str_from(s: str) -> String
-    str_push(s, part: str);         appends to the variable or field `s`
+    str_push(s, part: str);         appends to `s`
     int_to_str(n: i64) -> String    float_to_str(x: f64, decimals: i64) -> String
     float_shortest(x: f64) -> String    "0.1", "1.5e-7": reads back as x
-    format(template: str, values: [String; N]) -> String    `{}` for each
+    format(template: str, values: [String; N]) -> String    `{}` or `{:>5}` for each
 
 - Lengths and positions count bytes. A `slice` through the middle of a character such as
   `é`, or out of range, stops the program.
-- There is no `s + t`: `str_push`, `format` or `join`. Appending in a loop is fast.
+- `f"{x}"` shows what `println` does; `{x:<8}`, `{x:^8}` and `{n:05}` fill 8 or 5
+  characters, `{x:>8.2}` has 2 decimals, and `{{` is a brace.
+- There is no `s + t`. `str_push` is fast in a loop.
 - A letter from its number: `str_slice("abcdefghijklmnopqrstuvwxyz", i, i + 1)`.
-- `format` has no widths: use `pad_left` and `float_to_str`.

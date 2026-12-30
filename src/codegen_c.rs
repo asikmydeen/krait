@@ -1503,7 +1503,8 @@ static char* krait_signed(char* end, int64_t n) {
 }
 static void krait_put_i64(int64_t n) { char text[24], *end = text + sizeof text, *p = krait_signed(end, n); krait_out(p, (size_t)(end - p)); }
 static void krait_put_u64(uint64_t n) { char text[24], *end = text + sizeof text, *p = krait_digits(end, n); krait_out(p, (size_t)(end - p)); }
-static inline void krait_put_bool(bool b) { if (b) krait_out("true", 4); else krait_out("false", 5); }
+static inline krait_str krait_bool_text(bool b) { return b ? (krait_str){ "true", 4 } : (krait_str){ "false", 5 }; }
+static inline void krait_put_bool(bool b) { krait_put(krait_bool_text(b)); }
 /* `x` with that many decimals, and the length of the text. The host of a library may have
    set a locale with another decimal point. */
 static int krait_f64_text(char* out, size_t room, double x, int decimals) {
@@ -1629,6 +1630,93 @@ static krait_string krait_string_concat(krait_string a, krait_string b) {
     krait_string_drop(b);
     return a;
 }
+/* The `n` texts, one after the other. */
+static krait_string krait_join(int64_t n, const krait_str* parts) {
+    int64_t len = 0;
+    for (int64_t i = 0; i < n; i++) len += parts[i].len;
+    krait_string s = krait_string_alloc(len);
+    for (int64_t i = 0; i < n; i++) {
+        KRAIT_COPY_TEXT(s.ptr + s.len, parts[i].ptr, (size_t)parts[i].len);
+        s.len += parts[i].len;
+    }
+    return s;
+}
+/* How many bytes the first `most` characters of `s` take. */
+static int64_t krait_chars(krait_str s, int64_t most) {
+    int64_t at = 0;
+    for (; at < s.len; at++) {
+        if ((s.ptr[at] & 0xC0) != 0x80 && most-- == 0) break;
+    }
+    return at;
+}
+/* What stands behind the `:` of a value: see src/text.rs. `side` is one of `<^>`, `0` for zeros
+   behind the sign, or `=` where nothing is said. */
+typedef struct { krait_str fill; char side; int64_t width, most; } krait_layout;
+static krait_string krait_laid(krait_string to, krait_str s, krait_layout l) {
+    if (l.most >= 0) s.len = krait_chars(s, l.most);
+    int64_t room = l.width;
+    for (int64_t i = 0; i < s.len && room > 0; i++) room -= (s.ptr[i] & 0xC0) != 0x80;
+    int64_t before = l.side == '>' || l.side == '0' ? room : l.side == '^' ? room / 2 : 0;
+    if (l.side == '0' && s.len > 0 && (*s.ptr == '-' || *s.ptr == '+')) {
+        to = krait_string_push(to, s.ptr++, 1);
+        s.len--;
+    }
+    for (int64_t i = 0; i < before; i++) to = krait_string_push(to, l.fill.ptr, l.fill.len);
+    to = krait_string_push(to, s.ptr, s.len);
+    for (int64_t i = before; i < room; i++) to = krait_string_push(to, l.fill.ptr, l.fill.len);
+    return to;
+}
+/* The same for a text that nobody else has. */
+static krait_string krait_laid_own(krait_string s, krait_layout l) {
+    krait_string to = krait_laid(krait_string_new(), (krait_str){ s.ptr, s.len }, l);
+    krait_string_drop(s);
+    return to;
+}
+static krait_string krait_laid_f64(double x, int decimals, krait_layout l) {
+    char text[512];
+    int n = krait_f64_text(text, sizeof text, x, decimals);
+    return krait_laid(krait_string_new(), (krait_str){ text, n }, l);
+}
+/* The number at `*at`, up to 1000, or -1 if there is none that is allowed. */
+static int64_t krait_layout_number(const char* p, int64_t* at, int64_t n) {
+    int64_t from = *at, value = 0;
+    for (; *at < n && p[*at] >= '0' && p[*at] <= '9'; ++*at) {
+        value = value * 10 + (p[*at] - '0');
+        if (value > 1000) return -1;
+    }
+    return *at == from || (p[from] == '0' && *at - from > 1) ? -1 : value;
+}
+static int64_t krait_utf8_end(const uint8_t* p, int64_t n);
+static bool krait_layout_read(krait_layout* l, const char* p, int64_t n) {
+    *l = (krait_layout){ { " ", 1 }, '=', 0, -1 };
+    int64_t at = 0, first = krait_chars((krait_str){ p, n }, 1);
+#define KRAIT_SIDE(c) ((c) == '<' || (c) == '^' || (c) == '>')
+    if (first < n && KRAIT_SIDE(p[first]) && krait_utf8_end((const uint8_t*)p, first) == first) {
+        l->fill = (krait_str){ p, first };
+        l->side = p[first];
+        at = first + 1;
+    } else if (n > 0 && KRAIT_SIDE(*p)) {
+        l->side = p[at++];
+    } else if (n > 1 && *p == '0') {
+        l->fill = (krait_str){ p, 1 };
+        l->side = p[at++];
+    }
+#undef KRAIT_SIDE
+    if (at < n && p[at] != '.' && (l->width = krait_layout_number(p, &at, n)) <= 0) return false;
+    if (at < n && p[at] == '.') {
+        at++;
+        if ((l->most = krait_layout_number(p, &at, n)) < 0) return false;
+    }
+    return at == n && (l->side != '0' || l->width > 0);
+}
+/* What `krait_put` and the others print, at the end of the text `to`. */
+static void krait_out_to(krait_string* to, const char* p, size_t n) { *to = krait_string_push(*to, p, (int64_t)n); }
+static void krait_put_to(krait_string* to, krait_str s) { krait_out_to(to, s.ptr, (size_t)s.len); }
+static void krait_put_to_i64(krait_string* to, int64_t n) { char text[24], *end = text + sizeof text, *p = krait_signed(end, n); krait_out_to(to, p, (size_t)(end - p)); }
+static void krait_put_to_u64(krait_string* to, uint64_t n) { char text[24], *end = text + sizeof text, *p = krait_digits(end, n); krait_out_to(to, p, (size_t)(end - p)); }
+static void krait_put_to_f64(krait_string* to, double x) { char text[512]; krait_out_to(to, text, (size_t)krait_f64_text(text, sizeof text, x, 6)); }
+static void krait_put_to_bool(krait_string* to, bool b) { krait_put_to(to, krait_bool_text(b)); }
+static void krait_put_to_ptr(krait_string* to, void* p) { char text[32]; krait_out_to(to, text, (size_t)snprintf(text, sizeof text, "%p", p)); }
 static krait_string krait_clone_string(krait_string v) { return krait_string_clone(v); }
 static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = krait_string_new(); }
 "#,
@@ -1663,7 +1751,6 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          }\n\
          /* Whether byte `i` looks like one inside a character. */\n\
          static inline bool krait_continues(krait_str s, int64_t i) { return i < s.len && (s.ptr[i] & 0xC0) == 0x80; }\n\
-         static int64_t krait_utf8_end(const uint8_t* p, int64_t n);\n\
          /* Whether it is inside one: a text that is no UTF-8 has bytes that only look like it. */\n\
          __attribute__((noinline, cold)) static bool krait_inside(krait_str s, int64_t i) {\n\
          \x20   int64_t a = i;\n\
@@ -1806,6 +1893,18 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   for (int64_t i = 0; i + 1 < tmpl.len; i++) {\n\
          \x20       char c = tmpl.ptr[i], next = tmpl.ptr[i + 1];\n\
          \x20       bool twice = next == c && (c == '{' || c == '}');\n\
+         \x20       if (c == '{' && next == ':') {\n\
+         \x20           const char* end = (const char*)memchr(tmpl.ptr + i, '}', (size_t)(tmpl.len - i));\n\
+         \x20           krait_layout l;\n\
+         \x20           if (!end || !krait_layout_read(&l, tmpl.ptr + i + 2, end - (tmpl.ptr + i + 2))) continue;\n\
+         \x20           out = krait_string_push(out, tmpl.ptr + from, i - from);\n\
+         \x20           i = end - tmpl.ptr;\n\
+         \x20           from = i + 1;\n\
+         \x20           if (ai >= n) krait_no_format(out, args, 0, \"format: not enough arguments\", fn, line);\n\
+         \x20           out = krait_laid(out, (krait_str){ args[ai].ptr, args[ai].len }, l);\n\
+         \x20           krait_string_drop(args[ai++]);\n\
+         \x20           continue;\n\
+         \x20       }\n\
          \x20       if (!twice && (c != '{' || next != '}')) continue;\n\
          \x20       /* Of `{{` the first one stays. */\n\
          \x20       out = krait_string_push(out, tmpl.ptr + from, i + twice - from);\n\
@@ -2828,6 +2927,8 @@ pub fn is_pure_builtin(name: &str) -> bool {
             | "str_parse_float"
             | "int_to_str"
             | "float_to_str"
+            | crate::ast::JOIN
+            | crate::ast::SHOW
             | "float_shortest"
             | "format"
             | "buffer_filled"
@@ -2910,8 +3011,9 @@ pub fn mangle(name: &str) -> String {
 }
 
 /// A statement that prints this text.
-fn print_text(s: &str) -> String {
-    format!("        krait_out({}, {});\n", c_string(s), s.len())
+/// C that prints `s`, or puts it at the end of the text `to`.
+fn print_text(s: &str, into: bool) -> String {
+    format!("        {}{}, {});\n", if into { "krait_out_to(to, " } else { "krait_out(" }, c_string(s), s.len())
 }
 
 pub fn c_string(s: &str) -> String {
@@ -3161,7 +3263,7 @@ impl<'a> CGen<'a> {
                 "str_bytes" => crate::check::bytes_type(),
                 "str_positions" => crate::check::positions_type(),
                 "str_new" | "str_from" | "str_from_bytes" | "str_push" | "str_concat" | "str_slice" | "str_raw_slice" | "str_upper" | "str_lower"
-                | "str_trim" | "int_to_str" | "float_to_str" | "float_shortest" => Type::String,
+                | "str_trim" | "int_to_str" | "float_to_str" | "float_shortest" | crate::ast::JOIN | crate::ast::SHOW => Type::String,
                 "cstr_from" | "cstr_from_string" => Type::CStr,
                 "null_ptr" | "ptr_offset" | "ptr_read_ptr" | "buffer_ptr" => Type::Ptr,
                 "ptr_read_i64" => Type::I64,
@@ -4490,6 +4592,7 @@ impl<'a> CGen<'a> {
                         "str_from" | "str_new" | "str_push" | "str_concat" | "str_trim" | "str_upper" | "str_lower" | "str_len" | "str_find" | "str_contains" | "str_eq" | "str_bytes" => true,
                         "len" | "buffer_len" | "buffer_empty" | "int_to_str" | "float_shortest" | "hash" | "clock_ms" | "monotonic_ms" | "arg_count" | "env" => true,
                         "sqrt" | "floor" | "sin" | "cos" | "pow" | "min" | "max" => true,
+                        crate::ast::JOIN | crate::ast::SHOW => true,
                         "float_to_str" => args.len() == 1,
                         "buffer_get" | "buffer_filled" => self.checked.proved_bounds.contains(&key),
                         _ => false,
@@ -5471,6 +5574,22 @@ impl<'a> CGen<'a> {
                 let c = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 Ok(format!("krait_env_var({})", c))
             }
+            crate::ast::JOIN => {
+                let [first, ..] = args else { return Ok("krait_string_new()".to_string()) };
+                // One that is new already is the whole.
+                if args.len() == 1 && matches!(&first.kind, ExprKind::Call(n, _) if n == crate::ast::SHOW) {
+                    return self.owned_expr(first, &Type::String);
+                }
+                let mut parts = Vec::new();
+                for a in args {
+                    parts.push(self.borrowed_str_expr(a)?);
+                }
+                Ok(match parts.as_slice() {
+                    [one] => format!("({{ krait_str __s = {}; krait_string_from(__s.ptr, __s.len); }})", one),
+                    all => format!("krait_join({}, (krait_str[]){{ {} }})", all.len(), all.join(", ")),
+                })
+            }
+            crate::ast::SHOW => self.shown(e, args),
             "str_new" => Ok("krait_string_new()".to_string()),
             "str_from" => {
                 let c = self.borrowed_str_expr(&args[0])?;
@@ -6789,26 +6908,85 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
 
     /// A C expression that prints `code` of type `t` (no newline).
     fn print_stmt(&mut self, t: &Type, code: &str) -> Result<String, String> {
+        self.put(t, code, false)
+    }
+
+    /// The same, or with `into` one that adds it to the text that `to` points to.
+    fn put(&mut self, t: &Type, code: &str, into: bool) -> Result<String, String> {
+        let put = |kind: &str, code: &str| if into { format!("krait_put_to{}(to, {})", kind, code) } else { format!("krait_put{}({})", kind, code) };
         match t {
-            Type::U64 => Ok(format!("krait_put_u64({})", code)),
-            t if t.is_integer() => Ok(format!("krait_put_i64({})", code)),
-            Type::F32 | Type::F64 => Ok(format!("krait_put_f64((double)({}))", code)),
-            Type::Bool => Ok(format!("krait_put_bool({})", code)),
+            Type::U64 => Ok(put("_u64", code)),
+            t if t.is_integer() => Ok(put("_i64", code)),
+            Type::F32 | Type::F64 => Ok(put("_f64", &format!("(double)({})", code))),
+            Type::Bool => Ok(put("_bool", code)),
             Type::Str | Type::String => {
                 let view = self.coerce(code.to_string(), t, &Type::Str);
-                Ok(format!("krait_put({})", view))
+                Ok(put("", &view))
             }
+            Type::CStr if into => Ok(put("", &format!("krait_ptr_read_str((void*)({}).ptr)", code))),
             Type::CStr => Ok(format!("fputs(({}).ptr, stdout)", code)),
+            Type::Ptr if into => Ok(put("_ptr", code)),
             Type::Ptr => Ok(format!("printf(\"%p\", {})", code)),
             Type::Foreign(lang) => Ok(format!("{}_put({})", foreign::prefix(*lang), code)),
             // The code may be a call.
-            Type::Unit => Ok(format!("((void)({}), krait_out(\"()\", 2))", code)),
+            Type::Unit => Ok(format!("((void)({}), {}\"()\", 2))", code, if into { "krait_out_to(to, " } else { "krait_out(" })),
             Type::Array(..) | Type::Named(_) | Type::Tuple(_) | Type::Dyn(_) => {
-                let f = self.render_fn(t)?;
-                Ok(format!("{}({})", f, code))
+                let f = self.render_fn(t, into)?;
+                Ok(format!("{}({}{})", f, if into { "to, " } else { "" }, code))
             }
             other => Err(format!("printing values of type `{}` is not supported by the C backend yet", other)),
         }
+    }
+
+    /// C for the text of a value: see `SHOW`. A view where `is_view` says so.
+    fn shown(&mut self, e: &'a Expr, args: &'a [Expr]) -> Result<String, String> {
+        let t = match self.type_of(&args[0]) {
+            Type::Ref(t, _) => *t,
+            Type::IntLit => Type::I64,
+            t => t,
+        };
+        let layout = args.get(1).and_then(|l| if let ExprKind::Str(l) = &l.kind { crate::text::Layout::parse(l) } else { None });
+        let number = t.is_numeric();
+        let laid = layout.map(|l| {
+            use crate::text::Side;
+            let side = match l.side {
+                Side::Own if number => '>',
+                Side::Own | Side::Left => '<',
+                Side::Middle => '^',
+                Side::Right => '>',
+                Side::Zeros => '0',
+            };
+            let fill = l.fill.to_string();
+            let most = l.most.filter(|_| !number).map_or(-1, |n| n as i64);
+            format!("(krait_layout){{ {{ {}, {} }}, '{}', {}, {} }}", c_string(&fill), fill.len(), side, l.width, most)
+        });
+        // `krait_put_to(to, view)`, or a view that is laid out.
+        let view = match &t {
+            Type::Str | Type::String => Some(self.borrowed_expr(&args[0], Some(&Type::Str))?),
+            Type::Bool => Some(format!("krait_bool_text({})", self.expr(&args[0], Some(&t))?)),
+            Type::U64 => Some(format!("krait_digits_u64((uint64_t[3]){{ 0 }}, {})", self.expr(&args[0], Some(&t))?)),
+            t if t.is_integer() => Some(format!("krait_digits_i64((uint64_t[3]){{ 0 }}, {})", self.expr(&args[0], Some(&Type::I64))?)),
+            _ => None,
+        };
+        let is_view = self.views.contains(&(e as *const Expr as usize));
+        Ok(match (view, laid, &t) {
+            (Some(view), None, _) if is_view => view,
+            (Some(view), None, _) => format!("({{ krait_str __s = {}; krait_string_from(__s.ptr, __s.len); }})", view),
+            (Some(view), Some(laid), _) => format!("krait_laid(krait_string_new(), {}, {})", view, laid),
+            (None, laid, Type::F32 | Type::F64) => {
+                let decimals = layout.and_then(|l| l.most).unwrap_or(6);
+                let x = self.expr(&args[0], Some(&Type::F64))?;
+                match laid.filter(|_| layout.is_some_and(|l| l.width > 0)) {
+                    Some(laid) => format!("krait_laid_f64((double)({}), {}, {})", x, decimals, laid),
+                    None => format!("krait_string_from_f64((double)({}), {})", x, decimals),
+                }
+            }
+            (None, laid, _) => {
+                let code = self.borrowed_expr(&args[0], Some(&t))?;
+                let whole = format!("({{ krait_string __text = krait_string_new(), *to = &__text; {}; __text; }})", self.put(&t, &code, true)?);
+                laid.map_or(whole.clone(), |laid| format!("krait_laid_own({}, {})", whole, laid))
+            }
+        })
     }
 
     fn print_code(&mut self, t: &Type, code: &str, newline: bool) -> Result<String, String> {
@@ -6962,34 +7140,35 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
 
     /// Emits (once) a `void f(T v)` that prints an aggregate the same way the
     /// interpreter renders it, and returns its name.
-    fn render_fn(&mut self, t: &Type) -> Result<String, String> {
-        let name = format!("krait_p_{}", mangle(&t.to_string()));
+    fn render_fn(&mut self, t: &Type, into: bool) -> Result<String, String> {
+        let name = format!("krait_{}_{}", if into { "t" } else { "p" }, mangle(&t.to_string()));
         if !self.emitted_prints.insert(name.clone()) {
             return Ok(name);
         }
         let ct = self.reg.ctype(t);
         // A type may contain itself through a `Buffer`.
-        let _ = writeln!(self.protos, "static void {}({} v);", name, ct);
-        let mut body = format!("static void {}({} v) {{\n", name, ct);
+        let to = if into { "krait_string* to, " } else { "" };
+        let _ = writeln!(self.protos, "static void {}({}{} v);", name, to, ct);
+        let mut body = format!("static void {}({}{} v) {{\n", name, to, ct);
         match t {
             Type::Tuple(items) => {
-                body.push_str(&print_text("("));
+                body.push_str(&print_text("(", into));
                 for (i, it) in items.iter().enumerate() {
                     if i > 0 {
-                        body.push_str(&print_text(", "));
+                        body.push_str(&print_text(", ", into));
                     }
-                    let c = self.print_stmt(it, &format!("v.f{}", i))?;
+                    let c = self.put(it, &format!("v.f{}", i), into)?;
                     let _ = writeln!(body, "    {};", c);
                 }
-                body.push_str(&print_text(")"));
+                body.push_str(&print_text(")", into));
             }
             Type::Array(elem, n) => {
-                body.push_str(&print_text("["));
+                body.push_str(&print_text("[", into));
                 let _ = writeln!(body, "    for (int64_t i = 0; i < {}; i++) {{", n);
-                let _ = write!(body, "    if (i){}", print_text(", "));
-                let elem_code = self.print_stmt(elem, "v.data[i]")?;
+                let _ = write!(body, "    if (i){}", print_text(", ", into));
+                let elem_code = self.put(elem, "v.data[i]", into)?;
                 let _ = writeln!(body, "        {};\n    }}", elem_code);
-                body.push_str(&print_text("]"));
+                body.push_str(&print_text("]", into));
             }
             Type::Dyn(trait_name) => {
                 let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
@@ -6997,7 +7176,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 for (i, ty_name) in impls.iter().enumerate() {
                     let _ = writeln!(body, "    case {}: {{", i);
                     let concrete = type_from_name(ty_name);
-                    let c = self.print_stmt(&concrete, &format!("v.u.f{}", i))?;
+                    let c = self.put(&concrete, &format!("v.u.f{}", i), into)?;
                     let _ = writeln!(body, "        {};", c);
                     body.push_str("        break;\n    }\n");
                 }
@@ -7008,17 +7187,17 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                     body.push_str("    switch (v.tag) {\n");
                     for (vname, payload) in &variants {
                         let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
-                        body.push_str(&print_text(&format!("{}::{}{}", n, vname, if payload.is_empty() { "" } else { "(" })));
+                        body.push_str(&print_text(&format!("{}::{}{}", n, vname, if payload.is_empty() { "" } else { "(" }), into));
                         for (j, pt) in payload.iter().enumerate() {
                             if j > 0 {
-                                body.push_str(&print_text(", "));
+                                body.push_str(&print_text(", ", into));
                             }
                             let access = self.payload_at("v", n, vname, j, pt);
-                            let c = self.print_stmt(pt, &access)?;
+                            let c = self.put(pt, &access, into)?;
                             let _ = writeln!(body, "        {};", c);
                         }
                         if !payload.is_empty() {
-                            body.push_str(&print_text(")"));
+                            body.push_str(&print_text(")", into));
                         }
                         body.push_str("        break;\n    }\n");
                     }
@@ -7026,14 +7205,14 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 } else {
                     let fields = self.checked.structs.get(n).cloned().unwrap_or_default();
                     let raw = self.extern_structs.contains(n);
-                    body.push_str(&print_text(&format!("{} {{ ", n)));
+                    body.push_str(&print_text(&format!("{} {{ ", n), into));
                     for (k, (fname, ft)) in fields.iter().enumerate() {
-                        body.push_str(&print_text(&format!("{}{}: ", if k > 0 { ", " } else { "" }, fname)));
+                        body.push_str(&print_text(&format!("{}{}: ", if k > 0 { ", " } else { "" }, fname), into));
                         let access = format!("v.{}{}", if raw { "" } else { "v_" }, fname);
-                        let c = self.print_stmt(ft, &access)?;
+                        let c = self.put(ft, &access, into)?;
                         let _ = writeln!(body, "    {};", c);
                     }
-                    body.push_str(&print_text(" }"));
+                    body.push_str(&print_text(" }", into));
                 }
             }
             other => return Err(format!("cannot render `{}`", other)),
@@ -8219,6 +8398,7 @@ impl<'a> CGen<'a> {
             ExprKind::Call(name, args) if self.hoist_enabled && !self.hoist_stack.is_empty() && !self.checked.fns.contains_key(name) => match name.as_str() {
                 "str_slice" | "str_raw_slice" | "str_trim" => args.first().is_some_and(|text| self.rests(text)),
                 "int_to_str" => true,
+                crate::ast::SHOW => args.len() == 1 && (self.type_of(&args[0]).is_integer() || self.type_of(&args[0]) == Type::Bool),
                 _ => false,
             },
             _ => false,

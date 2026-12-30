@@ -129,6 +129,8 @@ as in [Python and JavaScript](#python-and-javascript) and [Rust](#rust).
   number, and matches any integer type.
 - `r"..."` is a string without escapes, such as `r"\d+"`. It ends at the first `"`, or with
   `r#"..."#` at the first `"#`, and so on with more `#`.
+- `f"{name}: {n:>5}"` is a text with values in it (§11). `f` before a quote means that and
+  nothing else.
 - Keywords: `fn let mut return if else while for in struct enum match const as requires
   ensures true false break continue trait impl mod use extern`.
 - `loop`, `dyn`, `invariant`, `decreases`, `async`, `await`, `type`, `python`, `js`, `npm`,
@@ -726,6 +728,21 @@ the others. This holds in each place of a tuple: when `x` is a `u8`, `[(0, 1), (
 has the type `[(u8, i64); 2]`, and `[(x, 1), (300, 2)]` is an error, because 300 is no
 `u8`. What nothing decides is an `i64`, in `let t = (0, 1);` as in `let n = 0;`.
 
+`f"{name}: {n:>5} {x:.2}"` is a new `String` with the values in the braces, each as `println` shows it.
+A value is any expression on one line, also with quotes in it. It is only looked at, as by `println`, and the
+values are evaluated from left to right. `{{` and `}}` are braces, and the escapes are those of other
+strings. Behind a `:` stands the layout, `[[fill]<^>][0][width][.n]`:
+
+- `>`, `<` or `^` puts the text on the right, on the left or in the middle of `width` characters. Without
+  one of them numbers are on the right and all others on the left. Longer texts stay as they are. The rest
+  is filled with spaces, or with the character in front: `{x:*^9}`.
+- `0` fills with zeros between the sign and the digits of a number: `{n:05}`.
+- `.n` is the number of decimals of a float, 0 to 100, and the most characters of a text.
+
+A width goes up to 1000 and is written as a number; for one that is computed there is `pad_left`, which counts
+bytes. `format("{:>5}", [s])` has the same layouts for its values, which are texts. There, braces that read as no
+layout stay as they are.
+
 `&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
 by zero and `i64::MIN / -1` are runtime errors.
 
@@ -1058,8 +1075,8 @@ For a byte stream that another program can parse, the registry JSON package's
 
 `print` and `println` take values, not a template. A literal with `{}` in it that
 comes first, with more values after it, is an error, since the braces would be
-printed: write `println(format("{} is {}", [a, b]))`. `format` only reads what is in
-the brackets, as `println` does: `a` and `b` can be used again. A value with a `Vec`, a `Buffer`
+printed: write `println(f"{a} is {b}")`. `format` only reads what is in
+its brackets, as `println` does: `a` and `b` can be used again. A value with a `Vec`, a `Buffer`
 or a function in it cannot be printed; print the elements in a loop.
 
 ### Python and JavaScript
@@ -1502,7 +1519,7 @@ runs to completion (its runtime bookkeeping is freed by the thread itself).
 | `read_line()` | `String` - the next line of stdin without its end, empty also at the end of stdin; runtime error if it cannot be read. `Reader` of `std::io` has a result for each: [STDLIB.md](STDLIB.md#stdio) |
 | `ptr_offset(p, bytes)` `ptr_read_i64(p)` `ptr_read_ptr(p)` `ptr_read_str(p)` | unsafe reads through a `Ptr` |
 | `buffer_ptr(b)` | `Ptr` to a `Buffer`'s first element |
-| `format(template, args)` | `String` - `{}` is replaced in order from an array of `String`; `{{` and `}}` are literal braces |
+| `format(template, args)` | `String` - `{}` is replaced in order from an array of `String`, and `{:>5}` with a layout (§11); `{{` and `}}` are literal braces |
 
 A `String`, or a reference to one, may be passed where a `str` is expected (the
 callee only reads it and cannot store it), so `str_find(s, "x")` and
@@ -1513,7 +1530,7 @@ read-only string builtins (`str_len`, `str_find`, `str_contains`, `str_eq`,
 
 Read-only builtin arguments are borrowed, not moved: `println(s)` and
 `str_len(s)` leave `s` usable, and `&s` there means the same as `s`. `str_push`
-and `str_concat` consume their arguments because they may reallocate. As a
+and `str_concat` consume their arguments because they may reallocate. `f"{a}"` leaves its own. As a
 statement of its own, `str_push(s, t);` means `s = str_push(s, t);`, for a
 variable, field or element `s`; so does `str_push(&mut s, t);`.
 

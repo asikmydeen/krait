@@ -1,0 +1,26 @@
+ann:   -42 3.14
+ann ann 3 ann
+braces {} {-42}, a "quote", a tab	and é
+[  -42] [-42  ] [ -42  ] [-00042] [***-42] [-42]
+[3.141590] [   3.142] [3.1     ] [00003.14] [-0003.14] [3] [3.142] [  inf]
+[ann  ] [  ann] [ ann  ] [→ann→→] [an] [   日本]
+[true  ] [ 200] [ 18446744073709551615] [-9223372036854775808]
+Point { x: 3, w: 1.500000, name: p }|  Shape::Dot|Shape::Named(n, Point { x: 3, w: 1.500000, name: p })       |
+(1, true, t) [1.500000, 2.000000] () [Shape::Dot, Shape::Dot]p
+make q
+found 5 below 7
+    -42<ann>|it|Shape::Dot
+ plain 3 true true
+make one
+make two
+make three
+one   3 three
+found 3 and found 2
+none
+|krait   |    12|    0.50| |a longer name|1234567|  100.00|
+39 <-42> <ann> <Point { x: 3, w: 1.500000, name: p }>
+008-009 009 010
+1 5 5
+ann1 ann2
+   ab|c   |  é  |x|-00012|**ab***|d|{:>5}|e
+  x{"a": 1} {:a b} {

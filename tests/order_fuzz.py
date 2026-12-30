@@ -346,6 +346,7 @@ class Case:
                 lambda: f"both({s()}, {s()})": 3,
                 lambda: f"str_concat({s()}, {s()})": 2,
                 lambda: f"str_from({t()})": 1,
+                lambda: f'f"{{{t()}:>4}}{{{self.int(d)}}}<{{{t()}}}>{{{self.float(d)}:.1}}"': 3,
                 lambda: f"{t()}.slice({i(3)}, {i(3)})": 3,
                 lambda: f"{t()}.trim()": 1,
                 lambda: f"{t()}.replace({t()}, {t()})": 1,

@@ -360,7 +360,7 @@ impl FnCtx<'_> {
     /// `println("{} is {}", 1, 2)` prints the braces: only `format` fills them in.
     pub(super) fn check_template(&mut self, name: &str, args: &[Expr], types: &[Type]) {
         let Some((Expr { kind: ExprKind::Str(text), span }, values)) = args.split_first() else { return };
-        let places = places(text);
+        let places = places(text).len() - 1;
         if places == 0 || values.is_empty() {
             return;
         }
@@ -371,18 +371,26 @@ impl FnCtx<'_> {
     }
 }
 
-/// The call of `format` that puts `values` into the `template`.
+/// The text that has `values` in the places of the `template`, which is `f"..."` for a literal.
 pub(super) fn format_call(template: Option<&Expr>, values: &[Expr], types: &[Type]) -> String {
-    let mut shown: Vec<String> = values.iter().zip(types).map(|(a, t)| as_text(a, t)).collect();
-    let text = match template.map(|t| &t.kind) {
-        Some(ExprKind::Str(text)) if shown.len() < places(text) => {
-            shown.push("...".to_string());
-            format!("{:?}", text)
+    let literal = template.and_then(|t| if let ExprKind::Str(text) = &t.kind { Some(places(text)) } else { None });
+    if let Some(parts) = literal.filter(|parts| parts.len() > values.len()) {
+        let mut out = String::new();
+        for (i, (text, layout)) in parts.iter().enumerate() {
+            out.push_str(&texts::in_quotes(text));
+            match (layout, values.get(i)) {
+                (Some(""), Some(value)) => out.push_str(&texts::in_text(value)),
+                (Some(layout), value) => {
+                    let value = value.map_or("...".to_string(), expr_source);
+                    out.push_str(&format!("{{{}{}{}}}", value, if layout.is_empty() { "" } else { ":" }, layout));
+                }
+                (None, _) => {}
+            }
         }
-        Some(_) => template.map(expr_source).unwrap_or_default(),
-        None => "\"{}\"".to_string(),
-    };
-    format!("format({}, [{}])", text, shown.join(", "))
+        return format!("f\"{}\"", out);
+    }
+    let shown: Vec<String> = values.iter().zip(types).map(|(a, t)| as_text(a, t)).collect();
+    format!("format({}, [{}])", template.map_or("\"{}\"".to_string(), expr_source), shown.join(", "))
 }
 
 /// How to get at a text that C returns.
@@ -404,16 +412,29 @@ pub(super) fn for_c(t: &Type) -> String {
     }
 }
 
-/// How many values `format` puts into a text.
-fn places(text: &str) -> usize {
-    let mut rest = text;
-    let mut count = 0;
-    while let Some(at) = rest.find(['{', '}']) {
-        let pair = rest.get(at..at + 2);
-        count += usize::from(pair == Some("{}"));
-        rest = &rest[at + if matches!(pair, Some("{}" | "{{" | "}}")) { 2 } else { 1 }..];
+/// The texts in a template of `format`, each with the layout of the value behind it, if there is one.
+fn places(template: &str) -> Vec<(String, Option<&str>)> {
+    let (mut out, mut text, mut rest) = (Vec::new(), String::new(), template);
+    while let Some(c) = rest.chars().next() {
+        let layout = rest.strip_prefix('{').and_then(|r| r.split_once('}')).map(|(l, _)| l);
+        let layout = layout.filter(|l| l.is_empty() || l.strip_prefix(':').is_some_and(|l| crate::text::Layout::parse(l).is_some()));
+        match layout {
+            _ if rest.starts_with("{{") || rest.starts_with("}}") => {
+                text.push(c);
+                rest = &rest[2..];
+            }
+            Some(l) => {
+                out.push((std::mem::take(&mut text), Some(l.trim_start_matches(':'))));
+                rest = &rest[l.len() + 2..];
+            }
+            None => {
+                text.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
     }
-    count
+    out.push((text, None));
+    out
 }
 
 /// `e` written as the `String` that `format` wants.

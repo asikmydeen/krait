@@ -421,6 +421,12 @@ pub fn let_pattern<'e>(name: &str, init: &'e Expr) -> Option<(&'e Expr, &'e Matc
     }
 }
 
+/// The builtin that puts its texts into one new `String`, which is what `f"..."` means.
+pub const JOIN: &str = "text.join";
+/// The builtin that gives the text of a value in an `f"..."`: as `println` shows it, or with the
+/// layout that the second argument has. See `text.rs`.
+pub const SHOW: &str = "text.show";
+
 /// What a `Try` binds the payload to; read exactly once.
 pub const TRY_BINDING: &str = "__try";
 
