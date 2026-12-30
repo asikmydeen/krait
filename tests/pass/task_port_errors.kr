@@ -3,7 +3,9 @@ mod std;
 use std::result::{Maybe, Result};
 use std::task::{attempt, finally, pause, Port};
 
-fn say(r: Result<i64, String>) { match r { Result::Ok(x) => println("fine", x), Result::Err(e) => println(e) } }
+// Without the place, which not every error has.
+fn message(e: str) -> String { let at = str_find(e, " ("); if at < 0 { str_from(e) } else { str_slice(e, 0, at) } }
+fn say(r: Result<i64, String>) { match r { Result::Ok(x) => println("fine", x), Result::Err(e) => println(message(e)) } }
 
 fn main() {
     let port: Port<String> = Port::new(2);

@@ -232,6 +232,8 @@ fn fails_as(symbol: &str) -> &'static [&'static str] {
         "krait_task_join" | "krait_task_join_for" => &["deadlock"],
         "krait_task_line_wait" | "krait_port_get" | "krait_port_put" => &["deadlock"],
         "krait_task_check" => &["task"],
+        // C gets the port, and may send what is not of its type.
+        "krait_port_of" => &["type"],
         "krait_read_line" | "krait_stdin_read_all" => &["unsupported"],
         // Two tasks that wait for the same thing at one connection.
         "krait_net_accept" | "krait_net_crowd_accept" | "krait_net_crowd_idle" | "krait_net_read" | "krait_net_take" | "krait_net_write" | "krait_net_send_file"

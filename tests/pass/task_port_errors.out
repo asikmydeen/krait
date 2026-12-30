@@ -1,8 +1,8 @@
-bounds in `main`: index 3 out of bounds for array of length 3 (tests/pass/task_port_errors.kr:16)
+bounds in `main`: index 3 out of bounds for array of length 3
 left the port
-bounds in `main`: index 3 out of bounds for array of length 3 (tests/pass/task_port_errors.kr:22)
+bounds in `main`: index 3 out of bounds for array of length 3
 2
-bounds in `main`: index 3 out of bounds for array of length 3 (tests/pass/task_port_errors.kr:34)
+bounds in `main`: index 3 out of bounds for array of length 3
 the next has kept
 deadlock in `async`: every task waits for another one, so none can go on
 deadlock in `async`: every task waits for another one, so none can go on
