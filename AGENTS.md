@@ -284,7 +284,8 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 `$K` is `target/release/krait`. No test script builds it.
 
 ```sh
-tests/run.sh                     # about 10 min: language, both backends, tools, short random runs
+tests/run.sh NAME..              # only the cases with one of these in their name: 1 s for one program
+tests/run.sh -j 12               # everything: language, both backends, tools, short random runs
 sh tests/compute/suite.sh $K     # 25 s: laws, agent edits, locks, refinements, compute
 cargo test --release --locked    # 27 unit tests: intervals, linear prover, kernel, packages
 ```
@@ -292,10 +293,19 @@ cargo test --release --locked    # 27 unit tests: intervals, linear prover, kern
 - CI runs all three on Linux and macOS, and also `tests/sanitize_check.sh` (Linux),
   `tests/leak_check.sh` (macOS), `formal/`, `tests/fault_test.py` and 16 random tests with new
   seeds. Windows gets a `cargo check --target x86_64-pc-windows-msvc`, which works on every system.
-- `tests/run.sh` has no filter. It prints `FAIL (...)` lines, then what this machine cannot test,
-  then `N/M tests passed`. Work with single cases, and run it once at the end. Start it as
+- The whole of `tests/run.sh` took 25 min with `-j 12` on a Mac with 18 cores that had other work too (one
+  run). One case after the other, version 0.4.0 took 67 min on the Mac of CI and 103 on its Linux, so
+  CI gives each system four machines, one part for each.
+- `tests/run.sh` prints `FAIL (...)` lines, then what this machine cannot test, then `N/M tests
+  passed`. Work with single cases, `tests/run.sh pass/hello.kr`, and run it all once at the end. With
+  `-j` the lines come in the order in which the cases end. `--part I/N` runs one of N parts, as CI
+  does, `--list` prints the names, and `--times FILE` writes how long each case took. Start it as
   `tests/run.sh`: `bash tests/run.sh` in the built-in shell of an agent tool can report a false
   `library: CSV filter from C`.
+- With `-j` each process has its own `KRAIT_CACHE` and folder, and what cannot run beside others has a
+  lane: files with fixed names, clocks, servers, windows. The top of `tests/run.sh` says how a case is
+  written and which lane it needs. On a Mac it takes the lock `/tmp/krait-window.lock` for each window
+  itself, so never start it inside of that lock.
 - Cases with Python need a `python3` with a shared library, and those with JavaScript Node.js 20.12.
 - There is no coverage tool. A fix comes with a case that failed before. A change to the provers
   comes with a longer run of the random tests. After a change to `proof.rs`, also break it on
@@ -315,7 +325,7 @@ cargo test --release --locked    # 27 unit tests: intervals, linear prover, kern
 
 New files in the first five are found by glob. The messages of `tests/fail` programs with other
 languages in them are in `MESSAGES` of `tests/names_test.py`. Checks of reports, policies, `library/`, `gpu/` and
-`recursion/` are written out in `tests/run.sh`.
+`recursion/` are written out in `tests/run.sh`, each behind an `on` with its name.
 
 ```sh
 n=my_case

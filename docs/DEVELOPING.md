@@ -156,7 +156,7 @@ krait/
 ```sh
 cargo build --release                      # builds ./target/release/krait
 ./target/release/krait run file.kr
-tests/run.sh                               # main test suite (needs cc)
+tests/run.sh -j 12                         # main test suite (needs cc), 12 cases at once
 sh tests/compute/suite.sh target/release/krait   # second suite (needs cc, c++, rustc, node)
 python3 benchmarks/bench.py               # benchmark table
 tests/linux_check.sh                      # Linux container check (needs docker)
@@ -775,7 +775,8 @@ headline numbers changed.
 Run these after any change:
 
 ```sh
-tests/run.sh                          # both backends, LSP, fmt, short runs of the fuzzers
+tests/run.sh -j 12                    # both backends, LSP, fmt, short runs of the fuzzers
+tests/run.sh pass/hello.kr            # only the cases with this in their name
 sh tests/compute/suite.sh target/release/krait  # laws, agent edits, locks, refinements, compute
 python3 tests/fuzz.py --runs 100     # more random differential testing
 python3 tests/prove_fuzz.py --runs 100  # more prover soundness fuzzing

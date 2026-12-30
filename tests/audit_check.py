@@ -9,9 +9,11 @@ those files.
 A program that uses the network has that effect, and nothing else that it does not do.
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -108,8 +110,9 @@ def main():
     for folder in [] if files else ["runtime_fail", "native_fail", "pass", "main"]:
         files += sorted((ROOT / "tests" / folder).glob("*.kr"))
     stopped = failed = 0
-    for f in files:
-        result = check(f.relative_to(ROOT) if f.is_absolute() and ROOT in f.parents else f)
+    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+        results = list(pool.map(lambda f: check(f.relative_to(ROOT) if f.is_absolute() and ROOT in f.parents else f), files))
+    for f, result in zip(files, results):
         if result is None:
             continue
         stopped += 1
