@@ -126,9 +126,10 @@ impl<'a> CGen<'a> {
             if others + own == 1 {
                 out.insert(s as *const Stmt as usize);
             }
+            let asked: usize = guards(s).into_iter().map(|e| count(e, names)).sum();
             for inner in blocks(s) {
                 let twice = matches!(s.kind, StmtKind::While { .. }) as usize;
-                self.lone_calls(inner, names, others + twice, out);
+                self.lone_calls(inner, names, others + twice + asked, out);
             }
         }
     }
@@ -451,9 +452,14 @@ pub(super) fn levels(b: &Block, names: &[String]) -> u32 {
 
 /// How many calls of `names` a statement makes at most, a loop counting as two rounds.
 fn most_calls(s: &Stmt, names: &[String]) -> usize {
-    let own: usize = crate::range::stmt_exprs(s).into_iter().map(|e| count(e, names)).sum();
+    let own: usize = crate::range::stmt_exprs(s).into_iter().chain(guards(s)).map(|e| count(e, names)).sum();
     let inner = blocks(s).into_iter().map(|b| b.stmts.iter().map(|s| most_calls(s, names)).sum()).max().unwrap_or(0);
     if matches!(s.kind, StmtKind::While { .. }) { 2 * (own + inner) } else { own + inner }
+}
+
+/// The guards of a `match`: before one arm runs, all of them may.
+fn guards(s: &Stmt) -> Vec<&Expr> {
+    if let StmtKind::Match { arms, .. } = &s.kind { arms.iter().filter_map(MatchArm::guard).collect() } else { Vec::new() }
 }
 
 fn blocks(s: &Stmt) -> Vec<&Block> {

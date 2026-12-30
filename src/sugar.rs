@@ -106,7 +106,7 @@ impl Sugar<'_> {
                 self.expr(e);
                 self.append(s);
             }
-            StmtKind::Give(e) | StmtKind::Return(Some(e)) => self.expr(e),
+            StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) => self.expr(e),
             StmtKind::Assign { target, value } => {
                 self.expr(target);
                 self.expr(value);

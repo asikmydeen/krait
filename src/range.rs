@@ -1769,6 +1769,17 @@ impl Analyzer {
                         let ty = ctx.locals.arms.get(&(key, b.clone())).cloned();
                         arm_st.declare(&b, ty, TOP);
                     }
+                    if let Some(guard) = arm.guard() {
+                        self.visit_expr(guard, &mut arm_st, ctx);
+                        self.refine(&mut arm_st, guard, true);
+                        // The next arm has its turn because this was false.
+                        if matches!(arm.pattern, Pattern::Wildcard) {
+                            self.refine(&mut st, guard, false);
+                        }
+                        let mut writes = Vec::new();
+                        collect_writes_expr(guard, &ctx.mut_params, &mut writes);
+                        writes.iter().for_each(|n| st.havoc(n));
+                    }
                     let mut after = self.exec_block(&arm.body, arm_st, ctx);
                     scope.close(&mut after, ctx);
                     merged = Some(match merged {
@@ -1779,6 +1790,8 @@ impl Analyzer {
                 merged.unwrap_or(st)
             }
             StmtKind::Block(inner) => self.exec_block(inner, st, ctx),
+            // The `match` has looked at it.
+            StmtKind::Guard(_) => st,
             StmtKind::Expr(e) => {
                 self.visit_expr(e, &mut st, ctx);
                 st
@@ -1993,6 +2006,7 @@ pub fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
         StmtKind::Let { init: e, .. }
         | StmtKind::Expr(e)
         | StmtKind::Give(e)
+        | StmtKind::Guard(e)
         | StmtKind::Return(Some(e))
         | StmtKind::If { cond: e, .. }
         | StmtKind::While { cond: e, .. }

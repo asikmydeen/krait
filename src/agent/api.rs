@@ -343,7 +343,7 @@ fn erase_block(b: &mut Block) {
     for s in &mut b.stmts {
         s.span = Span::default();
         match &mut s.kind {
-            StmtKind::Let { init, .. } | StmtKind::Expr(init) | StmtKind::Give(init) => erase_places(init),
+            StmtKind::Let { init, .. } | StmtKind::Expr(init) | StmtKind::Give(init) | StmtKind::Guard(init) => erase_places(init),
             StmtKind::Assign { target, value } => { erase_places(target); erase_places(value); }
             StmtKind::Return(v) => v.iter_mut().for_each(erase_places),
             StmtKind::If { cond, then_block, else_block } => {

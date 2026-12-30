@@ -910,6 +910,8 @@ impl Formatter {
                 self.stmts(&body.stmts, body.span);
                 self.line("}");
             }
+            // Written behind the pattern.
+            StmtKind::Guard(_) => {}
             StmtKind::Break => self.line("break;"),
             StmtKind::Continue => self.line("continue;"),
             StmtKind::Block(b) => self.block(b),
@@ -919,9 +921,12 @@ impl Formatter {
                 self.indent += 1;
                 for arm in arms {
                     self.before(arm.span.line);
-                    let pat = self.pattern(&arm.pattern);
+                    let mut pat = self.pattern(&arm.pattern);
+                    if let Some(guard) = arm.guard() {
+                        pat.push_str(&format!(" if {}", self.expr(guard, 0)));
+                    }
                     // `P => expr,`
-                    if let [Stmt { kind, span }] = arm.body.stmts.as_slice() {
+                    if let [Stmt { kind, span }] = arm.rest() {
                         if arm.body.span == *span && (!self.written(*span, "{") || matches!(kind, StmtKind::Give(_))) {
                             let text = match kind {
                                 StmtKind::Return(None) => Some("return".to_string()),
@@ -939,7 +944,7 @@ impl Formatter {
                     }
                     let from = self.out.len();
                     self.line(&format!("{} => {{", pat));
-                    self.stmts(&arm.body.stmts, arm.body.span);
+                    self.stmts(arm.rest(), arm.body.span);
                     self.line("}");
                     if self.closing(arm.body.span) == arm.span.line {
                         self.join_lines(from);

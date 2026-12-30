@@ -1,0 +1,39 @@
+// A `match` between elements: guards, whose condition is no element.
+mod std;
+use std::result::Maybe;
+use std::ui::Ui;
+
+struct Model { count: Maybe<i64>, limit: i64 }
+enum Msg { Up, Clear }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        match m.count {
+            Maybe::Yes(n) if n > m.limit => text(format("too many: {}", [int_to_str(n)])),
+            Maybe::Yes(n) if n % 2 == 1 => {
+                text("odd")
+                text(int_to_str(n))
+            }
+            Maybe::Yes(n) => text(int_to_str(n)),
+            Maybe::No => {}
+        }
+        button(label = "up", on_click = Msg::Up)
+        button(label = "clear", on_click = Msg::Clear)
+    }
+}
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Up if m.count == Maybe::No => { m.count = Maybe::Yes(0); }
+        Msg::Up => { m.count = Maybe::Yes(m.count.unwrap() + 1); }
+        Msg::Clear => { m.count = Maybe::No; }
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { count: Maybe::No, limit: 2 }, update, view);
+    print(w.show());
+    for i in 0..4 { w.click("up"); print(w.show()); }
+    w.click("clear");
+    print(w.show());
+}

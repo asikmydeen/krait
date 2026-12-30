@@ -249,7 +249,7 @@ impl Parts<'_> {
                 };
                 ok
             }
-            S::Return(Some(e)) | S::Expr(e) | S::Give(e) => self.expr(e, &known),
+            S::Return(Some(e)) | S::Expr(e) | S::Give(e) | S::Guard(e) => self.expr(e, &known),
             S::Assign { target, value } => self.expr(target, &known) && self.expr(value, &known),
             S::Return(None) | S::Break | S::Continue => true,
             S::Block(b) => self.block(b, &known),

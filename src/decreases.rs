@@ -267,7 +267,7 @@ fn continues(b: &mut Block, end: &dyn Fn(Span) -> Stmt) {
                 arms.iter_mut().for_each(|a| continues(&mut a.body, end));
             }
             StmtKind::Block(b) => continues(b, end),
-            StmtKind::While { cond: e, .. } | StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => inside(e),
+            StmtKind::While { cond: e, .. } | StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) => inside(e),
             StmtKind::Assign { target, value } => {
                 inside(target);
                 inside(value);
@@ -296,7 +296,7 @@ pub fn block(b: &mut Block, see: &mut dyn FnMut(&mut Expr)) {
     }
     for s in &mut b.stmts {
         match &mut s.kind {
-            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => deep(e, see),
+            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) => deep(e, see),
             StmtKind::Assign { target, value } => {
                 deep(target, see);
                 deep(value, see);

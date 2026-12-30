@@ -1,0 +1,21 @@
+ask 9
+other 0
+a 0
+large
+other 1
+a 1
+other 2
+a
+ask 1
+b 0
+ask 0
+b 1
+small
+b
+ask 4
+<long> <no> done
+other
+0
+got abc
+bounds in `picks`: index 2 out of bounds for Vec of length 2 (tests/pass/match_tasks.kr:41)
+bounds in `picks`: index 2 out of bounds for Vec of length 2 (tests/pass/match_tasks.kr:40)

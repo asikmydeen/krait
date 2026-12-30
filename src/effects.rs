@@ -257,7 +257,7 @@ fn parts<'e>(e: &'e Expr, see: &mut dyn FnMut(&'e Expr)) {
 pub fn each_expr<'e>(b: &'e Block, see: &mut dyn FnMut(&'e Expr)) {
     for s in &b.stmts {
         match &s.kind {
-            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => parts(e, see),
+            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) => parts(e, see),
             StmtKind::Assign { target, value } => {
                 parts(target, see);
                 parts(value, see);

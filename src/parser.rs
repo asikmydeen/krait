@@ -1008,6 +1008,22 @@ impl Parser {
         Ok(Pattern::Or(alts))
     }
 
+    /// `if c` behind the pattern of an arm.
+    fn parse_guard(&mut self) -> PResult<Option<Stmt>> {
+        let span = self.peek_span();
+        if !self.eat(&Tok::If) {
+            return Ok(None);
+        }
+        let e = self.parse_expr()?;
+        if let Some(t) = e.find_try() {
+            return Err(ParseError { span: t.span, msg: "`?` returns from the function, so a guard cannot use it; use it in the arm, or before the `match`".to_string() });
+        }
+        if let Some(b) = e.values().first() {
+            return Err(ParseError { span: b.span, msg: "a guard cannot contain statements; use a function that returns the value".to_string() });
+        }
+        Ok(Some(Stmt { kind: StmtKind::Guard(e), span }))
+    }
+
     fn parse_single_pattern(&mut self) -> PResult<Pattern> {
         let span = self.peek_span();
         if let Tok::Ident(n) = self.peek().clone() {
@@ -1321,8 +1337,9 @@ impl Parser {
                 while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
                     let arm_span = self.peek_span();
                     let pattern = self.parse_pattern()?;
+                    let guard = self.parse_guard()?;
                     self.expect(Tok::FatArrow)?;
-                    let body = if self.at(&Tok::LBrace) {
+                    let mut body = if self.at(&Tok::LBrace) {
                         self.parse_block()?
                     } else if self.in_ui {
                         let stmt = self.parse_stmt()?;
@@ -1349,6 +1366,7 @@ impl Parser {
                         }
                         Block { stmts: vec![Stmt { kind, span }], span }
                     };
+                    body.stmts.splice(..0, guard);
                     arms.push(MatchArm { pattern, body, span: arm_span });
                     self.eat(&Tok::Comma);
                 }

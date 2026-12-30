@@ -1,0 +1,19 @@
+// An error in a guard has the place of the guard, and what an arm before it bound is given back.
+mod std;
+use std::result::Maybe;
+use std::vec::Vec;
+
+fn pick(m: Maybe<String>, v: &Vec<i64>) -> i64 {
+    match m {
+        Maybe::Yes(s) if s.len() > 9 => 1,
+        Maybe::Yes(s) if v[s.len()] == 0 => 2,
+        _ => 3,
+    }
+}
+
+fn main() {
+    let mut v = std::vec::empty();
+    v.push(0);
+    println(pick(Maybe::Yes(str_from("")), &v));
+    println(pick(Maybe::Yes(str_from("long")), &v));
+}

@@ -13,6 +13,8 @@ mod fork;
 mod gpu;
 #[path = "port.rs"]
 pub mod port;
+#[path = "matches.rs"]
+mod matches;
 
 use crate::ast::*;
 use crate::check::{arith_result, function_of, Checked};
@@ -2705,7 +2707,7 @@ fn collect_calls_block(b: &Block, out: &mut Vec<String>) {
                 collect_calls_expr(target, out);
                 collect_calls_expr(value, out);
             }
-            StmtKind::Expr(e) | StmtKind::Give(e) => collect_calls_expr(e, out),
+            StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) => collect_calls_expr(e, out),
             StmtKind::Return(v) => {
                 if let Some(e) = v {
                     collect_calls_expr(e, out);
@@ -3800,6 +3802,9 @@ impl<'a> CGen<'a> {
                 let st = self.type_of(scrutinee);
                 let scrut = self.borrowed_expr(scrutinee, Some(&st))?;
                 self.match_counter += 1;
+                if !matches::is_switch(arms) {
+                    return self.match_in_turn(&scrut, &if st == Type::IntLit { Type::I64 } else { st }, arms, out);
+                }
                 let tmp = format!("__m_{}", self.match_counter);
                 match &st {
                     Type::Named(n) if self.enums.contains_key(n) => {
@@ -4014,6 +4019,8 @@ impl<'a> CGen<'a> {
                 }
             }
             StmtKind::Block(b) => self.block_into(b, out)?,
+            // `match_in_turn` has looked at it.
+            StmtKind::Guard(_) => {}
         }
         Ok(())
     }
@@ -7416,7 +7423,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
                 }
                 self.count_reads(value, facts);
             }
-            StmtKind::Expr(e) | StmtKind::Give(e) => self.count_reads(e, facts),
+            StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) => self.count_reads(e, facts),
             StmtKind::Return(v) => {
                 facts.control = true;
                 if let Some(e) = v {

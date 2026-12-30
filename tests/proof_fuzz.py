@@ -179,10 +179,41 @@ class Gen:
             out += self.stmt(d, pad)
         return out
 
+    def match(self, d, pad):
+        """What a guard says is known in its arm, and that it was false behind it: until something
+        writes, which a guard can only do with a closure that was lent the variable."""
+        r = self.r
+        v = r.choice(["x", "y", "z", "c", "m"])
+
+        def test():
+            """A condition without statements in it."""
+            while "{" in (c := self.cond()):
+                pass
+            return c
+
+        low, high = r.choice([f"{v} < 0", f"{v} <= 0", f"0 > {v}", test()]), r.choice([f"{v} >= 4", f"{v} > 3", f"{v} >= len(arr)", f"{v} >= buffer_len(g)", test()])
+        inside = r.choice([f"{v} >= 0 && {v} < 4", f"{v} < 4 && {v} > 0", f"{v} >= 0 && {v} < buffer_len(g)", test()])
+        use = lambda: r.choice([f"y = arr[{v}];", f"y = buffer_get(g, {v});", f"y = 9 / {v};", f"arr[{v}] = x;", f"{v} = {self.atom()}; y = arr[{v}];", f"y = {v} + 1;"])
+        arms = [f"{r.choice(['0', '1 | 2', '0 | 3', '_', '_'])} if {test()} => {{ {use()} }}" for _ in range(r.randrange(2))]
+        arms += r.choice([[f"_ if {low} => {{ {use()} }}", f"_ if {high} => {{ {use()} }}"], [f"_ if {inside} => {{ {use()} }}"], [f"_ if {low} || {high} => {{ {use()} }}"]])
+        if r.random() < 0.3:
+            arms.insert(r.randrange(len(arms) + 1), "1 => { x = 7; }")
+        body = [f"{pad}match {v} {{", *(f"{pad}    {a}" for a in arms), f"{pad}    _ => {{ {use()} }}", f"{pad}}}"]
+        if r.random() < 0.8:
+            return body
+        self.names += 1
+        f, w = f"f{self.names}", r.choice([w for w in "xyz" if w != v])
+        # What is lent cannot be used meanwhile, so the arms do without it.
+        arms = [f"{i} if {f}() && {v} {r.choice(['<', '>=', '=='])} {r.choice('ab0')} => {{ {r.choice([f'ok = {f}();', 'c;', ''])} }}" for i in ("_", "0 | 2")[: r.randrange(1, 3)]]
+        lent = [f"{{ let r = &mut {w}; let {f} = || -> bool {{ r = {r.choice(['r + 1', '9', '0 - 1', 'a'])}; r {r.choice('<>')} 2 }};", f"match {v} {{", *arms, "_ => {}", "} }"]
+        return [f"{pad}if {w} >= 0 && {w} < 4 {{ {' '.join(lent)} y = arr[{w}]; }}"]
+
     def stmt(self, d, pad):
         r = self.r
         k = r.random()
         v = r.choice(["x", "y", "x", "y", "z", "m"])
+        if r.random() < 0.12:
+            return self.match(d, pad)
         if r.random() < 0.12:
             # Something known, a write in the same expression or loop, and a use.
             w, o = r.sample(["x", "y"], 2)

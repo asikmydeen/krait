@@ -791,7 +791,7 @@ impl<'a> Mono<'a> {
                     self.mono_types_expr(target);
                     self.mono_types_expr(value);
                 }
-                StmtKind::Expr(e) | StmtKind::Give(e) => self.mono_types_expr(e),
+                StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) => self.mono_types_expr(e),
                 StmtKind::Return(v) => {
                     if let Some(e) = v {
                         self.mono_types_expr(e);
@@ -980,7 +980,7 @@ impl<'a> Mono<'a> {
                     self.expand_expr(target);
                     self.expand_expr(value);
                 }
-                StmtKind::Expr(e) | StmtKind::Give(e) => self.expand_expr(e),
+                StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) => self.expand_expr(e),
                 StmtKind::Return(v) => {
                     if let Some(e) = v {
                         self.expand_expr(e);
@@ -1337,7 +1337,7 @@ fn subst_block(b: &mut Block, subst: &HashMap<String, Type>) {
                 subst_expr(target, subst);
                 subst_expr(value, subst);
             }
-            StmtKind::Expr(e) | StmtKind::Give(e) => subst_expr(e, subst),
+            StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) => subst_expr(e, subst),
             StmtKind::Return(v) => {
                 if let Some(e) = v {
                     subst_expr(e, subst);

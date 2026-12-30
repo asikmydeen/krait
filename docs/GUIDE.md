@@ -258,7 +258,8 @@ fn main() {
 }
 ```
 
-Matching must be exhaustive: every variant, or a `_` arm. Structs, enums and
+A guard, `Shape::Line(n) if n > 9 => ...`, lets the next arm have its turn where it is false.
+Matching must be exhaustive: every variant without a guard, or a `_` arm. Structs, enums and
 arrays print as `[1, 2, 3]`, `Point { x: 1.000000, y: 2.000000 }` and
 `Shape::Line(5)`.
 

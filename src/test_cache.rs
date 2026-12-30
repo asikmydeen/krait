@@ -55,7 +55,7 @@ impl Dependencies<'_> {
                 StmtKind::Assign { target, value } if matches!(&target.kind, ExprKind::Var(n) if locals.contains(n)) => {
                     self.expr(value, &locals, reads, depth)?;
                 }
-                StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => self.expr(e, &locals, reads, depth)?,
+                StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) => self.expr(e, &locals, reads, depth)?,
                 StmtKind::Break | StmtKind::Continue | StmtKind::Return(None) => {}
                 StmtKind::If { cond, then_block, else_block } => {
                     self.expr(cond, &locals, reads, depth)?;

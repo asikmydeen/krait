@@ -1,0 +1,44 @@
+// A guard only looks at values, and an arm with one does not count for "all cases".
+mod std;
+use std::result::Maybe;
+use std::vec::Vec;
+
+enum Color { Red, Green }
+
+fn eats(s: String) -> bool { s.len() > 1 }
+fn grows(v: &mut Vec<i64>) -> bool { v.push(1); true }
+
+fn missing(c: Color, ok: bool) -> i64 {
+    match c {
+        Color::Red => 1,
+        Color::Green if ok => 2,
+    }
+}
+
+fn number(n: i64) -> i64 {
+    match n { 0 => 1, _ if n > 0 => 2 }
+}
+
+fn behind(c: Color, ok: bool) -> i64 {
+    match c {
+        Color::Red => 1,
+        Color::Red if ok => 2,
+        _ => 3,
+    }
+}
+
+fn main() {
+    let mut v = std::vec::empty();
+    v.push(3);
+    let n = 0;
+    let m = Maybe::Yes(str_from("a"));
+    let word = str_from("b");
+    match m {
+        Maybe::Yes(s) if eats(s) => println("gives a part away"),
+        Maybe::No if eats(word) => println("gives a variable away"),
+        _ if grows(&mut v) => println("changes a variable"),
+        _ if n => println("no bool"),
+        _ if n + 1 => println("no bool"),
+        _ => println(missing(Color::Red, true), number(1), behind(Color::Red, true)),
+    }
+}

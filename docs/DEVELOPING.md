@@ -29,7 +29,8 @@ krait/
                         names.rs: what to say about names that do not exist;
                         keeps.rs: whether a closure in a function can keep a text it was lent;
                         port.rs: what can go through a port, and what `on_thread` gets;
-                        foreign.rs: objects of Python and JavaScript, as calls of operations
+                        foreign.rs: objects of Python and JavaScript, as calls of operations;
+                        patterns.rs: what the arms of a `match` say
     range.rs            interval analysis + linear prover: finds facts and contract proofs
     evidence.rs         finds proofs for the checker; reads, writes and prints evidence
     proof.rs            the proof checker: derives obligations, accepts or refuses proofs
@@ -45,6 +46,7 @@ krait/
     glue.rs             the crate that rustc compiles for `extern rust`
     libc.rs             the functions of the C library: their headers and types
     port.rs             the values in ports, in C: what needs their type
+    matches.rs          a `match` that a `switch` in C cannot do
     fork.rs             recursion on several threads (`--parallel`)
     gpu.rs              recursion as a state machine for the GPU (`--gpu`)
     split.rs            one closed form of recursion, for native and compute code
@@ -513,7 +515,7 @@ Params are dropped at the exit.
 - `expr()` / `binary()` / `call()` / `lvalue()`: expressions.
 Notable rewrites:
     `for`/tuple `let` are already gone (parser-desugared); `match` becomes a
-    switch or an if-chain; methods become calls to `Type::method`; `dyn` methods
+    switch or an if-chain, or with guards what `src/matches.rs` writes; methods become calls to `Type::method`; `dyn` methods
     become `krait_vcall_*`; closures become `krait_clo_N` + `krait_env_N`.
 - Ownership/drop machinery: `owns`, `clone_fn`, `drop_fn`, `owned_expr`,
 `emit_drops`, `emit_all_drops`, `emit_scope_end`.
@@ -558,6 +560,9 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
   same symbol otherwise.
 
 ### More of native code
+- `src/matches.rs`: arms that are tried one after the other. A guard is the first statement of the
+  body of its arm (`StmtKind::Guard`), so that all that goes through statements sees it; who runs a
+  `match` asks it before the arm takes anything (`MatchArm::guard`).
 - `src/fork.rs` and `src/gpu.rs` add to `CGen`: versions of recursive functions whose
   calls are tasks (`--parallel`), and a state machine for the GPU ([GPU.md](GPU.md)).
 - `src/share.rs`: `only_reads` decides what threads may share. Trusted as well.

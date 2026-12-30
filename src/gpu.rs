@@ -425,7 +425,7 @@ impl<'a> CGen<'a> {
         match &s.kind {
             StmtKind::Return(_) => true,
             StmtKind::Break | StmtKind::Continue => !in_loop,
-            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) => self.gcuts_expr(l, e),
+            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) => self.gcuts_expr(l, e),
             StmtKind::Assign { target, value } => self.gcuts_expr(l, target) || self.gcuts_expr(l, value),
             StmtKind::If { cond, then_block, else_block } => {
                 self.gcuts_expr(l, cond) || self.gcuts(l, then_block, in_loop) || else_block.as_ref().is_some_and(|b| self.gcuts(l, b, in_loop))
@@ -984,7 +984,7 @@ impl<'a> CGen<'a> {
                 let (es, bs, inner): (Vec<&Expr>, Vec<&Block>, bool) = match &s.kind {
                     StmtKind::Return(_) => return true,
                     StmtKind::Break | StmtKind::Continue => return !in_loop,
-                    StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) => (vec![e], vec![], in_loop),
+                    StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) => (vec![e], vec![], in_loop),
                     StmtKind::Assign { target, value } => (vec![target, value], vec![], in_loop),
                     StmtKind::If { cond, then_block, else_block } => (vec![cond], std::iter::once(then_block).chain(else_block).collect(), in_loop),
                     StmtKind::While { cond, body, .. } => (vec![cond], vec![body], true),
@@ -1374,6 +1374,8 @@ impl<'a> CGen<'a> {
                     self.gput(l, Ins { text: if stop { "break;" } else { "continue;" }.into(), ..Default::default() });
                 }
             }
+            StmtKind::Match { arms, .. } if arms.iter().any(|a| a.guard().is_some()) => return self.gno("a guard in a `match`", s.span),
+            StmtKind::Guard(_) => return self.gno("a guard in a `match`", s.span),
             StmtKind::Match { scrutinee, arms } => {
                 let t = self.type_of(scrutinee);
                 let t = if t == Type::IntLit { Type::I64 } else { t };
@@ -2002,7 +2004,7 @@ fn assigned(b: &Block, out: &mut Vec<String>) {
                 out.extend(root_var(target).map(str::to_string));
                 value.values().into_iter().for_each(|b| assigned(b, out));
             }
-            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => {
+            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) => {
                 lent_by(e, out);
                 e.values().into_iter().for_each(|b| assigned(b, out));
             }

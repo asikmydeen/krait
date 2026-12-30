@@ -80,4 +80,14 @@ fn e4(x: u64, a: i64) { let k: u64 = 9223372036854775807; if !(x <= k) { assert(
 fn f1(t: Tree) { assert(size(&t) > 1, int_to_str(far(&t))); assert(size(&t) > 3, "no"); }
 fn f2(k: i64) { let mut n = 0; assert(k > 3, { n = 7; str_from("no") }); assert(n == 7, "no"); }
 fn f3(k: i64) { assert(k > 3, { assert(k > 100, "no"); str_from("no") }); assert(k > 100, "no"); }
+// A guard that is false says something only where the pattern in front of it took every value.
+fn g1(k: i64, i: i64) { match k { 1 if i < 4 => {} _ => { assert(i >= 4, "no"); } } }
+fn g2(k: i64) { match k { _ if k < 4 => {} _ => {} } assert(k < 4, "no"); }
+fn g3(t: Tree, i: i64) { match t { Tree::Leaf if i < 4 => {} _ => { assert(i >= 4, "no"); } } }
+fn g4(k: i64, i: i64) { match k { _ if k < 4 && i < 4 => {} _ => { assert(i >= 4, "no"); } } }
+fn g5(k: i64) { let mut i = k; match k { _ if i < 4 => { i = 9; assert(i < 4, "no"); } _ => { i = 1; assert(i >= 4, "no"); } } }
+// An arm with a guard is not the last one that counts, though the shape is known.
+fn g6(k: i64) { let t = Tree::Leaf; match t { Tree::Leaf if k > 0 => {} _ => { assert(k > 0, "no"); } } }
+fn picks(t: &Tree, k: i64) -> i64 { match t { Tree::Leaf if k > 0 => 1, _ => 2 } }
+fn g7(k: i64) { assert(picks(&Tree::Leaf, k) == 1, "no"); }
 fn main() {}

@@ -306,6 +306,14 @@ fn area(s: Shape) -> f64 {
   body, or a single expression, `return`, `break` or `continue` followed by `,`.
   Alternatives of an or-pattern must bind the same names with the same
   types.
+- `if c` behind a pattern is a guard: `Shape::Line(n) if n > 9 => "long",`. The arm runs
+  when the pattern fits and `c` is true. Otherwise the next arm has its turn with the same
+  value, so an arm with a guard does not count for "all cases". A guard only looks at
+  values: it uses what the pattern binds and all that is in scope, but does not give a
+  value away, change a variable, contain `?`, or have statements in it. When the
+  alternatives of an or-pattern bind names, the guard is asked for each one that fits.
+  In the arm, and where the pattern takes every value also in the arms behind it, the
+  prover knows what the guard said (`tests/pass/match_facts.kr`).
 - Matching works on enums and on integer, bool, `str` and `String` values.
   Scalar matches must be exhaustive via a `_` arm (a bool is exhausted by
   `true` and `false` together); enum matches must cover every variant or use
@@ -981,7 +989,7 @@ fn f(x: i64) -> i64
   This works for functions like `sorted`: no loops, assignments or effects;
   parameters and result of integers, `bool`, tuples, structs and enums (also by
   `&`); `+ - *`, comparisons, `min`, `max`, `abs`, `if`, `match` and other such
-  functions. If one gets back to itself, it has to take one value apart in every
+  functions, but no guards. If one gets back to itself, it has to take one value apart in every
   call, as in [LAWS.md](LAWS.md). A claim about all of a tree is written as such a
   function; there are no quantifiers. The compiler replaces a call by what the
   definition says as soon as the `match` or `if` in it is decided. Induction comes

@@ -23,6 +23,7 @@
 //!   shorter: what appends to a `String` gives a variable another value.
 //! - A value of an enum, struct or tuple is a term: a variant with its fields, or some
 //!   value. `match` finds out more about one of the second kind.
+//! - A guard is a condition in its arm. Behind an arm that every value fits, it was false.
 //! - A call of a function that `logic.rs` accepts stands for the value that its
 //!   definition gives, the same one for the same arguments. The definition is
 //!   followed as far as facts decide which way it goes, a few steps at a time.
@@ -1592,21 +1593,27 @@ impl<'a> Kernel<'a, '_> {
             StmtKind::Match { scrutinee, arms } => {
                 let seen = self.whole(scrutinee, to);
                 let (depth, facts, dead) = (self.env.len(), self.facts.len(), self.dead);
-                let before = self.env.clone();
+                let mut before = self.env.clone();
                 let mut paths = Vec::new();
                 let mut decided = false;
+                // The guards that were asked before, for a value that fitted in any case.
+                let mut failed: Vec<(Val, Span)> = Vec::new();
                 for arm in arms {
                     self.env = before.clone();
                     self.facts.truncate(facts);
                     self.dead = dead;
+                    for (c, span) in &failed {
+                        self.branch(c, false, *span);
+                    }
                     let key = arm as *const MatchArm as usize;
-                    let mut parts;
+                    let (mut parts, sure);
                     match self.fits(&seen, &arm.pattern, arm.span) {
                         _ if decided => continue,
                         Fits::Never => continue,
-                        Fits::Always(p) => (decided, parts) = (true, p),
-                        Fits::Maybe(p) => parts = p,
+                        Fits::Always(p) => (sure, parts) = (true, p),
+                        Fits::Maybe(p) => (sure, parts) = (matches!(arm.pattern, Pattern::Wildcard), p),
                     }
+                    decided = sure && arm.guard().is_none();
                     for n in arm.pattern.binding_names() {
                         let ty = self.locals.arms.get(&(key, n.clone())).cloned();
                         let owned = !matches!(ty, Some(Type::Ref(..)));
@@ -1614,6 +1621,19 @@ impl<'a> Kernel<'a, '_> {
                         self.declare(&n, ty, v);
                         if let (false, Some(b)) = (owned, self.env.last_mut()) {
                             b.owned = false;
+                        }
+                    }
+                    if let Some(guard) = arm.guard() {
+                        let c = self.whole(guard, to);
+                        self.branch(&c, true, guard.span);
+                        if sure {
+                            failed.push((c, guard.span));
+                        }
+                        // It ran also if another arm is the right one.
+                        let mut w = Names::new();
+                        self.written(guard, &mut w);
+                        for b in before.iter_mut().filter(|b| w.contains(&b.name)) {
+                            b.val = self.any(&b.name, b.ty.as_ref());
                         }
                     }
                     self.block(&arm.body, to);
@@ -1625,6 +1645,8 @@ impl<'a> Kernel<'a, '_> {
                 self.join(paths, facts, place, s.span);
             }
             StmtKind::Block(b) => self.block(b, to),
+            // Read with the `match` it belongs to.
+            StmtKind::Guard(_) => {}
             StmtKind::Break | StmtKind::Continue => {
                 if let (false, Some((depth, facts))) = (self.dead, self.loops.last().map(|l| (l.depth, l.facts))) {
                     let p = self.path(depth, facts);
@@ -1735,6 +1757,7 @@ fn own_exprs(s: &Stmt) -> Vec<&Expr> {
         StmtKind::Let { init: e, .. }
         | StmtKind::Expr(e)
         | StmtKind::Give(e)
+        | StmtKind::Guard(e)
         | StmtKind::Return(Some(e))
         | StmtKind::If { cond: e, .. }
         | StmtKind::While { cond: e, .. }

@@ -111,6 +111,9 @@ main_error_unprintable E_CHECK
 main_maybe E_CHECK
 map_float_key E_CHECK
 map_struct_key E_TYPE_MISMATCH
+match_guard E_CHECK E_DUPLICATE E_NOT_EXHAUSTIVE
+match_guard_block E_SYNTAX
+match_guard_try E_SYNTAX
 method_errors E_SYNTAX
 move_error E_MOVED_VALUE
 move_in_loop E_MOVED_VALUE

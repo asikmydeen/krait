@@ -1,0 +1,37 @@
+// What a `match` tells the prover: `krait contracts` shows each clause here as proved.
+fn at(v: &[i64; 8], i: i64) -> i64
+    ensures { i >= 0 || result == 0 - 1 }
+{
+    match i {
+        _ if i < 0 => 0 - 1,
+        _ if i >= 8 => 0 - 2,
+        _ => v[i],
+    }
+}
+
+fn clamp(n: i64) -> i64
+    ensures { result >= 0 && result <= 100 }
+{
+    match n {
+        _ if n < 0 => 0,
+        _ if n > 100 => 100,
+        _ => n,
+    }
+}
+
+fn share(n: i64, of: i64) -> i64
+    ensures { of != 0 || result == 0 }
+{
+    match n % 2 {
+        0 if of != 0 => n / of,
+        1 if of > 0 => n % of,
+        _ => 0,
+    }
+}
+
+fn main() {
+    let a = [1, 2, 3, 4, 5, 6, 7, 8];
+    println(at(&a, 7), at(&a, 0 - 3), at(&a, 8));
+    println(clamp(0 - 5), clamp(55), clamp(101));
+    println(share(8, 4), share(7, 4), share(7, 0));
+}

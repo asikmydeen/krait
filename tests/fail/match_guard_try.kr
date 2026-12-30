@@ -1,0 +1,13 @@
+mod std;
+use std::result::{Maybe, Result};
+
+fn parse(s: str) -> Result<i64, String> { Result::Ok(str_parse_int(s)) }
+
+fn large(m: Maybe<String>) -> Result<bool, String> {
+    match m {
+        Maybe::Yes(s) if parse(s)? > 5 => Result::Ok(true),
+        _ => Result::Ok(false),
+    }
+}
+
+fn main() { println(large(Maybe::No).unwrap()); }

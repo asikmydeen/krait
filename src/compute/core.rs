@@ -246,7 +246,7 @@ fn unsupported(s: &Stmt, rest: &[Stmt], end: End) -> String {
             "use only `push` and `v[i]` on a local vector".into(),
         ),
         StmtKind::Expr(_) => ("an expression whose value is not used".into(), "remove it".into()),
-        StmtKind::Return(_) | StmtKind::Give(_) | StmtKind::Break | StmtKind::Continue => {
+        StmtKind::Return(_) | StmtKind::Give(_) | StmtKind::Guard(_) | StmtKind::Break | StmtKind::Continue => {
             ("what follows this statement never runs".into(), "remove it".into())
         }
     };

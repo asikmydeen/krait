@@ -637,6 +637,9 @@ pub enum StmtKind {
         scrutinee: Expr,
         arms: Vec<MatchArm>,
     },
+    /// `if c` behind the pattern of an arm, and always the first statement of its body: where `c`
+    /// is false, the arm is left and the next one has its turn. See `MatchArm::guard`.
+    Guard(Expr),
 }
 
 #[derive(Clone, Debug)]
@@ -672,11 +675,40 @@ impl Pattern {
     }
 }
 
+impl Pattern {
+    /// The patterns that this one is short for, in the order in which they are tried: one for
+    /// each way in which the names can get a value. `|` between patterns without names is only
+    /// one test.
+    pub fn ways(&self) -> Vec<Pattern> {
+        match self {
+            Pattern::Or(alts) if !self.binding_names().is_empty() => alts.iter().flat_map(Pattern::ways).collect(),
+            _ => vec![self.clone()],
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MatchArm {
     pub pattern: Pattern,
+    /// It starts with a `StmtKind::Guard` if the arm has one. So all that goes through
+    /// statements sees the condition, with what the pattern binds.
     pub body: Block,
     pub span: Span,
+}
+
+impl MatchArm {
+    /// The condition behind the pattern.
+    pub fn guard(&self) -> Option<&Expr> {
+        match self.body.stmts.first() {
+            Some(Stmt { kind: StmtKind::Guard(e), .. }) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// The body without the guard.
+    pub fn rest(&self) -> &[Stmt] {
+        &self.body.stmts[usize::from(self.guard().is_some())..]
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -938,7 +970,7 @@ fn walk_block(
                 walk_expr(target, bound, out, fields);
                 walk_expr(value, bound, out, fields);
             }
-            StmtKind::Expr(e) | StmtKind::Give(e) => walk_expr(e, bound, out, fields),
+            StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) => walk_expr(e, bound, out, fields),
             StmtKind::Return(v) => {
                 if let Some(e) = v {
                     walk_expr(e, bound, out, fields);

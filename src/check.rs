@@ -11,6 +11,7 @@ mod names;
 mod open;
 mod origin;
 pub mod port;
+mod patterns;
 pub use foreign::Known;
 use open::{applied, owner, pinned, unexpanded};
 
@@ -2532,11 +2533,14 @@ impl<'a> FnCtx<'a> {
         covered: &mut HashSet<String>,
         seen_literals: &mut HashSet<String>,
         has_wildcard: &mut bool,
-        arm_span: Span,
+        arm: &MatchArm,
     ) -> Vec<(String, Type)> {
+        let arm_span = arm.span;
+        // Whether every value with this shape ends in this arm.
+        let takes_all = arm.guard().is_none();
         match pat {
             Pattern::Wildcard => {
-                *has_wildcard = true;
+                *has_wildcard |= takes_all;
                 Vec::new()
             }
             Pattern::Lit(lit) => {
@@ -2544,7 +2548,8 @@ impl<'a> FnCtx<'a> {
                     self.err(arm_span, "a literal pattern cannot match an enum".to_string());
                 }
                 let key = expr_source(lit);
-                if !seen_literals.insert(key.clone()) {
+                let known = if takes_all { !seen_literals.insert(key.clone()) } else { seen_literals.contains(&key) };
+                if known {
                     self.err(arm_span, format!("duplicate match arm for `{}`", key));
                 }
                 let lt = self.expr(lit);
@@ -2596,7 +2601,7 @@ impl<'a> FnCtx<'a> {
                     }
                     None => self.err(arm_span, format!("enum `{}` has no variant `{}`", penum, variant)),
                 }
-                if !covered.insert(variant.clone()) {
+                if if takes_all { !covered.insert(variant.clone()) } else { covered.contains(variant) } {
                     self.err(arm_span, format!("duplicate match arm for `{}`", variant));
                 }
                 out
@@ -2613,7 +2618,7 @@ impl<'a> FnCtx<'a> {
                         covered,
                         seen_literals,
                         has_wildcard,
-                        arm_span,
+                        arm,
                     );
                     match &agreed {
                         None => agreed = Some(bindings),
@@ -3369,6 +3374,10 @@ impl<'a> FnCtx<'a> {
                 self.block(b);
                 always_returns(b)
             }
+            StmtKind::Guard(e) => {
+                self.guard(e);
+                false
+            }
             StmtKind::Match { scrutinee, arms } => {
                 let kept = match &scrutinee.kind {
                     ExprKind::Var(n) if self.lookup(n).is_some_and(|v| v.moved.is_none()) => Some(n),
@@ -3424,7 +3433,7 @@ impl<'a> FnCtx<'a> {
                         &mut covered,
                         &mut seen_literals,
                         &mut has_wildcard,
-                        arm.span,
+                        arm,
                     );
                     // An arm that takes nothing out leaves the value where it is.
                     if let Some(name) = kept.filter(|n| bindings.is_empty() && self.lookup(n).is_some_and(|v| v.moved.is_some())) {
@@ -3830,7 +3839,7 @@ pub fn apply_string_methods(program: &mut Program, methods: &HashMap<usize, &'st
         step_through_lines(b, m);
         for s in &mut b.stmts {
             match &mut s.kind {
-                StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => expr(e, m),
+                StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) => expr(e, m),
                 StmtKind::Assign { target, value } => {
                     expr(target, m);
                     expr(value, m);
@@ -4105,7 +4114,7 @@ pub fn apply_rewrites(program: &mut Program, changes: &Changes) {
 fn rewrite_block(b: &mut Block, rw: &Changes) {
     for s in &mut b.stmts {
         match &mut s.kind {
-            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => rewrite_expr(e, rw),
+            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) => rewrite_expr(e, rw),
             StmtKind::Assign { target, value } => {
                 rewrite_expr(target, rw);
                 rewrite_expr(value, rw);
@@ -5341,7 +5350,7 @@ fn collect_stmt_names(s: &Stmt, out: &mut Vec<String>) {
             collect_expr_names(target, out);
             collect_expr_names(value, out);
         }
-        StmtKind::Expr(e) | StmtKind::Give(e) => collect_expr_names(e, out),
+        StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) => collect_expr_names(e, out),
         StmtKind::Return(v) => {
             if let Some(e) = v {
                 collect_expr_names(e, out);

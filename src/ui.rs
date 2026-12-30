@@ -544,7 +544,7 @@ fn every(b: &Block, f: &mut dyn FnMut(&Expr)) {
     }
     for s in &b.stmts {
         match &s.kind {
-            StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) | StmtKind::Let { init: e, .. } => of(e, f),
+            StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) | StmtKind::Let { init: e, .. } => of(e, f),
             StmtKind::Assign { target, value } => {
                 of(target, f);
                 of(value, f);
@@ -984,7 +984,7 @@ impl Lower {
                 self.expr(target, place);
                 self.expr(value, place);
             }
-            StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => self.expr(e, place),
+            StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) => self.expr(e, place),
             StmtKind::If { cond, then_block, else_block } => {
                 self.expr(cond, place);
                 self.body(then_block, place);
@@ -1260,7 +1260,13 @@ impl Lower {
                 for a in arms {
                     let mut place = place.clone();
                     place.scope.extend(a.pattern.binding_names().into_iter().map(|n| (n, Known::Other)));
+                    // No element, and it stays the first of the statements.
+                    let mut guard = a.guard().is_some().then(|| a.body.stmts.remove(0));
+                    if let Some(Stmt { kind: StmtKind::Guard(e), .. }) = &mut guard {
+                        self.expr(e, &place);
+                    }
                     self.branch(&mut a.body, &slot, &place);
+                    a.body.stmts.splice(..0, guard);
                 }
             }
             _ => self.error(span, "this cannot stand between elements".to_string()),
@@ -1881,7 +1887,7 @@ impl Swap<'_> {
                     self.expr(target);
                     self.expr(value);
                 }
-                StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => self.expr(e),
+                StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) => self.expr(e),
                 StmtKind::If { cond, then_block, else_block } => {
                     self.expr(cond);
                     self.block(then_block);

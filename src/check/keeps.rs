@@ -67,7 +67,7 @@ impl<'a> Flow<'a> {
                         self.taint(target);
                     }
                 }
-                StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => {
+                StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) | StmtKind::Return(Some(e)) => {
                     self.expr(e);
                 }
                 StmtKind::If { cond, then_block, else_block } => {

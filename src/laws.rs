@@ -205,7 +205,7 @@ impl Ends<'_> {
     fn block(&self, block: &Block) -> Result<(), Unending> {
         for (index, stmt) in block.stmts.iter().enumerate() {
             match &stmt.kind {
-                S::Let { init: e, .. } | S::Return(Some(e)) | S::Expr(e) | S::Give(e) => self.expr(e)?,
+                S::Let { init: e, .. } | S::Return(Some(e)) | S::Expr(e) | S::Give(e) | S::Guard(e) => self.expr(e)?,
                 S::Assign { target, value } if matches!(target.kind, E::Var(_)) => self.expr(value)?,
                 S::Return(None) | S::Break | S::Continue => (),
                 S::Block(b) => self.block(b)?,
@@ -313,7 +313,7 @@ fn any_stmt(b: &Block, test: &mut dyn FnMut(&Stmt) -> bool) -> bool {
                 S::While { body, .. } => any_stmt(body, test),
                 S::Block(b) => any_stmt(b, test),
                 S::Match { arms, .. } => arms.iter().any(|a| any_stmt(&a.body, test)),
-                S::Let { init: e, .. } | S::Return(Some(e)) | S::Expr(e) | S::Give(e) | S::Assign { value: e, .. } => {
+                S::Let { init: e, .. } | S::Return(Some(e)) | S::Expr(e) | S::Give(e) | S::Guard(e) | S::Assign { value: e, .. } => {
                     inside(e, test)
                 }
                 _ => false,

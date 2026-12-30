@@ -1,0 +1,141 @@
+// Guards: `P if c => ...`. An arm runs when its pattern fits and `c` is true; otherwise the next
+// one has its turn, with the same value.
+mod std;
+use std::vec::Vec;
+use std::result::{Maybe, Result};
+
+enum Job { Say(String), Add(Vec<i64>, i64), Stop }
+
+fn noisy(name: str, answer: bool) -> bool {
+    println("ask", name);
+    answer
+}
+
+fn size(n: i64) -> str {
+    match n {
+        0 => "none",
+        _ if n < 0 => "negative",
+        1 | 2 | 3 if n != 2 => "odd and small",
+        2 => "two",
+        _ if n > 100 => {
+            let far = n - 100;
+            println("over by", far);
+            "large"
+        }
+        _ => "some",
+    }
+}
+
+fn run(job: Job) -> String {
+    match job {
+        Job::Say(text) if text.len() > 5 => format("long {}", [text]),
+        Job::Say(text) if text == "quiet" => text,
+        Job::Say(text) => {
+            let mut out = text;
+            str_push(out, "!");
+            out
+        }
+        Job::Add(v, n) if v.len() == 0 && noisy("empty", true) => int_to_str(n),
+        Job::Add(v, n) if v[0] == n => {
+            let mut v = v;
+            v.push(n);
+            int_to_str(v.len())
+        }
+        Job::Add(v, _) => int_to_str(v[0]),
+        Job::Stop if noisy("stop", false) => str_from("never"),
+        Job::Stop => str_from("stopped"),
+    }
+}
+
+// The order shows, and an arm that was refused changes nothing.
+fn order(m: Maybe<i64>) -> i64 {
+    match m {
+        Maybe::Yes(n) if noisy("first", n > 10) => 1,
+        Maybe::Yes(n) if noisy("second", n > 5) => 2,
+        Maybe::Yes(n) | Maybe::Yes(n) if noisy("third", n > 5) => 3,
+        Maybe::Yes(_) => 4,
+        Maybe::No if noisy("fourth", true) => 5,
+        Maybe::No => 6,
+    }
+}
+
+fn word(s: str) -> i64 {
+    match s {
+        "a" | "b" if s == "a" => 1,
+        "b" => 2,
+        _ if s.starts_with("b") => 3,
+        _ => 4,
+    }
+}
+
+// What the guard says is known in the arm, and that it was false in the next one.
+fn at(v: &[i64; 8], i: i64) -> i64 {
+    match i {
+        _ if i < 0 => 0 - 1,
+        _ if i >= 8 => 0 - 2,
+        _ => v[i],
+    }
+}
+
+// The value stays where it is if no arm takes something out.
+fn kept(m: Maybe<String>) -> i64 {
+    let n = match m {
+        Maybe::Yes(_) if noisy("kept", false) => 1,
+        Maybe::No => 2,
+        Maybe::Yes(_) => 3,
+    };
+    match m {
+        Maybe::Yes(s) if s.len() == n + 1 => s.len(),
+        _ => n,
+    }
+}
+
+fn first_long(words: &Vec<String>) -> Maybe<String> {
+    for i in 0..words.len() {
+        match words.try_get(i) {
+            Maybe::Yes(w) if w.len() > 3 => return Maybe::Yes(w),
+            Maybe::Yes(w) if w.len() == 0 => break,
+            Maybe::Yes(_) => continue,
+            Maybe::No => {}
+        }
+    }
+    Maybe::No
+}
+
+fn text_of(b: bool, n: i64) -> str {
+    match b {
+        true if n == 0 => "yes, zero",
+        true => "yes",
+        false if n == 0 => "no, zero",
+        false => "no",
+    }
+}
+
+fn main() {
+    for n in [0, 0 - 5, 1, 2, 3, 4, 101] { println(n, size(n)); }
+    println(run(Job::Say(str_from("a longer text"))));
+    println(run(Job::Say(str_from("quiet"))));
+    println(run(Job::Say(str_from("hey"))));
+    let mut v = std::vec::empty();
+    println(run(Job::Add(v.clone(), 7)));
+    v.push(4);
+    println(run(Job::Add(v.clone(), 4)), v.len());
+    println(run(Job::Add(v, 5)));
+    println(run(Job::Stop));
+    println(order(Maybe::Yes(11)), order(Maybe::Yes(6)), order(Maybe::Yes(1)), order(Maybe::No));
+    println(word("a"), word("b"), word("bc"), word("x"));
+    let a = [1, 2, 3, 4, 5, 6, 7, 8];
+    println(at(&a, 0 - 1), at(&a, 3), at(&a, 8));
+    println(kept(Maybe::Yes(str_from("four"))), kept(Maybe::Yes(str_from("five!"))), kept(Maybe::No));
+    let mut words = std::vec::empty();
+    words.push(str_from("ab"));
+    words.push(str_from("abcd"));
+    match first_long(&words) {
+        Maybe::Yes(w) if w == "abcd" => println("found", w),
+        Maybe::Yes(w) => println("other", w),
+        Maybe::No => println("none"),
+    }
+    println(text_of(true, 0), text_of(true, 1), text_of(false, 0), text_of(false, 1));
+    let odd = |n: i64| -> bool { n % 2 == 1 };
+    println(match a[2] { _ if odd(a[2]) => "odd", _ => "even" });
+}

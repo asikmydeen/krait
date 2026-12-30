@@ -1338,13 +1338,32 @@ impl<'a> Walk<'_, '_, 'a> {
             StmtKind::Match { scrutinee, arms } => {
                 let mut value = self.value(scrutinee, env).await?;
                 for arm in arms {
-                    let Some(bindings) = self.with(|it| it.match_pattern(&arm.pattern, &value, env))? else { continue };
+                    let mark = env.mark();
+                    let mut fits = false;
+                    if let Some(guard) = arm.guard() {
+                        for bindings in self.with(|it| it.all_matches(&arm.pattern, &value, env))? {
+                            for (b, v) in bindings {
+                                env.insert(b, v);
+                            }
+                            let temps = self.with(|it| it.own.temps.len());
+                            fits = self.value(guard, env).await? == Value::Bool(true);
+                            self.drop_temps(temps).await?;
+                            if fits {
+                                break;
+                            }
+                            env.rewind(mark);
+                        }
+                    } else if let Some(bindings) = self.with(|it| it.match_pattern(&arm.pattern, &value, env))? {
+                        for (b, v) in bindings {
+                            env.insert(b, v);
+                        }
+                        fits = true;
+                    }
+                    if !fits {
+                        continue;
+                    }
                     if self.waits.parts(s) {
                         take_bound(&mut value, &arm.pattern);
-                    }
-                    let mark = env.mark();
-                    for (b, v) in bindings {
-                        env.insert(b, v);
                     }
                     let flow = self.inner(&arm.body, env).await?;
                     self.let_go(mark, env).await?;
@@ -1353,7 +1372,7 @@ impl<'a> Walk<'_, '_, 'a> {
                 }
                 return Err(self.with(|it| it.no_arm(scrutinee)));
             }
-            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => return self.with(|it| it.exec_stmt(s, env)),
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::Guard(_) => return self.with(|it| it.exec_stmt(s, env)),
         }
         Ok(Flow::Normal)
     }

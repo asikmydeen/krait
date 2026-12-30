@@ -1824,6 +1824,7 @@ if command -v python3 >/dev/null 2>&1; then
     SLOW=1 on "floats as text as Python has them" && check 0 "$(python3 tests/float_model.py --runs 5000 >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "u64 has the values Python predicts" && check 0 "$(python3 tests/u64_model.py --runs 12 >"$TMP/note" 2>&1; echo $?)"
     on "claims that must stay open" && check "$(grep -o 'assert(' tests/proofs_open.kr | wc -l | tr -d ' ') 0" "$("$BIN" contracts tests/proofs_open.kr >"$TMP/note" 2>&1; echo "$(grep -c ' assert .*runtime-checked' "$TMP/note") $(grep -c ' assert .*proved:' "$TMP/note")")"
+    on "what a match tells the prover" && check 0 "$("$BIN" contracts tests/pass/match_facts.kr 2>/dev/null | grep -vc 'proved: interval\|proved: linear')"
     SLOW=1 on "proofs about random data" && check 0 "$(python3 tests/data_fuzz.py --runs 60 >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "proofs of random programs" && check 0 "$(python3 tests/proof_fuzz.py --runs 120 >"$TMP/note" 2>&1; echo $?)"
     if on "evidence: verified from the file" "evidence: adds up without the compiler" "evidence: of another program is refused"; then

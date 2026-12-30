@@ -1514,7 +1514,7 @@ impl<'a> Rewriter<'a, '_> {
                 self.rewrite_expr(target);
                 self.rewrite_expr(value);
             }
-            StmtKind::Expr(e) | StmtKind::Give(e) => self.rewrite_expr(e),
+            StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Guard(e) => self.rewrite_expr(e),
             StmtKind::Return(v) => {
                 if let Some(e) = v {
                     self.rewrite_expr(e);

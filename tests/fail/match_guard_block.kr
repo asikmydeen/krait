@@ -1,0 +1,6 @@
+fn main() {
+    match arg_count() {
+        _ if { println("asked"); true } => println("any"),
+        _ => println("none"),
+    }
+}

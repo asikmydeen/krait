@@ -1555,13 +1555,28 @@ impl<'a> Interp<'a> {
             StmtKind::Match { scrutinee, arms } => {
                 let mut value = self.eval(scrutinee, env)?;
                 for arm in arms {
-                    if let Some(bindings) = self.match_pattern(&arm.pattern, &value, env)? {
-                        if self.waits.parts(s) {
-                            tasks::take_bound(&mut value, &arm.pattern);
+                    let mark = env.mark();
+                    let mut fits = false;
+                    if let Some(guard) = arm.guard() {
+                        for bindings in self.all_matches(&arm.pattern, &value, env)? {
+                            for (b, v) in bindings {
+                                env.insert(b, v);
+                            }
+                            fits = self.eval_quick(guard, env)?.truthy() == Some(true);
+                            if fits {
+                                break;
+                            }
+                            env.rewind(mark);
                         }
-                        let mark = env.mark();
+                    } else if let Some(bindings) = self.match_pattern(&arm.pattern, &value, env)? {
                         for (b, v) in bindings {
                             env.insert(b, v);
+                        }
+                        fits = true;
+                    }
+                    if fits {
+                        if self.waits.parts(s) {
+                            tasks::take_bound(&mut value, &arm.pattern);
                         }
                         let flow = self.exec_block(&arm.body, env);
                         env.rewind(mark);
@@ -1570,6 +1585,8 @@ impl<'a> Interp<'a> {
                 }
                 Err(self.no_arm(scrutinee))
             }
+            // The `match` has looked at it.
+            StmtKind::Guard(_) => Ok(Flow::Normal),
         }
     }
 
@@ -2977,6 +2994,20 @@ impl<'a> Interp<'a> {
             self.assign(place, v, env)?;
         }
         Ok(())
+    }
+
+    /// What `pattern` binds, for each way in which `value` fits: see `Pattern::ways`.
+    fn all_matches(&mut self, pattern: &'a Pattern, value: &Value, env: &mut Env<'a>) -> Result<Vec<Vec<(&'a str, Value)>>, RuntimeError> {
+        match pattern {
+            Pattern::Or(alts) if !pattern.binding_names().is_empty() => {
+                let mut all = Vec::new();
+                for alt in alts {
+                    all.extend(self.all_matches(alt, value, env)?);
+                }
+                Ok(all)
+            }
+            _ => Ok(self.match_pattern(pattern, value, env)?.into_iter().collect()),
+        }
     }
 
     /// Tries to match `pattern` against `value`.

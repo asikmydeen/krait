@@ -42,7 +42,8 @@ element. `if`, `match` and blocks can be values: the branch that runs ends by
 giving the result, or by leaving the expression through `return`, `break` or
 `continue`, in which case nothing after it in the statement is evaluated.
 `match` evaluates the scrutinee once and tries arms in order; the
-first matching arm's block runs.
+first matching arm's block runs. A guard is evaluated each time its pattern
+matches, and where it is false the next arm is tried.
 
 Function calls evaluate the arguments, bind the parameters, check each
 `requires` clause (in checked builds), run the body, check each `ensures`
