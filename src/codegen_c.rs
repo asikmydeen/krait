@@ -7543,11 +7543,11 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             }
             let checks = self.opts.check_contracts || self.opts.bounds_checks;
             let open = checks && matches!(op, BinOp::Add | BinOp::Mul) && shapes.iter().any(|s| !self.checked.proved_arith.contains(&s.key));
-            // One thread may have to run the loop again, so an element must not come from what it was.
-            if open && disjoint_roots.iter().any(|root| facts.index_reads.iter().any(|(r, _)| r == root)) {
-                return None;
-            }
             reductions.push((v.clone(), op, open));
+        }
+        // One thread may have to run the loop again, so an element must not come from what it was.
+        if reductions.iter().any(|(_, _, open)| *open) && disjoint_roots.iter().any(|root| facts.index_reads.iter().any(|(r, _)| r == root)) {
+            return None;
         }
 
         // The bound is evaluated once, so it must not depend on anything the

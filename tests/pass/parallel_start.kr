@@ -31,6 +31,14 @@ fn wave(n: i64, step: i64) -> i64 {
     s
 }
 
+// The sum may have to be computed again, but the elements must not be changed twice.
+fn both(w: &mut Buffer<i64>, n: i64) -> i64 {
+    let mut s = -9223372036854775807;
+    let mut i = 0;
+    while i < n { s = s + i; buffer_set(w, i, buffer_get(w, i) + i); i += 1; }
+    s
+}
+
 fn main() {
     let mut v: Vec<i64> = Vec::new();
     for i in 0..400 { v.push(i); }
@@ -39,4 +47,6 @@ fn main() {
     // In a closure.
     let work = |n: i64| -> i64 { let mut s = 5; let mut i = 0; while i < n { s = s + i; i += 1; } s };
     println(work(100));
+    let mut w = buffer_filled(300, 1);
+    println(both(&mut w, 300), buffer_get(w, 7), buffer_get(w, 299));
 }
