@@ -70,6 +70,10 @@ const STD: &[(&str, &str)] = &[
     ("ui/web", include_str!("../std/ui/web.kr")),
     ("vec", include_str!("../std/vec.kr")),
     ("wire", include_str!("../std/wire.kr")),
+    ("dirs", include_str!("../std/dirs.kr")),
+    ("settings", include_str!("../std/settings.kr")),
+    ("settings_disk", include_str!("../std/settings_disk.kr")),
+    ("settings_page", include_str!("../std/settings_page.kr")),
 ];
 
 /// A file sharing a standard module name can switch between project and std classification
@@ -289,13 +293,17 @@ const STD_PREFIX: &str = "std";
 /// Modules of the library in the compiler that no other module of it uses, and the words by which a
 /// file asks for them: their names, and those of their traits, which need no path. They load when a
 /// file of the program or of a package has one, or every program would wait until they are read.
-const ON_DEMAND: [(&str, &[&str]); 6] = [
+const ON_DEMAND: [(&str, &[&str]); 9] = [
     ("hash", &["std::hash", "sha256"]),
     ("io", &["std::io", "Reader"]),
     ("model", &["model"]),
     ("services", &["services", "Clock", "TextFiles"]),
     ("testing", &["testing"]),
     ("ui", &["ui::", "Ui<", "ui {"]),
+    // `settings` uses the other two.
+    ("dirs", &["dirs", "settings"]),
+    ("settings", &["settings"]),
+    ("settings_place", &["settings"]),
 ];
 /// That of the tree with the crates in it.
 const RUST_PREFIX: &str = "rust";
@@ -646,6 +654,7 @@ impl<'a> Tops<'a> {
         let name = match name {
             "window" if crate::web::is_on() && file.ends_with("std/ui/mod.kr") => "web",
             "link" if crate::web::is_on() && file.ends_with("std/mod.kr") => "link_page",
+            "settings_place" if file.ends_with("std/mod.kr") => if crate::web::is_on() { "settings_page" } else { "settings_disk" },
             _ => name,
         };
         let own = |path| Ok(Found { path, own: true, package });

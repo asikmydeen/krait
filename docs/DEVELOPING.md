@@ -71,17 +71,20 @@ krait/
     registry/           packages: `krait install`, `remove`, `update`, `search`, `publish`
   std/                  the standard library, in Krait itself (mod.kr imports the rest)
     vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr io.kr json.kr task.kr py.kr node.kr
+    dirs.kr, and settings.kr with settings_disk.kr (settings_page.kr for pages)
     net.kr tls.kr http.kr with link.kr (link_page.kr for pages), and wire.kr, which reads HTTP and is proved
   runtime/              C, Metal and CUDA sources that go into the programs built
     blocks.c            memory for small values, where all values stay on one thread
     floats.c            floats as text and text as floats
     positions.c         `str_positions`: which of many bytes are in a set
     files.c             `file_read` in pieces, from files that stay open, and `remove_file`
+    disk.c              files and folders as wholes: `replace`, `copy`, `rename`; src/interp/disk.rs does the same
     input.c             `std::io::Reader`, `read_line` and `stdin_read_all`: one buffer for each input
     task.c              tasks: stacks, who is next, timers and descriptors
     net.c tls.c         sockets, files to send, signals; TLS with the OpenSSL of the system
     web.js              what a page and Node.js give a program for the web: its start, clock, files and the stacks of tasks
     web_net.c web_net.js   requests and WebSockets of a page, in place of the sockets in `net.c`
+    web_store.c web_store.js   what `std::settings` keeps in a page
     foreign.c           what Python and JavaScript have in common
     python.c            CPython, opened when it is first used
     glue.rs rust.c      what Rust and Krait hand each other, on both sides
@@ -121,6 +124,7 @@ krait/
     fuzz.py *_fuzz.py *_model.py   random programs, see "What each harness checks"
     test_clock.h        time that passes only while every task waits, for task_fuzz.py
     web/tasks.py        programs with tasks as a page runs them, in Node.js, against native code
+    web/files.py        settings and files of a page, in Node.js with a storage that is a file
     web/ui.py           programs with `ui { }` as pages in Chrome, against `std::ui::test`
     web/net.py          requests, WebSockets and caches of a page in Node.js and Chrome, against native code
     web/ui_classes.py   random classes of Tailwind in such a page, against Tailwind's own CSS
@@ -135,6 +139,7 @@ krait/
     names_test.py       what wrong names and uses that disagree are answered with
     net_test.py net/    sockets, TLS, web server and clients against those of Python
     stream_test.py      files, stdin and pipes piece by piece, and the memory for a large log
+    files_test.py       folders and settings of a program, and what a crash leaves of them
     audit_check.py      every run-time error the tests hit must be listed by `krait audit`
     linux_check.sh      compiles and runs the generated C on Linux (docker)
     leak_check.sh       runs every pass program under macOS leaks --atExit
@@ -902,6 +907,10 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   threads read, and when a file is closed, which the test finds out by writing to it. At last the
   date tool of `benchmarks/packages` with a small and a large log: the same output as with the whole file in
   memory, in no more memory for the large one, and not much slower.
+- **`tests/files_test.py`**: programs with `std::dirs`, `std::settings` and `std::fs`, interpreted and native, each in a home folder of its
+  own. It looks at the rights of what they make, reads random settings and spoiled ones and compares with `json` of Python, and ends programs in
+  the middle of `save`: native ones after each step of it, with a header that turns that function of C into a `kill`, both with a disk that
+  takes only half of the file, and both at any moment. The old or the new settings have to be there, all of them.
 - **`tests/order_fuzz.py`**: random statements in which several parts fail, each in a way of its own, or
   print something. Both backends have to stop with the same error at the same place, one statement for each
   run of a program and all of them inside of `attempt`. On a Mac it finds less than on Linux with x86-64,

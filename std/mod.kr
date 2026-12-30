@@ -20,3 +20,6 @@ mod link;
 mod wire;
 mod py;
 mod node;
+mod dirs;
+mod settings;
+mod settings_place;

@@ -2,7 +2,7 @@
 
 Krait looks like Rust. Here is what differs, and the library with exact signatures. Other Rust
 gets an error that says what to write. `krait guide TOPIC` has more on `vec`, `string`, `map`,
-`set`, `io`, `async` (tasks), `ui` (windows, pages), `ffi` (call C), `lib` (for C and Python),
+`set`, `io`, `async` (tasks), `ui` (windows, pages), `app`, `ffi` (call C), `lib` (for C and Python),
 `registry` (packages `json`, `csv`, `args`, `dates`, `sqlite`), `packages` (of Python, npm and
 Rust), `contracts`, `gpu` and `compute`.
 

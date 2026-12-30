@@ -99,6 +99,7 @@ export async function start(source, ...more) {
   if (waits && !('Suspending' in WebAssembly)) return failed(NEEDS);
   if (waits) for (const name of ['switch', 'wait']) imports[name] = new WebAssembly.Suspending(imports[name]);
   Object.assign(imports, ...others);
+  if (waits) for (const name in imports) if (imports[name].waits) imports[name] = new WebAssembly.Suspending(imports[name]);
   const system = wasi(host, data, bytes, exit, part => { error = (error + read.decode(part)).slice(-4000); });
   const instance = await WebAssembly.instantiate(module, {
     krait_web: imports,
@@ -251,6 +252,9 @@ function wasi(host, data, bytes, exit, told) {
       return 0;
     },
     fd_fdstat_set_flags: () => 0,
+    fd_sync: () => 0,
+    // A file can have any path, so each folder is there.
+    path_create_directory: () => 0,
     fd_filestat_get(fd, to) {
       const file = open.get(fd);
       return file ? stat(to, 4, file.data.length) : fd < 3 ? stat(to, 2, 0) : fd === 3 ? stat(to, 3, 0) : BAD_FILE;
@@ -262,6 +266,15 @@ function wasi(host, data, bytes, exit, told) {
       return found ? stat(to, 4, found.length) : path === '' || path === '.' ? stat(to, 3, 0) : NO_FILE;
     },
     path_unlink_file(fd, at, length) { const path = name(at, length); return host.files.delete(path) || host.files.delete('/' + path) ? 0 : NO_FILE; },
+    path_rename(fd, at, length, to, toAt, toLength) {
+      const old = [name(at, length)].map(p => host.files.has(p) ? p : '/' + p)[0], data = host.files.get(old);
+      if (!data) return NO_FILE;
+      const path = name(toAt, toLength), now = host.files.has('/' + path) ? '/' + path : path;
+      host.files.delete(old);
+      host.files.set(now, data);
+      host.onwrite(now);
+      return 0;
+    },
     path_open(fd, follow, at, length, how, rights, inherited, flags, to) {
       const path = name(at, length), found = find(path);
       if (!found && !(how & 1)) return NO_FILE;

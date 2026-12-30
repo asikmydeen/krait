@@ -14,6 +14,7 @@ use std::ffi::OsString;
 use std::rc::Rc;
 use std::io::Write;
 
+mod disk;
 mod input;
 pub mod tasks;
 
@@ -586,7 +587,7 @@ fn render_format(tmpl: &[u8], args: &[&[u8]]) -> Result<Vec<u8>, &'static str> {
 #[cfg(unix)]
 /// Whether `call_extern` or `Interp::input` has an implementation of this C function.
 pub fn knows_extern(symbol: &str) -> bool {
-    symbol.starts_with("krait_input_") || matches!(symbol, "krait_dir_entries" | "krait_app_folder")
+    symbol.starts_with("krait_input_") || symbol.starts_with("krait_disk_") || matches!(symbol, "krait_dir_entries" | "krait_app_folder")
         || matches!(
             symbol,
             "atan2" | "hypot" | "cbrt" | "exp" | "log" | "log10" | "ceil" | "round" | "trunc" | "fmod" | "copysign" | "fmin" | "fmax" | "atoi"
@@ -618,6 +619,7 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Value> {
     if symbol == "krait_app_folder" {
         return Some(text(Vec::new()));
     }
+    if symbol.starts_with("krait_disk_") { return disk::call(symbol, args); }
     let num = |i: usize| -> Option<f64> {
         match args.get(i) {
             Some(Value::Int(n)) => Some(*n as f64),

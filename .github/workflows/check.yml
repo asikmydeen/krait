@@ -121,6 +121,7 @@ jobs:
           tar xf sdk.tgz
           echo "WASI_SDK_PATH=$PWD/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"
       - run: python3 -B tests/web/tasks.py target/release/krait
+      - run: python3 -B tests/web/files.py target/release/krait
       - run: python3 -B tests/task_fuzz.py --runs 300 --web --seed ${{ github.run_number }}000
       - run: python3 -B tests/web/ui.py target/release/krait
       - run: python3 -B tests/web/ui_classes.py target/release/krait --runs 300

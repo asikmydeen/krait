@@ -1,0 +1,20 @@
+//! Where `std::settings` keeps its text: a file that only the user can read, in the folder for what the user has chosen.
+//! A page has `settings_page.kr` in its place.
+
+use std::result::Result;
+
+fn file_of(app: str) -> Result<String, String> { Result::Ok(std::path::join(std::dirs::config_place(app)?, "settings.json")) }
+
+/// Nothing where none was written yet.
+fn read(app: str) -> Result<String, String> {
+    let file = file_of(app)?;
+    if is_file(file) { std::fs::read(file) } else { Result::Ok(str_new()) }
+}
+
+fn write(app: str, text: str) -> Result<(), String> { std::fs::replace_private(std::path::join(std::dirs::config(app)?, "settings.json"), text) }
+
+/// Keeps what cannot be read, for whoever wants to repair it.
+fn put_aside(app: str) -> Result<(), String> {
+    let file = file_of(app)?;
+    std::fs::rename(file, format("{}.broken", [file.clone()]))
+}

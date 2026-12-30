@@ -1,0 +1,289 @@
+//! What a program remembers from one start to the next: one file with JSON, `settings.json` in `std::dirs::config(app)`,
+//! or the storage of the browser for a page.
+//!
+//!   let mut s = std::settings::open("Afterglow");
+//!   let volume = s.get_int("volume").unwrap_or(80);
+//!   s.set_int("volume", 65);
+//!   s.save()?;
+
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+/// Each value is there as JSON, also one of a kind that no function here gives, so `save` writes it again as it was.
+struct Settings {
+    app: String,
+    names: Vec<String>,
+    values: Vec<String>,
+    /// What was wrong when they were read, or nothing. There are no values then.
+    problem: String,
+    /// Whether that was in the text itself. `save` puts that aside before it writes another one.
+    is_broken: bool,
+}
+
+/// The settings of the program with this name. Without any so far there are no values, and what cannot be read
+/// is in `problem`: a program starts all the same.
+fn open(app: str) -> Settings {
+    let mut s = Settings { app: str_from(app), names: Vec::new(), values: Vec::new(), problem: str_new(), is_broken: false };
+    match std::settings_place::read(app) {
+        Result::Ok(text) => {
+            if text != "" && !s.take(text) {
+                s.names.clear();
+                s.values.clear();
+                s.is_broken = true;
+                s.problem = format("the settings of {} are no object of JSON", [str_from(app)]);
+            }
+        }
+        Result::Err(why) => { s.problem = why; }
+    }
+    s
+}
+
+impl Settings {
+    /// A text, or a number, `true` or `false` as it is written. A list or an object is none.
+    fn get(&self, name: str) -> Maybe<String> {
+        let value = self.json(name);
+        if value.starts_with("\"") { return Maybe::Yes(text_of(value)); }
+        if value == "" || value == "null" || value.starts_with("[") || value.starts_with("{") { Maybe::No } else { Maybe::Yes(value) }
+    }
+
+    /// A whole number that fits. For anything else there is none, and so it is with the next ones.
+    fn get_int(&self, name: str) -> Maybe<i64> { self.json(name).try_to_int() }
+
+    fn get_float(&self, name: str) -> Maybe<f64> { self.json(name).try_to_float() }
+
+    fn get_bool(&self, name: str) -> Maybe<bool> {
+        let value = self.json(name);
+        if value == "true" { Maybe::Yes(true) } else if value == "false" { Maybe::Yes(false) } else { Maybe::No }
+    }
+
+    /// A list in which all are texts.
+    fn get_list(&self, name: str) -> Maybe<Vec<String>> {
+        let value = self.json(name);
+        if !value.starts_with("[") { return Maybe::No; }
+        let mut out: Vec<String> = Vec::new();
+        let mut i = std::json::skip_ws(value, 1);
+        while !std::json::is_byte(value, i, b']') {
+            if !std::json::is_byte(value, i, b'"') { return Maybe::No; }
+            let end = past_text(value, i);
+            out.push(text_of(str_raw_slice(value, i, end)));
+            i = std::json::skip_ws(value, end);
+            if std::json::is_byte(value, i, b',') { i = std::json::skip_ws(value, i + 1); }
+        }
+        Maybe::Yes(out)
+    }
+
+    fn set(&mut self, name: str, value: str) { self.put(name, quoted(value)); }
+
+    fn set_int(&mut self, name: str, value: i64) { self.put(name, int_to_str(value)); }
+
+    /// JSON has no infinite number and no NaN, so these are not there when they are read.
+    fn set_float(&mut self, name: str, value: f64) { self.put(name, if value - value == 0.0 { float_shortest(value) } else { str_from("null") }); }
+
+    fn set_bool(&mut self, name: str, value: bool) { self.put(name, str_from(if value { "true" } else { "false" })); }
+
+    fn set_list(&mut self, name: str, values: &Vec<String>) {
+        let mut all: Vec<String> = Vec::new();
+        for v in values { all.push(quoted(v)); }
+        self.put(name, format("[{}]", [all.join(", ")]));
+    }
+
+    fn remove(&mut self, name: str) {
+        let i = self.place_of(name);
+        if i >= 0 { self.names.remove(i); self.values.remove(i); }
+    }
+
+    /// Writes all of them. If the program ends meanwhile, those from before are still there.
+    fn save(&mut self) -> Result<(), String> {
+        if self.is_broken { std::settings_place::put_aside(self.app)?; self.is_broken = false; }
+        let mut text = str_from("{");
+        for i in 0..self.names.len() {
+            str_push(text, if i == 0 { "\n  " } else { ",\n  " });
+            str_push(text, quoted(self.names[i]));
+            str_push(text, ": ");
+            str_push(text, self.values[i]);
+        }
+        str_push(text, if self.names.is_empty() { "}\n" } else { "\n}\n" });
+        std::settings_place::write(self.app, text)
+    }
+
+    fn place_of(&self, name: str) -> i64 {
+        for i in 0..self.names.len() { if self.names[i] == name { return i; } }
+        -1
+    }
+
+    fn json(&self, name: str) -> String {
+        let i = self.place_of(name);
+        if i < 0 { str_new() } else { self.values[i].clone() }
+    }
+
+    fn put(&mut self, name: str, value: String) {
+        let i = self.place_of(name);
+        if i >= 0 { self.values[i] = value; } else { self.names.push(str_from(name)); self.values.push(value); }
+    }
+
+    /// Reads all of `text`, and says whether it is one object of JSON.
+    fn take(&mut self, text: str) -> bool {
+        let mut i = std::json::skip_ws(text, 0);
+        if !std::json::is_byte(text, i, b'{') { return false; }
+        i = std::json::skip_ws(text, i + 1);
+        while !std::json::is_byte(text, i, b'}') {
+            let end = past_text(text, i);
+            if end < 0 { return false; }
+            let name = text_of(str_raw_slice(text, i, end));
+            i = std::json::skip_ws(text, end);
+            if !std::json::is_byte(text, i, b':') { return false; }
+            i = std::json::skip_ws(text, i + 1);
+            let after = past_value(text, i, 0);
+            if after < 0 { return false; }
+            self.put(name, str_raw_slice(text, i, after));
+            i = std::json::skip_ws(text, after);
+            if std::json::is_byte(text, i, b',') {
+                i = std::json::skip_ws(text, i + 1);
+                if std::json::is_byte(text, i, b'}') { return false; }
+            } else if !std::json::is_byte(text, i, b'}') { return false; }
+        }
+        std::json::skip_ws(text, i + 1) == text.len()
+    }
+}
+
+/// How deep lists and objects can be in each other.
+const DEEPEST: i64 = 200;
+
+/// Where the value ends that begins at `i`, or -1 if there is none.
+fn past_value(s: str, i: i64, depth: i64) -> i64 {
+    if std::json::is_byte(s, i, b'"') { return past_text(s, i); }
+    let is_list = std::json::is_byte(s, i, b'[');
+    if !is_list && !std::json::is_byte(s, i, b'{') {
+        let mut end = i;
+        while end < s.len() && !ends_word(str_byte(s, end)) { end += 1; }
+        let word = str_raw_slice(s, i, end);
+        return if word == "true" || word == "false" || word == "null" || std::json::number(word) { end } else { -1 };
+    }
+    if depth == DEEPEST { return -1; }
+    let close = if is_list { b']' } else { b'}' };
+    let mut at = std::json::skip_ws(s, i + 1);
+    if std::json::is_byte(s, at, close) { return at + 1; }
+    loop {
+        if !is_list {
+            at = past_text(s, at);
+            if at < 0 { return -1; }
+            at = std::json::skip_ws(s, at);
+            if !std::json::is_byte(s, at, b':') { return -1; }
+            at = std::json::skip_ws(s, at + 1);
+        }
+        at = past_value(s, at, depth + 1);
+        if at < 0 { return -1; }
+        at = std::json::skip_ws(s, at);
+        if std::json::is_byte(s, at, close) { return at + 1; }
+        if !std::json::is_byte(s, at, b',') { return -1; }
+        at = std::json::skip_ws(s, at + 1);
+    }
+}
+
+fn ends_word(b: u8) -> bool { b == b',' || b == b']' || b == b'}' || std::json::is_ws(b) }
+
+/// The same for a text with its quotes.
+fn past_text(s: str, i: i64) -> i64 {
+    if !std::json::is_byte(s, i, b'"') { return -1; }
+    let mut at = i + 1;
+    while at < s.len() {
+        let c = str_byte(s, at);
+        if c == b'"' { return at + 1; }
+        if c < 32 { return -1; }
+        if c == b'\\' {
+            at += 1;
+            if at >= s.len() { return -1; }
+            let short = str_byte(s, at);
+            if short == b'u' {
+                if code_at(s, at + 1) < 0 { return -1; }
+                at += 4;
+            } else if at_sign(short) < 0 { return -1; }
+        }
+        at += 1;
+    }
+    -1
+}
+
+/// What a letter after a `\` stands for, or -1.
+fn at_sign(b: u8) -> i64 {
+    match b {
+        34 => 34,
+        92 => 92,
+        47 => 47,
+        98 => 8,
+        102 => 12,
+        110 => 10,
+        114 => 13,
+        116 => 9,
+        _ => -1,
+    }
+}
+
+/// The number in the four digits at `i`, or -1.
+fn code_at(s: str, i: i64) -> i64 {
+    if i + 4 > s.len() { return -1; }
+    let mut n = 0;
+    for k in i..i + 4 {
+        let b = str_byte(s, k) as i64;
+        let digit = if b >= 48 && b <= 57 { b - 48 } else if b >= 97 && b <= 102 { b - 87 } else if b >= 65 && b <= 70 { b - 55 } else { return -1; };
+        n = n * 16 + digit;
+    }
+    n
+}
+
+/// What is in a text of JSON, for which `past_text` has an end.
+fn text_of(quoted: str) -> String {
+    let mut out = str_new();
+    let mut start = 1;
+    let mut at = str_find(quoted, "\\");
+    while at >= 0 {
+        str_push(out, str_raw_slice(quoted, start, at));
+        let short = str_byte(quoted, at + 1);
+        start = at + 2;
+        if short == b'u' {
+            let mut code = code_at(quoted, start);
+            start += 4;
+            // A sign beyond the first 65,536 is written as two halves. One alone is no sign.
+            if code >= 0xd800 && code < 0xdc00 && std::json::is_byte(quoted, start, b'\\') && std::json::is_byte(quoted, start + 1, b'u') {
+                let low = code_at(quoted, start + 2);
+                if low >= 0xdc00 && low < 0xe000 { code = 0x10000 + (code - 0xd800) * 1024 + low - 0xdc00; start += 6; }
+            }
+            push_sign(&mut out, if code >= 0xd800 && code < 0xe000 { 0xfffd } else { code });
+        } else { push_sign(&mut out, at_sign(short)); }
+        at = str_find(quoted, "\\", start);
+    }
+    str_push(out, str_raw_slice(quoted, start, quoted.len() - 1));
+    out
+}
+
+/// The sign with this number as UTF-8.
+fn push_sign(out: &mut String, code: i64) {
+    let count = if code < 0x80 { 1 } else if code < 0x800 { 2 } else if code < 0x10000 { 3 } else { 4 };
+    let bytes: Buffer<u8> = buffer_filled(4, 0);
+    let mut left = code;
+    let mut i = count - 1;
+    while i > 0 { buffer_set(bytes, i, (128 + left % 64) as u8); left = left / 64; i -= 1; }
+    buffer_set(bytes, 0, ((if count == 1 { 0 } else if count == 2 { 192 } else if count == 3 { 224 } else { 240 }) + left) as u8);
+    str_push(out, str_from_bytes(bytes, count));
+}
+
+/// A text with its quotes. Bytes that are no UTF-8, which the name of a file can have, stay as they are.
+fn quoted(s: str) -> String {
+    let mut out = str_from("\"");
+    let mut start = 0;
+    for i in 0..s.len() {
+        let b = str_byte(s, i);
+        if b >= 32 && b != b'"' && b != b'\\' { continue; }
+        str_push(out, str_raw_slice(s, start, i));
+        start = i + 1;
+        let short = std::json::escaped(b);
+        str_push(out, "\\");
+        if short != "" { str_push(out, short); continue; }
+        let digits = "0123456789abcdef";
+        str_push(out, if b < 16 { "u000" } else { "u001" });
+        str_push(out, digits.slice(b as i64 % 16, b as i64 % 16 + 1));
+    }
+    str_push(out, str_raw_slice(s, start, s.len()));
+    str_push(out, "\"");
+    out
+}

@@ -774,6 +774,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push_str(include_str!("../runtime/app.c"));
         out.push('\n');
     }
+    if mentions("krait_disk_") {
+        out.push_str(DISK);
+        out.push('\n');
+    }
     if mentions("krait_file_part(") || mentions("krait_remove_file(") {
         out.push_str(FILES);
         out.push('\n');
@@ -801,6 +805,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     }
     if tls {
         out.push_str(TLS);
+        out.push('\n');
+    }
+    if mentions("krait_store_") {
+        out.push_str(PAGE_STORE);
         out.push('\n');
     }
     let has_window = mentions("krait_win_");
@@ -2926,6 +2934,7 @@ fn abi_ctype(t: &Type) -> String {
 const BLOCKS: &str = include_str!("../runtime/blocks.c");
 const FLOATS: &str = include_str!("../runtime/floats.c");
 const DIRECTORY: &str = include_str!("../runtime/directory.c");
+const DISK: &str = include_str!("../runtime/disk.c");
 const FILES: &str = include_str!("../runtime/files.c");
 const INPUT: &str = include_str!("../runtime/input.c");
 const POSITIONS: &str = include_str!("../runtime/positions.c");
@@ -2934,6 +2943,8 @@ const NET: &str = include_str!("../runtime/net.c");
 const TLS: &str = include_str!("../runtime/tls.c");
 /// What `NET` does not have for a page. Its other half is `runtime/web_net.js`.
 const PAGE_NET: &str = include_str!("../runtime/web_net.c");
+/// Of a page, for `std::settings`. Its other half is `runtime/web_store.js`.
+const PAGE_STORE: &str = include_str!("../runtime/web_store.c");
 const UI: &str = include_str!("../runtime/ui.c");
 /// The same for a page, whose other half is `runtime/web_ui.js`.
 const PAGE: &str = include_str!("../runtime/web_ui.c");
@@ -2942,13 +2953,13 @@ pub const WINDOW: &str = include_str!("../runtime/window.c");
 
 /// `c` without the parts of the runtime of which `audit` knows what they do.
 pub fn without_runtimes(c: &str) -> String {
-    [TASKS, INPUT, DIRECTORY, NET, PAGE_NET, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
+    [TASKS, INPUT, DIRECTORY, DISK, NET, PAGE_NET, PAGE_STORE, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
 }
 
 /// Whether a C function comes with the runtime, in the file that calls it. Such a function
 /// can also take a `str` or a `&mut String`, and return a `String`.
 pub fn in_runtime(symbol: &str) -> bool {
-    ["krait_input_", "krait_ui_", "krait_win_", "krait_page_", "krait_app_"].iter().any(|p| symbol.starts_with(p)) || symbol == "krait_dir_entries" || on_tasks(symbol)
+    ["krait_input_", "krait_disk_", "krait_store_", "krait_app_", "krait_ui_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p)) || symbol == "krait_dir_entries" || on_tasks(symbol)
 }
 
 /// Whether it needs `task.c`, too.

@@ -1052,6 +1052,74 @@ takes, and the most memory that it has, with a log of each size
 |---|---|
 | `read_lines(path: str) -> Vec<String>` | all lines of a file at once, as `lines()` gives them |
 | `write_lines(path: str, lines: &Vec<String>) -> bool` | write the lines, each with `\n` after it |
+| `read(path: str) -> Result<String, String>` | all of a file that may be missing or not for everybody, where `file_read` would stop the program |
+| `replace(path: str, bytes: str) -> Result<(), String>` | write a file so that it has either all of `bytes` or what was in it before |
+| `replace_private(path: str, bytes: str) -> Result<(), String>` | the same for a file that only the user can read |
+| `copy(from: str, to: str) -> Result<(), String>` | copy a file of any size |
+| `rename(from: str, to: str) -> Result<(), String>` | give a file or a folder another name on the same disk. A file with that name is gone then |
+| `create_dirs(path: str) -> Result<(), String>` | make the folder and all around it that are not there. One that is there is fine |
+| `create_private_dirs(path: str) -> Result<(), String>` | the same, and nobody else can look into those that it makes |
+| `modified(path: str) -> i64` | when it was changed last, in milliseconds as `clock_ms` counts them, or -1 when it is not there |
+
+`read_dir` is with the [builtins for files](#os-files-process). An error has the name and the reason of the system:
+`cannot write /etc/x: Permission denied (os error 13)`.
+
+- `replace` and `copy` write a new file in the same folder and move it into place. So nobody ever reads half of it, and
+  a program that is killed meanwhile leaves the old file, and perhaps a file `.krait-PID-N` next to it. `replace` waits until all of it is on
+  the disk, which can take some milliseconds. `copy` does not.
+- A file that was there keeps its rights, and a link still leads to it. A copy of a file has the rights of that file, as with `cp`. Who has
+  the old file open goes on reading it. What is no file on a disk, such as `/dev/null`, is refused.
+- In a page, files are in memory until it closes. All folders are there, and `modified` is 0.
+
+## `std::dirs`
+
+Where a program keeps what is its own, and where the user keeps things. `app` is the name of the program.
+
+| Function | macOS | Linux |
+|---|---|---|
+| `data(app: str) -> Result<String, String>` | `~/Library/Application Support/APP` | `$XDG_DATA_HOME/APP`, or `~/.local/share/APP` |
+| `cache(app: str) -> Result<String, String>` | `~/Library/Caches/APP` | `$XDG_CACHE_HOME/APP`, or `~/.cache/APP` |
+| `config(app: str) -> Result<String, String>` | the same as `data` | `$XDG_CONFIG_HOME/APP`, or `~/.config/APP` |
+| `music() -> Result<String, String>` | `~/Music` | what `user-dirs.dirs` says, or `~/Music` |
+| `downloads() -> Result<String, String>` | `~/Downloads` | what `user-dirs.dirs` says, or `~/Downloads` |
+
+The first three make the folder, with the rights `0700`. One that is there keeps its rights. The other two need not be there. An error is that
+`HOME` is not set, that the folder cannot be made, or a name with a `/` in it. A page has no such folders, so it is an error of the
+compiler there: it has `std::settings`.
+
+## `std::settings`
+
+What a program remembers from one start to the next: `settings.json` in `std::dirs::config(app)`, with the rights `0600`.
+
+```krait
+mod std;
+
+fn main() -> std::result::Result<(), String> {
+    let mut s = std::settings::open("Afterglow");
+    let volume = s.get_int("volume").unwrap_or(80);
+    s.set_int("volume", volume - 5);
+    s.set("theme", "dark");
+    s.save()
+}
+```
+
+| Function | Meaning |
+|---|---|
+| `open(app: str) -> Settings` | reads them. Without a file there are no values |
+| `get(name: str) -> Maybe<String>` | a text, or a number, `true` or `false` as it is written |
+| `get_int`, `get_float`, `get_bool`, `get_list` | the value if it is of that kind: `Maybe<i64>`, `Maybe<f64>`, `Maybe<bool>`, and `Maybe<Vec<String>>` for a list of texts |
+| `set(name: str, value: str)` | a text |
+| `set_int`, `set_float`, `set_bool`, `set_list(name: str, values: &Vec<String>)` | the same for the others. An infinite number or a NaN is not there when it is read |
+| `remove(name: str)` | the value is gone |
+| `save() -> Result<(), String>` | writes all of them with `std::fs::replace_private` |
+
+- Nothing is written before `save`. If the program ends in the middle of it, the settings from before are still there.
+- A program starts whatever is in the file. If that cannot be read, there are no values, and `s.problem` says why. What is no object of
+  JSON goes to `settings.json.broken` when `save` writes a new one.
+- Values that the program does not know stay as they are, also lists and objects.
+- Two programs that write the same settings do not see each other: the last one counts.
+- In a page they are in the `localStorage` of the browser, which all pages of a server share. The user can clear it, and `save` is an error
+  where the browser keeps nothing.
 
 ## `std::json`
 

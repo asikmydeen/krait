@@ -47,6 +47,7 @@ pub fn keep(looks: Looks) {
 const HOST: &str = include_str!("../runtime/web.js");
 const UI: &str = include_str!("../runtime/web_ui.js");
 const NET: &str = include_str!("../runtime/web_net.js");
+const STORE: &str = include_str!("../runtime/web_store.js");
 const CSS: &str = include_str!("../runtime/web.css");
 
 /// Writes the folder `out` for the program with this C.
@@ -67,7 +68,7 @@ pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Resu
             images.push((path.as_str(), mark));
         }
     }
-    let script = script(&looks, &images, &wasm, c.contains("\nstatic void krait_page_open("), c.contains("\nstatic krait_net* krait_net_page(void)"));
+    let script = script(&looks, &images, &wasm, c.contains("\nstatic void krait_page_open("), c.contains("\nstatic krait_net* krait_net_page(void)"), c.contains("\nstatic krait_string krait_store_read("));
     let css = small_css(CSS) + &looks.css;
     put(&folder.join("app.js"), script.as_bytes())?;
     put(&folder.join("app.css"), css.as_bytes())?;
@@ -114,11 +115,13 @@ fn page(title: &str, css: &str, wasm: &str, script: &str) -> String {
     )
 }
 
-fn script(looks: &Looks, images: &[(&str, String)], wasm: &str, has_ui: bool, has_net: bool) -> String {
+fn script(looks: &Looks, images: &[(&str, String)], wasm: &str, has_ui: bool, has_net: bool, has_store: bool) -> String {
     let mut out = small_js(HOST);
-    let net = if has_net { out += &small_js(NET); ",net" } else { "" };
+    let mut more = String::new();
+    if has_net { out += &small_js(NET); more += ",net"; }
+    if has_store { out += &small_js(STORE); more += ",store"; }
     if !has_ui {
-        return out + &format!("start(fetch(new URL(\"app.wasm?v={}\",import.meta.url)){})\n", wasm, net);
+        return out + &format!("start(fetch(new URL(\"app.wasm?v={}\",import.meta.url)){})\n", wasm, more);
     }
     let text = crate::json_str;
     let list = |all: Vec<String>| format!("[{}]", all.join(","));
@@ -128,7 +131,7 @@ fn script(looks: &Looks, images: &[(&str, String)], wasm: &str, has_ui: bool, ha
     out + &format!(
         "start(fetch(new URL(\"app.wasm?v={}\",import.meta.url)),page({{absolute:{},placed:{},choices:{{{}}},icons:{},images:{{{}}},keys:{}}}){})\n",
         wasm, list(looks.absolute.iter().map(|c| text(c)).collect()), list(looks.placed.iter().map(|c| text(c)).collect()), choices.join(","), list(looks.icons.iter().map(|(size, inside)| pair(size, inside)).collect()),
-        images.iter().map(|(path, mark)| format!("{}:{}", text(path), text(mark))).collect::<Vec<_>>().join(","), looks.has_keys, net
+        images.iter().map(|(path, mark)| format!("{}:{}", text(path), text(mark))).collect::<Vec<_>>().join(","), looks.has_keys, more
     )
 }
 

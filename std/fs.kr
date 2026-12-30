@@ -25,3 +25,57 @@ fn read_dir(path: str) -> std::result::Result<std::vec::Vec<String>, String> {
     entries.pop();
     std::result::Result::Ok(entries)
 }
+
+extern fn krait_disk_create_dirs(path: str, is_own: bool) -> String;
+extern fn krait_disk_rename(from: str, to: str) -> String;
+extern fn krait_disk_copy(from: str, to: str) -> String;
+extern fn krait_disk_replace(path: str, bytes: str, is_own: bool) -> String;
+extern fn krait_disk_modified(path: str) -> i64;
+extern fn krait_disk_read(path: str) -> String;
+extern fn krait_disk_why() -> String;
+
+/// Nothing, or what did not work with the reason that the system gives.
+fn outcome(why: String, what: str) -> std::result::Result<(), String> {
+    if why == "" { std::result::Result::Ok(()) } else { std::result::Result::Err(format("cannot {}: {}", [str_from(what), why])) }
+}
+
+/// All of a file that may be missing or not for everybody, where `file_read` would stop the program.
+fn read(path: str) -> std::result::Result<String, String> {
+    let bytes = krait_disk_read(path);
+    let why = krait_disk_why();
+    if why == "" { std::result::Result::Ok(bytes) } else { std::result::Result::Err(format("cannot read {}: {}", [str_from(path), why])) }
+}
+
+/// Makes the folder and all around it that are not there. One that is there is fine.
+fn create_dirs(path: str) -> std::result::Result<(), String> {
+    outcome(krait_disk_create_dirs(path, false), format("make the folder {}", [str_from(path)]))
+}
+
+/// The same, but nobody else can look into the folders that it makes.
+fn create_private_dirs(path: str) -> std::result::Result<(), String> {
+    outcome(krait_disk_create_dirs(path, true), format("make the folder {}", [str_from(path)]))
+}
+
+/// Gives a file or a folder another name, also in another folder of the same disk. A file with that name is gone then.
+fn rename(from: str, to: str) -> std::result::Result<(), String> {
+    outcome(krait_disk_rename(from, to), format("rename {} to {}", [str_from(from), str_from(to)]))
+}
+
+/// Copies a file of any size. The other name never has half of it.
+fn copy(from: str, to: str) -> std::result::Result<(), String> {
+    outcome(krait_disk_copy(from, to), format("copy {} to {}", [str_from(from), str_from(to)]))
+}
+
+/// Writes a file so that it has either all of `bytes` or what was in it before, whatever ends the program or the
+/// computer: into a new file in the same folder, which takes its place once it is on the disk.
+fn replace(path: str, bytes: str) -> std::result::Result<(), String> {
+    outcome(krait_disk_replace(path, bytes, false), format("write {}", [str_from(path)]))
+}
+
+/// The same for a file that only the user can read.
+fn replace_private(path: str, bytes: str) -> std::result::Result<(), String> {
+    outcome(krait_disk_replace(path, bytes, true), format("write {}", [str_from(path)]))
+}
+
+/// When a file or folder was changed last, in milliseconds as `clock_ms` counts them, or -1 when it is not there.
+fn modified(path: str) -> i64 { krait_disk_modified(path) }

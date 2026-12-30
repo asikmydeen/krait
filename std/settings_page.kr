@@ -1,0 +1,21 @@
+//! Where `std::settings` keeps its text in a page: the `localStorage` of the browser, which is there for all pages of one
+//! server, and as long as the user does not clear it. `settings_disk.kr` is the same for other programs.
+
+use std::result::Result;
+
+/// `runtime/web_store.js` has them.
+extern fn krait_store_read(name: str) -> String;
+extern fn krait_store_write(name: str, text: str) -> bool;
+
+fn name_of(app: str) -> String { format("{}/settings.json", [str_from(app)]) }
+
+fn read(app: str) -> Result<String, String> { Result::Ok(krait_store_read(name_of(app))) }
+
+/// The browser refuses it where the user wants nothing kept, and when there is no room left.
+fn write(app: str, text: str) -> Result<(), String> { put(name_of(app), text) }
+
+fn put_aside(app: str) -> Result<(), String> { put(format("{}.broken", [name_of(app)]), krait_store_read(name_of(app))) }
+
+fn put(name: str, text: str) -> Result<(), String> {
+    if krait_store_write(name, text) { Result::Ok(()) } else { Result::Err(format("cannot write {}: the browser does not keep it", [str_from(name)])) }
+}

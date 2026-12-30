@@ -1,0 +1,20 @@
+// Settings and files of a page, for `files.py`.
+mod std;
+use std::result::Result;
+
+fn say(what: str, r: Result<(), String>) { match r { Result::Ok(_) => println(what, "ok"), Result::Err(why) => println(what, why) } }
+
+fn main() {
+    let mut s = std::settings::open("App");
+    println(s.problem, s.get_int("n").unwrap_or(0), s.get("t").unwrap_or(str_from("none")));
+    s.set_int("n", s.get_int("n").unwrap_or(0) + 1);
+    s.set("t", "é😀\n");
+    say("save", s.save());
+    say("replace", std::fs::replace("/a/b", "one"));
+    say("replace", std::fs::replace("/a/b", "two"));
+    say("copy", std::fs::copy("/a/b", "/c"));
+    say("rename", std::fs::rename("/c", "d"));
+    println(file_read("/a/b"), file_read("/d"), std::fs::modified("/d"), std::fs::modified("/c"), is_file("/c"));
+    say("create_dirs", std::fs::create_dirs("/x/y"));
+    println(std::fs::read("/c").is_err(), std::fs::rename("/c", "/d").is_err());
+}

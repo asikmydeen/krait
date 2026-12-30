@@ -74,7 +74,7 @@ dependency skip the working directory and have dependencies of their own.
 
 `krait guide` prints the language on one page ([AGENT.md](AGENT.md)), and
 `krait guide TOPIC...` the pages in [guide](guide): `vec`, `string`, `map`, `set`, `io`, `async`, `ui` (windows and
-pages), `ffi` (calling C), `lib` (a library for C and Python), `registry` (`json`, `csv` and other packages), `packages`
+pages), `app` (folders, settings, files), `ffi` (calling C), `lib` (a library for C and Python), `registry` (`json`, `csv` and other packages), `packages`
 (of Python, npm and Rust), `contracts`, `gpu` and `compute`. It lists them when there is no such topic.
 
 ### Installing foreign packages

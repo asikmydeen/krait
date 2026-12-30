@@ -128,6 +128,7 @@ FOLLOWED = {
     "fn File::create": 'file_write("x", "text"); file_append("x", "more");',
     "fn io::stdout": 'print("text");',
     "fn fs::read_dir": 'for name in std::fs::read_dir(".").unwrap() { println(name); }',
+    "fn fs::create_dir_all": 'println(std::fs::create_dirs("a/b").is_ok());',
     "fn io::stdin": READS.format("std::io::Reader::stdin()"),
     "fn File::open": READS.format('std::io::Reader::open("x")?'),
     "fn input": "println(read_line()); let input = std::io::Reader::stdin();",

@@ -352,6 +352,8 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `src/mono.rs`, `src/mono/copies.rs` | `tests/pass/impl_for_one_type.kr`, `tests/fail/vec_no_equal.kr`; `tests/state_fuzz.py`; `krait check --timings` of `examples/ui/tasks` before and after |
 | `runtime/floats.c`, `runtime/positions.c` | `tests/float_model.py --runs 100000`; `tests/pass/text_positions.kr` |
 | `runtime/files.c`, and `read_part` in `interp.rs`, which does the same | `tests/pass/file_parts.kr` |
+| `runtime/disk.c`, `interp/disk.rs`, which take the same steps, `std/{fs,dirs,settings,settings_disk}.kr` | `tests/pass/file_moves.kr`; `tests/files_test.py $K`, also with `--runs 1000` and a new seed |
+| `std/settings_page.kr`, `runtime/web_store.{c,js}`, the files in `runtime/web.js` | with `WASI_SDK_PATH` and Node.js 24: `tests/web/files.py $K` |
 | `runtime/input.c`, `interp/input.rs`, `std/io.kr` | `tests/pass/io_reader.kr`; `tests/stream_test.py $K --runs 1000 --large 100` |
 | `share.rs`, `fork.rs`, `--parallel` | `tests/race_fuzz.py`, `tests/recursion/fuzz.py $K` |
 | `gpu.rs`, `runtime/gpu/` | `tests/gpu/fuzz.py $K`; `sh tests/gpu/float.sh $K` |
