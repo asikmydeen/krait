@@ -1,0 +1,99 @@
+// A player with a window: `krait run window.kr song.mp3 next.flac`.
+mod std;
+mod audio;
+mod dsp;
+use audio::{Event, Player, Tags};
+use std::result::{Maybe, Result};
+use std::task::on_thread;
+use std::ui::{Inbox, Picture, Ui};
+use std::vec::Vec;
+
+struct Model { player: Player, spectrum: dsp::Spectrum, paths: Vec<String>, title: String, cover: Maybe<Picture>, bars: Vec<i64>, at: i64, length: i64, is_playing: bool, volume: i64 }
+enum Msg { Audio(Event), Read(i64, Result<Tags, String>), Toggle, Skip, Back, Louder(i64), Frame }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Audio(e) => { match e {
+            Event::Started(n) => {
+                let path = m.paths[n - 1].clone();
+                m.title = path.clone();
+                m.cover = Maybe::No;
+                // A file can be slow, so another thread reads it.
+                inbox.send_later({ let task = on_thread(|| -> Result<Tags, String> { audio::tags(path) }); async { Msg::Read(n, task.await) } });
+            }
+            Event::Ended(_) => {}
+            Event::Failed(n, why) => { m.title = format("{}: {}", [m.paths[n - 1].clone(), why]); }
+            Event::Device(name) => println("now on", name),
+        } }
+        Msg::Read(n, tags) => {
+            if let Result::Ok(t) = tags {
+                if n == m.player.track() {
+                    if t.title != "" { m.title = format("{} - {}", [t.artist, t.title]); }
+                    if t.cover != "" { m.cover = Maybe::Yes(std::ui::picture(t.cover)); }
+                }
+            }
+        }
+        Msg::Toggle => { if m.player.is_playing() { m.player.pause(); } else { m.player.play(); } }
+        Msg::Skip => { m.player.skip(); }
+        Msg::Back => m.player.seek(m.player.position() - 10000),
+        Msg::Louder(by) => { m.volume = min(max(m.volume + by, 0), 100); m.player.set_volume((m.volume as f64) / 100.0); }
+        Msg::Frame => {
+            let loud = m.spectrum.of(&m.player.heard(2048));
+            m.bars = Vec::new();
+            for x in dsp::bands(&loud, m.player.sample_rate(), 24, 40.0, 16000.0) { m.bars.push(2 + (dsp::decibels(x, -60.0) + 60.0) as i64); }
+        }
+    }
+    m.is_playing = m.player.is_playing();
+    m.at = m.player.position();
+    m.length = m.player.length();
+}
+
+fn time(ms: i64) -> String { format("{}:{}", [int_to_str(ms / 60000), int_to_str(ms / 1000 % 60).pad_left(2, "0")]) }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(padding = 16, gap = 12, align_items = "center") {
+            if let Maybe::Yes(p) = m.cover { image(&p, label = "Cover", width = 200, height = 200, border_radius = 8) }
+            text(m.title, font_size = 18)
+            row(gap = 3, height = 64, align_items = "end") { for h in m.bars { column(width = 8, height = h, background = "steelblue") {} } }
+            text(format("{} / {}", [time(m.at), time(m.length)]))
+            row(gap = 8) {
+                button(label = "Back 10 seconds", on_click = Msg::Back) { icon("arrow-left") }
+                button(label = "Play or pause", on_click = Msg::Toggle) { icon(if m.is_playing { "pause" } else { "play" }) }
+                button(label = "Next", on_click = Msg::Skip) { icon("arrow-right") }
+                button(label = "Quieter", on_click = Msg::Louder(-10)) { icon("minus") }
+                button(label = "Louder", on_click = Msg::Louder(10)) { icon("plus") }
+            }
+            // While it plays, and only then, each frame of the screen brings a message.
+            if m.is_playing { column(width = 1, height = 1, on_frame = |ms: i64| -> Msg { Msg::Frame }) {} }
+        }
+    }
+}
+
+fn start(paths: Vec<String>, inbox: &Inbox<Msg>) -> Result<Model, String> {
+    let player = Player::new()?;
+    inbox.send_later_all(player.events(), |e: Event| -> Msg { Msg::Audio(e) });
+    for path in &paths { player.add(path); }
+    player.play();
+    Result::Ok(Model { player: player, spectrum: dsp::Spectrum::new(2048), paths: paths, title: str_new(), cover: Maybe::No, bars: Vec::new(), at: 0, length: 0, is_playing: true, volume: 100 })
+}
+
+fn main() -> Result<(), String> {
+    let mut paths: Vec<String> = Vec::new();
+    for i in 1..arg_count() { paths.push(str_from(arg(i))); }
+    let inbox: Inbox<Msg> = Inbox::new();
+    let model = start(paths, &inbox)?;
+    std::ui::run_with("Player", model, inbox, update, view);
+    Result::Ok(())
+}
+
+// `KRAIT_AUDIO=- krait test window.kr` needs neither a screen nor a speaker.
+fn test_the_window() {
+    let mut paths: Vec<String> = Vec::new();
+    paths.push(str_from("/nowhere.mp3"));
+    let inbox: Inbox<Msg> = Inbox::new();
+    let model = start(paths, &inbox).unwrap();
+    let mut w = std::ui::test::open_with(model, inbox, update, view);
+    while !w.has_text("/nowhere.mp3: No such file or directory") { w.wait(); }
+    assert(!w.model.is_playing, "nothing is left to play");
+}

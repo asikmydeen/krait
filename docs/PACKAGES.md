@@ -17,8 +17,8 @@ krait why json                             # one shortest path to the Krait depe
 krait remove json
 ```
 
-The registry has `json`, `csv`, `args` for the command line, `dates`, `sqlite`, `dsp` for spectra of sound, and `media` for what
-is playing and the media keys. `krait guide registry`
+The registry has `json`, `csv`, `args` for the command line, `dates`, `sqlite`, `audio` for playing sound files, `media` for what
+is playing and the media keys, and `dsp` for spectra of sound. `krait guide registry`
 has a program with the first five, and [registry/README.md](../registry/README.md) compares their speed with
 libraries of other languages.
 

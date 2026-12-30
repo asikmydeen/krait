@@ -16,6 +16,8 @@ prints the commands for a pull request. A version never changes.
 [docs/PACKAGES.md](../docs/PACKAGES.md) says what a package needs, and how to have a registry of
 your own.
 
+[`audio`](audio/0.1.0/README.md) brings C and Objective-C that is compiled into the program, and is an example of `[link]` for each system.
+
 ## How fast they are
 
 Each row is one task: a program with the package, and the same one with a library of each other
