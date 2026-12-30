@@ -385,6 +385,71 @@ def alone(chrome, url, tmp):
     p.close()
 
 
+# The time of the frames, which passes only when a play says so.
+CLOCK = """
+window.time=1000; const real=requestAnimationFrame; window.requestAnimationFrame=f=>real(()=>f(window.time))
+window.frames=n=>new Promise(r=>{ const next=()=>n--?real(next):r(); next() })
+"""
+KEYS = {"2": "Escape", "102": "F2", "103": "F3", "104": "F4", "106": "F6"}
+
+
+def heard(chrome, args, tmp):
+    """`tests/ui/window/pointer.kr`: what elements can hear of. The page is played as the window is, and has to print the same."""
+    window = os.path.join(ROOT, "tests/ui/window")
+    folder = os.path.join(tmp, "pointer")
+    built = subprocess.run([args.krait, "build", os.path.join(window, "pointer.kr"), "--target", "web", "-o", folder], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if built.returncode:
+        sys.exit(built.stdout.decode()[:4000])
+    url, server = serve(folder)
+    chrome.call("Browser.grantPermissions", origin=url.rstrip("/"), permissions=["clipboardReadWrite", "clipboardSanitizedWrite"])
+    p = open_page(chrome, url, (500, 500), before=CLOCK, has_font=False)
+    look = {"prefers-color-scheme": "light", "prefers-reduced-motion": "no-preference"}
+    held = [None]
+
+    def button(kind, x, y, name, clicks, mods):
+        p.mouse(kind, x, y, button=name, clickCount=clicks, modifiers=mods)
+        held[0] = name if kind == "mousePressed" else None
+
+    with open(os.path.join(window, "pointer.txt"), encoding="utf-8") as f:
+        steps = [line.split() for line in f if line.strip()]
+    for what, *rest in steps:
+        at = [float(x) for x in rest[:2]] if len(rest) > 1 else []
+        mods = SHIFT if rest[2:] == ["shift"] else 0
+        if what in ("move", "drag"):
+            p.mouse("mouseMoved", *at, **({"button": held[0], "buttons": {"left": 1, "right": 2}[held[0]]} if held[0] else {}))
+        elif what in ("down", "right"):
+            button("mousePressed", *at, {"down": "left"}.get(what, what), 1, mods)
+        elif what == "up":
+            button("mouseReleased", *at, held[0] or "left", 1, mods)
+        elif what in ("click", "clicks"):
+            p.mouse("mouseMoved", *at)
+            for kind in ("mousePressed", "mouseReleased"):
+                button(kind, *at, "left", int(rest[2]) if what == "clicks" else 1, 0)
+        elif what == "key":
+            p.key(KEYS[rest[0]])
+        elif what == "answer":
+            p.wait("document.querySelector('.q')")
+            p.js("console.log('asks '+document.querySelector('.q p').textContent)")
+            p.js("document.querySelector('.q button:last-child').click()")
+        elif what == "scroll":
+            p.js("(e=>{ while(e.scrollHeight<=e.clientHeight||getComputedStyle(e).overflowY!='auto') e=e.parentNode; e.scrollTop+=%s })(document.elementFromPoint(%s,%s))" % (rest[2], *at))
+        elif what in ("stop", "pass"):
+            p.js("window.time+=%s" % (rest[0] if rest else 0))
+        elif what in ("dark", "light", "calm"):
+            look["prefers-reduced-motion" if what == "calm" else "prefers-color-scheme"] = "reduce" if what == "calm" else what
+            p.call("Emulation.setEmulatedMedia", features=[{"name": k, "value": v} for k, v in look.items()])
+        elif what == "wait" and int(rest[0]) > 200:
+            time.sleep(int(rest[0]) / 1000)
+        p.js("frames(4)")
+    with open(os.path.join(window, "pointer_expected.txt"), encoding="utf-8") as f:
+        want = f.read().replace("closed\n", "")
+    there = p.said() + "\n"
+    check("what elements hear of", there != want and "".join(difflib.unified_diff(want.splitlines(True), there.splitlines(True), "window", "page")))
+    if args.pictures:
+        p.picture(os.path.join(args.pictures, "pointer.png"))
+    p.close()
+
+
 def refused(args, tmp):
     """What no page can do is an error with its place."""
     path = os.path.join(tmp, "refused.kr")
@@ -516,6 +581,8 @@ def main():
             if args.measure:
                 return measure(chrome, args, tmp)
             refused(args, tmp)
+            if not args.only or args.only == "pointer":
+                heard(chrome, args, tmp)
             for name, folder, steps, size in [("tasks", "examples/ui/tasks", TASKS, (900, 640)), ("covers", "examples/ui/covers", COVERS, (860, 560)), ("all", "tests/web/ui", ALL, (800, 600))]:
                 if not args.only or args.only == name:
                     url, server = compare(chrome, name, os.path.join(ROOT, folder), steps, size, args, tmp)

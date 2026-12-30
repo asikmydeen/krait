@@ -1,0 +1,166 @@
+// All that elements can hear of: the pointer, whether that or the focus is in them, how far they are scrolled, and the
+// frames of the screen. Also timers, the clipboard, `show`, and what the system wants. Prints each message.
+// `pointer.txt` plays it in a window, and with `test` it does the same to a window for tests. tests/web/ui.py plays it
+// in a page. All of them have to print `pointer_expected.txt`.
+mod std;
+use std::result::Maybe;
+use std::ui::{Button, Inbox, Key, KeyCode, Phase, Pointer, Scroll, Timer, Ui};
+use std::vec::Vec;
+
+struct Model { row: i64, part: String, timer: Maybe<Timer>, ticks: i64, has_film: bool, has_dialog: bool }
+
+enum Msg {
+    Point(String, Pointer), In(String, bool), Focus(String, bool), Went(String, Scroll), Frame(i64),
+    Clock, Tick, Copy, Paste, Got(String), Film, Dialog(bool), Ask, Sure(bool), Row(i64), Part, Look(bool, bool),
+}
+
+fn short(x: f64) -> String { float_to_str(x, 1) }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Point(name, p) => {
+            let phase = match p.phase { Phase::Down => "down", Phase::Move => "move", Phase::Up => "up", Phase::Cancel => "cancel" };
+            let button = match p.button { Button::Left => "left", Button::Right => "right", Button::Middle => "middle" };
+            println(name, phase, short(p.x), short(p.y), "of", short(p.width), short(p.height), button, p.clicks, if p.shift { "shift" } else { "" });
+        }
+        Msg::In(name, is) => println(name, if is { "entered" } else { "left" }),
+        Msg::Focus(name, has) => println(name, if has { "has the focus" } else { "lost the focus" }),
+        Msg::Went(name, s) => println(name, "is at", short(s.left), short(s.top), "sees", short(s.width), short(s.height), "of", short(s.content_width), short(s.content_height)),
+        Msg::Frame(ms) => println("frame after", ms),
+        Msg::Clock => { m.ticks = 0; m.timer = Maybe::Yes(inbox.every(20, || -> Msg { Msg::Tick })); }
+        Msg::Tick => {
+            m.ticks += 1;
+            println("tick", m.ticks);
+            if m.ticks == 3 { if let Maybe::Yes(t) = m.timer { t.stop(); } }
+        }
+        Msg::Copy => inbox.copy("tea 👋"),
+        Msg::Paste => inbox.paste(|text: String| -> Msg { Msg::Got(text) }),
+        Msg::Got(text) => println("pasted", text),
+        Msg::Film => { m.has_film = !m.has_film; println("film", m.has_film); }
+        Msg::Dialog(is) => { m.has_dialog = is; println("dialog", is); }
+        Msg::Ask => inbox.confirm("Sure?", "", "Yes", "No", |yes: bool| -> Msg { Msg::Sure(yes) }),
+        Msg::Sure(yes) => println("sure", yes),
+        Msg::Row(row) => { m.row = row; }
+        Msg::Part => { m.part = str_from("Part 5"); }
+        Msg::Look(is_dark, is_calm) => println("dark", is_dark, "calm", is_calm),
+    }
+}
+
+fn keys(k: Key) -> Maybe<Msg> {
+    match k.code {
+        KeyCode::Escape => Maybe::Yes(Msg::Dialog(true)),
+        KeyCode::Function(n) => match n { 2 => Maybe::Yes(Msg::Ask), 3 => Maybe::Yes(Msg::Row(60)), 4 => Maybe::Yes(Msg::Row(58)), 6 => Maybe::Yes(Msg::Part), _ => Maybe::No },
+        _ => Maybe::No,
+    }
+}
+
+// Of the two that lie in each other, the inner one takes only the right button.
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(width = 500, height = 500, align_items = "flex-start", on_key = keys, background = if std::ui::is_dark() { "#0f172a" } else { "white" }) {
+            row(label = "Pad", width = 300, height = 60, background = "#e2e8f0", on_pointer = |p: Pointer| -> Maybe<Msg> { Maybe::Yes(Msg::Point(str_from("pad"), p)) }, on_hover = |is: bool| -> Msg { Msg::In(str_from("pad"), is) }) {
+                row(label = "Inner", width = 100, height = 60, background = "#94a3b8", on_hover = |is: bool| -> Msg { Msg::In(str_from("inner"), is) },
+                    on_pointer = |p: Pointer| -> Maybe<Msg> { if p.button == Button::Right { Maybe::Yes(Msg::Point(str_from("inner"), p)) } else { Maybe::No } }) {}
+            }
+            row(label = "Box", on_focus = |has: bool| -> Msg { Msg::Focus(str_from("box"), has) }) {
+                input(label = "Name", value = "", width = 200, height = 40, on_focus = |has: bool| -> Msg { Msg::Focus(str_from("name"), has) })
+                input(label = "Other", value = "", width = 200, height = 40, on_focus = |has: bool| -> Msg { Msg::Focus(str_from("other"), has) })
+            }
+            list(label = "Rows", row_height = 20, width = 200, height = 100, show = m.row, on_scroll = |s: Scroll| -> Msg { Msg::Went(str_from("rows"), s) }) {
+                for i in 0..1000 { row(width = 180, height = 20, background = if i % 2 == 0 { "#bae6fd" } else { "#e0f2fe" }) {} }
+            }
+            scroll(label = "Page", width = 200, height = 80, show = m.part, on_scroll = |s: Scroll| -> Msg { Msg::Went(str_from("page"), s) }) {
+                for i in 0..8 { row(label = format("Part {}", [int_to_str(i)]), width = 150, height = 50, background = if i % 2 == 0 { "#bbf7d0" } else { "#dcfce7" }) {} }
+            }
+            row {
+                button(label = "Clock", width = 60, height = 40, on_click = Msg::Clock)
+                button(label = "Copy", width = 60, height = 40, on_click = Msg::Copy)
+                button(label = "Paste", width = 60, height = 40, on_click = Msg::Paste)
+                button(label = "Film", width = 60, height = 40, on_click = Msg::Film)
+                button(label = "Look", width = 60, height = 40, on_click = Msg::Look(std::ui::is_dark(), std::ui::less_motion()))
+            }
+            if m.has_film { row(label = "Picture", width = 200, height = 40, background = "#fecaca", on_frame = Msg::Frame) {} }
+            if m.has_dialog {
+                dialog(label = "Over it", on_close = Msg::Dialog(false)) { button(label = "Close", width = 100, height = 100, on_click = Msg::Dialog(false)) }
+            }
+        }
+    }
+}
+
+fn start() -> Model { Model { row: -1, part: str_from(""), timer: Maybe::No, ticks: 0, has_film: false, has_dialog: false } }
+
+fn test() {
+    let mut w = std::ui::test::open_with(start(), Inbox::new<Msg>(), update, view);
+    w.resize(500, 500);
+    w.hover("Pad");
+    w.drag("Pad", (150, 30), (180, 10));
+    w.hover("Inner");
+    // The outer one gets it, also far outside of the window.
+    w.drag("Inner", (50, 30), (700, -40));
+    w.hover("");
+    w.hover("Inner");
+    let mut p = std::ui::pointer(Phase::Down, 50.0, 30.0);
+    p.button = Button::Right;
+    w.point("Inner", p);
+    w.point("Inner", std::ui::pointer(Phase::Up, 60.0, 30.0));
+    w.hover("Pad");
+    p = std::ui::pointer(Phase::Down, 150.0, 30.0);
+    p.clicks = 2;
+    w.point("Pad", p);
+    w.point("Pad", std::ui::pointer(Phase::Up, 150.0, 30.0));
+    p = std::ui::pointer(Phase::Down, 150.0, 30.0);
+    p.shift = true;
+    w.point("Pad", p);
+    p = std::ui::pointer(Phase::Up, 160.0, 30.0);
+    p.shift = true;
+    w.point("Pad", p);
+    // A dialog and a question of the system take the pointer away.
+    w.point("Pad", std::ui::pointer(Phase::Down, 150.0, 30.0));
+    w.point("Pad", std::ui::pointer(Phase::Move, 170.0, 30.0));
+    w.press("", std::ui::key(KeyCode::Escape));
+    w.hover("Close");
+    assert(!w.point("Close", std::ui::pointer(Phase::Up, 0.0, 0.0)), "nobody has it any more");
+    w.click("Close");
+    w.hover("Pad");
+    w.point("Pad", std::ui::pointer(Phase::Down, 150.0, 30.0));
+    w.point("Pad", std::ui::pointer(Phase::Move, 450.0, 30.0));
+    w.press("", std::ui::key(KeyCode::Function(2)));
+    w.hover("");
+    println("asks", w.question());
+    w.answer(true);
+    // The focus.
+    w.focus("Name");
+    w.focus("Other");
+    w.focus("");
+    // Scrolling, by the user and by the program.
+    w.scroll("Rows", 40);
+    w.scroll("Rows", 90);
+    w.press("", std::ui::key(KeyCode::Function(3)));
+    w.press("", std::ui::key(KeyCode::Function(4)));
+    w.scroll("Rows", 1000000);
+    w.scroll("Page", 30);
+    w.press("", std::ui::key(KeyCode::Function(6)));
+    // Time.
+    w.click("Clock");
+    w.advance(400);
+    w.click("Film");
+    w.advance(16);
+    w.advance(17);
+    w.click("Film");
+    w.advance(16);
+    w.click("Copy");
+    w.click("Paste");
+    w.click("Look");
+    w.set_system(true, true);
+    w.click("Look");
+    println("closed");
+}
+
+fn main() {
+    if arg_count() > 1 && arg(1) == "test" { test(); return; }
+    let mut o = std::ui::options("Pointer");
+    o.width = 500;
+    o.height = 500;
+    std::ui::run_as(o, start(), Inbox::new<Msg>(), update, view);
+    println("closed");
+}

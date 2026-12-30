@@ -552,8 +552,8 @@ text "saved 1 times"
 | `column`, `row` | | `gap`, `padding`, in pixels |
 | `grid` | | `columns`, all of the same width, `gap`, `padding` |
 | `stack` | | `padding`; what is in it lies one over the other |
-| `scroll` | | `horizontal`, `gap`, `padding`; may be smaller than what is in it, which keeps its size. With `horizontal = true` things are next to each other, as in a `row` |
-| `list` | | `row_height`, `padding`; one `for` with rows of that height in pixels, which can be a million, see below |
+| `scroll` | | `horizontal`, `gap`, `padding`, `show`; may be smaller than what is in it, which keeps its size. With `horizontal = true` things are next to each other, as in a `row` |
+| `list` | | `row_height`, `padding`, `show`; one `for` with rows of that height in pixels, which can be a million, see below |
 | `dialog` | | `gap`, `padding`, `on_close`; needs a `label`. It lies over the whole window, wherever the view has it, with what is in it in the middle, and nothing else can be used until it goes. See below |
 | `window` | the title | `width`, `height`, `min_width`, `min_height`, `glass`, `has_title_bar`, `resizable`, `gap`, `padding`, `on_close`. Another window, [see below](#more-windows) |
 | `text` | the text | |
@@ -573,6 +573,7 @@ useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` fo
 `code` and the flags `shift`, `control`, `alt` and `command`. The `KeyCode` is `Text(String)`, `Enter`, `Escape`, `Tab`,
 `Backspace`, `Delete`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown` or `Function(n)`.
 `std::ui::key(code)` is that key alone. On Linux `command` is the Control key, and `control` the Super key.
+[More of these](#the-pointer-the-screen-and-time) are about the pointer, the focus, scrolling and the frames of the screen.
 
 Every element with `overflow: auto`, or `overflow-x` or `overflow-y`, can be scrolled too. As in a browser, what is in it
 gets smaller first, unless it has `flex_shrink = 0.0`.
@@ -805,6 +806,62 @@ The `Inbox`, which the next part is about, also asks the user in the words of th
 `inbox.open_file(title, "png, jpg", |p: Maybe<String>| -> Msg { Msg::Opened(p) })`, `inbox.open_folder(title, ..)`,
 `inbox.save_file(title, name, ..)` and `inbox.confirm(title, text, "Delete", "Cancel", |yes: bool| -> Msg { .. })`.
 
+#### The pointer, the screen and time
+
+Every element but those of a menu can hear of these:
+
+| Event | Gives | Meaning |
+|---|---|---|
+| `on_pointer = \|p: Pointer\| -> Maybe<Msg> { .. }` | `phase`, `x`, `y`, `width`, `height`, `button`, `clicks`, `shift`, `control`, `alt`, `command` | `Phase::Down`, then `Move` and `Up` for the element that took the `Down`, also when the pointer has left it or the window. `Cancel` in place of `Up` when something took the pointer away. With `Maybe::No` a `Down` goes on to the element around it. There is no `Move` while no button is down |
+| `on_hover = \|is_in: bool\| -> Msg { .. }` | | whether the pointer is over it, or over something in it |
+| `on_focus = \|has: bool\| -> Msg { .. }` | | whether it has the focus, or something in it. That another program is in front changes nothing |
+| `on_scroll = \|s: Scroll\| -> Msg { .. }` | `top`, `left`, `width`, `height`, `content_width`, `content_height` | how far it is scrolled, how much one can see at once, and how large all of it is; at most once for each frame. Near the end is `s.top + s.height > s.content_height - 200.0` |
+| `on_frame = \|ms: i64\| -> Msg { .. }` | | with each frame of the screen, how many milliseconds passed since the last one, as long as some of it can be seen. It ends when the element goes. While there is one, the window is drawn all the time |
+
+Places and sizes are an `f64` of pixels, from the upper left corner of the element, before `transform`. The `button` is `Button::Left`, `Right` or `Middle`; who takes the right one
+gets no context menu there. On a Mac the left one with Control is the right one.
+
+```krait
+mod std;
+use std::result::Maybe;
+use std::ui::{Phase, Pointer, Ui};
+
+struct Model { at: f64, is_dragged: bool }
+enum Msg { Seek(f64), Done }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Seek(at) => { m.at = min(max(at, 0.0), 1.0); m.is_dragged = true; }
+        Msg::Done => { m.is_dragged = false; }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        row(label = "Position", width = 200, height = 12, background = if std::ui::is_dark() { "#334155" } else { "#e2e8f0" }, on_pointer = |p: Pointer| -> Maybe<Msg> {
+            match p.phase { Phase::Down | Phase::Move => Maybe::Yes(Msg::Seek(p.x / p.width)), _ => Maybe::Yes(Msg::Done) }
+        }) {
+            row(width = percent((m.at * 100.0) as i64), height = 12, background = "#2563eb") {}
+        }
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { at: 0.0, is_dragged: false }, update, view);
+    w.drag("Position", (20, 6), (150, -40));
+    println(w.model.at, w.model.is_dragged);        // 0.750000 false
+}
+```
+
+- **`show`** brings something into sight when its value changes: `list(row_height = 24, show = m.current)` a row, by its place from 0 on, and `scroll(show = m.section)` the element in it with this `label`.
+  To show the same once more after the user has scrolled away, set it to -1 or `""` in between.
+- **`inbox.every(ms, || -> Msg { Msg::Tick })`** gives a `std::ui::Timer`, and `update` this message each time so many milliseconds have passed, until `timer.stop()`. After `stop` none comes any more.
+  Keep it in the model, as a `Maybe<Timer>`. A program that is busy gets one message, not all that it missed. What moves on the screen takes `on_frame`.
+- **`inbox.copy(text)`** puts a text into the clipboard, and `inbox.paste(|t: String| -> Msg { Msg::Pasted(t) })` gives `update` the one that is there, or `""`. In a page the browser may ask the user
+  first. It allows both only for a while after a click or a key.
+- **`std::ui::is_dark()`** and **`std::ui::less_motion()`** say in a view what the user has chosen in the system. CSS has `prefers-color-scheme` and `prefers-reduced-motion` for the same.
+- With a finger on Linux `on_pointer` only gets a tap, since moving it scrolls. In a page a finger on an element with `on_pointer` does not scroll.
+
 Work that takes time, such as asking a server, belongs into a [task](#stdtask). `std::ui::run_with(title, model, inbox, update, view)` gives
 `update` a third parameter, an `Inbox` for messages that no element sends. The window can be used while a task runs:
 
@@ -878,9 +935,13 @@ model, give it to the task, and compare it with that in the message.
 | `w.resize(width, height)` | another size for the window. The main one has 800 x 600 at first, a `window` what it says |
 | `w.look(name) -> String` | how the one element or text with this name looks in the end, in the words of CSS: `background-color: #2b7fff; color: #ffffff` |
 | `w.looks() -> String` | a line for each element that is not hidden, with its look |
-| `w.hover(name)`, `w.hold(name)`, `w.focus(name)` | moves the pointer over a button, checkbox or input, presses it without letting go, or gives it the focus; `""` ends that. `view` does not run |
+| `w.hover(name)`, `w.hold(name)`, `w.focus(name)` | moves the pointer over a button, checkbox or input, or for `hover` over any element or text, presses it without letting go, or gives it the focus; `""` ends that. `view` does not run, unless one there has `on_hover` or `on_focus` |
+| `w.drag(name, from, to)` | the left button goes down at `from`, moves to `to` and goes up: `w.drag("Position", (0, 6), (150, 6))`, in pixels from the corner of this element. Some `on_pointer` there has to take it |
+| `w.point(name, pointer) -> bool` | one of these alone, such as `std::ui::pointer(Phase::Down, 10.0, 6.0)`, whose fields say the rest. Returns whether there was a message |
+| `w.copied()`, `w.set_clipboard(text)` | what is in the clipboard, of which each test has its own |
 | `w.set_system(is_dark, has_less_motion)` | what the system says that its user wants, both `false` at first |
-| `w.start_clock()`, `w.advance(ms)`, `w.look_now(name)` | from then on `transition` and `animation` take their time, which passes only with `advance`; and how something looks on its way. Without a clock everything is at once as it is in the end |
+| `w.advance(ms)` | so many milliseconds pass: first come the messages of `inbox.every`, each at its time, and then one frame for each `on_frame` that can be seen. Nothing else makes them come in a test |
+| `w.start_clock()`, `w.look_now(name)` | from then on `transition` and `animation` take their time, which passes only with `advance`; and how something looks on its way. Without a clock everything is at once as it is in the end |
 | `w.close(label)` | closes a `dialog` as the Escape key does |
 | `w.windows() -> Vec<String>` | the titles of the windows besides the main one |
 | `w.close_window(title)` | closes the `window` with this title as its button does |

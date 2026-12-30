@@ -308,6 +308,14 @@ int64_t kw_width(void) { pthread_mutex_lock(&kw_lock); int64_t w = (int64_t)kw_o
 int64_t kw_height(void) { pthread_mutex_lock(&kw_lock); int64_t h = (int64_t)kw_on->h; pthread_mutex_unlock(&kw_lock); return h; }
 static double kw_scale_now(void) { pthread_mutex_lock(&kw_lock); double s = kw_on->scale; pthread_mutex_unlock(&kw_lock); return s; }
 bool kw_dark(void) { pthread_mutex_lock(&kw_lock); bool d = kw_is_dark; pthread_mutex_unlock(&kw_lock); return d; }
+/* Whether nobody could see the window at some time since this was asked the last time. */
+bool kw_was_hidden(void) {
+    pthread_mutex_lock(&kw_lock);
+    bool was = kw_on->was_hidden || kw_on->is_hidden;
+    kw_on->was_hidden = kw_on->is_hidden;
+    pthread_mutex_unlock(&kw_lock);
+    return was;
+}
 bool kw_calm(void) { pthread_mutex_lock(&kw_lock); bool d = kw_less_motion; pthread_mutex_unlock(&kw_lock); return d; }
 
 /* What the Edit menu can offer. */

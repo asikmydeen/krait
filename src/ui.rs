@@ -52,8 +52,8 @@ const ELEMENTS: &[Element] = &[
     Element { name: "row", kind: "ROW", first: None, properties: &["gap", "padding"], events: &[], has_children: true },
     Element { name: "grid", kind: "GRID", first: None, properties: &["columns", "gap", "padding"], events: &[], has_children: true },
     Element { name: "stack", kind: "STACK", first: None, properties: &["padding"], events: &[], has_children: true },
-    Element { name: "scroll", kind: "SCROLL", first: None, properties: &["horizontal", "gap", "padding"], events: &[], has_children: true },
-    Element { name: "list", kind: "ROLL", first: None, properties: &["row_height", "padding"], events: &[], has_children: true },
+    Element { name: "scroll", kind: "SCROLL", first: None, properties: &["horizontal", "show", "gap", "padding"], events: &[], has_children: true },
+    Element { name: "list", kind: "ROLL", first: None, properties: &["row_height", "show", "padding"], events: &[], has_children: true },
     Element { name: "dialog", kind: "DIALOG", first: None, properties: &["gap", "padding"], events: &[("on_close", "CLOSE")], has_children: true },
     Element { name: "window", kind: "WINDOW", first: Some("title"), properties: &["title", "width", "height", "min_width", "min_height", "glass", "has_title_bar", "resizable", "gap", "padding"], events: &[("on_close", "CLOSE")], has_children: true },
     Element { name: "text", kind: "TEXT", first: Some("text"), properties: &["text"], events: &[], has_children: false },
@@ -75,6 +75,10 @@ const COMMON: &[&str] = &["label", "hidden"];
 const WINDOW_SIZES: &[&str] = &["width", "height", "min_width", "min_height"];
 /// The event of every element. It takes a function that gives a `Maybe` of a message.
 const KEY: &str = "on_key";
+/// More events of every element, with the constant and what gives their value: see `std/ui/pointer.kr`. `on_pointer` gives a `Maybe` too.
+const HEARD: &[(&str, &str, &str)] = &[("on_pointer", "POINTER", "pointer_in"), ("on_hover", "HOVER", "is_in_now"), ("on_focus", "FOCUS", "is_in_now"), ("on_scroll", "SCROLLED", "scroll_now"), ("on_frame", "FRAME", "ms_now")];
+/// What a view can ask about the system: the function, the method of `Frame`, and the variable that has the answer.
+const ASKED: [(&str, &str, &str); 2] = [("std::ui::is_dark", "is_dark", "__dark"), ("std::ui::less_motion", "less_motion", "__calm")];
 const STYLE: &str = "std::ui::style";
 
 /// Whether `ui { }` has an element of this name. The loader asks for a name that the program
@@ -132,6 +136,8 @@ struct Place {
     /// The message type, in a function or closure that gives a `Ui`.
     message: Option<Type>,
     within: Within,
+    /// Whether this is in a function or closure that gives a `Ui`, also in a closure in there.
+    is_view: bool,
 }
 
 /// What elements are directly in, as far as that says which can stand there.
@@ -167,6 +173,10 @@ struct Lower {
     /// For a page: the files of images that are named in the program, and whether anything wants to know about keys.
     images: Vec<String>,
     has_keys: bool,
+    /// Whether an element hears one of `HEARD` or has something to `show`.
+    has_ears: bool,
+    /// Which of `ASKED` the function wants to know that is being rewritten.
+    asks: [bool; 2],
 }
 
 /// What the program says for what it became, for the messages of the checker.
@@ -440,7 +450,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. }) => Some(name.clone()),
         _ => None,
     });
-    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons, tops: HashSet::new(), images: Vec::new(), has_keys: false };
+    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons, tops: HashSet::new(), images: Vec::new(), has_keys: false, has_ears: false, asks: [false; 2] };
     for item in &program.items {
         match item {
             Item::Fn(f) if message_of(&f.ret).is_some() => {
@@ -475,7 +485,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
             Item::Struct(s) if s.name != UI => s.fields.iter_mut().for_each(|(_, t)| l.kept(t, s.span)),
             Item::Enum(e) => e.variants.iter_mut().flat_map(|(_, held)| held).for_each(|t| l.kept(t, e.span)),
             Item::Const(c) => {
-                let place = Place { scope: Scope::new(), message: None, within: Within::Any };
+                let place = Place { scope: Scope::new(), message: None, within: Within::Any, is_view: false };
                 l.expr(&mut c.value, &place);
             }
             _ => {}
@@ -507,6 +517,10 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
             if let Some((_, text)) = texts.iter_mut().find(|t| t.0 == f.name) {
                 let span = f.span;
                 f.body = block(vec![Stmt { kind: StmtKind::Return(Some(at(ExprKind::Str(std::mem::take(text)), span))), span }], span);
+            }
+            if f.name == "std::ui::pointer::is_used" {
+                let span = f.span;
+                f.body = block(vec![Stmt { kind: StmtKind::Return(Some(at(ExprKind::Bool(l.has_ears), span))), span }], span);
             }
         }
     }
@@ -589,7 +603,7 @@ pub fn plain(msg: &str, said: &Said, is_there: impl Fn(&Span) -> bool) -> String
         let property = property.unwrap_or(out[at + "::set_".len()..end].trim_start_matches("window_")).to_string();
         out.replace_range(from..=end, &format!("`{}`", property));
     }
-    for (method, words) in [("answers", "the message of an event"), ("replies", "what `on_key` gives"), ("row", "the `key` of a row")] {
+    for (method, words) in [("answers", "the message of an event"), ("replies", "what `on_key` gives"), ("takes", "what `on_pointer` gives"), ("row", "the `key` of a row")] {
         while let Some(at) = out.find(&format!("::{}`", method)) {
             let Some(from) = out[..at].rfind('`').filter(|from| out[*from..at].contains(FRAME)) else { break };
             let from = out[..from].rfind("argument ").filter(|a| out[*a..from].len() < 16).unwrap_or(from);
@@ -897,8 +911,8 @@ impl Lower {
         }
         let scope = parameters(&f.params);
         let message = self.signature_types(&mut f.params, &mut f.ret, f.span);
-        let mut place = Place { scope, message, within: if self.tops.contains(&f.name) { Within::Top } else { Within::Any } };
-        self.body(&mut f.body, &mut place);
+        let mut place = Place { scope, is_view: message.is_some(), message, within: if self.tops.contains(&f.name) { Within::Top } else { Within::Any } };
+        self.view_body(&mut f.body, &mut place);
     }
 
     fn returns(&mut self, body: &Block, what: &str, span: Span) {
@@ -914,7 +928,19 @@ impl Lower {
         let mut scope = place.scope.clone();
         scope.extend(parameters(&c.params));
         let message = self.signature_types(&mut c.params, &mut c.ret, c.span);
-        self.body(&mut c.body, &mut Place { scope, message, within: Within::Any });
+        self.view_body(&mut c.body, &mut Place { scope, is_view: place.is_view || message.is_some(), message, within: Within::Any });
+    }
+
+    /// The same as `body`. What a view asks about the system it asks once, before anything else, so that closures in it can use the answer.
+    fn view_body(&mut self, b: &mut Block, place: &mut Place) {
+        if place.message.is_none() {
+            return self.body(b, place);
+        }
+        let outer = std::mem::take(&mut self.asks);
+        self.body(b, place);
+        let asks = std::mem::replace(&mut self.asks, outer);
+        let answers = ASKED.iter().zip(asks).filter(|(_, is)| *is).map(|((_, method, name), _)| bind(name, false, ask(method, Vec::new(), b.span)));
+        b.stmts.splice(0..0, answers.collect::<Vec<_>>());
     }
 
     /// Statements of Krait. `return` gives the `Ui` of the function, if it has one.
@@ -983,6 +1009,16 @@ impl Lower {
     /// An expression that is no element. What gives a `Ui` has no place here.
     fn expr(&mut self, e: &mut Expr, place: &Place) {
         let misplaced = match &mut e.kind {
+            ExprKind::Call(n, _) | ExprKind::Var(n) if ASKED.iter().any(|a| a.0 == n) => {
+                let i = usize::from(*n == ASKED[1].0);
+                let is_call = matches!(&e.kind, ExprKind::Call(_, args) if args.is_empty());
+                if is_call && place.is_view {
+                    self.asks[i] = true;
+                    *e = var(ASKED[i].2, e.span);
+                    return;
+                }
+                Some(format!("`{}()` can only be asked in a function or closure that gives a `Ui`; hand on to others what it says", ASKED[i].0))
+            }
             ExprKind::Ui(_) if place.message.is_none() => Some("`ui { }` can only be the result of a function or closure that returns a `Ui<M>`; write that type behind `->`".to_string()),
             ExprKind::Ui(_) => Some("`ui { }` can only be the result of the function, or an argument of a component".to_string()),
             ExprKind::Var(n) if place.scope.get(n) == Some(&Known::Ui) => Some(format!("`{}` is a `Ui`, which can only stand between elements, or be handed on to a component", n)),
@@ -1334,17 +1370,39 @@ impl Lower {
                 }
             } else if property == KEY {
                 self.has_keys = true;
-                let reply = self.reply(value, place);
+                let reply = self.reply(value, ask("pressed", Vec::new(), here), "`on_key` takes a function; write `on_key = |k: Key| -> Maybe<Msg> { ... }`, which gives `Maybe::No` for other keys", place);
                 let asked = ask("asks_key", vec![plus("__n", own, here)], here);
                 let then_block = block(vec![run(ask("replies", vec![reply], here))], here);
                 out.push(Stmt { kind: StmtKind::If { cond: asked, then_block, else_block: None }, span: here });
+            } else if let Some((_, event, value_of)) = HEARD.iter().find(|h| h.0 == property) {
+                self.has_ears = true;
+                let event_is = var(&format!("std::ui::{}", event), here);
+                site.make.push(run(ask("hears", vec![plus("__n", own, here), event_is.clone()], here)));
+                let (asked, answer) = if *event == "POINTER" {
+                    let given = ask(value_of, vec![plus("__n", own, here)], here);
+                    let reply = self.reply(value, given, "`on_pointer` takes a function; write `on_pointer = |p: Pointer| -> Maybe<Msg> { ... }`, which gives `Maybe::No` for what it does not take", place);
+                    (ask("asks_pointer", vec![plus("__n", own, here)], here), ask("takes", vec![plus("__n", own, here), reply], here))
+                } else {
+                    let message = self.message(value, Some(value_of), place);
+                    (ask("asks", vec![plus("__n", own, here), event_is], here), ask("answers", vec![message], here))
+                };
+                out.push(Stmt { kind: StmtKind::If { cond: asked, then_block: block(vec![run(answer)], here), else_block: None }, span: here });
+            } else if property == "show" && el.properties.contains(&"show") {
+                self.has_ears = true;
+                self.said.properties.push((value.span, property.clone()));
+                self.set(if el.name == "list" { "set_show" } else { "set_show_label" }, own, value, here, site, out, place);
             } else if let Some((_, event)) = el.events.iter().find(|(p, _)| *p == property) {
                 if is_window {
                     // Only then it has a button for it.
                     site.make.push(run(ask("can_close", vec![plus("__n", own, here)], here)));
                 }
                 let node = plus("__n", own, here);
-                let message = self.message(value, event, place);
+                let value_of = match *event {
+                    "INPUT_TEXT" => Some("typed"),
+                    "CHANGE" => Some("checked_now"),
+                    _ => None,
+                };
+                let message = self.message(value, value_of, place);
                 let asked = ask("asks", vec![node, var(&format!("std::ui::{}", event), here)], here);
                 let then_block = block(vec![run(ask("answers", vec![message], here))], here);
                 out.push(Stmt { kind: StmtKind::If { cond: asked, then_block, else_block: None }, span: here });
@@ -1398,7 +1456,7 @@ impl Lower {
                 if constant { site.make.push(set) } else { out.push(set) }
             } else {
                 let common = if is_window { &[] } else { COMMON };
-                let has = el.properties.iter().chain(common).copied().chain(el.events.iter().map(|(p, _)| *p)).chain([KEY, "class", "style"]);
+                let has = el.properties.iter().chain(common).copied().chain(el.events.iter().map(|(p, _)| *p)).chain([KEY]).chain(HEARD.iter().map(|h| h.0)).chain(["class", "style"]);
                 self.error(here, format!("`{}` has no property `{}`; it has {}, and those of CSS such as `width`", el.name, property, listed(has)));
             }
             seen.insert(property);
@@ -1582,8 +1640,8 @@ impl Lower {
         out.push(run(ask(method, vec![plus("__n", node, here), id(0), id(1), id(2), id(3), value], here)));
     }
 
-    /// What `on_key` makes of the key that is pressed.
-    fn reply(&mut self, mut e: Expr, place: &Place) -> Expr {
+    /// What `on_key` makes of the key that is pressed, or `on_pointer` of the pointer: `given`.
+    fn reply(&mut self, mut e: Expr, given: Expr, otherwise: &str, place: &Place) -> Expr {
         let span = e.span;
         let is_function = match &e.kind {
             ExprKind::Var(n) => match place.scope.get(n) {
@@ -1594,26 +1652,20 @@ impl Lower {
         };
         lends(&mut e);
         self.expr(&mut e, place);
-        let key = ask("pressed", Vec::new(), span);
         match e.kind {
-            ExprKind::Var(n) if is_function => at(ExprKind::Call(n, vec![key]), span),
-            ExprKind::Closure(_) => at(ExprKind::CallValue(Box::new(e), vec![key]), span),
+            ExprKind::Var(n) if is_function => at(ExprKind::Call(n, vec![given]), span),
+            ExprKind::Closure(_) => at(ExprKind::CallValue(Box::new(e), vec![given]), span),
             _ => {
-                self.error(span, "`on_key` takes a function; write `on_key = |k: Key| -> Maybe<Msg> { ... }`, which gives `Maybe::No` for other keys".to_string());
+                self.error(span, otherwise.to_string());
                 e
             }
         }
     }
 
-    /// The message that an event of `kind` is, from what the program gives for it: that, or
-    /// what a variant or a function makes of the value of the event.
-    fn message(&mut self, mut e: Expr, kind: &str, place: &Place) -> Expr {
+    /// The message that an event is, from what the program gives for it: that, or what a variant or a function makes
+    /// of the value of the event, if it has one. `value` is the method that gives that.
+    fn message(&mut self, mut e: Expr, value: Option<&str>, place: &Place) -> Expr {
         let span = e.span;
-        let value = match kind {
-            "INPUT_TEXT" => Some("typed"),
-            "CHANGE" => Some("checked_now"),
-            _ => None,
-        };
         let takes = match &e.kind {
             ExprKind::Var(n) => match place.scope.get(n) {
                 Some(k) => *k == Known::Function,

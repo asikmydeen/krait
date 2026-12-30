@@ -114,8 +114,8 @@ static void in_left(void) {
     kw_win* was = kw_on;
     kw_on = in_at.of;
     if (in_at.on == ON_WINDOW) {
-        /* The desktop took the pointer away while a button was down, to move the window or for a menu. */
-        if (in_at.down & ~in_at.swallowed & 1) ds_push((kw_event){ .kind = EV_UP, .x = -1, .y = -1 });
+        /* The desktop took the pointer away while a button was down, to move the window or for a menu. -1 says so. */
+        if (in_at.down & ~in_at.swallowed) ds_push((kw_event){ .kind = EV_UP, .x = -1, .y = -1, .clicks = -1 });
         ds_push((kw_event){ .kind = EV_LEAVE });
     } else if (in_at.on >= 0) {
         pthread_mutex_lock(&ds_lock);
@@ -144,7 +144,7 @@ static void in_press(int button, bool is_down) {
     pthread_mutex_unlock(&ds_lock);
     if (is_ours) return;
     if (is_down) ds_push((kw_event){ .kind = EV_DOWN, .x = in_at.x, .y = in_at.y, .key = button, .mods = mods, .clicks = clicks });
-    else if (button == 0) ds_push((kw_event){ .kind = EV_UP, .x = in_at.x, .y = in_at.y, .mods = mods });
+    else ds_push((kw_event){ .kind = EV_UP, .x = in_at.x, .y = in_at.y, .key = button, .mods = mods });
 }
 /* A wheel or two fingers moved what is under the pointer by so many points. */
 static void in_scroll(double dx, double dy, bool is_wheel) {

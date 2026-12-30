@@ -362,6 +362,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 @implementation KWView {
     NSString* marked;
     NSTrackingArea* area;
+    int downs;                                  /* which buttons went down here and are not up yet: 1 left, 2 right, 4 middle */
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
@@ -392,23 +393,37 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 }
 - (void)tell:(int)kind with:(NSEvent*)e {
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
-    [self push:(kw_event){ .kind = kind, .x = p.x, .y = p.y, .mods = [self mods:e], .clicks = kind == EV_DOWN ? e.clickCount : 0 }];
+    /* The numbers of the system are those of `krait_win_event_key`: 0 left, 1 right, 2 middle. */
+    bool is_right = e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeRightMouseUp, is_other = e.type == NSEventTypeOtherMouseDown || e.type == NSEventTypeOtherMouseUp;
+    int64_t button = is_right ? 1 : is_other ? e.buttonNumber : 0;
+    if (button > 2) return;
+    if (kind == EV_DOWN) downs |= 1 << button;
+    if (kind == EV_UP) downs &= ~(1 << button);
+    [self push:(kw_event){ .kind = kind, .x = p.x, .y = p.y, .key = button, .mods = [self mods:e], .clicks = kind == EV_DOWN ? e.clickCount : 0 }];
 }
 - (int64_t)mods:(NSEvent*)e {
     NSEventModifierFlags f = e.modifierFlags;
     return (f & NSEventModifierFlagShift ? 1 : 0) | (f & NSEventModifierFlagControl ? 2 : 0) | (f & NSEventModifierFlagOption ? 4 : 0) | (f & NSEventModifierFlagCommand ? 8 : 0);
 }
-- (void)mouseMoved:(NSEvent*)e { kw_pointed = own; [self tell:EV_MOVE with:e]; }
+- (void)mouseMoved:(NSEvent*)e { kw_pointed = own; [self missed]; [self tell:EV_MOVE with:e]; }
 - (void)mouseDragged:(NSEvent*)e { [self tell:EV_MOVE with:e]; }
+- (void)rightMouseDragged:(NSEvent*)e { [self tell:EV_MOVE with:e]; }
+- (void)otherMouseDragged:(NSEvent*)e { [self tell:EV_MOVE with:e]; }
 - (void)mouseEntered:(NSEvent*)e { kw_pointed = own; [self tell:EV_MOVE with:e]; }
 - (void)mouseExited:(NSEvent*)e { if (kw_pointed == own) kw_pointed = nil; [self tell:EV_LEAVE with:e]; }
 - (void)mouseDown:(NSEvent*)e { own->last_down = e; [self tell:EV_DOWN with:e]; }
 - (void)mouseUp:(NSEvent*)e { [self tell:EV_UP with:e]; }
-/* The program knows what menu is there. With Control and the left button it is the same. */
-- (void)rightMouseDown:(NSEvent*)e {
-    NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
-    [self push:(kw_event){ .kind = EV_DOWN, .x = p.x, .y = p.y, .key = 1 }];
+- (void)rightMouseUp:(NSEvent*)e { [self tell:EV_UP with:e]; }
+- (void)otherMouseDown:(NSEvent*)e { [self tell:EV_DOWN with:e]; }
+- (void)otherMouseUp:(NSEvent*)e { [self tell:EV_UP with:e]; }
+/* The system took the pointer while a button was down, and never said that this went up. -1 says so. */
+- (void)missed {
+    if (!downs) return;
+    downs = 0;
+    [self push:(kw_event){ .kind = EV_UP, .x = -1, .y = -1, .clicks = -1 }];
 }
+/* The program knows what menu is there. With Control and the left button it is the same. */
+- (void)rightMouseDown:(NSEvent*)e { [self tell:EV_DOWN with:e]; }
 - (void)scrollWheel:(NSEvent*)e {
     double by = e.hasPreciseScrollingDeltas ? 1 : 24;
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
@@ -596,6 +611,7 @@ void kw_cancel_quit(void) {
     pthread_mutex_lock(&kw_lock);
     bool is_new = is_hidden != o->of->is_hidden;
     o->of->is_hidden = is_hidden;
+    o->of->was_hidden |= is_hidden;
     pthread_mutex_unlock(&kw_lock);
     if (is_new && !is_hidden) kw_push((kw_event){ .kind = EV_AGAIN, .window = o->number });
 }
@@ -999,6 +1015,8 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     KWView* view = kw_chosen->view;
     int64_t number = kw_chosen->number;
     if ([@[ @"click", @"clicks", @"down", @"right", @"middle", @"type", @"mark", @"key", @"stroke" ] containsObject:what]) kw_play_focus(kw_chosen);
+    static int kw_last_button;
+    if ([@[ @"click", @"clicks", @"down", @"right", @"middle" ] containsObject:what]) kw_last_button = [what isEqualToString:@"right"] ? 1 : [what isEqualToString:@"middle"] ? 2 : 0;
     double wait = 0.03;
     NSPoint p = w.count > 2 ? [view convertPoint:NSMakePoint(w[1].doubleValue, w[2].doubleValue) toView:nil] : NSZeroPoint;
     /* `clicks 20 40 2`: the second click of a double one. */
@@ -1012,7 +1030,11 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
         [window sendEvent:mouse(NSEventTypeLeftMouseUp)];
     } else if ([what isEqualToString:@"down"]) { [window sendEvent:mouse(NSEventTypeLeftMouseDown)];
     } else if ([what isEqualToString:@"drag"]) { [view mouseDragged:mouse(NSEventTypeLeftMouseDragged)];
-    } else if ([what isEqualToString:@"up"]) { [window sendEvent:mouse(NSEventTypeLeftMouseUp)];
+    } else if ([what isEqualToString:@"up"]) {
+        /* The button that went down last. */
+        if (kw_last_button == 1) [view rightMouseUp:mouse(NSEventTypeRightMouseUp)];
+        else if (kw_last_button == 2) kw_push((kw_event){ .kind = EV_UP, .window = number, .x = w[1].doubleValue, .y = w[2].doubleValue, .key = 2 });
+        else [window sendEvent:mouse(NSEventTypeLeftMouseUp)];
     } else if ([what isEqualToString:@"move"]) { [view mouseMoved:mouse(NSEventTypeMouseMoved)];
     } else if ([what isEqualToString:@"scroll"]) { kw_push((kw_event){ .kind = EV_SCROLL, .window = number, .x = w[1].doubleValue, .y = w[2].doubleValue, .key = w.count > 4 ? (int64_t)(w[4].doubleValue * 64) : 0, .mods = (int64_t)(w[3].doubleValue * 64) });
     } else if ([what isEqualToString:@"glide"]) {

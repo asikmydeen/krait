@@ -13,6 +13,7 @@ use std::result::Maybe;
 use std::ui::Frame;
 use std::ui::Inbox;
 use std::ui::Key;
+use std::ui::{Clip, Phase, Pointer};
 use std::ui::Ui;
 use std::ui::select::Selection;
 use std::vec::Vec;
@@ -31,6 +32,8 @@ struct Window<S, M> {
     width: i64,
     height: i64,
     picked: Selection,
+    /// What `cmd+v` would paste.
+    clipboard: String,
 }
 
 const EVERYWHERE: i64 = -1;
@@ -44,7 +47,8 @@ fn open<S, M>(model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) -> Window<
 
 /// The same for `std::ui::run_with`.
 fn open_with<S, M>(model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) -> Window<S, M> {
-    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, inside: EVERYWHERE, allow_equal_keys: false, width: 800, height: 600, picked: std::ui::select::selection() };
+    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, inside: EVERYWHERE, allow_equal_keys: false, width: 800, height: 600, picked: std::ui::select::selection(), clipboard: str_from("") };
+    if w.inbox.test_time.get() < 0 { w.inbox.test_time.set(0); }
     w.receive();
     w.refresh();
     w
@@ -219,6 +223,13 @@ impl<S, M> Window<S, M> {
     }
 
     fn send(&mut self, n: i64, event: i64, typed: str, checked: bool) {
+        self.tell(n, event, typed, checked);
+        self.hear();
+    }
+
+    /// Returns whether the program has a message for this.
+    fn tell(&mut self, n: i64, event: i64, typed: str, checked: bool) -> bool {
+        let mut has_message = false;
         self.frame.asked = n;
         self.frame.event = event;
         self.frame.typed_text = str_from(typed);
@@ -230,9 +241,33 @@ impl<S, M> Window<S, M> {
         if let Maybe::Yes(message) = self.frame.answer {
             self.frame.answer = Maybe::No;
             (self.update)(&mut self.model, message, &self.inbox);
+            has_message = true;
         }
         self.receive();
         self.refresh();
+        has_message
+    }
+
+    /// Tells elements what is new for them after an event: that the pointer was taken away, is in them now or not any more, or how far they are scrolled.
+    fn hear(&mut self) {
+        if self.frame.ears.any == 0 { return; }
+        for i in 0..1000 {
+            let mut n = -1;
+            let mut event = std::ui::POINTER;
+            if self.inbox.questions.get().len() > 0 || std::ui::pointer::is_lost(&self.frame) {
+                n = std::ui::pointer::end(&mut self.frame, Phase::Cancel);
+                if n >= 0 { self.let_go(); }
+            }
+            if n < 0 {
+                let (m, what) = std::ui::pointer::next_anywhere(&mut self.frame);
+                n = m;
+                event = what;
+            }
+            if n < 0 { return; }
+            self.tell(n, event, "", false);
+            self.frame.key_path.clear();
+        }
+        assert(false, "what `on_hover`, `on_focus` or `on_scroll` tells `update` makes a next message without an end");
     }
 
     /// Closes the `dialog` with this name as the Escape key does.
@@ -262,6 +297,7 @@ impl<S, M> Window<S, M> {
         (self.update)(&mut self.model, (q.then)(is_yes, str_from(path)), &self.inbox);
         self.receive();
         self.refresh();
+        self.hear();
     }
 
     /// Waits until a task has sent a message, and gives it to `update`, with all others that
@@ -271,13 +307,23 @@ impl<S, M> Window<S, M> {
         self.frame.changed.clear();
         self.receive();
         self.refresh();
+        self.hear();
     }
 
-    /// Gives `update` the messages that are there.
+    /// Gives `update` the messages that are there, also what it wants from the clipboard.
     fn receive(&mut self) {
         for i in 0..1000 {
+            let clips = self.inbox.take_clips();
+            for k in 0..clips.len() {
+                match clips[k] {
+                    Clip::Copy(text) => { self.clipboard = text; }
+                    Clip::Paste(then) => { (self.update)(&mut self.model, then(self.clipboard.clone()), &self.inbox); }
+                }
+            }
             let all = self.inbox.take();
-            if all.is_empty() {
+            let tick = if all.is_empty() { self.inbox.take_tick() } else { Maybe::No };
+            if let Maybe::Yes(message) = tick { (self.update)(&mut self.model, message, &self.inbox); continue; }
+            if all.is_empty() && clips.is_empty() {
                 let was = self.inbox.bell.try_receive();
                 return;
             }
@@ -292,6 +338,7 @@ impl<S, M> Window<S, M> {
     fn scroll(&mut self, name: str, pixels: i64) {
         self.frame.scroll_to(self.scroller(name), pixels * std::ui::layout::PIXEL);
         self.refresh();
+        self.hear();
     }
 
     fn scroller(&self, name: str) -> i64 {
@@ -307,6 +354,7 @@ impl<S, M> Window<S, M> {
     fn scroll_aside(&mut self, name: str, pixels: i64) {
         self.frame.scroll_aside(self.scroller(name), pixels * std::ui::layout::PIXEL);
         self.refresh();
+        self.hear();
     }
 
     /// Runs the view until each `list` in it has the rows that can be seen.
@@ -315,7 +363,14 @@ impl<S, M> Window<S, M> {
             (self.view)(&mut self.frame, 0, &self.model);
             look_at_pictures(&mut self.frame, false);
             self.settle();
-            if !self.frame.wants_rows { return; }
+            if self.frame.ears.any != 0 { std::ui::pointer::follow(&mut self.frame); }
+            if !self.frame.wants_rows {
+                if self.frame.ears.any & std::ui::FRAME != 0 {
+                    for k in 0..self.frame.panes.len() { self.frame.choose(k); std::ui::pointer::watch(&mut self.frame, false); }
+                    self.frame.choose(0);
+                }
+                return;
+            }
         }
         give_up();
     }
@@ -494,6 +549,7 @@ impl<S, M> Window<S, M> {
         if i == 0 { self.width = width; self.height = height; } else { self.frame.arrange(width, height); }
         self.frame.choose(0);
         self.refresh();
+        self.hear();
     }
 
     /// Where the element with this name is, which can also be a text. There has to be one.
@@ -519,15 +575,81 @@ impl<S, M> Window<S, M> {
     /// `x y width height` in pixels, from the corner of the window.
     fn places(&self) -> String { placed(&self.frame) }
 
-    /// Moves the pointer over the button, checkbox or input with this name, or away for `""`.
-    /// Neither this nor the next ones run `view`.
+    /// Moves the pointer over the button, checkbox or input with this name, or if there is none over the element or text that has it, or away for `""`.
+    /// Neither this nor the next ones run `view`, unless something there has `on_hover` or `on_focus`.
     fn hover(&mut self, name: str) {
-        let n = self.target(name);
+        let n = if name == "" || self.targets(name).len() > 0 { self.target(name) } else { self.find(name) };
         self.frame.changed.clear();
         // There is one pointer.
         for i in 0..self.frame.panes.len() { self.frame.choose(i); self.frame.point_at(if n >= 0 && self.frame.is_here(n) { n } else { -1 }); }
         self.settle();
+        self.hear();
     }
+
+    /// The pointer does this at a place in the element or text with this name: `w.point("Seek", std::ui::pointer(Phase::Down, 10.0, 4.0))`. What is
+    /// after a `Down` is for the element that took it, wherever it is. Returns whether `update` got a message.
+    fn point(&mut self, name: str, p: Pointer) -> bool {
+        let n = self.find(name);
+        let (x, y) = self.spot(n, p.x, p.y);
+        self.point_to(n, name, x, y, p)
+    }
+
+    /// Presses the left button at one place in it, in pixels from its corner, moves to another one, which may be outside of it, and lets go.
+    fn drag(&mut self, name: str, from: (i64, i64), to: (i64, i64)) {
+        let n = self.find(name);
+        let (x0, y0) = self.spot(n, from.0 as f64, from.1 as f64);
+        let (x1, y1) = self.spot(n, to.0 as f64, to.1 as f64);
+        let is_taken = self.point_to(n, name, x0, y0, std::ui::pointer(Phase::Down, 0.0, 0.0));
+        assert(is_taken, format("nothing takes the pointer at `{}`: neither that nor what is around it has an `on_pointer` that gives a message for `Phase::Down`", [str_from(name)]));
+        self.point_to(n, name, x1, y1, std::ui::pointer(Phase::Move, 0.0, 0.0));
+        self.point_to(n, name, x1, y1, std::ui::pointer(Phase::Up, 0.0, 0.0));
+    }
+
+    /// Where one sees this place of `n` in the window, in 1/64 of a pixel.
+    fn spot(&self, n: i64, x: f64, y: f64) -> (i64, i64) {
+        let e = self.frame.edges(n);
+        let (u, v) = (std::ui::space::px(e[0]) + x, std::ui::space::px(e[1]) + y);
+        let s = std::ui::space::upto(&self.frame, n);
+        if s.is_same { return (std::ui::space::whole(u), std::ui::space::whole(v)); }
+        let (a, b, c) = std::ui::matrix::point(&s.m, u, v);
+        (std::ui::space::whole(a), std::ui::space::whole(b))
+    }
+
+    fn point_to(&mut self, n: i64, name: str, x: i64, y: i64, p: Pointer) -> bool {
+        let mods = (if p.shift { 1 } else { 0 }) + (if p.control { 2 } else { 0 }) + (if p.alt { 4 } else { 0 }) + (if p.command { 8 } else { 0 });
+        let mut to = -1;
+        if p.phase == Phase::Down {
+            assert(self.frame.ears.holder < 0, "a button of the mouse is down already; `Phase::Up` lets go of it");
+            assert(self.frame.is_usable(n), format("`{}` is behind the `dialog` that is open", [str_from(name)]));
+            self.frame.choose_for(n);
+            let is_asked = std::ui::pointer::begin(&mut self.frame, n, x, y, 0, p.button, p.clicks, mods);
+            if is_asked { self.frame.press_on(n); }
+            self.settle();
+            if !is_asked { return false; }
+            to = n;
+        } else if p.phase == Phase::Move {
+            to = std::ui::pointer::move_to(&mut self.frame, x, y, mods);
+        } else {
+            if p.phase == Phase::Up { std::ui::pointer::go_to(&mut self.frame, x, y, mods); }
+            to = std::ui::pointer::end(&mut self.frame, p.phase);
+        }
+        if to < 0 { return false; }
+        let has_message = self.tell(to, std::ui::POINTER, "", false);
+        self.frame.key_path.clear();
+        if self.frame.ears.holder < 0 { self.let_go(); }
+        self.hear();
+        has_message
+    }
+
+    fn let_go(&mut self) {
+        for i in 0..self.frame.panes.len() { self.frame.choose(i); self.frame.press_on(-1); }
+        self.settle();
+    }
+
+    /// What is in the clipboard: what `inbox.copy` put there, or `set_clipboard`.
+    fn copied(&self) -> String { self.clipboard.clone() }
+
+    fn set_clipboard(&mut self, text: str) { self.clipboard = str_from(text); }
 
     /// Gives it the focus, as the Tab key does, or takes it away for `""`.
     fn focus(&mut self, name: str) {
@@ -536,6 +658,7 @@ impl<S, M> Window<S, M> {
         if n < 0 { self.frame.choose(self.pane()); } else { self.frame.choose_for(n); }
         self.frame.focus_on(n, true);
         self.settle();
+        self.hear();
     }
 
     /// Presses the button of the mouse on it without letting go, or lets go for `""`.
@@ -558,10 +681,15 @@ impl<S, M> Window<S, M> {
         arrange_all(&mut self.frame, &sizes);
     }
 
-    fn target(&self, name: str) -> i64 {
-        if name == "" { return -1; }
+    fn targets(&self, name: str) -> Vec<i64> {
         let mut all = self.named(name, true);
         all.extend(&self.named(name, false));
+        all
+    }
+
+    fn target(&self, name: str) -> i64 {
+        if name == "" { return -1; }
+        let all = self.targets(name);
         assert(all.len() == 1, format("{} buttons, checkboxes and inputs are called `{}`; there are: {}, {}", [int_to_str(all.len()), str_from(name), self.names(true), self.names(false)]));
         all[0]
     }
@@ -570,8 +698,41 @@ impl<S, M> Window<S, M> {
     /// they say. Without this everything is at once as it is in the end.
     fn start_clock(&mut self) { self.frame.is_timed = true; }
 
+    /// So many milliseconds pass: first come the messages of `inbox.every` whose time is in there, each at its own, and then one frame with this time for each
+    /// `on_frame` that can be seen.
     fn advance(&mut self, ms: i64) {
-        self.frame.now += ms * 1000;
+        let end = self.inbox.test_time.get() + ms;
+        loop {
+            let all = self.inbox.clocks.get();
+            let mut first = -1;
+            for i in 0..all.len() { if all[i].is_on.get() && all[i].next.get() <= end && (first < 0 || all[i].next.get() < all[first].next.get()) { first = i; } }
+            if first < 0 { break; }
+            let at = all[first].next.get();
+            self.pass_until(at);
+            all[first].next.set(at + all[first].ms);
+            all[first].is_due.set(true);
+            self.frame.changed.clear();
+            self.receive();
+            self.refresh();
+            self.hear();
+        }
+        self.pass_until(end);
+        if self.frame.ears.any & std::ui::FRAME == 0 { return; }
+        for i in 0..self.frame.panes.len() {
+            loop {
+                if i >= self.frame.panes.len() { break; }
+                self.frame.choose(i);
+                let n = std::ui::pointer::next_frame(&mut self.frame);
+                self.frame.choose(0);
+                if n < 0 { break; }
+                self.send(n, std::ui::FRAME, "", false);
+            }
+        }
+    }
+
+    fn pass_until(&mut self, time: i64) {
+        self.frame.now += (time - self.inbox.test_time.get()) * 1000;
+        self.inbox.test_time.set(time);
         self.settle();
     }
 

@@ -5,6 +5,8 @@ KRAIT_PAGE("ui_open") void krait_page_js_open(const char* title, int32_t n);
 KRAIT_PAGE("ui_is_mac") int32_t krait_page_js_is_mac(void);
 KRAIT_PAGE("ui_next") int32_t krait_page_js_next(void);
 KRAIT_PAGE("ui_number") int32_t krait_page_js_number(int32_t i);
+KRAIT_PAGE("ui_real") double krait_page_js_real(int32_t i);
+KRAIT_PAGE("ui_grab") void krait_page_js_grab(int32_t n);
 /* How long the text of the event is in bytes, and puts it into memory. */
 KRAIT_PAGE("ui_text_size") int32_t krait_page_js_text_size(void);
 KRAIT_PAGE("ui_text") void krait_page_js_text(char* to);
@@ -21,7 +23,9 @@ static void krait_page_open(krait_str title) { krait_page_js_open(title.ptr, (in
 static bool krait_page_is_mac(void) { return krait_page_js_is_mac() != 0; }
 static int64_t krait_page_next(void) { return krait_page_js_next(); }
 static int64_t krait_page_number(int64_t i) { return krait_page_js_number((int32_t)i); }
+static double krait_page_real(int64_t i) { return krait_page_js_real((int32_t)i); }
 static void krait_page_taken(void) { krait_page_js_taken(); }
+static void krait_page_grab(int64_t n) { krait_page_js_grab((int32_t)n); }
 static krait_string krait_page_text(void) {
     int32_t n = krait_page_js_text_size();
     char* text = (char*)malloc((size_t)n + 1);

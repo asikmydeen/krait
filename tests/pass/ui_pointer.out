@@ -1,0 +1,80 @@
+-- the innermost that takes it
+card down 15.00 16.00 of 800.0 110.0
+card move 510.00 -10.00 of 800.0 110.0
+card up 510.00 -10.00 of 800.0 110.0
+own down 5.00 5.00 of 60.0 20.0
+own move 6.00 6.00 of 60.0 20.0
+own up 6.00 6.00 of 60.0 20.0
+false
+card down 15.00 75.00 of 800.0 110.0
+card move 16.00 76.00 of 800.0 110.0
+card up 16.00 76.00 of 800.0 110.0
+at 25
+at 100
+false false
+-- one that goes, is hidden or behind a dialog
+item 2 in
+item down 1.00 1.00 of 800.0 20.0
+without 2
+false
+item 1 in
+item 1 out
+card down 1.50 2.25 of 800.0 110.0
+card cancel 1.50 2.25 of 800.0 110.0
+card down 1.50 2.25 of 800.0 110.0
+card move 2.00 2.25 of 800.0 110.0
+true
+card cancel 2.00 2.25 of 800.0 110.0
+inside in
+false
+open false
+-- turned
+turned down 10.00 5.00 of 40.0 20.0
+turned move 10.00 25.00 of 40.0 20.0
+turned up 10.00 25.00 of 40.0 20.0
+-- the focus
+group in
+b in
+b out
+group out
+-- timers
+every 100
+every 100
+every 250
+film 0 260
+film 1 260
+every 100
+film 0 90
+film 1 90
+stop
+film 0 1000
+film 1 1000
+-- frames
+film 0 5
+film 1 5
+film 1 5
+film 2 5
+film 0 7
+film 0 8
+-- what is shown
+3
+4
+rows 10 of 1010
+5
+rows 950 of 1010
+99
+100
+98
+-1
+98
+rows 5 of 1010
+0
+outer 0 60
+inner 70 0
+Far
+Nowhere
+Far
+
+-- one that leaves when the pointer comes
+true false
+true background-color: #334155; color: #e2e8f0

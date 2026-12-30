@@ -4,7 +4,8 @@
 //! and has the same numbers for events and commands.
 
 use std::result::Maybe;
-use std::ui::{Frame, Inbox, Key, KeyCode, Options, Question, Ui};
+use std::ui::{Button, Clip, Frame, Inbox, Key, KeyCode, Options, Phase, Question, Scroll, Ui};
+use std::ui::pointer::Spot;
 use std::vec::Vec;
 
 /// Whether the elements are shown by a page. `mod.kr` asks this.
@@ -16,8 +17,10 @@ extern fn krait_page_next() -> i64;
 extern fn krait_page_wait();
 extern fn krait_page_call();
 extern fn krait_page_number(i: i64) -> i64;
+extern fn krait_page_real(i: i64) -> f64;
 extern fn krait_page_text() -> String;
 extern fn krait_page_taken();
+extern fn krait_page_grab(n: i64);
 extern fn krait_page_put(x: i64);
 extern fn krait_page_put_text(text: str);
 extern fn krait_page_begin();
@@ -43,6 +46,22 @@ const SIZE: i64 = 8;
 const MENU: i64 = 9;
 /// The number of the question, whether it is a yes, and a path.
 const ANSWER: i64 = 10;
+/// The phase, the button, how many clicks, the keys that are held, and how many elements follow: each with its number, where
+/// the pointer is in it, and how large it is.
+const POINTER: i64 = 11;
+/// The pointer is over this element now, or over none with -1. And the same of the focus.
+const OVER: i64 = 12;
+const FOCUS: i64 = 13;
+/// As `Scroll` has them.
+const SCROLLED: i64 = 14;
+/// How many milliseconds passed since the last frame.
+const FRAME: i64 = 15;
+/// `DARK` and `LESS_MOTION`, in place of an element.
+const LOOK: i64 = 16;
+
+// Kinds of `krait_page_ask`, next to those of a `Question`.
+const COPY: i64 = 5;
+const PASTE: i64 = 6;
 
 // Commands. Each has the element first.
 const NODE: i64 = 1;
@@ -50,6 +69,8 @@ const INSIDE: i64 = 2;
 const ROWS: i64 = 3;
 const DIALOGS: i64 = 4;
 const ENTRIES: i64 = 5;
+/// A `list` or a `scroll`, and which row or element it has to show.
+const SHOW: i64 = 6;
 
 // More of what can be new about a node, while the commands are written.
 const IS_LINKED: i64 = 1024;
@@ -98,6 +119,7 @@ fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, 
     // The browser shows some rows before the program knows that they are in sight.
     a.frame.rows_more = std::ui::ROWS_AT_ONCE;
     a.frame.height = krait_page_number(0);
+    a.frame.settings = krait_page_number(1);
     a.bring();
     a.show();
     loop {
@@ -134,19 +156,34 @@ impl<S, M> App<S, M> {
         false
     }
 
+    /// The same for an event that has no text.
+    fn happens(&mut self, n: i64, event: i64) -> bool { self.send(n, event, str_from(""), false) }
+
     /// Gives `update` the messages that tasks have sent. What it sends itself then is for after the next change
     /// of the page.
     fn receive(&mut self) {
-        for q in self.inbox.take_questions() {
-            self.count += 1;
-            krait_page_ask(self.count, q.kind, q.title, q.text, q.yes, q.no);
-            self.asked.push(q);
-            self.numbers.push(self.count);
+        for q in self.inbox.take_questions() { if std::ui::pointer::is_used() { self.end_pointer(Phase::Cancel); } self.ask(q); }
+        for c in self.inbox.take_clips() {
+            match c {
+                Clip::Copy(text) => { krait_page_ask(0, COPY, "", text, "", ""); }
+                // The browser may ask the user before it says what is there.
+                Clip::Paste(then) => { self.ask(Question<M> { kind: PASTE, title: str_from(""), text: str_from(""), yes: str_from(""), no: str_from(""), then: |is_yes: bool, text: String| -> M { then(text) } }); }
+            }
         }
         let all = self.inbox.take();
-        if all.is_empty() { return; }
+        let mut has_some = all.len() > 0;
         for i in 0..all.len() { (self.update)(&mut self.model, all[i], &self.inbox); }
+        while let Maybe::Yes(message) = self.inbox.take_tick() { (self.update)(&mut self.model, message, &self.inbox); has_some = true; }
+        if !has_some { return; }
         self.bring();
+        self.tell_news();
+    }
+
+    fn ask(&mut self, q: Question<M>) {
+        self.count += 1;
+        krait_page_ask(self.count, q.kind, q.title, q.text, q.yes, q.no);
+        self.asked.push(q);
+        self.numbers.push(self.count);
     }
 
     fn take_answer(&mut self, number: i64, is_yes: bool, text: String) {
@@ -161,28 +198,93 @@ impl<S, M> App<S, M> {
     // What the user does.
 
     fn handle(&mut self, kind: i64) {
+        self.take(kind);
+        self.tell_news();
+    }
+
+    fn take(&mut self, kind: i64) {
         let n = krait_page_number(0);
         let x = krait_page_number(2);
+        if kind == LOOK { self.frame.settings = n; self.bring(); return; }
         if kind == SIZE { self.frame.height = n; self.look_for_rows(); return; }
         if kind == ANSWER { self.take_answer(n, x == 1, krait_page_text()); return; }
         let id = krait_page_number(1);
         // It can be gone, or be another one by now.
         let is_there = n >= 0 && n < self.frame.kind.len() && short(self.frame.id_of(n)) == id;
         if kind == KEY { self.key(if is_there { n } else { -1 }, x, krait_page_number(3), krait_page_text(), krait_page_number(4) == 1); return; }
+        if kind == OVER { self.frame.hovered = if is_there { n } else { -1 }; return; }
+        if kind == FOCUS { self.frame.focused = if is_there { n } else { -1 }; return; }
         if !is_there { return; }
         match kind {
-            1 => { if !self.frame.is_disabled[n] { self.send(n, std::ui::CLICK, str_from(""), false); } }
+            1 => { if !self.frame.is_disabled[n] { self.happens(n, std::ui::CLICK); } }
             2 => { self.send(n, std::ui::INPUT_TEXT, krait_page_text(), false); }
-            3 => { self.send(n, std::ui::SUBMIT, str_from(""), false); }
+            3 => { self.happens(n, std::ui::SUBMIT); }
             4 => { self.send(n, std::ui::CHANGE, str_from(""), x == 1); }
-            6 => { self.send(n, std::ui::CLOSE, str_from(""), false); }
+            6 => { self.happens(n, std::ui::CLOSE); }
             7 => {
                 self.frame.top[n] = x;
                 self.frame.left[n] = krait_page_number(3) + 1;
                 self.look_for_rows();
             }
             9 => { self.open_menu(n); }
+            11 => { if std::ui::pointer::is_used() { self.point(n, x); } }
+            14 => {
+                self.frame.ears.scroll = Scroll { top: krait_page_real(2), left: krait_page_real(3), width: krait_page_real(4), height: krait_page_real(5), content_width: krait_page_real(6), content_height: krait_page_real(7) };
+                self.happens(n, std::ui::SCROLLED);
+            }
+            15 => { self.frame.ears.ms = x; self.happens(n, std::ui::FRAME); }
             _ => {}
+        }
+    }
+
+    // What elements hear of: see `pointer.kr`. The page knows where they are.
+
+    /// `phase` is 0 for down, 1 for a move, 2 for up and 3 when the browser takes the pointer away.
+    fn point(&mut self, n: i64, phase: i64) {
+        let held = krait_page_number(3);
+        let mods = krait_page_number(5);
+        self.frame.ears.spots.clear();
+        for i in 0..krait_page_number(6) {
+            let k = 7 + i * 5;
+            self.frame.ears.spots.push(Spot { node: krait_page_number(k), x: krait_page_real(k + 1), y: krait_page_real(k + 2), width: krait_page_real(k + 3), height: krait_page_real(k + 4) });
+        }
+        if phase == 0 {
+            let button = if held == 2 { Button::Middle } else if held == 1 || !self.frame.is_linux && mods / 2 % 2 == 1 { Button::Right } else { Button::Left };
+            if !std::ui::pointer::begin(&mut self.frame, n, 0, 0, held, button, krait_page_number(4), mods) { return; }
+            let has_message = self.happens(n, std::ui::POINTER);
+            self.frame.key_path.clear();
+            // The browser does nothing with it then, and sends what comes next to this one, wherever the pointer is.
+            if has_message { krait_page_taken(); krait_page_grab(self.frame.ears.holder); }
+            return;
+        }
+        if n != self.frame.ears.holder { return; }
+        if phase > 1 {
+            std::ui::pointer::go_to(&mut self.frame, 0, 0, mods);
+            self.end_pointer(if phase == 2 { Phase::Up } else { Phase::Cancel });
+            return;
+        }
+        std::ui::pointer::move_to(&mut self.frame, 0, 0, mods);
+        self.happens(n, std::ui::POINTER);
+        self.frame.key_path.clear();
+    }
+
+    /// Nobody has it after this. With `Cancel` it is where it was the last time.
+    fn end_pointer(&mut self, phase: Phase) {
+        let n = std::ui::pointer::end(&mut self.frame, phase);
+        if n < 0 { return; }
+        krait_page_grab(-1);
+        self.happens(n, std::ui::POINTER);
+        self.frame.key_path.clear();
+    }
+
+    /// The same as in `window.kr`.
+    fn tell_news(&mut self) {
+        if !std::ui::pointer::is_used() { return; }
+        if std::ui::pointer::is_lost(&self.frame) { self.end_pointer(Phase::Cancel); }
+        for i in 0..32 {
+            let (n, event) = std::ui::pointer::next(&mut self.frame);
+            if n < 0 { return; }
+            self.happens(n, event);
         }
     }
 
@@ -196,7 +298,7 @@ impl<S, M> App<S, M> {
     fn key(&mut self, focused: i64, code: i64, mods: i64, text: String, is_for_text: bool) {
         let key = pressed(key_code(code, text), mods);
         let item = std::ui::menu::with_shortcut(&self.frame, &key, focused);
-        if item >= 0 { krait_page_taken(); self.send(item, std::ui::CLICK, str_from(""), false); return; }
+        if item >= 0 { krait_page_taken(); self.happens(item, std::ui::CLICK); return; }
         if is_for_text { return; }
         self.frame.key_path.clear();
         if focused < 0 { for n in self.frame.roots() { if !self.frame.is_hidden[n] { self.frame.key_path.push(n); } } }
@@ -206,11 +308,11 @@ impl<S, M> App<S, M> {
             n = self.frame.around(n);
         }
         self.frame.key = key;
-        let has_message = self.send(-1, std::ui::KEY, str_from(""), false);
+        let has_message = self.happens(-1, std::ui::KEY);
         self.frame.key_path.clear();
         if has_message { krait_page_taken(); return; }
         let modal = self.frame.modal();
-        if code == 2 && modal >= 0 { krait_page_taken(); self.send(modal, std::ui::CLOSE, str_from(""), false); }
+        if code == 2 && modal >= 0 { krait_page_taken(); self.happens(modal, std::ui::CLOSE); }
     }
 
     /// Opens the innermost context menu around `n`. Without one the browser shows its own.
@@ -248,6 +350,15 @@ impl<S, M> App<S, M> {
         }
         for i in 0..self.frame.changed.len() { self.tell(self.frame.changed[i]); }
         self.link();
+        if std::ui::pointer::is_used() {
+            loop {
+                let (n, what) = std::ui::pointer::next_shown(&mut self.frame);
+                if n < 0 { break; }
+                krait_page_put(SHOW);
+                krait_page_put(n);
+                krait_page_put(what);
+            }
+        }
         for i in 0..self.frame.changed.len() { self.frame.news[self.frame.changed[i]] = 0; }
         self.frame.settled();
         krait_page_step();
@@ -271,7 +382,7 @@ impl<S, M> App<S, M> {
         krait_page_put(NODE);
         krait_page_put(n);
         krait_page_put(what);
-        if what & std::ui::NEW_NODE != 0 { krait_page_put(kind); krait_page_put(short(self.frame.id_of(n))); }
+        if what & std::ui::NEW_NODE != 0 { krait_page_put(kind + self.frame.ears.of[n] * 4); krait_page_put(short(self.frame.id_of(n))); }
         if what & std::ui::NEW_ROOM != 0 { krait_page_put(self.frame.gap[n]); krait_page_put(self.frame.padding[n]); krait_page_put(self.frame.columns[n]); }
         if what & std::ui::NEW_LOOK != 0 { krait_page_put(self.frame.class[n]); krait_page_put(self.frame.style[n]); krait_page_put(self.frame.look[n]); }
         if what & std::ui::NEW_OWN != 0 {

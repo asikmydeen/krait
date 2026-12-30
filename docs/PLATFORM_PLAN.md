@@ -266,6 +266,17 @@ that a dialog interrupts with `Cancel`; a program with no `on_frame` draws nothi
 
 Afterglow leaves out the loop of 80 ms (`src/player.kr:103`).
 
+**Built.** All rows of the table, `inbox.every`, `copy` and `paste`, `is_dark`, `less_motion`, and `show`. `std/ui/pointer.kr` decides who hears what, for the window, a page and a test. `tests/ui/window/pointer.kr`
+prints the same in `std::ui::test`, interpreted and native, on macOS, on Linux and in Chrome. Pointers of a real desktop were tried under openbox and sway; on macOS only played events.
+
+- More than the plan: `Scroll` has the size that can be seen too, or nobody knows where the end is. `button` is an enum, and places are an `f64`. `w.point` is one event of the pointer alone. `on_hover` and `on_focus` count what is in the
+  element. After `timer.stop()` not even a message comes whose time was over, and a busy program gets one instead of all that it missed.
+- Other than the plan: a `Move` comes only while a button is down. The bits of the events are constants next to those that were there, and `src/fmt.rs` needed no change. For the right and the middle button the runtime
+  sends `EV_UP` now, and says when the desktop took the pointer away.
+- Not there: `on_pointer` for a finger on Linux gets a tap only, since moving it scrolls.
+- Measured: a window without `on_frame` drew 1 frame in 2 s, and one with it 253 in 2.1 s, at the 120 Hz of a play (M5 Pro). Under sway on a CPU an idle window took no time of the processor, and the 2 s in which it was hidden did not count. The counts of
+  `benchmarks/ui/bench.out` are the same. A page grew by 5 to 7 kB with gzip, most of it for timers, the clipboard and the half in JavaScript: a program without these events leaves the rest out.
+
 ### P5. Messages from other threads
 
 A new type, `std::task::Port<T>`: the end that can leave the thread.

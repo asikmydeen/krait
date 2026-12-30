@@ -603,6 +603,16 @@ open one in a [test](STDLIB.md#stdui).
 - A `Ui` cannot be in a variable, a field or a `Vec`. A function that gives one cannot be `async` or `extern`, or have `ensures`.
 - `on_key` takes a function `fn(Key) -> Maybe<Msg>`. A key goes to the innermost element around the one with the focus
   for which that gives a message.
+- `on_pointer` takes a function `fn(Pointer) -> Maybe<Msg>`. When a button of the mouse goes down, the innermost element there gets it for which that gives a
+  message, and then has the pointer: each `Move` and the `Up` are for it alone, wherever the pointer is, or a `Cancel` when a `dialog`, a question of the system or
+  `hidden` comes in between. The element does nothing else with it then: nothing is selected, and its `on_click` sends nothing. A `button`, `input`, `textarea`, `checkbox` or
+  `select` that is not disabled keeps what goes down on it from the elements around it, and so does a `dialog`. A bar at the side comes before all of them.
+- `on_hover` and `on_focus` take a `bool`: whether the pointer or the focus is in the element now, or in something in it. First come the messages of the elements that are left, the inner ones first, and
+  then those of the elements that are entered, the outer ones first. An element that is gone sends none. `on_scroll` takes a `Scroll`, at most once for each frame, and `on_frame` the milliseconds
+  since the last frame, as long as some of the element can be seen. Each takes a message, a variant with one value, or a function, as `on_input` does. A `menu`, `item` and `separator` have none of these.
+- `show` of a `list` is the place of a row, and of a `scroll` the `label` of an element in it. When that is another one than before, the `list` or `scroll` moves as far as it needs until one can see it. A row
+  that is not there, or `""`, shows nothing.
+- `std::ui::is_dark()` and `std::ui::less_motion()` say what the system wants. Only a function or closure that gives a `Ui` can ask, also in the closures in it. It runs again when the answer changes.
 - In a `menu` and a `select` are only `item`, `menu` and `separator`, also from `if`, `match`, `for` and components, and `item` and `separator` are
   nowhere else. Where a component hides that from the compiler, the running program stops. They have no box and take no room. An
   `item` whose `shortcut` is pressed is chosen, and the key does not go to `on_key`.

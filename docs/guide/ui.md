@@ -16,7 +16,7 @@ fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {      // only this chang
         Msg::Draft(s) => { m.draft = s; }
         Msg::Add => { m.items.push(m.draft.clone()); m.draft = str_new(); }
         Msg::Remove(i) => { m.items.remove(i); }
-        Msg::Load => { inbox.send_later(async { Msg::Loaded(load().await) }); }    // the window goes on
+        Msg::Load => { inbox.send_later(async { Msg::Loaded(load().await) }); }
         Msg::Loaded(r) => { m.news = r.unwrap_or(str_from("no news")); }
     }
 }
@@ -46,9 +46,10 @@ fn test_add() {      // `krait test f.kr` needs no screen
 ```
 
 - Elements: `column row grid stack scroll list text button input textarea checkbox select image icon
-  dialog window menu item`. A `list(label = "All", row_height = 24, height = 300)` with one `for` takes a million rows.
-- Properties are those of CSS with `_`: `max_width = 320`, `padding = "8px 4px"`. `class = "p-4"` is from the CSS files or Tailwind
-  in `krait.toml`: `[ui]`, `styles = ["app.css"]`.
-- `krait build f.kr --target web -o dist` makes a page of the same program. It needs `WASI_SDK_PATH`.
-- A C call that blocks stops the window: `spawn` a thread in a task, and `t.await` it (`krait guide async`).
-- More: `docs/STDLIB.md`, `std::ui`.
+  dialog window menu item`. `list(row_height = 24, height = 300)` with one `for` takes a million rows.
+- All hear `on_key on_pointer on_hover on_focus on_scroll on_frame`. `inbox` has `every(ms, || -> Msg {..})`, `copy`, `paste`.
+- Properties are those of CSS with `_`: `padding = "8px 4px"`. `class = "p-4"` is from CSS files or Tailwind in
+  `krait.toml`: `[ui]`, `styles = ["app.css"]`.
+- `krait build f.kr --target web -o dist` makes a page (needs `WASI_SDK_PATH`).
+- A C call that blocks stops the window: `spawn` it in a task and `t.await` (`krait guide async`).
+- More: `docs/STDLIB.md`.

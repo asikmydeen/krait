@@ -1,0 +1,17 @@
+mod std;
+use std::result::Maybe;
+use std::ui::{Pointer, Ui};
+
+enum Msg { Up, At(f64) }
+
+fn view(m: &i64) -> Ui<Msg> {
+    ui {
+        column(on_pointer = |p: Pointer| -> Msg { Msg::Up }) {}
+        column(on_scroll = Msg::At) {}
+        column(on_frame = 3) {}
+        list(row_height = 10, show = "a") { for i in 0..3 { text("x") } }
+        scroll(show = m) { text("x") }
+    }
+}
+
+fn main() { std::ui::run("Hears", 0, |m: &mut i64, msg: Msg| {}, view); }

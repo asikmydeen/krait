@@ -1,0 +1,406 @@
+//! What every element can hear of besides keys: the pointer (`on_pointer`), whether that or the focus is in it (`on_hover`,
+//! `on_focus`), how far it is scrolled (`on_scroll`), and the frames of the screen (`on_frame`). Also what `show` of a `list` and
+//! a `scroll` does. The window, a page and a test say what happened, and this says who hears of it, so that all three tell a program the same.
+//!
+//! An element that hears nothing costs nothing: `is_used` says whether the program has one that does, and `Ears::any` whether one was there already.
+
+use std::result::Maybe;
+use std::ui::{Button, Frame, Phase, Pointer, Scroll};
+use std::vec::Vec;
+
+/// In `Ears::of`, next to the events: a `list` or `scroll` that has to show something.
+const SHOWS: i64 = 256;
+
+const PIXEL: f64 = 64.0;
+
+/// One that hears of `SCROLLED` or `FRAME`: how far it was scrolled when it was told, and since when it can be seen, in milliseconds, or -1.
+struct Watched { node: i64, top: i64, left: i64, since: i64 }
+
+/// What a `list` or `scroll` shows: the place of a row, or the `label` of an element. `is_new` until that was done.
+struct Shown { node: i64, row: i64, label: String, is_new: bool }
+
+/// In a page, which alone knows it: where the pointer is in an element, and how large that is.
+struct Spot { node: i64, x: f64, y: f64, width: f64, height: f64 }
+
+struct Ears {
+    /// By node, which events it hears of.
+    of: Vec<i64>,
+    any: i64,
+    /// Those that were told that the pointer or the focus is in them, the outer ones first.
+    under: Vec<i64>,
+    focused: Vec<i64>,
+    watched: Vec<Watched>,
+    shown: Vec<Shown>,
+    /// The element that has the pointer until the button goes up, its number, and which button that is for the system. Or -1.
+    holder: i64,
+    holder_id: i64,
+    held: i64,
+    /// The last pointer, and where it was in the window, in 1/64 of a pixel.
+    pointer: Pointer,
+    x: i64,
+    y: i64,
+    spots: Vec<Spot>,
+    // What the event that the view is asked about gives.
+    is_in: bool,
+    scroll: Scroll,
+    ms: i64,
+}
+
+fn ears() -> Ears {
+    Ears {
+        of: Vec::new(), any: 0, under: Vec::new(), focused: Vec::new(), watched: Vec::new(), shown: Vec::new(), holder: -1, holder_id: -1, held: -1,
+        pointer: std::ui::pointer(Phase::Cancel, 0.0, 0.0), x: 0, y: 0, spots: Vec::new(), is_in: false, scroll: Scroll { top: 0.0, left: 0.0, width: 0.0, height: 0.0, content_width: 0.0, content_height: 0.0 }, ms: 0,
+    }
+}
+
+/// `src/ui.rs` puts `false` here for a program in which no element hears any of this or has a `show`. A page then does not even have the code.
+fn is_used() -> bool { true }
+
+fn hears<M>(f: &mut Frame<M>, n: i64, event: i64) {
+    f.ears.of[n] = f.ears.of[n] | event;
+    f.ears.any = f.ears.any | event;
+    if event != std::ui::SCROLLED && event != std::ui::FRAME { return; }
+    if watched_at(f, n) < 0 { f.ears.watched.push(Watched { node: n, top: 0, left: 0, since: -1 }); }
+}
+
+fn watched_at<M>(f: &Frame<M>, n: i64) -> i64 {
+    for i in 0..f.ears.watched.len() { if f.ears.watched[i].node == n { return i; } }
+    -1
+}
+
+fn has<M>(f: &Frame<M>, n: i64, event: i64) -> bool { f.ears.of[n] & event != 0 }
+
+/// `n` is gone. Nobody hears of that.
+fn forget<M>(f: &mut Frame<M>, n: i64) {
+    if f.ears.of[n] == 0 { return; }
+    if f.ears.holder == n { f.ears.holder = -1; }
+    let i = f.ears.under.index_of(n);
+    if i >= 0 { f.ears.under.remove(i); }
+    let k = f.ears.focused.index_of(n);
+    if k >= 0 { f.ears.focused.remove(k); }
+    let w = watched_at(f, n);
+    if w >= 0 { f.ears.watched.remove(w); }
+    let s = shown_at(f, n);
+    if s >= 0 { f.ears.shown.remove(s); }
+}
+
+/// In a page: block `b` is gone with all in it. The pointer is over what is around that now, and the focus is nowhere. In a window the states of elements
+/// say this, and it finds out by itself what is under the pointer then.
+fn forget_block<M>(f: &mut Frame<M>, b: i64) {
+    if f.hovered >= 0 && f.block_of[f.hovered] == b { f.hovered = f.around(f.base[b]); }
+    if f.focused >= 0 && f.block_of[f.focused] == b { f.focused = -1; }
+}
+
+/// `n` and what is around it, the inner ones first. A `dialog` is the last: what the view has it in is not around it on the screen.
+fn chain<M>(f: &Frame<M>, n: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    let mut at = n;
+    while at >= 0 {
+        out.push(at);
+        at = if f.kind[at] == std::ui::DIALOG { -1 } else { f.around(at) };
+    }
+    out
+}
+
+// --- the pointer -------------------------------------------------------------
+
+/// A button went down on `n`, at `x` and `y` in the window. False if nobody there wants to hear of it. Else the view has to be asked, and `holder` is who
+/// takes it. A button, an input and so on that is not disabled takes it from all that is around it.
+fn begin<M>(f: &mut Frame<M>, n: i64, x: i64, y: i64, held: i64, button: Button, clicks: i64, mods: i64) -> bool {
+    f.key_path.clear();
+    if f.ears.any & std::ui::POINTER == 0 { return false; }
+    for at in chain(f, n) {
+        if f.is_disabled[at] { f.key_path.clear(); continue; }
+        if has(f, at, std::ui::POINTER) { f.key_path.push(at); }
+        if std::ui::is_control(f.kind[at]) { break; }
+    }
+    if f.key_path.len() == 0 { return false; }
+    f.ears.held = held;
+    f.ears.pointer = std::ui::pointer(Phase::Down, 0.0, 0.0);
+    f.ears.pointer.button = button;
+    f.ears.pointer.clicks = clicks;
+    go_to(f, x, y, mods);
+    true
+}
+
+/// It is at another place in the window, with these keys held.
+fn go_to<M>(f: &mut Frame<M>, x: i64, y: i64, mods: i64) {
+    // Behind who looks at an element in perspective, it stays where it was.
+    let n = f.ears.holder;
+    if std::ui::window::IS_PAGE || n < 0 || std::ui::space::back(f, n, x, y).0 > std::ui::space::FAR {
+        f.ears.x = x;
+        f.ears.y = y;
+    }
+    f.ears.pointer.shift = mods % 2 == 1;
+    f.ears.pointer.control = mods / 2 % 2 == 1;
+    f.ears.pointer.alt = mods / 4 % 2 == 1;
+    f.ears.pointer.command = mods / 8 % 2 == 1;
+}
+
+/// `n` has said that it takes the pointer. Those in it are asked later, so the innermost one stays.
+fn taken<M>(f: &mut Frame<M>, n: i64) {
+    if f.ears.pointer.phase != Phase::Down { return; }
+    f.ears.holder = n;
+    f.ears.holder_id = f.id_of(n);
+}
+
+/// The pointer of the `holder` is there now. The view has to be asked, for the element that this gives, or -1.
+fn move_to<M>(f: &mut Frame<M>, x: i64, y: i64, mods: i64) -> i64 {
+    let n = f.ears.holder;
+    if n < 0 { return -1; }
+    go_to(f, x, y, mods);
+    f.ears.pointer.phase = Phase::Move;
+    only(f, n);
+    n
+}
+
+/// The same when the button is up, or with `Cancel` when the pointer was taken away. Nobody has it after that.
+fn end<M>(f: &mut Frame<M>, phase: Phase) -> i64 {
+    let n = f.ears.holder;
+    if n < 0 { return -1; }
+    f.ears.pointer.phase = phase;
+    f.ears.holder = -1;
+    only(f, n);
+    n
+}
+
+fn only<M>(f: &mut Frame<M>, n: i64) {
+    f.key_path.clear();
+    f.key_path.push(n);
+}
+
+/// Whether something lies over the `holder` now, or it is hidden.
+fn is_lost<M>(f: &Frame<M>) -> bool {
+    let n = f.ears.holder;
+    n >= 0 && (!f.is_usable(n) || !is_there(f, n))
+}
+
+/// Whether neither `n` nor anything around it is hidden.
+fn is_there<M>(f: &Frame<M>, n: i64) -> bool {
+    let mut at = n;
+    while at >= 0 {
+        if !f.is_shown(at) { return false; }
+        at = f.around(at);
+    }
+    true
+}
+
+/// The pointer as `n` sees it.
+fn seen_from<M>(f: &Frame<M>, n: i64) -> Pointer {
+    let mut p = f.ears.pointer.clone();
+    if std::ui::window::IS_PAGE {
+        for s in f.ears.spots { if s.node == n { p.x = s.x; p.y = s.y; p.width = s.width; p.height = s.height; } }
+        return p;
+    }
+    let e = f.edges(n);
+    let (x, y) = std::ui::space::back(f, n, f.ears.x, f.ears.y);
+    p.x = (x - e[0]) as f64 / PIXEL;
+    p.y = (y - e[1]) as f64 / PIXEL;
+    p.width = (e[2] - e[0]) as f64 / PIXEL;
+    p.height = (e[3] - e[1]) as f64 / PIXEL;
+    p
+}
+
+// --- in and out --------------------------------------------------------------
+
+/// The same in all windows.
+fn next_anywhere<M>(f: &mut Frame<M>) -> (i64, i64) {
+    let now = f.pane;
+    let mut found = (-1, 0);
+    for i in 0..f.panes.len() {
+        f.choose(i);
+        found = next(f);
+        if found.0 < 0 { found = (next_scrolled(f), std::ui::SCROLLED); }
+        if found.0 >= 0 { break; }
+    }
+    f.choose(now);
+    found
+}
+
+/// The next element that has to be told that the pointer (`HOVER`) or the focus (`FOCUS`) came into it or left it, and which of these, or -1. It counts as told then.
+/// First those hear of it that are left, the inner ones first, and then those that are entered, the outer ones first.
+fn next<M>(f: &mut Frame<M>) -> (i64, i64) {
+    if f.ears.any & (std::ui::HOVER | std::ui::FOCUS) == 0 { return (-1, 0); }
+    let mut was = f.ears.under;
+    let inner = f.hovered;
+    let hovered = change_in(f, inner, std::ui::HOVER, &mut was);
+    f.ears.under = was;
+    if hovered >= 0 { return (hovered, std::ui::HOVER); }
+    was = f.ears.focused;
+    let there = f.focused;
+    let focused = change_in(f, there, std::ui::FOCUS, &mut was);
+    f.ears.focused = was;
+    (focused, std::ui::FOCUS)
+}
+
+fn change_in<M>(f: &mut Frame<M>, inner: i64, event: i64, told: &mut Vec<i64>) -> i64 {
+    if told.len() == 0 && inner < 0 { return -1; }
+    let now = chain(f, inner);
+    let mut i = told.len() - 1;
+    while i >= 0 {
+        let n = told[i];
+        // There is one of each in every window.
+        if !now.contains(n) && f.is_here(n) { told.remove(i); f.ears.is_in = false; return n; }
+        i -= 1;
+    }
+    i = now.len() - 1;
+    while i >= 0 {
+        let n = now[i];
+        if has(f, n, event) && !told.contains(n) { told.push(n); f.ears.is_in = true; return n; }
+        i -= 1;
+    }
+    -1
+}
+
+// --- scrolling and frames ----------------------------------------------------
+
+/// The next element of this window that is scrolled to another place than it was told, or -1.
+fn next_scrolled<M>(f: &mut Frame<M>) -> i64 {
+    if f.ears.any & std::ui::SCROLLED == 0 { return -1; }
+    for i in 0..f.ears.watched.len() {
+        let n = f.ears.watched[i].node;
+        if !has(f, n, std::ui::SCROLLED) || f.top[n] == f.ears.watched[i].top && f.left[n] == f.ears.watched[i].left || !f.is_here(n) { continue; }
+        f.ears.watched[i].top = f.top[n];
+        f.ears.watched[i].left = f.left[n];
+        let (left, top, width, height) = inner(f, n);
+        f.ears.scroll = Scroll {
+            top: f.top[n] as f64 / PIXEL, left: f.left[n] as f64 / PIXEL, width: width as f64 / PIXEL, height: height as f64 / PIXEL,
+            content_width: (width + f.most_left(n)) as f64 / PIXEL, content_height: (height + f.most_top(n)) as f64 / PIXEL,
+        };
+        return n;
+    }
+    -1
+}
+
+/// Where the inside of the border of `n` is in `n`, and how large that is.
+fn inner<M>(f: &Frame<M>, n: i64) -> (i64, i64, i64, i64) {
+    let s = f.boxes.style[n + 1];
+    let left = f.boxes.styles[s].border_before[0];
+    let top = f.boxes.styles[s].border_before[1];
+    (left, top, max(f.boxes.w[n + 1] - left - f.boxes.styles[s].border_after[0], 0), max(f.boxes.h[n + 1] - top - f.boxes.styles[s].border_after[1], 0))
+}
+
+/// The window is drawn: from now on those that can be seen hear of its frames. Returns whether there is one. With `again` nobody has seen it for a while,
+/// and that time does not count.
+fn watch<M>(f: &mut Frame<M>, again: bool) -> bool {
+    let mut is = false;
+    if f.ears.any & std::ui::FRAME == 0 { return is; }
+    for i in 0..f.ears.watched.len() {
+        let n = f.ears.watched[i].node;
+        if !has(f, n, std::ui::FRAME) || !f.is_here(n) { continue; }
+        if !can_be_seen(f, n) { f.ears.watched[i].since = -1; continue; }
+        is = true;
+        if again || f.ears.watched[i].since < 0 { f.ears.watched[i].since = f.now / 1000; }
+    }
+    is
+}
+
+/// The next element of this window that has not heard of the frame at `now`, or -1.
+fn next_frame<M>(f: &mut Frame<M>) -> i64 {
+    if f.ears.any & std::ui::FRAME == 0 { return -1; }
+    let now = f.now / 1000;
+    for i in 0..f.ears.watched.len() {
+        let since = f.ears.watched[i].since;
+        let n = f.ears.watched[i].node;
+        if since < 0 || since >= now || !f.is_here(n) { continue; }
+        if !can_be_seen(f, n) { f.ears.watched[i].since = -1; continue; }
+        // Whole milliseconds, of which none gets lost.
+        f.ears.watched[i].since = now;
+        f.ears.ms = now - since;
+        return n;
+    }
+    -1
+}
+
+/// Whether some of `n` is in the window, and not cut off by something around it.
+fn can_be_seen<M>(f: &Frame<M>, n: i64) -> bool {
+    if n + 1 >= f.boxes.placed.len() || !f.boxes.placed[n + 1].is_known || f.fonts[f.font_of[n]].is_invisible || !is_there(f, n) { return false; }
+    let e = std::ui::space::seen(f, n);
+    let mut room = [0, 0, f.width * std::ui::layout::PIXEL, f.height * std::ui::layout::PIXEL];
+    let mut at = n;
+    while at >= 0 && f.kind[at] != std::ui::DIALOG {
+        at = f.around(at);
+        if at < 0 || !f.boxes.styles[f.boxes.style[at + 1]].clips { continue; }
+        let o = std::ui::space::seen(f, at);
+        room = [max(room[0], o[0]), max(room[1], o[1]), min(room[2], o[2]), min(room[3], o[3])];
+    }
+    meets(e[0], e[2], room[0], room[2]) && meets(e[1], e[3], room[1], room[3])
+}
+
+/// Whether two stretches have something in common. The first may be a point.
+fn meets(from: i64, to: i64, start: i64, end: i64) -> bool { from < end && (to > start || from == to && from >= start) }
+
+// --- `show` ------------------------------------------------------------------
+
+fn shown_at<M>(f: &Frame<M>, n: i64) -> i64 {
+    for i in 0..f.ears.shown.len() { if f.ears.shown[i].node == n { return i; } }
+    -1
+}
+
+fn set_show<M>(f: &mut Frame<M>, n: i64, row: i64, label: str) {
+    let i = shown_at(f, n);
+    if i < 0 {
+        f.ears.of[n] = f.ears.of[n] | SHOWS;
+        f.ears.any = f.ears.any | SHOWS;
+        f.ears.shown.push(Shown { node: n, row: row, label: str_from(label), is_new: true });
+    } else if f.ears.shown[i].row != row || f.ears.shown[i].label != label {
+        f.ears.shown[i] = Shown { node: n, row: row, label: str_from(label), is_new: true };
+    }
+}
+
+/// The next `list` or `scroll` that has something else to show, and that: the place of a row, or an element. Or -1. It counts as done then.
+fn next_shown<M>(f: &mut Frame<M>) -> (i64, i64) {
+    for i in 0..f.ears.shown.len() {
+        if !f.ears.shown[i].is_new { continue; }
+        f.ears.shown[i].is_new = false;
+        let n = f.ears.shown[i].node;
+        let label = f.ears.shown[i].label.clone();
+        let row = f.ears.shown[i].row;
+        let what = if f.kind[n] == std::ui::ROLL { if row < f.total[n] { row } else { -1 } } else if label == "" { -1 } else { labelled(f, n, label) };
+        if what >= 0 { return (n, what); }
+    }
+    (-1, -1)
+}
+
+/// The first element in `n` with this `label`, or -1.
+fn labelled<M>(f: &Frame<M>, n: i64, label: str) -> i64 {
+    for c in f.inside(n) {
+        if f.label[c] == label { return c; }
+        let found = labelled(f, c, label);
+        if found >= 0 { return found; }
+    }
+    -1
+}
+
+/// Scrolls what has something else to show, as far as it needs. All has its place. Returns whether anything moved.
+fn follow<M>(f: &mut Frame<M>) -> bool {
+    if f.ears.any & SHOWS == 0 { return false; }
+    let mut has_moved = false;
+    loop {
+        let (n, what) = next_shown(f);
+        if n < 0 { return has_moved; }
+        let old = (f.top[n], f.left[n]);
+        if f.kind[n] == std::ui::ROLL {
+            let (left, top, width, height) = inner(f, n);
+            let high = f.row_height[n] * std::ui::layout::PIXEL;
+            let from = f.boxes.edge(n + 1, 1, 0) + what * high - f.top[n];
+            f.scroll_to(n, f.top[n] + into_sight(from, from + high, top, top + height));
+        } else {
+            let mut at = what;
+            while at != n {
+                at = f.around(at);
+                if !f.can_scroll(at) { continue; }
+                let e = f.edges(what);
+                let o = f.edges(at);
+                let (left, top, width, height) = inner(f, at);
+                f.scroll_to(at, f.top[at] + into_sight(e[1], e[3], o[1] + top, o[1] + top + height));
+                f.scroll_aside(at, f.left[at] + into_sight(e[0], e[2], o[0] + left, o[0] + left + width));
+            }
+        }
+        let (top, left) = old;
+        has_moved = has_moved || f.top[n] != top || f.left[n] != left;
+    }
+}
+
+/// How far to scroll until what is from `a` to `b` is between `from` and `to`, or its start.
+fn into_sight(a: i64, b: i64, from: i64, to: i64) -> i64 { if a < from { a - from } else if b > to { min(b - to, a - from) } else { 0 } }

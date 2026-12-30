@@ -1,0 +1,151 @@
+// Who hears of the pointer, the focus, scrolling and frames, what `show` does, and timers. `tests/ui/window/pointer.kr`
+// has all of them once more, in a window and in a page.
+mod std;
+use std::result::Maybe;
+use std::ui::{Button, Inbox, Phase, Pointer, Scroll, Timer, Ui};
+use std::vec::Vec;
+
+struct Model { is_open: bool, is_off: bool, is_hidden: bool, at: i64, row: i64, part: String, items: Vec<i64>, timers: Vec<Timer>, films: i64, turned: bool, away: bool }
+enum Msg { Say(String), Open(bool), Hide, Drop(i64), Seek(f64), Every(i64), Stop, Film(i64, i64), Turn, Away }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Say(s) => println(s),
+        Msg::Open(is) => { m.is_open = is; println("open", is); }
+        Msg::Hide => { m.is_hidden = !m.is_hidden; println("hidden", m.is_hidden); }
+        Msg::Drop(i) => { println("without", i); m.items.remove(m.items.index_of(i)); }
+        Msg::Seek(part) => { m.at = (part * 100.0) as i64; println("at", m.at); }
+        Msg::Every(ms) => m.timers.push(inbox.every(ms, || -> Msg { Msg::Say(format("every {}", [int_to_str(ms)])) })),
+        Msg::Stop => { println("stop"); for i in 0..m.timers.len() { m.timers[i].stop(); } }
+        Msg::Film(i, ms) => println("film", i, ms),
+        Msg::Turn => { m.turned = !m.turned; }
+        Msg::Away => { m.away = true; }
+    }
+}
+
+fn name(phase: Phase) -> str { match phase { Phase::Down => "down", Phase::Move => "move", Phase::Up => "up", Phase::Cancel => "cancel" } }
+
+fn say(who: str, p: Pointer) -> Maybe<Msg> { Maybe::Yes(Msg::Say(format("{} {} {} {} of {} {}", [str_from(who), str_from(name(p.phase)), float_to_str(p.x, 2), float_to_str(p.y, 2), float_to_str(p.width, 1), float_to_str(p.height, 1)]))) }
+
+fn yes(is: bool) -> String { str_from(if is { "in" } else { "out" }) }
+
+fn never(p: Pointer) -> Maybe<Msg> { Maybe::No }
+
+// A bar as a component: what it sends is up to who uses it.
+fn seek<M>(label: str, at: i64, to: fn(f64) -> M) -> Ui<M> {
+    ui {
+        row(label = label, width = 200, height = 10, background = if std::ui::is_dark() { "#334155" } else { "#e2e8f0" }, on_pointer = |p: Pointer| -> Maybe<M> {
+            match p.phase { Phase::Down | Phase::Move => Maybe::Yes(to(min(max(p.x / p.width, 0.0), 1.0))), _ => Maybe::No }
+        }) { row(width = percent(at), height = 10) {} }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(label = "Card", padding = 10, align_items = "flex-start", on_pointer = |p: Pointer| -> Maybe<Msg> { if p.button == Button::Middle { Maybe::No } else { say("card", p) } }, hidden = m.is_hidden) {
+            row(label = "Quiet", width = 100, height = 20, on_pointer = never) {}
+            button(label = "Own", width = 60, height = 20, on_pointer = |p: Pointer| -> Maybe<Msg> { say("own", p) }, on_click = Msg::Say(str_from("click")))
+            button(label = "Plain", width = 60, height = 20, on_click = Msg::Say(str_from("click")))
+            button(label = "Off", width = 60, height = 20, disabled = true, on_pointer = |p: Pointer| -> Maybe<Msg> { say("off", p) })
+            seek("Seek", m.at, |x: f64| -> Msg { Msg::Seek(x) })
+        }
+        for i in m.items key i {
+            row(label = format("Item {}", [int_to_str(i)]), height = 20, on_hover = |is: bool| -> Msg { Msg::Say(format("item {} {}", [int_to_str(i), yes(is)])) },
+                on_pointer = |p: Pointer| -> Maybe<Msg> { match p.phase { Phase::Down => say("item", p), Phase::Move => Maybe::Yes(Msg::Drop(i)), _ => say("item", p) } }) {}
+        }
+        if m.turned { row(label = "Turned", width = 40, height = 20, rotate = 90, on_pointer = |p: Pointer| -> Maybe<Msg> { say("turned", p) }) {} }
+        column(label = "Group", on_focus = |has: bool| -> Msg { Msg::Say(format("group {}", [yes(has)])) }) {
+            input(label = "A", value = "")
+            input(label = "B", value = "", on_focus = |has: bool| -> Msg { Msg::Say(format("b {}", [yes(has)])) })
+            if m.is_open { dialog(label = "Over it", on_close = Msg::Open(false)) { button(label = "Inside", on_focus = |has: bool| -> Msg { Msg::Say(format("inside {}", [yes(has)])) }) } }
+        }
+        scroll(label = "Films", height = 30) {
+            for i in 0..m.films { row(label = format("Film {}", [int_to_str(i)]), width = 20, height = 20, on_frame = |ms: i64| -> Msg { Msg::Film(i, ms) }) {} }
+        }
+        list(label = "Rows", row_height = 10, height = 55, padding = 5, show = m.row, on_scroll = |s: Scroll| -> Msg { Msg::Say(format("rows {} of {}", [float_to_str(s.top, 0), float_to_str(s.content_height, 0)])) }) { for i in 0..100 { row { text(int_to_str(i), font_size = 8) } } }
+        scroll(label = "Outer", height = 60, width = 60, show = m.part, on_scroll = |s: Scroll| -> Msg { Msg::Say(format("outer {} {}", [float_to_str(s.left, 0), float_to_str(s.top, 0)])) }) {
+            row(width = 20, height = 100) {}
+            scroll(label = "Inner", horizontal = true, height = 40, width = 60, on_scroll = |s: Scroll| -> Msg { Msg::Say(format("inner {} {}", [float_to_str(s.left, 0), float_to_str(s.top, 0)])) }) {
+                row(width = 100, height = 20) {}
+                row(label = "Far", width = 30, height = 20) {}
+            }
+        }
+        for ms in [100, 250] { button(label = format("Every {}", [int_to_str(ms)]), on_click = Msg::Every(ms)) }
+        button(label = "Stop", on_click = Msg::Stop)
+        if !m.away { row(label = "Leaves", height = 20, on_hover = Msg::Away) {} }
+        if std::ui::less_motion() { text("calm") }
+    }
+}
+
+fn at(phase: Phase, x: f64, y: f64) -> Pointer { std::ui::pointer(phase, x, y) }
+
+fn main() {
+    let mut items: Vec<i64> = Vec::new();
+    for i in 1..=3 { items.push(i); }
+    let m = Model { is_open: false, is_off: false, is_hidden: false, at: 0, row: -1, part: str_from(""), items: items, timers: Vec::new(), films: 3, turned: false, away: false };
+    let mut w = std::ui::test::open_with(m, Inbox::new<Msg>(), update, view);
+    println("-- the innermost that takes it");
+    w.drag("Quiet", (5, 6), (500, -20));
+    w.drag("Own", (5, 5), (6, 6));
+    println(w.point("Plain", at(Phase::Down, 5.0, 5.0)));
+    w.drag("Off", (5, 5), (6, 6));
+    w.drag("Seek", (50, 5), (900, 5));
+    let mut p = at(Phase::Down, 5.0, 5.0);
+    p.button = Button::Middle;
+    println(w.point("Quiet", p), w.point("Quiet", at(Phase::Up, 5.0, 5.0)));
+    println("-- one that goes, is hidden or behind a dialog");
+    w.hover("Item 2");
+    w.drag("Item 2", (1, 1), (2, 2));
+    println(w.show().contains("Item 2"));
+    w.hover("Item 1");
+    w.hover("");
+    w.point("Card", at(Phase::Down, 1.5, 2.25));
+    w.model.is_hidden = true;
+    w.refresh();
+    w.hover("");
+    w.model.is_hidden = false;
+    w.refresh();
+    w.point("Card", at(Phase::Down, 1.5, 2.25));
+    w.click("Every 100");
+    println(w.point("Card", at(Phase::Move, 2.0, 2.25)));
+    w.model.is_open = true;
+    w.refresh();
+    w.focus("Inside");
+    println(w.point("Card", at(Phase::Move, 2.0, 2.25)));
+    w.close("Over it");
+    println("-- turned");
+    w.model.turned = true;
+    w.refresh();
+    w.drag("Turned", (10, 5), (10, 25));
+    println("-- the focus");
+    w.focus("A");
+    w.focus("B");
+    w.focus("A");
+    w.focus("");
+    println("-- timers");
+    w.click("Every 250");
+    w.advance(260);
+    w.advance(90);
+    w.click("Stop");
+    w.advance(1000);
+    println("-- frames");
+    w.start_clock();
+    w.advance(5);
+    w.scroll("Films", 30);
+    w.advance(5);
+    w.model.films = 1;
+    w.refresh();
+    w.advance(7);
+    w.advance(8);
+    w.model.films = 0;
+    w.refresh();
+    w.advance(100);
+    println("-- what is shown");
+    for row in [3, 4, 5, 99, 100, 98, -1, 98, 0] { w.model.row = row; w.refresh(); w.hover(""); println(row); }
+    for part in ["Far", "Nowhere", "Far", ""] { w.model.part = str_from(part); w.refresh(); w.hover(""); println(part); }
+    println("-- one that leaves when the pointer comes");
+    w.hover("Leaves");
+    println(w.model.away, w.has_text("calm"));
+    w.set_system(true, true);
+    println(w.has_text("calm"), w.look("Seek"));
+}

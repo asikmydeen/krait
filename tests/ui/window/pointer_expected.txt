@@ -1,0 +1,55 @@
+pad entered
+pad down 150.0 30.0 of 300.0 60.0 left 1 
+pad move 180.0 10.0 of 300.0 60.0 left 1 
+pad up 180.0 10.0 of 300.0 60.0 left 1 
+inner entered
+pad down 50.0 30.0 of 300.0 60.0 left 1 
+pad move 700.0 -40.0 of 300.0 60.0 left 1 
+pad up 700.0 -40.0 of 300.0 60.0 left 1 
+inner left
+pad left
+pad entered
+inner entered
+inner down 50.0 30.0 of 100.0 60.0 right 1 
+inner up 60.0 30.0 of 100.0 60.0 right 1 
+inner left
+pad down 150.0 30.0 of 300.0 60.0 left 2 
+pad up 150.0 30.0 of 300.0 60.0 left 2 
+pad down 150.0 30.0 of 300.0 60.0 left 1 shift
+pad up 160.0 30.0 of 300.0 60.0 left 1 shift
+pad down 150.0 30.0 of 300.0 60.0 left 1 
+pad move 170.0 30.0 of 300.0 60.0 left 1 
+dialog true
+pad cancel 170.0 30.0 of 300.0 60.0 left 1 
+pad left
+dialog false
+pad entered
+pad down 150.0 30.0 of 300.0 60.0 left 1 
+pad move 450.0 30.0 of 300.0 60.0 left 1 
+pad cancel 450.0 30.0 of 300.0 60.0 left 1 
+pad left
+asks Sure?
+sure true
+box has the focus
+name has the focus
+name lost the focus
+other has the focus
+other lost the focus
+box lost the focus
+rows is at 0.0 40.0 sees 200.0 100.0 of 200.0 20000.0
+rows is at 0.0 90.0 sees 200.0 100.0 of 200.0 20000.0
+rows is at 0.0 1120.0 sees 200.0 100.0 of 200.0 20000.0
+rows is at 0.0 19900.0 sees 200.0 100.0 of 200.0 20000.0
+page is at 0.0 30.0 sees 200.0 80.0 of 200.0 400.0
+page is at 0.0 220.0 sees 200.0 80.0 of 200.0 400.0
+tick 1
+tick 2
+tick 3
+film true
+frame after 16
+frame after 17
+film false
+pasted tea 👋
+dark false calm false
+dark true calm true
+closed

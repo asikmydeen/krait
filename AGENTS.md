@@ -370,6 +370,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `std/ui/{matrix,motion,space,moving}.kr` | `tests/pass/ui_looks.kr`, `tests/pass/ui_moving.kr`; on a Mac `tests/ui/window/looks.kr` and `graphics.kr`, and look at their pictures; `tests/ui/class_compare.py --moves` |
 | `dialog`, `Options` and questions of the system | `tests/pass/ui_dialog.kr`; on a Mac `tests/ui/window/dialog.kr` |
 | `window`, and what belongs to one window (`Pane`, `kw_win`) | `tests/pass/ui_windows.kr`, `tests/fail/ui_window.kr`, `tests/ui_fuzz.py`, `examples/ui/notes`; `tests/ui/window/windows.kr` on macOS and Linux, and look at its pictures; opening and closing 1,000 windows |
+| `std/ui/pointer.kr`, `Inbox` | `tests/pass/ui_pointer.kr`; `tests/ui/window/pointer.kr` in a window on macOS and Linux, with `-- test`, and in `tests/web/ui.py --only pointer`: all print the same |
 | `std/ui/edit.kr` | `tests/pass/ui_edit.kr`, `ui_menu_icon.kr`; on a Mac `tests/ui/window/edit.kr`, and `select.kr` with `select_linux.txt` |
 | `std/ui/select.kr` | `tests/pass/ui_select.kr`; on a Mac `tests/ui/window/select.kr`, and look at its pictures |
 | `runtime/window/{draw,planes,film}.c`, `metal.m`, `vulkan.c`, `shaders/` | `tests/ui/picture_compare.py` and `film_compare.py` (need Chrome); `tests/ui/window/graphics.kr` on macOS and Linux, whose pictures are the same; `KRAIT_UI_TIMES=1` before and after. The shaders are in `metal.m` and in `shaders/`, which `make.py` compiles |

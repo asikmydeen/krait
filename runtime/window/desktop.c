@@ -194,6 +194,7 @@ static void ds_hide(bool on) {
     if (!ds_is_play) {
         pthread_mutex_lock(&kw_lock);
         kw_on->is_hidden = on;
+        kw_on->was_hidden |= on;
         pthread_mutex_unlock(&kw_lock);
     }
     /* What the program wanted to draw meanwhile it draws now. */
@@ -2024,6 +2025,7 @@ static void ds_say_windows(void) {
 static void ds_play(void* of) {
     (void)of;
     static double since;
+    static int last_button;
     kw_on = ds_chosen;
     if (ds_step >= ds_step_count) return;
     /* A slow computer does first what came before. What moves all the time is not waited for. */
@@ -2048,7 +2050,9 @@ static void ds_play(void* of) {
         if (is_click || IS("move")) ds_push((kw_event){ .kind = EV_MOVE, .x = x, .y = y });
         if (IS("drag")) { e.kind = EV_MOVE; kw_push(e); }
         if (is_click || IS("down")) { e.kind = EV_DOWN; e.clicks = IS("clicks") && n > 3 ? atoll(w[3]) : 1; kw_push(e); }
-        if (is_click || IS("up")) { e.kind = EV_UP; e.clicks = 0; kw_push(e); }
+        /* `up` is for the button that went down last. */
+        if (is_click || IS("down")) last_button = 0;
+        if (is_click || IS("up")) { e.kind = EV_UP; e.clicks = 0; e.key = last_button; kw_push(e); }
     } else if (IS("scroll")) { ds_push((kw_event){ .kind = EV_SCROLL, .x = x, .y = y, .key = n > 4 ? (int64_t)(atof(w[4]) * 64) : 0, .mods = n > 3 ? (int64_t)(atof(w[3]) * 64) : 0 });
     } else if (IS("glide")) {
         /* `glide x y by times`, 120 in a second. */
@@ -2116,8 +2120,9 @@ static void ds_play(void* of) {
         else ds_choose(e, true);
         ds_forget(&own);
         pthread_mutex_unlock(&ds_lock);
-    } else if (IS("right")) { ds_push((kw_event){ .kind = EV_DOWN, .x = x, .y = y, .key = 1 });
-    } else if (IS("middle")) { ds_push((kw_event){ .kind = EV_DOWN, .x = x, .y = y, .key = 2 });
+    } else if (IS("right") || IS("middle")) {
+        last_button = IS("right") ? 1 : 2;
+        ds_push((kw_event){ .kind = EV_DOWN, .x = x, .y = y, .key = last_button, .clicks = 1 });
     } else if (IS("copied")) {
         pthread_mutex_lock(&ds_lock);
         printf("copied %s\n", ds_board[0] ? ds_board[0] : "");

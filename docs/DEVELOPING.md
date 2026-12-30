@@ -289,6 +289,8 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
   gets `window.c`, starts through `kw_main`, and is linked with the object that `src/packages/window.rs` keeps in the cache.
 - Several windows: what is about one of them is in a `Pane` of the `Frame`, a `Pane` of `window.kr`, and a `kw_win` of `shared.h` with a `KWOwn` or `sys_window` of the system. In all four one is chosen, and what follows is
   about that. Code that goes through all elements has to ask `is_here`, or it lays them out for a window that is not theirs.
+- What every element can hear of (`HEARD` in `ui.rs`) goes through `std/ui/pointer.kr`. A window, a page and a test put what happened into the `Frame` (`hovered`, `focused`, `top`, the pointer), and
+  ask `next`, `next_scrolled`, `next_frame` and `is_lost` who has to be told until nobody is left. A new event is a bit there, next to `POINTER` in `mod.kr` and `OF_POINTER` in `web_ui.js`.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
   `is_pure_builtin` knows it.

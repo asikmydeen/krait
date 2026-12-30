@@ -67,6 +67,7 @@ typedef struct {
     /* With the lock. The system says the first lines, and tells the program with EV_SIZE. */
     double w, h, scale;                         /* in points, and pixels for a point */
     bool is_hidden;                             /* nobody can see it, so pictures in it do not move, and it is not drawn if there are others */
+    bool was_hidden;                            /* see `kw_was_hidden` */
     int64_t asked_size;                         /* the system adds 1 when the size or the scale is new */
     int64_t shown_size;                         /* which of these is drawn: `gpu_end` says so, and tells `kw_drawn` */
     int64_t frames_drawn;                       /* how many frames there were, or new things that are not drawn while it is hidden */

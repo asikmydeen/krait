@@ -67,6 +67,8 @@ static void krait_win_begin(void) { kw_begin(); }
 static bool krait_win_end(int64_t background) { return kw_end(background); }
 static bool krait_win_dark(void) { return kw_dark(); }
 static bool krait_win_calm(void) { return kw_calm(); }
+extern bool kw_was_hidden(void);
+static bool krait_win_was_hidden(void) { return kw_was_hidden(); }
 static int64_t krait_win_next(void) { return kw_next(); }
 /* Waits for the next event, or a `krait_win_call`, while other tasks go on. */
 static krait_loop* krait_win_loop;

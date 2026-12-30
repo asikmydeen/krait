@@ -104,7 +104,7 @@ fn main() {
 - **The model** is any value. It is the only state of the program.
 - **`view`** gives what the window shows for a model. It changes nothing.
 - **A message** says what happened. `update` is the only place that changes the model.
-- What the user does with the window itself belongs to the window: hover, focus, the caret, selected text and how
+- What the user does with the window itself belongs to the window, unless an element asks for it with `on_hover` and the like: hover, focus, the caret, selected text and how
   far something is scrolled. It is no message, and `view` does not run for it.
 
 ## Syntax
@@ -178,7 +178,7 @@ fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
 | `list` | | `row_height`; its block is one `for`, of which only the visible rows exist |
 
 A name that the program does not have is looked for in `std::ui`. All elements take `class`, `style`,
-`label`, `hidden`, `on_key`, and [properties of style](#styles).
+`label`, `hidden`, `on_key`, the events that every element can hear of, and [properties of style](#styles).
 
 `input`, `checkbox` and `select` need a `label`, and a `button` needs a text in it or a `label`. A program without
 them does not compile (`E_UI`). Screen readers say this name, and tests find elements by it.
@@ -191,9 +191,15 @@ them does not compile (`E_UI`). Screen readers say this name, and tests find ele
 | `on_input = Msg::Draft` | a variant with one payload gets the text |
 | `on_input = \|s: String\| -> Msg { Msg::Rename(t.id, s) }` | what the closure gives |
 | `on_key = \|k: Key\| -> Maybe<Msg> { .. }` | with `Maybe::No` the key goes on to the element around it |
+| `on_pointer = \|p: Pointer\| -> Maybe<Msg> { .. }` | the same for a button that goes down. Who takes it has the pointer until that is up |
+| `on_hover`, `on_focus`, `on_scroll`, `on_frame` | a variant with one payload, or a function, gets the value |
 
 An event goes to the innermost element that takes it, and to no other. An event of an element that is
 gone in the meantime is dropped.
+
+**What every element can hear of** is in `std/ui/pointer.kr`: the window, a page and a test only say what happened, and this file who hears of it, so all three tell a program the same
+(`tests/ui/window/pointer.kr`). An element says once, when it is made, which of these it wants. As long as none wants any, nothing is looked at, and a pointer that moves runs no `view`. Afterwards what each was told is compared with what is
+now, so nobody misses that something came or went, whatever the reason was. Frames are asked of the system only while an element with `on_frame` can be seen, so a window without one draws nothing by itself.
 
 `input` shows `value`. When `update` stores something else than what was typed, the input shows that.
 
@@ -698,7 +704,7 @@ same places within a pixel. `tests/web/ui_classes.py` compares random classes wi
 
 | | |
 |---|---|
-| all files with gzip: a counter, `examples/ui/tasks`, `examples/ui/covers` | 63 kB, 90 kB, 94 kB |
+| all files with gzip: a counter, `examples/ui/tasks`, `examples/ui/covers` | 68 kB, 87 kB, 91 kB |
 | first paint, from a server on the same machine (middle of 9) | 36 ms, 40 ms, 44 ms |
 | 1,000 rows made: until the elements are there, and with their layout | 1.3 ms, 13.4 ms |
 | the same with plain JavaScript | 1.7 ms, 10.9 ms |

@@ -1,0 +1,18 @@
+mod std;
+use std::result::Maybe;
+use std::ui::{Pointer, Ui};
+
+enum Msg { Up, At(f64) }
+
+fn update(m: &mut i64, msg: Msg) { m = if std::ui::is_dark() { 1 } else { 0 }; }
+
+fn view(m: &i64) -> Ui<Msg> {
+    ui {
+        column(on_pointer = Msg::Up) {}
+        column(on_poiner = Msg::Up) {}
+        menu("File") { item("New", on_hover = Msg::Up) }
+        column(show = 3) {}
+    }
+}
+
+fn main() { let ask = std::ui::less_motion; std::ui::run("Hears", 0, update, view); }

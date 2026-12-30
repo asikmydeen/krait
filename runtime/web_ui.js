@@ -7,10 +7,13 @@ const ROW = 3, TEXT = 4, BUTTON = 5, INPUT = 6, CHECKBOX = 7, GRID = 8, STACK = 
 const TAGS = { [TEXT]: "p", [BUTTON]: "button", [INPUT]: "input", [CHECKBOX]: "input", [IMAGE]: "img", [AREA]: "textarea", [SELECT]: "select", [MENU]: "optgroup", [ITEM]: "option", [SEPARATOR]: "hr", [DIALOG]: "dialog" }
 const BASES = { [ROW]: "r", [GRID]: "g", [STACK]: "k", [SCROLL]: "v", [ROLL]: "l" }
 // Events, as in `web.kr`.
-const CLICK = 1, TYPED = 2, SUBMIT = 3, CHECK = 4, KEY = 5, CLOSE = 6, SIGHT = 7, SIZE = 8, OPEN_MENU = 9, ANSWER = 10
+const CLICK = 1, TYPED = 2, SUBMIT = 3, CHECK = 4, KEY = 5, CLOSE = 6, SIGHT = 7, SIZE = 8, OPEN_MENU = 9, ANSWER = 10, POINTER = 11, OVER = 12, FOCUS = 13, SCROLLED = 14, FRAME = 15, LOOK = 16
+const DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3
+// What an element hears of, as bits: the events of `mod.kr`.
+const OF_POINTER = 8, OF_HOVER = 16, OF_FOCUS = 32, OF_SCROLL = 64, OF_FRAME = 128
 const KEYS = { Enter: 1, Escape: 2, Tab: 3, Backspace: 4, Delete: 5, ArrowUp: 6, ArrowDown: 7, ArrowLeft: 8, ArrowRight: 9, Home: 10, End: 11, PageUp: 12, PageDown: 13 }
 // Commands, and what can be new about a node, as in `web.kr` and `mod.kr`.
-const NODE = 1, INSIDE = 2, ROWS = 3, DIALOGS = 4
+const NODE = 1, INSIDE = 2, ROWS = 3, DIALOGS = 4, SHOW = 6
 const NEW_NODE = 1, NEW_TEXT = 2, NEW_LABEL = 4, NEW_HINT = 8, NEW_LOOK = 16, NEW_OWN = 32, NEW_ROOM = 64, NEW_STATE = 128, NEW_ICON = 256, NEW_ROWS = 512
 // Bits of a state.
 const IS_CHECKED = 1, IS_DISABLED = 2, IS_HIDDEN = 4
@@ -39,6 +42,9 @@ export function page(tables) {
     const absolute = new Set(tables.absolute), placed = new Set(tables.placed)
     const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform)
     let event = {}, touched = null, composing = null, isBusy = false, isOpen = false, isOver = false, dialogs = [], entries = null, pointer = [0, 0], looks = false
+    // What all elements hear of together, the one that has the pointer with its button, and the last pointer that went down.
+    let hears = 0, grabbed = null, last = null, swallows = false, overIs = [], focusIs = [], turns = false
+    const shows = [], films = new Set()
     let words, bytes
 
     // An error that ends the program, or keeps it from starting, stands over everything else.
@@ -65,6 +71,7 @@ export function page(tables) {
     function listen() {
       const on = (name, f, how) => doc.addEventListener(name, f, how)
       on("click", e => {
+        if (swallows && e.detail) return e.preventDefault()
         // Beside what is in a dialog.
         if (e.target.$k == DIALOG) return send(CLOSE, e.target)
         for (let t = e.target; t && t != doc; t = t.parentNode) if (t.$k == BUTTON) return send(CLICK, t)
@@ -78,11 +85,149 @@ export function page(tables) {
         if (el.$k == SELECT) { touched = el; const o = el.selectedOptions[0]; if (o) send(CLICK, o) }
       })
       on("keydown", key)
-      on("contextmenu", e => { const el = owner(e.target); if (el && !isTyped(el)) { pointer = [e.clientX, e.clientY]; send(OPEN_MENU, el, [], "", e) } })
+      on("contextmenu", e => { if (swallows) return e.preventDefault(); const el = owner(e.target); if (el && !isTyped(el)) { pointer = [e.clientX, e.clientY]; send(OPEN_MENU, el, [], "", e) } })
       // The browser closes no dialog by itself: whether it goes is up to the program.
       on("cancel", e => { if (e.target.$k == DIALOG) e.preventDefault() }, true)
-      on("scroll", e => { if (e.target.$k == ROLL) slide(e.target); measure() }, { capture: true, passive: true })
+      on("scroll", e => { if (e.target.$k == ROLL) slide(e.target); if (e.target.$h & OF_SCROLL) scrolled(e.target); measure() }, { capture: true, passive: true })
       addEventListener("resize", () => { send(SIZE, innerHeight); measure() })
+      for (const q of asks) q.addEventListener("change", () => send(LOOK, looksOf()))
+      // Of a mouse, `mousedown` knows how many clicks it was, and keeps the browser from selecting. It does not come for what is disabled.
+      on("pointerdown", e => { last = e; if (!grabbed) swallows = false; if (e.pointerType != "mouse" || e.target.closest(":disabled")) press(e, 1) })
+      on("mousedown", e => { if (swallows) e.preventDefault(); else if (last && last.pointerType == "mouse") press(e, e.detail) })
+      on("pointermove", e => { if (grabbed && e.pointerId == grabbed.id) go(e.buttons & 1 << grabbed.held ? MOVE : UP, e) })
+      // What comes of a click comes right after this.
+      const ends = phase => e => { if (grabbed && e.pointerId == grabbed.id) go(phase, e); setTimeout(() => { if (!grabbed) swallows = false }) }
+      on("pointerup", ends(UP))
+      on("pointercancel", ends(CANCEL))
+      on("pointerover", e => { if (!grabbed) over(e.target) })
+      on("pointerout", e => { if (!grabbed && !e.relatedTarget) over(null) })
+      on("focusin", e => focused(e.target))
+      // A window that is not in front any more keeps its focus.
+      on("focusout", e => { if (!e.relatedTarget && doc.activeElement != e.target) focused(null) })
+      on("visibilitychange", () => { for (const el of films) el.$since = null })
+    }
+
+    const asks = [matchMedia("(prefers-color-scheme: dark)"), matchMedia("(prefers-reduced-motion: reduce)")]
+    const looksOf = () => (asks[0].matches ? 256 : 0) + (asks[1].matches ? 512 : 0)
+    const modsOf = e => (e.shiftKey ? 1 : 0) + ((isMac ? e.ctrlKey : e.metaKey) ? 2 : 0) + (e.altKey ? 4 : 0) + ((isMac ? e.metaKey : e.ctrlKey) ? 8 : 0)
+
+    // ---- What elements hear of: `std/ui/pointer.kr` says who is told. Here is only where they are.
+
+    // A button goes down. All around it that hear of the pointer are asked, and whether one takes it is known before the browser does something itself.
+    function press(e, clicks) {
+      if (!(hears & OF_POINTER) || grabbed || e.target.closest(".m, .q")) return
+      const el = owner(e.target), spots = []
+      let count = 0
+      for (let t = el; t; t = owner(t.parentNode)) if (t.$h & OF_POINTER) { count++; spots.push(t.$n, ...spot(t, e)) }
+      if (count) send(POINTER, el, [DOWN, e.button == 0 ? 0 : 3 - e.button, clicks, modsOf(e), count, ...spots], "", e)
+    }
+
+    function go(phase, e) {
+      const { el, held } = grabbed
+      if (phase > MOVE) grab(-1)
+      if (el.isConnected) send(POINTER, el, [phase, held, 0, modsOf(e), 1, el.$n, ...spot(el, e)])
+      if (phase == UP) over(doc.elementFromPoint(e.clientX, e.clientY))
+    }
+
+    // `el` has the pointer now, or with -1 nobody. Until it is up again, no click and no menu comes of it.
+    function grab(n) {
+      if (n < 0) {
+        if (!grabbed) return
+        const { el, id } = grabbed
+        grabbed = null
+        if (el.hasPointerCapture(id)) el.releasePointerCapture(id)
+        return
+      }
+      const el = els[n]
+      // The numbers of the buttons as the program has them are also those of their bits in `buttons`.
+      grabbed = { el, id: last.pointerId, held: event.numbers[3] }
+      try { el.setPointerCapture(last.pointerId) } catch {}
+      // The browser does not give the focus then, since it does nothing.
+      const near = event.source.target.closest("button, input, textarea, select"), was = isBusy
+      isBusy = true
+      if (near && !near.disabled) near.focus({ preventScroll: true }); else if (doc.activeElement != doc.body) doc.activeElement.blur()
+      isBusy = was
+    }
+
+    // Where a point of the window is in `el`, and how large that is without `transform`.
+    function spot(el, e) {
+      const r = el.getBoundingClientRect()
+      if (!isTurned(el)) return [e.clientX - r.x, e.clientY - r.y, r.width, r.height]
+      // The browser knows this only for the element that an event is for.
+      const there = new MouseEvent("krait", { clientX: e.clientX, clientY: e.clientY }), s = getComputedStyle(el)
+      el.dispatchEvent(there)
+      return [there.offsetX + el.clientLeft, there.offsetY + el.clientTop, parseFloat(s.width), parseFloat(s.height)]
+    }
+    function isTurned(el) {
+      for (let t = el; t && t != root; t = t.parentNode) { const s = getComputedStyle(t); if (s.transform != "none" || s.rotate != "none" || s.scale != "none" || s.translate != "none" || s.perspective != "none") return true }
+      return false
+    }
+
+    // The innermost element around `t` that hears of this. What is around a dialog is not around it on the screen.
+    function near(t, what) { while (t && !(t.$h & what)) t = t.$k == DIALOG ? null : owner(t.parentNode); return t }
+    // The program hears of another element only if somebody in or around it wants to know.
+    function moved(kind, what, was, t) {
+      if (!(hears & what)) return was
+      const el = near(owner(t), what) && owner(t), id = el ? el.$id : 0
+      if (el != was[0] || id != was[1]) { if (el || was[0]) send(kind, el) }
+      return [el, id]
+    }
+    function over(t) { overIs = moved(OVER, OF_HOVER, overIs, t) }
+    function focused(t) { focusIs = moved(FOCUS, OF_FOCUS, focusIs, t) }
+
+    function scrolled(el) {
+      const top = el.scrollTop + (el.$shift || 0), left = el.scrollLeft
+      if (el.$told[0] == top && el.$told[1] == left) return
+      el.$told = [top, left]
+      send(SCROLLED, el, [top, left, el.clientWidth, el.clientHeight, el.scrollWidth, el.scrollHeight + (el.$k == ROLL ? el.$total * el.$high - el.$size : 0)])
+    }
+
+    // The frames of the screen, as long as somebody who hears of them can be seen.
+    const eyes = new IntersectionObserver(all => {
+      for (const o of all) { const r = o.boundingClientRect; o.target.$seen = o.isIntersecting && (o.intersectionRatio > 0 || !r.width || !r.height); if (!o.target.$seen) o.target.$since = null }
+      turn()
+    })
+    function turn() {
+      if (turns) return
+      for (const el of films) if (!el.isConnected) { films.delete(el); eyes.unobserve(el); el.$seen = false }
+      if (![...films].some(el => el.$seen)) return
+      turns = true
+      requestAnimationFrame(time => {
+        turns = false
+        const now = Math.floor(time)
+        for (const el of films) if (el.$seen && el.isConnected) {
+          // Whole milliseconds, of which none gets lost.
+          const ms = el.$since == null ? 0 : now - el.$since
+          el.$since = now
+          if (ms > 0) send(FRAME, el, [ms])
+        }
+        turn()
+      })
+    }
+
+    // Scrolls `list` to a row, or `el` until one that is in it can be seen, as far as it needs.
+    function bring(el, what) {
+      const into = (a, b, from, to) => a < from ? a - from : b > to ? Math.min(b - to, a - from) : 0
+      if (el.$k == ROLL) {
+        const top = el.scrollTop + el.$shift, a = parseFloat(getComputedStyle(el).paddingTop) + what * el.$high - top
+        const to = Math.max(0, Math.min(top + into(a, a + el.$high, 0, el.clientHeight), el.scrollHeight - el.$size + el.$total * el.$high - el.clientHeight))
+        if (to == top) return
+        if (el.$total * el.$high <= HIGHEST) { el.scrollTop = to; return }
+        el.scrollTop = bar(el, to)
+        el.$at = el.scrollTop
+        el.$shift = to - el.$at
+        put(el)
+        return
+      }
+      const one = els[what]
+      for (let t = one; t != el;) {
+        t = t.parentNode
+        const s = getComputedStyle(t)
+        if (s.overflowY != "auto" && s.overflowX != "auto") continue
+        const r = one.getBoundingClientRect(), o = t.getBoundingClientRect(), x = o.x + t.clientLeft, y = o.y + t.clientTop
+        t.scrollTop += into(r.top, r.bottom, y, y + t.clientHeight)
+        t.scrollLeft += into(r.left, r.right, x, x + t.clientWidth)
+      }
     }
 
     function typed(el) { touched = el; send(TYPED, el, [], el.value) }
@@ -130,21 +275,28 @@ export function page(tables) {
       let i = at >> 2
       for (const end = i + count; i < end;) {
         const what = words[i]
-        i = what == NODE ? node(i + 1) : what == INSIDE ? inside(i + 1) : what == ROWS ? rows(i + 1) : what == DIALOGS ? leave(i + 1) : read(i + 1)
+        i = what == NODE ? node(i + 1) : what == INSIDE ? inside(i + 1) : what == ROWS ? rows(i + 1) : what == DIALOGS ? leave(i + 1) : what == SHOW ? shows.push([els[words[i + 1]], words[i + 2]]) && i + 3 : read(i + 1)
       }
       if (touched) { settle(touched); touched = null }
       for (const el of dirty) settle(el)
       dirty.clear()
       if (dialogs.length) open()
       if (entries) menu()
+      for (const [el, what] of shows) bring(el, what)
+      shows.length = 0
+      if (films.size) turn()
+      // One that is gone has said nothing about the focus.
+      if (focusIs[0] && focusIs[0] != doc.activeElement) focused(doc.activeElement)
       if (lists.size && !looks) { looks = true; requestAnimationFrame(() => { looks = false; measure() }) }
       isBusy = false
     }
 
-    function make(n, kind) {
+    function make(n, kind, hear) {
       const el = kind == ICON ? doc.createElementNS("http://www.w3.org/2000/svg", "svg") : doc.createElement(TAGS[kind] || "div")
       el.$n = n
       el.$k = kind
+      el.$h = hear
+      hears |= hear
       el.$c = el.$s = el.$o = el.$state = 0
       if (kind == BUTTON) el.type = "button"
       if (kind == INPUT) { el.autocomplete = "off"; el.$v = "" }
@@ -153,6 +305,8 @@ export function page(tables) {
       if (kind == ICON) el.setAttribute("aria-hidden", "true")
       if (kind == IMAGE) { el.alt = ""; el.draggable = false }
       if (kind == DIALOG) el.setAttribute("closedby", "none")
+      el.$told = [0, 0]
+      if (hear & OF_POINTER) el.style.touchAction = "none"
       if (kind == ROLL) {
         el.setAttribute("role", "list")
         el.append(el.$b = doc.createElement("div"))
@@ -168,7 +322,8 @@ export function page(tables) {
     function renew(el) {
       if (el.scrollTop) el.scrollTop = 0
       if (el.scrollLeft) el.scrollLeft = 0
-      if (el.$k == ROLL) { el.$shift = el.$at = 0; el.$seen = null; lists.add(el) }
+      if (el.$k == ROLL) { el.$shift = el.$at = 0; el.$rowsSeen = null; lists.add(el) }
+      el.$told = [0, 0]
       if (isTyped(el) || el.$k == CHECKBOX || el.$k == SELECT) dirty.add(el)
     }
 
@@ -176,9 +331,10 @@ export function page(tables) {
       const n = words[i++], what = words[i++]
       let el = els[n]
       if (what & NEW_NODE) {
-        const kind = words[i++]
-        if (el) renew(el); else el = make(n, kind)
+        const both = words[i++]
+        if (el) renew(el); else el = make(n, both & 31, both >> 2)
         el.$id = words[i++]
+        if (el.$h & OF_FRAME) { el.$since = null; films.add(el); eyes.observe(el) }
       }
       const kind = el.$k
       if (what & NEW_ROOM) {
@@ -442,8 +598,8 @@ export function page(tables) {
         }
         const high = Math.max(Math.round(below - above), 0), from = Math.max(Math.floor(above - el.$b.getBoundingClientRect().top + el.$shift), 0)
         const first = Math.floor(from / el.$high / ROWS_AT_ONCE), last = Math.ceil((from + high) / el.$high / ROWS_AT_ONCE)
-        if (el.$seen && el.$seen[0] == first && el.$seen[1] == last) continue
-        el.$seen = [first, last]
+        if (el.$rowsSeen && el.$rowsSeen[0] == first && el.$rowsSeen[1] == last) continue
+        el.$rowsSeen = [first, last]
         send(SIGHT, el, [from, high])
       }
     }
@@ -533,12 +689,19 @@ export function page(tables) {
       }
     }
 
-    // Kinds of questions, as in `std/ui/mod.kr`: a file to open (1), one to save (3), and a yes or no (4).
+    // Kinds of questions, as in `std/ui/mod.kr`: a file to open (1), one to save (3), and a yes or no (4). Then the clipboard gets a text (5), or says what it has (6).
     function ask(number, kind, title, body, yes, no) {
       const answer = (is, path = "") => send(ANSWER, number, [is ? 1 : 0], path)
       const fail = e => { if (e.name == "AbortError") answer(false); else host.fail(`"${title}": ${e.message}`) }
       const path = "/files/" + number + "/"
-      if (kind == 1) {
+      if (kind == 5) {
+        // Without a safe address there is only the old way.
+        const old = () => { const t = doc.createElement("textarea"), back = doc.activeElement; t.value = body; (doc.querySelector("dialog:modal") || doc.body).append(t); t.select(); doc.execCommand("copy"); t.remove(); back?.focus?.() }
+        if (navigator.clipboard) navigator.clipboard.writeText(body).catch(old); else old()
+      } else if (kind == 6) {
+        const none = () => answer(false)
+        if (navigator.clipboard?.readText) navigator.clipboard.readText().then(text => answer(true, text), none); else none()
+      } else if (kind == 1) {
         const input = doc.createElement("input")
         input.type = "file"
         input.accept = yes.split(",").map(s => s.trim()).filter(Boolean).map(s => "." + s.replace(/^\./, "")).join(",")
@@ -585,13 +748,15 @@ export function page(tables) {
     const encoder = new TextEncoder()
     let encoded = null
     return {
-      ui_open(at, n) { bytes = new Uint8Array(host.memory().buffer); doc.title = host.text(at, n); if (!isOpen) { isOpen = true; listen() } event = { numbers: [innerHeight], text: "" } },
+      ui_open(at, n) { bytes = new Uint8Array(host.memory().buffer); doc.title = host.text(at, n); if (!isOpen) { isOpen = true; listen() } event = { numbers: [innerHeight, looksOf()], text: "" } },
       ui_is_mac: () => isMac ? 1 : 0,
       ui_next() { event = queue.shift() || {}; encoded = null; return event.kind || 0 },
       ui_number: i => event.numbers[i] | 0,
+      ui_real: i => event.numbers[i],
+      ui_grab: grab,
       ui_text_size() { encoded = encoder.encode(event.text); return encoded.length },
       ui_text(to) { new Uint8Array(host.memory().buffer).set(encoded, to) },
-      ui_taken() { if (event.source) event.source.preventDefault() },
+      ui_taken() { if (event.source) event.source.preventDefault(); if (event.kind == POINTER) swallows = true },
       ui_step: step,
       ui_ask(number, kind, ...parts) { const s = i => host.text(parts[2 * i], parts[2 * i + 1]); const all = [s(0), s(1), s(2), s(3)]; queueMicrotask(() => ask(number, kind, ...all)) },
     }

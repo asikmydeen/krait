@@ -18,6 +18,7 @@ mod menu;
 mod motion;
 mod moving;
 mod pictures;
+mod pointer;
 mod reader;
 mod select;
 mod space;
@@ -110,6 +111,12 @@ const SUBMIT: i64 = 3;
 const CHANGE: i64 = 4;
 const KEY: i64 = 5;
 const CLOSE: i64 = 6;
+// Those that every element can hear of. They are bits too: `hears` in `pointer.kr` keeps for each element which it wants.
+const POINTER: i64 = 8;
+const HOVER: i64 = 16;
+const FOCUS: i64 = 32;
+const SCROLLED: i64 = 64;
+const FRAME: i64 = 128;
 
 enum KeyCode {
     /// What the key writes, with Shift if that is pressed: `a`, `A`, `?`.
@@ -135,6 +142,43 @@ struct Key { code: KeyCode, shift: bool, control: bool, alt: bool, command: bool
 
 /// This key alone.
 fn key(code: KeyCode) -> Key { Key { code: code, shift: false, control: false, alt: false, command: false } }
+
+/// What the pointer does with an element. After a `Down` that the element takes, all that follows is for it, wherever
+/// the pointer is, until an `Up`, or a `Cancel` when something takes the pointer away, such as a `dialog`.
+enum Phase { Down, Move, Up, Cancel }
+
+enum Button { Left, Right, Middle }
+
+/// Where the pointer is, in pixels from the upper left corner of the element, and how large that is.
+struct Pointer {
+    phase: Phase,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    /// The one that went down.
+    button: Button,
+    /// 2 for a double click.
+    clicks: i64,
+    shift: bool,
+    control: bool,
+    alt: bool,
+    command: bool,
+}
+
+/// The left button alone, for tests.
+fn pointer(phase: Phase, x: f64, y: f64) -> Pointer {
+    Pointer { phase: phase, x: x, y: y, width: 0.0, height: 0.0, button: Button::Left, clicks: 1, shift: false, control: false, alt: false, command: false }
+}
+
+/// How far an element is scrolled, in pixels, how much of what is in it can be seen at once, and how large that is.
+struct Scroll { top: f64, left: f64, width: f64, height: f64, content_width: f64, content_height: f64 }
+
+/// Whether the system has dark windows now, and whether its user wants less motion. Only a function that gives a `Ui` can ask this,
+/// and it runs again when the answer is another one: `src/ui.rs` makes these a question to its `Frame`.
+fn is_dark() -> bool { false }
+
+fn less_motion() -> bool { false }
 
 /// What one sees through the window where nothing is drawn: a color, the frosted glass of the system,
 /// or its clear glass, which it has from macOS 26 on.
@@ -179,6 +223,24 @@ const CONFIRM: i64 = 4;
 /// yes, and a path.
 struct Question<M> { kind: i64, title: String, text: String, yes: String, no: String, then: fn(bool, String) -> M }
 
+/// What `update` wants of the clipboard.
+enum Clip<M> { Copy(String), Paste(fn(String) -> M) }
+
+/// What `inbox.every` gives. It goes on until `stop`, also when nobody keeps this.
+struct Timer { is_on: Shared<bool> }
+
+impl Timer {
+    /// No message comes after this, not even one whose time has come already.
+    fn stop(&self) { self.is_on.set(false); }
+}
+
+/// A timer, as the inbox has it. A message is made when `update` is ready for it, so a slow one gets one and not all that it missed.
+struct Clock<M> { ms: i64, next: Shared<i64>, is_due: Shared<bool>, is_on: Shared<bool>, message: fn() -> M }
+
+impl<M> Clock<M> {
+    fn clone(&self) -> Clock<M> { Clock<M> { ms: self.ms, next: self.next.clone(), is_due: self.is_due.clone(), is_on: self.is_on.clone(), message: self.message } }
+}
+
 /// Where messages come in that no element of the window sends: from tasks, such as one that
 /// loads something. `update` gets it as its third parameter. A copy made with `clone` is the
 /// same one.
@@ -189,20 +251,28 @@ struct Inbox<M> {
     /// Tells the window on the screen.
     call: Shared<fn()>,
     questions: Shared<Vec<Question<M>>>,
+    clips: Shared<Vec<Clip<M>>>,
+    clocks: Shared<Vec<Clock<M>>>,
+    /// In a test, the time in milliseconds, which passes only with `w.advance`. Else -1.
+    test_time: Shared<i64>,
 }
 
 impl<M> Inbox<M> {
     fn new() -> Inbox<M> {
-        Inbox<M> { messages: Shared::new(std::vec::empty<M>()), bell: Channel::new(1), call: Shared::new(|| {}), questions: Shared::new(std::vec::empty<Question<M>>()) }
+        Inbox<M> { messages: Shared::new(std::vec::empty<M>()), bell: Channel::new(1), call: Shared::new(|| {}), questions: Shared::new(std::vec::empty<Question<M>>()), clips: Shared::new(std::vec::empty<Clip<M>>()), clocks: Shared::new(std::vec::empty<Clock<M>>()), test_time: Shared::new(-1) }
     }
 
-    fn clone(&self) -> Inbox<M> { Inbox<M> { messages: self.messages.clone(), bell: self.bell.clone(), call: self.call.clone(), questions: self.questions.clone() } }
+    fn clone(&self) -> Inbox<M> { Inbox<M> { messages: self.messages.clone(), bell: self.bell.clone(), call: self.call.clone(), questions: self.questions.clone(), clips: self.clips.clone(), clocks: self.clocks.clone(), test_time: self.test_time.clone() } }
 
     /// `update` gets this message, after those that are here already.
     fn send(&self, message: M) {
         let mut all = self.take();
         all.push(message);
         self.messages.set(all);
+        self.ring();
+    }
+
+    fn ring(&self) {
         if self.bell.len() == 0 { self.bell.send(true); }
         self.call.get()();
     }
@@ -212,6 +282,70 @@ impl<M> Inbox<M> {
     fn send_later(&self, task: Task<M>) {
         let inbox = self.clone();
         async { inbox.send(task.await); };
+    }
+
+    /// `update` gets this message each time so many milliseconds have passed, until the timer is stopped. What draws takes `on_frame`.
+    fn every(&self, ms: i64, message: fn() -> M) -> Timer {
+        assert(ms > 0, format("`every` takes the milliseconds from one message to the next, which are more than 0, not {}", [int_to_str(ms)]));
+        let is_on = Shared::new(true);
+        let is_due = Shared::new(false);
+        let time = self.test_time.get();
+        let mut all = self.clocks.get();
+        all.push(Clock<M> { ms: ms, next: Shared::new(max(time, 0) + ms), is_due: is_due.clone(), is_on: is_on.clone(), message: message });
+        self.clocks.set(all);
+        if time < 0 {
+            let inbox = self.clone();
+            let goes_on = is_on.clone();
+            async {
+                let mut at = monotonic_ms() + ms;
+                loop {
+                    sleep_ms(max(at - monotonic_ms(), 0));
+                    if !goes_on.get() || inbox.test_time.get() >= 0 { break; }
+                    is_due.set(true);
+                    inbox.ring();
+                    // It keeps in step, whatever it missed.
+                    at += (max(monotonic_ms() - at, 0) / ms + 1) * ms;
+                }
+            };
+        }
+        Timer { is_on: is_on }
+    }
+
+    /// The message of a timer whose time has come.
+    fn take_tick(&self) -> Maybe<M> {
+        let all = self.clocks.get();
+        let mut is_over = false;
+        let mut found = -1;
+        for i in 0..all.len() {
+            if !all[i].is_on.get() { is_over = true; } else if found < 0 && all[i].is_due.get() { found = i; }
+        }
+        if is_over {
+            let mut left: Vec<Clock<M>> = Vec::new();
+            for i in 0..all.len() { if all[i].is_on.get() { left.push(all[i].clone()); } }
+            self.clocks.set(left);
+        }
+        if found < 0 { return Maybe::No; }
+        all[found].is_due.set(false);
+        Maybe::Yes((all[found].message)())
+    }
+
+    /// Puts a text into the clipboard.
+    fn copy(&self, text: str) { self.clip(Clip::Copy(str_from(text))); }
+
+    /// Gives `update` the text that is in the clipboard, or `""` for none. In a page the browser may ask the user first, and gives `""` for a no.
+    fn paste(&self, then: fn(String) -> M) { self.clip(Clip::Paste(then)); }
+
+    fn clip(&self, clip: Clip<M>) {
+        let mut all = self.take_clips();
+        all.push(clip);
+        self.clips.set(all);
+        self.call.get()();
+    }
+
+    fn take_clips(&self) -> Vec<Clip<M>> {
+        let all = self.clips.get();
+        self.clips.set(std::vec::empty());
+        all
     }
 
     /// The user chooses a file. `endings` are those that it may have, such as `"png, jpg"`, or `""` for
@@ -467,6 +601,8 @@ struct Frame<M> {
     key_path: Vec<i64>,
     key: Key,
     answer: Maybe<M>,
+    /// What elements hear of the pointer and so on.
+    ears: std::ui::pointer::Ears,
 }
 
 fn frame<M>() -> Frame<M> {
@@ -488,7 +624,7 @@ fn frame<M>() -> Frame<M> {
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false, has_blends: false,
         style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
-        asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
+        asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No, ears: std::ui::pointer::ears(),
     }
 }
 
@@ -562,6 +698,7 @@ impl<M> Frame<M> {
             self.is_hidden.push(false);
             self.drawing.push(0);
             self.natural.push([0, 0]);
+            self.ears.of.push(0);
             if std::ui::window::IS_PAGE { self.news.push(0); }
         }
         for s in 0..slots { self.new_slot(); }
@@ -632,6 +769,7 @@ impl<M> Frame<M> {
                 self.leave(n);
                 self.states[n] = 0;
             }
+            if std::ui::pointer::is_used() { std::ui::pointer::forget(self, n); }
             self.top[n] = 0;
             self.left[n] = 0;
             if self.movers.len() > 0 { let i = std::ui::moving::mover_of(self, n); if i >= 0 { std::ui::moving::drop(self, i); } }
@@ -653,6 +791,7 @@ impl<M> Frame<M> {
             if self.kind[n] == HOLE { self.clear(self.hole_slot[n]); }
             if self.kind[n] == LIST { self.drop_list(self.hole_slot[n]); }
         }
+        if std::ui::window::IS_PAGE && std::ui::pointer::is_used() { std::ui::pointer::forget_block(self, b); }
         let site = self.site[b];
         self.spare[site].push(b);
     }
@@ -1180,6 +1319,33 @@ impl<M> Frame<M> {
     fn typed(&self) -> String { self.typed_text.clone() }
 
     fn checked_now(&self) -> bool { self.checked_value }
+
+    // What every element can hear of: see `pointer.kr`.
+
+    fn hears(&mut self, n: i64, event: i64) { std::ui::pointer::hears(self, n, event); }
+
+    fn asks_pointer(&self, n: i64) -> bool { self.event == POINTER && self.key_path.contains(n) }
+
+    fn pointer_in(&self, n: i64) -> Pointer { std::ui::pointer::seen_from(self, n) }
+
+    fn takes(&mut self, n: i64, message: Maybe<M>) {
+        if let Maybe::Yes(m) = message { self.answer = Maybe::Yes(m); std::ui::pointer::taken(self, n); }
+    }
+
+    /// Whether the pointer or the focus is in there now.
+    fn is_in_now(&self) -> bool { self.ears.is_in }
+
+    fn scroll_now(&self) -> Scroll { self.ears.scroll.clone() }
+
+    fn ms_now(&self) -> i64 { self.ears.ms }
+
+    fn set_show(&mut self, n: i64, row: i64) { std::ui::pointer::set_show(self, n, row, ""); }
+
+    fn set_show_label(&mut self, n: i64, label: str) { std::ui::pointer::set_show(self, n, -1, label); }
+
+    fn is_dark(&self) -> bool { self.settings / std::ui::style::DARK % 2 == 1 }
+
+    fn less_motion(&self) -> bool { self.settings / std::ui::style::LESS_MOTION % 2 == 1 }
 
     // Where it is.
 

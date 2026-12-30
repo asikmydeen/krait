@@ -4,7 +4,7 @@
 //! pixel, and places in a text are bytes.
 
 use std::result::Maybe;
-use std::ui::{Frame, Inbox, Key, KeyCode, Options, Question, Ui};
+use std::ui::{Button, Clip, Frame, Inbox, Key, KeyCode, Options, Phase, Question, Ui};
 use std::ui::edit::Editing;
 use std::ui::layout::{Size, Style};
 use std::ui::select::Selection;
@@ -38,6 +38,7 @@ extern fn krait_win_width() -> i64;
 extern fn krait_win_height() -> i64;
 extern fn krait_win_dark() -> bool;
 extern fn krait_win_calm() -> bool;
+extern fn krait_win_was_hidden() -> bool;
 extern fn krait_win_begin();
 extern fn krait_win_end(background: i64) -> bool;
 extern fn krait_win_radius(a: i64, b: i64, c: i64, d: i64);
@@ -292,6 +293,7 @@ fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mu
             if !a.come(kind) { return; }
         } else {
             a.receive();
+            a.tell_scrolled();
             if a.draw_all() { krait_win_pause(); } else { krait_win_wait(); }
         }
     }
@@ -423,6 +425,7 @@ impl<S, M> App<S, M> {
             (self.view)(&mut self.frame, 0, &self.model);
             self.meet_windows();
             self.arrange();
+            if self.frame.ears.any != 0 && std::ui::pointer::follow(&mut self.frame) { self.dirty_all(); }
             if !self.frame.wants_rows { break; }
         }
         if self.others.len() == 0 { self.look_around(); self.pane.is_dirty = true; return; }
@@ -521,14 +524,30 @@ impl<S, M> App<S, M> {
     /// the next frame.
     fn receive(&mut self) {
         self.hand_on_questions();
+        let mut has_some = self.mind_clips();
         let all = self.inbox.take();
-        if all.is_empty() { return; }
-        for i in 0..all.len() { (self.update)(&mut self.model, all[i], &self.inbox); }
+        for i in 0..all.len() { (self.update)(&mut self.model, all[i], &self.inbox); has_some = true; }
+        while let Maybe::Yes(message) = self.inbox.take_tick() { (self.update)(&mut self.model, message, &self.inbox); has_some = true; }
+        if !has_some { return; }
         self.bring();
+        self.tell_news();
+    }
+
+    /// Does what `update` wants of the clipboard. Returns whether it got a message.
+    fn mind_clips(&mut self) -> bool {
+        let mut has_some = false;
+        for c in self.inbox.take_clips() {
+            match c {
+                Clip::Copy(text) => { krait_win_copy(text); }
+                Clip::Paste(then) => { (self.update)(&mut self.model, then(krait_win_paste()), &self.inbox); has_some = true; }
+            }
+        }
+        has_some
     }
 
     fn hand_on_questions(&mut self) {
         for q in self.inbox.take_questions() {
+            self.lose_pointer();
             self.count += 1;
             // It belongs to the window that the user works with.
             krait_win_window(self.front);
@@ -557,18 +576,24 @@ impl<S, M> App<S, M> {
             1 => {
                 self.pane.x = krait_win_event_x();
                 self.pane.y = krait_win_event_y();
-                if self.pane.bar.node >= 0 { self.drag_bar(); } else if self.pane.is_selecting { self.pane.edit.caret = self.byte_under(); self.move_caret(); } else if self.pane.marks > 0 { self.mark(); } else { self.point(); }
+                if self.has_pointer() { self.move_pointer(krait_win_event_mods()); } else if self.pane.bar.node >= 0 { self.drag_bar(); } else if self.pane.is_selecting { self.pane.edit.caret = self.byte_under(); self.move_caret(); } else if self.pane.marks > 0 { self.mark(); } else { self.point(); }
             }
             2 => {
                 self.pane.x = krait_win_event_x();
                 self.pane.y = krait_win_event_y();
                 let button = krait_win_event_key();
-                if button == 2 { self.paste_here(); } else if button == 1 || !self.frame.is_linux && krait_win_event_mods() / 2 % 2 == 1 { self.open_context(); } else { self.press(krait_win_event_mods() % 2 == 1, krait_win_event_clicks()); }
+                if self.has_pointer() {
+                    // Another button, while one is down.
+                } else if self.offer_pointer(button, krait_win_event_mods(), krait_win_event_clicks()) {
+                    // Some element has it now.
+                } else if button == 2 { if self.frame.is_linux { self.paste_here(); } } else if button == 1 || !self.frame.is_linux && krait_win_event_mods() / 2 % 2 == 1 { self.open_context(); } else { self.press(krait_win_event_mods() % 2 == 1, krait_win_event_clicks()); }
             }
             3 => {
                 self.pane.x = krait_win_event_x();
                 self.pane.y = krait_win_event_y();
-                self.release();
+                // -1 clicks: the desktop took the pointer while a button was down.
+                let is_lost = krait_win_event_clicks() == -1;
+                if !self.has_pointer() { if krait_win_event_key() == 0 || is_lost { self.release(); } } else if is_lost { self.lose_pointer(); } else if krait_win_event_key() == self.frame.ears.held { self.drop_pointer(krait_win_event_mods()); }
             }
             4 => { self.scroll(krait_win_event_x(), krait_win_event_y(), krait_win_event_key(), krait_win_event_mods()); if self.pane.marks > 0 { self.mark(); } }
             5 => { self.key(krait_win_event_key(), krait_win_event_mods(), krait_win_event_text()); }
@@ -584,17 +609,128 @@ impl<S, M> App<S, M> {
             13 => { self.pane.is_active = krait_win_event_key() == 1; self.move_caret(); }
             22 => { self.tell_where(krait_win_event_key(), krait_win_event_mods(), krait_win_event_clicks()); }
             20 => { self.take_answer(krait_win_event_key(), krait_win_event_mods() == 1, krait_win_event_text()); }
-            18 => { self.arrange(); self.pane.is_dirty = true; if self.pane.is_pulling { self.pull(); } else { self.point(); } }
+            18 => { self.arrange(); self.pane.is_dirty = true; if self.pane.is_pulling { self.pull(); } else { self.point(); } self.tell_frame(); }
             17 => { if self.is_typing() { self.pane.is_lit = !self.pane.is_lit; self.pane.is_dirty = true; } }
             9 => { self.look(); }
             14 => { self.hand_out_all(); }
             15 => { self.obey(krait_win_event_key(), krait_win_event_mods(), krait_win_event_clicks()); }
             19 => { self.choose(krait_win_event_key(), krait_win_event_mods()); }
-            11 => { if self.pane.marks == 0 { self.pane.x = -1; self.pane.y = -1; self.point(); } }
+            11 => { if self.pane.marks == 0 && !self.has_pointer() { self.pane.x = -1; self.pane.y = -1; self.point(); } }
             16 => { self.look_at_pictures(true); self.dirty_all(); }
             _ => { self.pane.is_dirty = true; }
         }
         self.settle();
+        self.tell_news();
+    }
+
+    // What elements hear of: see `pointer.kr`.
+
+    /// Whether an element of this window has the pointer until the button goes up.
+    fn has_pointer(&self) -> bool { self.frame.ears.holder >= 0 && self.frame.is_here(self.frame.ears.holder) }
+
+    /// A button went down. Returns whether an element there takes the pointer. The bars at the side come first.
+    fn offer_pointer(&mut self, held: i64, mods: i64, clicks: i64) -> bool {
+        if self.frame.ears.any & std::ui::POINTER == 0 { return false; }
+        self.point();
+        let n = self.frame.hovered;
+        if n < 0 || held == 0 && self.bar_at().node >= 0 { return false; }
+        // With Control it is the right one on a Mac, as everywhere there.
+        let button = if held == 2 { Button::Middle } else if held == 1 || !self.frame.is_linux && mods / 2 % 2 == 1 { Button::Right } else { Button::Left };
+        if !std::ui::pointer::begin(&mut self.frame, n, self.pane.x, self.pane.y, held, button, clicks, mods) { return false; }
+        let id = self.frame.id_of(n);
+        let has_message = self.send(n, std::ui::POINTER, str_from(""), false);
+        self.frame.key_path.clear();
+        // What it opens may lie over it by now.
+        if !has_message || !self.has_pointer() || std::ui::pointer::is_lost(&self.frame) { return has_message; }
+        // As for every press the focus goes to what can have it there, or away.
+        let m = if self.frame.id_of(n) == id { n } else { self.frame.ears.holder };
+        self.frame.press_on(m);
+        let c = self.control(m);
+        if c != self.frame.focused { self.focus(c, c >= 0 && std::ui::is_typed_in(self.frame.kind[c])); }
+        true
+    }
+
+    fn move_pointer(&mut self, mods: i64) {
+        // Some desktops say the same place once more before the button goes up.
+        if self.pane.x == self.frame.ears.x && self.pane.y == self.frame.ears.y { return; }
+        let n = std::ui::pointer::move_to(&mut self.frame, self.pane.x, self.pane.y, mods);
+        self.tell_pointer(n);
+    }
+
+    fn drop_pointer(&mut self, mods: i64) {
+        std::ui::pointer::go_to(&mut self.frame, self.pane.x, self.pane.y, mods);
+        self.end_pointer(Phase::Up);
+    }
+
+    /// Something took the pointer away from the element that had it, in whichever window that is.
+    fn lose_pointer(&mut self) {
+        if self.frame.ears.holder < 0 { return; }
+        let now = self.pane.number;
+        for number in self.all_numbers() { self.turn_to(number); if self.has_pointer() { self.end_pointer(Phase::Cancel); } }
+        self.turn_to(now);
+    }
+
+    fn end_pointer(&mut self, phase: Phase) {
+        let n = std::ui::pointer::end(&mut self.frame, phase);
+        self.frame.press_on(-1);
+        self.tell_pointer(n);
+        self.point();
+        self.settle();
+    }
+
+    fn tell_pointer(&mut self, n: i64) {
+        if n < 0 { return; }
+        self.send(n, std::ui::POINTER, str_from(""), false);
+        self.frame.key_path.clear();
+    }
+
+    /// Tells elements what is new for them: that the pointer was taken away, or that it or the focus came or went. What they make of it can be new for
+    /// others. When that does not end, the rest has to wait for the next event.
+    fn tell_news(&mut self) {
+        if !std::ui::pointer::is_used() { return; }
+        if std::ui::pointer::is_lost(&self.frame) { self.lose_pointer(); }
+        let now = self.pane.number;
+        for number in self.all_numbers() {
+            if !self.turn_to(number) { continue; }
+            for i in 0..32 {
+                let (n, event) = std::ui::pointer::next(&mut self.frame);
+                if n < 0 { break; }
+                self.send(n, event, str_from(""), false);
+                if self.pane.number != number { break; }
+            }
+        }
+        self.turn_to(now);
+    }
+
+    /// Before the next frame, so that there is one message for all that was scrolled since the last one.
+    fn tell_scrolled(&mut self) {
+        if self.frame.ears.any & std::ui::SCROLLED == 0 { return; }
+        let now = self.pane.number;
+        for number in self.all_numbers() {
+            if !self.turn_to(number) { continue; }
+            for i in 0..32 {
+                let n = std::ui::pointer::next_scrolled(&mut self.frame);
+                if n < 0 { break; }
+                self.send(n, std::ui::SCROLLED, str_from(""), false);
+                if self.pane.number != number { break; }
+            }
+        }
+        self.turn_to(now);
+        self.tell_news();
+    }
+
+    /// The screen has shown a frame of this window.
+    fn tell_frame(&mut self) {
+        if self.frame.ears.any & std::ui::FRAME == 0 { return; }
+        // While nobody sees it, no time passes for it.
+        if krait_win_was_hidden() { std::ui::pointer::watch(&mut self.frame, true); return; }
+        let number = self.pane.number;
+        loop {
+            let n = std::ui::pointer::next_frame(&mut self.frame);
+            if n < 0 { return; }
+            self.send(n, std::ui::FRAME, str_from(""), false);
+            if self.pane.number != number { return; }
+        }
     }
 
     /// Each window shows something else for the same elements.
@@ -607,11 +743,19 @@ impl<S, M> App<S, M> {
     fn look(&mut self) {
         self.frame.set_settings(system());
         self.arrange_in(true);
+        // It can ask this.
+        self.bring();
         self.dirty_all();
     }
 
     /// Notes what is under the pointer.
     fn point(&mut self) {
+        // As long as an element has the pointer it is over that, wherever it is.
+        if self.has_pointer() {
+            let holder = self.frame.ears.holder;
+            if !std::ui::pointer::chain(&self.frame, self.frame.hovered).contains(holder) { self.frame.point_at(holder); }
+            return;
+        }
         let n = if self.pane.x < 0 || self.pane.y < 0 { -1 } else { self.at(self.pane.x, self.pane.y) };
         if n != self.frame.hovered { self.frame.point_at(n); }
         let bar = self.bar_at();
@@ -913,6 +1057,7 @@ impl<S, M> App<S, M> {
     /// Opens a dropdown, with the item that is checked over the text that shows it.
     fn open_select(&mut self, c: i64) {
         // The system takes the pointer until the menu is closed.
+        self.lose_pointer();
         self.pane.held = -1;
         self.frame.press_on(-1);
         self.arrange();
@@ -965,6 +1110,7 @@ impl<S, M> App<S, M> {
         if all.len() > 0 && more.len() > 0 { all.push(std::ui::menu::line_between(-1)); }
         all.extend(&more);
         if all.len() == 0 { return; }
+        self.lose_pointer();
         hand_entries(&all);
         krait_win_pop(-1, x, y, 0, 0, false);
     }
@@ -1677,7 +1823,8 @@ impl<S, M> App<S, M> {
             if krait_win_end(if self.pane.has_glass { 0 } else if krait_win_dark() { 0x0f172aff } else { 0xffffffff }) { break; }
         }
         if !self.pane.is_open { self.pane.is_open = true; krait_win_show(); }
-        krait_win_tick(self.frame.is_moving || self.pane.is_pulling);
+        let sees_frames = self.frame.ears.any & std::ui::FRAME != 0 && std::ui::pointer::watch(&mut self.frame, false);
+        krait_win_tick(self.frame.is_moving || self.pane.is_pulling || sees_frames);
         if krait_win_is_read() { self.hand_out(); }
     }
 
