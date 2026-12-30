@@ -1549,6 +1549,9 @@ static void kw_encode_all(gpu_texture* target, const kw_v4* clear, bool readable
 
 static void kw_draw_open(void) {
     kw_time_frames();
+    /* The first step of a play comes some time after the first frame, longer on a busy machine, and a picture that moves would be on its way by then. */
+    const char* play = getenv("KRAIT_UI_PLAY");
+    if (play && !strncmp(play, "stop", 4)) kw_stop_clock(kw_clock());
     for (int i = 0; i < 2; i++) {
         kw_sheets[i].texture = gpu_texture_new(SHEET, SHEET, i ? GPU_COLOR : GPU_GRAY, 0);
         if (!kw_sheets[i].texture) { fprintf(stderr, "error: the window has no memory for its letters\n"); exit(2); }
