@@ -89,6 +89,18 @@ BEHIND = [
 ]
 
 
+# Shapes that leave only a part of an element, with what is in it, behind it and done with it.
+SHAPES = ["inset(10px)", "inset(10% 20px 0 5px)", "inset(5px round 20px)", "inset(0 10% round 50% 10px / 20px)", "inset(4px round 90px 10px 90px 10px)", "circle()", "circle(40%)", "circle(30px at 25% 20px)", "circle(farthest-side at 20px 20px)",
+          "ellipse()", "ellipse(50% 30%)", "ellipse(20px closest-side at 60% 50%)", "polygon(50% 0, 100% 100%, 0 100%)", "polygon(evenodd, 50% 0, 80% 100%, 0 40%, 100% 40%, 20% 100%)", "polygon(50% 0, 80% 100%, 0 40%, 100% 40%, 20% 100%)",
+          "polygon(0 0, 100% 0, 100% 30%, 40% 30%, 40% 70%, 100% 70%, 100% 100%, 0 100%)", "polygon(-20px 10px, 160px 40px, 70px 110px)", "inset(60% 0)"]
+CUT = [("clip-path: %s; background: linear-gradient(45deg, #f97316, #1d4ed8); border: 6px solid #14532d; box-shadow: 0 0 12px black" % s, [("left: 60px; top: 30px; width: 90px; height: 50px; background: #fde047; border-radius: 10px", [])]) for s in SHAPES] + [
+    ("clip-path: circle(45px); transform: rotate(30deg) scale(1.2, 0.8); background: #be123c", [BOX]) for BOX in [("left: 0px; top: 40px; width: 140px; height: 20px; background: white", [])]] + [
+    ("clip-path: inset(10px round 15px); filter: blur(4px); background: #0f766e", []), ("clip-path: polygon(50% 0, 100% 100%, 0 100%); filter: drop-shadow(0 0 8px red) hue-rotate(60deg); background: #0f766e", []), ("clip-path: circle(48px); opacity: 0.5; background: #7c3aed", []),
+    ("clip-path: ellipse(60px 30px); mix-blend-mode: multiply; background: #facc15", []), ("clip-path: polygon(0 0, 100% 50%, 0 100%); backdrop-filter: blur(5px) invert(1)", []), ("clip-path: circle(40px at 50% 50%); backdrop-filter: grayscale(1); background: #ffffff40", []),
+    ("", [("left: 10px; top: 10px; width: 100px; height: 80px; background: #334155; clip-path: circle(38px)", [("left: 30px; top: 10px; width: 60px; height: 60px; background: #f472b6; clip-path: polygon(0 0, 100% 0, 50% 100%)", [])])]),
+]
+
+
 def make_pictures(folder):
     y, x = numpy.mgrid[0:80, 0:120]
     photo = numpy.stack([x * 2, y * 3, 255 - x - y, numpy.full_like(x, 255)], axis=2)
@@ -129,6 +141,7 @@ SCENES = {
     "spaces": grid_of(SPACES, (200, 180)),
     "backgrounds": grid(["background: " + b for b in BEHIND]),
     "backgrounds-in-boxes": grid(["border: 7px solid rgb(0 0 0 / 0.3); border-left-width: 20px; border-radius: 24px; background: " + b for b in BEHIND]),
+    "shapes": [("left: 0px; top: 0px; width: 900px; height: 640px; background: repeating-linear-gradient(90deg, #bae6fd 0 20px, #f0abfc 20px 40px)", [])] + grid_of(CUT, (125, 84)),
     "gradients-turned": grid(["border-radius: 30px; transform: rotate(%ddeg) scale(0.8); background: %s" % (i * 13, g) for i, g in enumerate(GRADIENTS)]),
 }
 

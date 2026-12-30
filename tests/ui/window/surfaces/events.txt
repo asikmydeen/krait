@@ -1,5 +1,18 @@
 light
 stop
+click 60 140
+click 15 95
+click 180 180
+click 140 100
+click 300 110
+click 255 110
+click 272 102
+move 300 170
+move 265 170
+click 420 180
+click 420 140
+click 375 185
+move 5 5
 settle
 shot SHOT
 quit

@@ -25,7 +25,7 @@ fn of<M>(f: &Frame<M>, n: i64, x: i64, y: i64, around: &Space) -> Space {
 /// Whether what is in `n` is in the same depth as `n` itself, and not painted on it.
 fn is_deep<M>(f: &Frame<M>, n: i64) -> bool {
     let l = f.shown[n];
-    f.looks[l].keeps_depth && f.looks[l].opacity == 1000 && f.looks[l].filters.len() == 0 && f.looks[l].blend == 0 && !f.looks[l].is_isolated && !f.boxes.styles[f.boxes.style[n + 1]].clips
+    f.looks[l].keeps_depth && f.looks[l].opacity == 1000 && f.looks[l].filters.len() == 0 && f.looks[l].blend == 0 && !f.looks[l].is_isolated && !f.boxes.styles[f.boxes.style[n + 1]].clips && !std::ui::clip::has_clip(&f.looks[l])
 }
 
 /// For what is in `n`, without where `n` is: the depth that its `perspective` gives.
@@ -56,7 +56,7 @@ fn is_in_space<M>(f: &Frame<M>, n: i64) -> bool {
 fn is_context<M>(f: &Frame<M>, n: i64) -> bool {
     let l = f.shown[n];
     if f.looks[l].has_level || f.looks[l].opacity < 1000 || f.looks[l].blend > 0 || f.looks[l].is_isolated || f.kind[n] == std::ui::DIALOG || f.boxes.styles[f.boxes.style[n + 1]].is_sticky { return true; }
-    f.looks[l].moves.len() > 0 || f.looks[l].filters.len() > 0 || f.looks[l].backdrop.len() > 0 || f.looks[l].refraction > 0 || f.looks[l].perspective > 0 || f.looks[l].keeps_depth
+    f.looks[l].moves.len() > 0 || f.looks[l].filters.len() > 0 || f.looks[l].backdrop.len() > 0 || f.looks[l].refraction > 0 || f.looks[l].perspective > 0 || f.looks[l].keeps_depth || std::ui::clip::has_clip(&f.looks[l])
 }
 
 /// Whether something in `n` has a `mix-blend-mode` that is about what is in `n`, and not only about what is in one that is in there.

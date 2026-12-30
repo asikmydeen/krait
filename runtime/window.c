@@ -38,6 +38,7 @@ extern int64_t kw_noted(int64_t i);
 extern void kw_icons(const char* p, int64_t n), kw_icon(int64_t icon, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color);
 extern int64_t kw_picture_size(const char* p, int64_t n, int64_t id);
 extern void kw_picture(const char* p, int64_t n, int64_t id, int64_t x, int64_t y, int64_t w, int64_t h, int64_t left, int64_t top, int64_t wide, int64_t high);
+extern void kw_mask_number(double x), kw_mask(int64_t kind, bool is_odd, int64_t x, int64_t y, bool is_layer);
 extern void kw_tile(int64_t x, int64_t y, int64_t w, int64_t h, int64_t by_x, int64_t by_y), kw_tiles(const char* p, int64_t n, int64_t id, int64_t x, int64_t y, int64_t w, int64_t h);
 
 static int64_t krait_win_measures(krait_str t, int64_t size, int64_t weight, int64_t italic, int64_t family, int64_t spacing, int64_t white_space, int64_t room, int64_t out[4]) {
@@ -71,6 +72,8 @@ static krait_string krait_win_file(int64_t i) { int64_t n; const char* s = kw_fi
 static void krait_win_fonts(krait_str table) {}
 static krait_string krait_win_file(int64_t i) { return krait_string_from("", 0); }
 #endif
+static void krait_win_mask_number(double x) { kw_mask_number(x); }
+static void krait_win_mask(int64_t kind, bool is_odd, int64_t x, int64_t y, bool is_layer) { kw_mask(kind, is_odd, x, y, is_layer); }
 static void krait_win_tile(int64_t x, int64_t y, int64_t w, int64_t h, int64_t by_x, int64_t by_y) { kw_tile(x, y, w, h, by_x, by_y); }
 /* The picture in that file. Those that a program made have numbers above 0. */
 static void krait_win_tiles(int64_t file, int64_t x, int64_t y, int64_t w, int64_t h) {

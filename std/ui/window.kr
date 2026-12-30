@@ -118,6 +118,8 @@ extern fn krait_win_icon(icon: i64, x: i64, y: i64, w: i64, h: i64, color: i64);
 extern fn krait_win_canvas_text(i: i64, text: str);
 extern fn krait_win_canvas(calls: Ptr, count: i64, x: i64, y: i64, size: i64, weight: i64, italic: i64, family: i64, spacing: i64);
 extern fn krait_win_picture_size(source: str, id: i64) -> i64;
+extern fn krait_win_mask_number(x: f64);
+extern fn krait_win_mask(kind: i64, is_odd: bool, x: i64, y: i64, is_layer: bool);
 extern fn krait_win_tile(x: i64, y: i64, w: i64, h: i64, by_x: i64, by_y: i64);
 extern fn krait_win_tiles(file: i64, x: i64, y: i64, w: i64, h: i64);
 extern fn krait_win_picture(source: str, id: i64, x: i64, y: i64, w: i64, h: i64, left: i64, top: i64, wide: i64, high: i64);
@@ -1021,6 +1023,8 @@ impl<S, M> App<S, M> {
         let (u, v) = if own.is_same { (x, y) } else { std::ui::space::back_in(&own, x, y) };
         let is_in = u >= x0 && v >= y0 && u < x0 + self.frame.boxes.w[b] && v < y0 + self.frame.boxes.h[b];
         if !is_in && self.frame.boxes.styles[self.frame.boxes.style[b]].clips { return -1; }
+        // What is cut off is not there, with all that is in it.
+        if std::ui::clip::has_clip(&self.frame.looks[l]) && !std::ui::clip::holds(&std::ui::clip::shape(&self.frame.looks[l].clip, self.frame.boxes.w[b], self.frame.boxes.h[b]), (u - x0) as f64, (v - y0) as f64) { return -1; }
         let f = self.frame.font_of[n];
         let me = if is_in && !self.frame.fonts[f].is_invisible && !self.frame.fonts[f].takes_no_pointer { n } else { -1 };
         let mut found = me;
@@ -2173,7 +2177,7 @@ impl<S, M> App<S, M> {
         let paints = if i < 0 { tint } else { (color, self.frame.movers[i].color) };
         // An element whose parts lie on each other is faded as one, and so is one with filters, one that is mixed with what is behind it, and
         // one that something in it is mixed with.
-        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || self.frame.has_blends && (self.frame.looks[l].blend > 0 || std::ui::space::is_context(&self.frame, n) && std::ui::space::has_blend_in(&self.frame, n)) || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.looks[l].background_blend.len() > 0 || self.frame.kind[n] == std::ui::TEXT || self.frame.kind[n] == std::ui::SELECT || self.frame.kind[n] == std::ui::CANVAS || std::ui::is_typed_in(self.frame.kind[n]) || std::ui::gauge::is_gauge(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
+        let is_group = is_turned || std::ui::clip::has_clip(&self.frame.looks[l]) || self.frame.looks[l].filters.len() > 0 || self.frame.has_blends && (self.frame.looks[l].blend > 0 || std::ui::space::is_context(&self.frame, n) && std::ui::space::has_blend_in(&self.frame, n)) || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.looks[l].background_blend.len() > 0 || self.frame.kind[n] == std::ui::TEXT || self.frame.kind[n] == std::ui::SELECT || self.frame.kind[n] == std::ui::CANVAS || std::ui::is_typed_in(self.frame.kind[n]) || std::ui::gauge::is_gauge(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
         let is_seen = !self.frame.fonts[self.frame.font_of[n]].is_invisible;
         let has_space = self.frame.has_moves && self.frame.boxes.first[b] >= 0 && std::ui::space::is_deep(&self.frame, n);
         // One that is in such a space itself has its planes there too.
@@ -2205,6 +2209,7 @@ impl<S, M> App<S, M> {
         }
         let shown = if is_group { 1.0 } else { faded * opacity };
         if is_group { self.start_layer(n, x, y, &own, faded * opacity); }
+        if std::ui::clip::has_clip(&self.frame.looks[l]) { self.say_mask(n, x, y, true); }
         krait_win_fade(shown);
         self.paint_own(n, x, y, is_seen, paints);
         if is_seen && std::ui::gauge::is_gauge(self.frame.kind[n]) { self.paint_gauge(n, x, y, shown); }
@@ -2254,6 +2259,13 @@ impl<S, M> App<S, M> {
         krait_win_layer(opacity, scale);
     }
 
+    /// Only what is in its shape is shown of the layer that has just begun, or of the next glass.
+    fn say_mask(&self, n: i64, x: i64, y: i64, is_layer: bool) {
+        let s = std::ui::clip::shape(&self.frame.looks[self.frame.shown[n]].clip, self.frame.boxes.w[n + 1], self.frame.boxes.h[n + 1]);
+        for a in s.at { krait_win_mask_number(a); }
+        krait_win_mask(s.kind, s.is_odd, x, y, is_layer);
+    }
+
     /// What is behind `n`, as one sees it through it.
     fn paint_glass(&self, n: i64, x: i64, y: i64, opacity: f64, own: &Space) {
         let l = self.frame.shown[n];
@@ -2262,6 +2274,7 @@ impl<S, M> App<S, M> {
         for i in 0..self.frame.looks[l].backdrop.len() { say_filter(&self.frame.looks[l].backdrop[i]); }
         if opacity < 1.0 { krait_win_filter(std::ui::style::SEE_THROUGH, opacity, 0, 0, 0); }
         set_corners(&self.frame.looks[l], w, 0, 0, 0, 0);
+        if std::ui::clip::has_clip(&self.frame.looks[l]) { self.say_mask(n, x, y, false); }
         krait_win_glass(x, y, w, self.frame.boxes.h[n + 1], self.frame.looks[l].refraction);
     }
 

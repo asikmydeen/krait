@@ -28,6 +28,7 @@ mod select;
 mod space;
 mod stuck;
 mod tiles;
+mod clip;
 mod style;
 mod tabs;
 mod test;

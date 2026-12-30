@@ -76,6 +76,8 @@ mod p {
     /// Lists with one entry (or two, for x and y) for each picture of the background, after one for the property.
     pub const BACKGROUND_SIZE: i64 = 160; pub const BACKGROUND_SIZE_OF: i64 = 161; pub const BACKGROUND_AT: i64 = 163; pub const BACKGROUND_AT_OF: i64 = 164;
     pub const BACKGROUND_REPEAT: i64 = 166; pub const BACKGROUND_REPEAT_OF: i64 = 167;
+    /// `clip-path`: the kind of the shape, and then the lengths that `std/ui/clip.kr` has for it.
+    pub const CLIP: i64 = 170; pub const CLIP_LENGTH: i64 = 171;
     /// Only here: whether the line of a border (of four) or outline is `none`, whatever its width.
     pub const NO_BORDER: i64 = 200; pub const NO_OUTLINE: i64 = 204;
 }
@@ -101,6 +103,13 @@ const PICTURE: i64 = 3;
 // Kinds of the first `BACKGROUND_SIZE_OF`.
 const COVER: i64 = 20;
 const CONTAIN: i64 = 21;
+// Kinds of `CLIP`, and of a radius in it that is no length.
+const INSET: i64 = 1;
+const ROUND: i64 = 2;
+const OVAL: i64 = 3;
+const POLYGON: i64 = 4;
+const CLOSEST: i64 = 22;
+const FARTHEST: i64 = 23;
 const REPEATS: i64 = 1;
 const CIRCLE: i64 = 2;
 /// Times one of `SPACES`.
@@ -202,6 +211,11 @@ impl Table {
     /// Whether there is a picture in a background, or a gradient that does not just fill it.
     pub fn has_tiles(&self) -> bool {
         self.rows[2].iter().flatten().any(|e| (p::BACKGROUND_SIZE..=p::BACKGROUND_REPEAT_OF).contains(&e[0]) || e[0] == p::GRADIENT_OF && e[1] == PICTURE)
+    }
+
+    /// Whether something has a `clip-path`.
+    pub fn has_clips(&self) -> bool {
+        self.rows[2].iter().flatten().any(|e| e[0] == p::CLIP && e[1] != 0)
     }
 
     /// Whether something that the program uses is `sticky`.
@@ -371,7 +385,7 @@ pub fn is_property(name: &str) -> bool {
 }
 
 /// Those that `computed` does not have.
-const PROPERTIES: [&str; 89] = [
+const PROPERTIES: [&str; 90] = [
     "display", "flex-direction", "flex-wrap", "flex-flow", "flex", "aspect-ratio", "align-items", "align-self", "align-content", "justify-content",
     "justify-items", "justify-self", "place-items", "place-self", "place-content", "grid-template-columns", "grid-template-rows", "grid-auto-columns",
     "grid-auto-rows", "grid-auto-flow", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end", "position",
@@ -382,7 +396,7 @@ const PROPERTIES: [&str; 89] = [
     "perspective-origin", "backface-visibility", "filter", "backdrop-filter", "transition", "transition-property", "transition-duration",
     "transition-timing-function", "transition-delay", "transition-behavior", "animation", "animation-name", "animation-duration",
     "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode",
-    "animation-play-state", "pointer-events", "user-select", "object-fit", "object-position", "mix-blend-mode", "isolation", "background-blend-mode",
+    "animation-play-state", "pointer-events", "user-select", "object-fit", "object-position", "clip-path", "mix-blend-mode", "isolation", "background-blend-mode",
 ];
 
 /// The numbers of what changes with a property that `transition-property` names. None for one that never
@@ -412,6 +426,7 @@ fn changing(name: &str) -> Vec<i64> {
         "filter" => return vec![p::FILTER],
         "backdrop-filter" | "-webkit-backdrop-filter" => return vec![p::BACKDROP],
         "-krait-refraction" => return vec![p::REFRACTION],
+        "clip-path" => return vec![p::CLIP],
         _ => {}
     }
     if let Some((ids, _)) = computed(name) {
@@ -1222,6 +1237,79 @@ impl<'s> Row<'s> {
         Ok(vec![[p::BACKGROUND_REPEAT_OF, 0, x, y]])
     }
 
+    /// `inset(10px round 8px)`, `circle(40% at 50% 0)`, `ellipse(50% 30%)` or `polygon(50% 0, 100% 100%, 0 100%)`.
+    fn clip(&self, t: &[Token]) -> Value<Vec<Entry>> {
+        let shapes = "there are `inset()`, `circle()`, `ellipse()` and `polygon()`, about the box with its border";
+        let w: Vec<Vec<Token>> = words(t).into_iter().filter(|w| !is_word(w, "border-box")).collect();
+        let [shape] = w.as_slice() else { return Err(format!("`{}` is not supported; {}", text_of(t), shapes)) };
+        let [Token::Function(name), inside @ .., Token::Close(_)] = shape.as_slice() else { return Err(format!("`{}` is not supported; {}", text_of(t), shapes)) };
+        let length = |t: &[Token]| self.length(&sum(t)?);
+        let all = words(inside);
+        let round = |t: &[Token]| -> Value<[i64; 3]> {
+            match t {
+                [Token::Ident(n)] if n == "closest-side" => Ok([CLOSEST, 0, 0]),
+                [Token::Ident(n)] if n == "farthest-side" => Ok([FARTHEST, 0, 0]),
+                t => { let r = length(t)?; if r[1] < 0 && r[2] <= 0 || r[2] < 0 && r[1] <= 0 { Err("a radius cannot be less than 0".to_string()) } else { Ok(r) } }
+            }
+        };
+        let (kind, is_odd, lengths) = match name.as_str() {
+            "inset" => {
+                let at = all.iter().position(|w| is_word(w, "round")).unwrap_or(all.len());
+                let mut out = on_sides(&all[..at].iter().map(|w| length(w)).collect::<Value<Vec<_>>>()?).ok_or("`inset()` takes one to four lengths, and then `round` with those of the corners")?;
+                let corners = if at < all.len() { inside.iter().position(|t| matches!(t, Token::Ident(n) if n == "round")).map_or(&[][..], |i| trim(&inside[i + 1..])) } else { &[] };
+                let parts = split(corners, '/');
+                if parts.len() > 2 || at < all.len() && corners.is_empty() {
+                    return Err("after `round` are one to four lengths, and after a `/` those from above".to_string());
+                }
+                let of = |t: &[Token]| -> Value<Vec<[i64; 3]>> {
+                    let r = words(t).iter().map(|w| round(w)).collect::<Value<Vec<_>>>()?;
+                    on_sides(&r).filter(|r| r.iter().all(|r| r[0] < CLOSEST)).ok_or_else(|| "after `round` are one to four lengths, and after a `/` those from above".to_string())
+                };
+                let across = if corners.is_empty() { vec![[LENGTH, 0, 0]; 4] } else { of(&parts[0])? };
+                let down = if parts.len() == 2 { of(&parts[1])? } else { across.clone() };
+                out.extend(across);
+                out.extend(down);
+                (INSET, false, out)
+            }
+            "circle" | "ellipse" => {
+                let at = all.iter().position(|w| is_word(w, "at")).unwrap_or(all.len());
+                let mut out = if at < all.len() { if all.len() - at > 3 { self.from_sides(&all[at + 1..])? } else { self.position(&all[at + 1..])? } } else { [[PART, 0, WHOLE as i64 / 2]; 2] }.to_vec();
+                let is_circle = name == "circle";
+                let radii = all[..at].iter().map(|w| round(w)).collect::<Value<Vec<_>>>()?;
+                match (radii.len(), is_circle) {
+                    (0, _) => out.extend(vec![[CLOSEST, 0, 0]; if is_circle { 1 } else { 2 }]),
+                    (1, true) | (2, false) => out.extend(radii),
+                    _ => return Err("a circle has one radius, and an ellipse has two".to_string()),
+                }
+                (if is_circle { ROUND } else { OVAL }, false, out)
+            }
+            "polygon" => {
+                let mut points = split(inside, ',');
+                let rule = points.first().filter(|f| matches!(f.as_slice(), [Token::Ident(n)] if n == "evenodd" || n == "nonzero")).cloned();
+                if rule.is_some() {
+                    points.remove(0);
+                }
+                let mut out = Vec::new();
+                for point in &points {
+                    let [x, y] = words(point).try_into().map_err(|_| format!("`{}` is no corner of a `polygon()`; each is two lengths, and a comma goes before the next one", text_of(point)))?;
+                    out.extend([length(&x)?, length(&y)?]);
+                }
+                if points.len() < 3 {
+                    return Err("a `polygon()` has at least three corners".to_string());
+                }
+                // The shaders look at each line for each pixel.
+                if points.len() > 256 {
+                    return Err(format!("this `polygon()` has {} corners, and there may be 256", points.len()));
+                }
+                (POLYGON, rule.is_some_and(|r| is_word(&r, "evenodd")), out)
+            }
+            _ => return Err(format!("`{}()` is not supported; {}", name, shapes)),
+        };
+        let mut out = vec![[p::CLIP, kind, i64::from(is_odd), 0]];
+        out.extend(lengths.iter().map(|l| [p::CLIP_LENGTH, l[0], l[1], l[2]]));
+        Ok(out)
+    }
+
     /// `url(leaves.png)`, a file that goes into the program.
     fn picture(&self, t: &[Token]) -> Value<Vec<Entry>> {
         let [Token::Function(_), Token::Text(path), Token::Close(_)] = t else { return Err(format!("`{}` names no file", text_of(t))) };
@@ -1971,6 +2059,10 @@ impl<'s> Row<'s> {
             "animation-play-state" => self.set_list(p::FRAMES_PAUSED, t, play_state)?,
             "pointer-events" => self.number(p::NO_POINTER, match word.as_str() { "none" => 1, "auto" => 0, _ => return not("`auto` and `none`") }),
             "user-select" | "-webkit-user-select" => self.number(p::SELECT, match word.as_str() { "auto" => 0, "text" => 1, "all" => 2, "none" => 3, _ => return not("`auto`, `text`, `all` and `none`") }),
+            "clip-path" | "-webkit-clip-path" => {
+                let v = if is_none(t) { vec![[p::CLIP, 0, 0, 0]] } else { self.clip(t)? };
+                self.values.insert(p::CLIP, v);
+            }
             "mix-blend-mode" => self.number(p::BLEND, one_of(t, &BLENDS)?),
             "isolation" => self.number(p::ISOLATES, one_of(t, &["auto", "isolate"])?),
             "background-blend-mode" => {
@@ -2078,6 +2170,13 @@ fn side_of(name: &str) -> (String, Vec<usize>) {
 
 fn is_word(t: &[Token], name: &str) -> bool {
     matches!(t, [Token::Ident(n)] if n.eq_ignore_ascii_case(name))
+}
+
+/// One to four values for the sides, clockwise from above.
+fn on_sides(v: &[[i64; 3]]) -> Option<Vec<[i64; 3]>> {
+    let at = |i: usize| v.get(i).copied();
+    let (top, right) = (at(0)?, at(1).or(at(0))?);
+    (v.len() <= 4).then(|| vec![top, right, at(2).unwrap_or(top), at(3).unwrap_or(right)])
 }
 
 /// In what the colors of a gradient are mixed, as bits of `GRADIENT_OF`, if it says that, and what else it says.
@@ -2855,6 +2954,27 @@ mod tests {
             assert!(e.contains(says), "{}: {}", value, e);
         }
         assert!(one("background", "red, linear-gradient(red, blue)").unwrap_err().contains("with the last one a color"));
+    }
+
+    #[test]
+    fn shapes_of_a_clip_path() {
+        let of = |t: &str| one("clip-path", t).unwrap();
+        let px = |x: i64| [171, 1, x * 64, 0];
+        let part = |x: i64| [171, 5, 0, x * 1000000];
+        assert_eq!(of("none"), [[170, 0, 0, 0]]);
+        assert_eq!(of("inset(1px 2px)")[..5], [[170, 1, 0, 0], px(1), px(2), px(1), px(2)]);
+        assert_eq!(of("inset(1px 2px 3px 4px round 5px 6px / 7px)"), [[170, 1, 0, 0], px(1), px(2), px(3), px(4), px(5), px(6), px(5), px(6), px(7), px(7), px(7), px(7)]);
+        assert_eq!(of("circle()"), [[170, 2, 0, 0], part(50), part(50), [171, 22, 0, 0]]);
+        assert_eq!(of("circle(farthest-side at right 25%) border-box"), [[170, 2, 0, 0], part(100), part(25), [171, 23, 0, 0]]);
+        assert_eq!(of("ellipse(30% 5px at 1px 2px)"), [[170, 3, 0, 0], px(1), px(2), part(30), px(5)]);
+        assert_eq!(of("polygon(evenodd, 50% 0, 100% 100%, 0 100%)"), [[170, 4, 1, 0], part(50), [171, 1, 0, 0], part(100), part(100), [171, 1, 0, 0], part(100)]);
+        for (value, why) in [
+            ("url(#a)", "`url()` is not supported"), ("path(\"M0 0\")", "`path()` is not supported"), ("circle(5px) padding-box", "about the box with its border"), ("polygon(0 0, 1px 1px)", "at least three corners"), ("polygon(0, 1px 1px, 2px 2px)", "each is two lengths"),
+            ("circle(1px 2px)", "one radius"), ("circle(-3px)", "less than 0"), ("ellipse(3px)", "an ellipse has two"), ("inset(1px 2px 3px 4px 5px)", "one to four lengths"), ("inset(1px round)", "after `round`"), ("inset()", "one to four lengths"),
+        ] {
+            let e = one("clip-path", value).unwrap_err();
+            assert!(e.contains(why), "{}: {}", value, e);
+        }
     }
 
     #[test]

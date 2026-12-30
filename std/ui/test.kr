@@ -719,7 +719,7 @@ impl<S, M> Window<S, M> {
     }
 
     /// The pointer does this at a place in the element or text with this name: `w.point("Seek", std::ui::pointer(Phase::Down, 10.0, 4.0))`. What is
-    /// after a `Down` is for the element that took it, wherever it is. Returns whether `update` got a message.
+    /// after a `Down` is for the element that took it, wherever it is. Returns whether `update` got a message: none if a `clip-path` cuts off that place.
     fn point(&mut self, name: str, p: Pointer) -> bool {
         let n = self.find(name);
         let (x, y) = self.spot(n, p.x, p.y);
@@ -774,6 +774,8 @@ impl<S, M> Window<S, M> {
         if p.phase == Phase::Down {
             assert(self.frame.ears.holder < 0, "a button of the mouse is down already; `Phase::Up` lets go of it");
             assert(self.frame.is_usable(n), format("`{}` is behind the `dialog` that is open", [str_from(name)]));
+            // A `clip-path` leaves nothing there.
+            if !std::ui::clip::is_seen(&self.frame, n, x, y) { return false; }
             self.frame.choose_for(n);
             let is_asked = std::ui::pointer::begin(&mut self.frame, n, x, y, 0, p.button, p.clicks, mods);
             if is_asked { self.frame.press_on(n); }

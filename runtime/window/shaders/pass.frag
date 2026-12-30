@@ -10,6 +10,7 @@ layout(location = 0) out vec4 color;
 void main() {
   int what = int(s.more.x); vec2 lo = s.clip.xy, hi = s.clip.zw;
   if (what == 0) { color = filtered(look(clamp(in_uv, lo, hi)), int(s.radius.x)); return; }
+  if (what == 3) { color = look(clamp(in_uv, lo, hi)) * textureLod(sampler2D(shade, soft), (in_uv - s.uv.xy) / (s.uv.zw - s.uv.xy) * s.radius.zw, 0).a; return; }
   if (what == 1) {
     vec2 by = s.more.yz; float w = s.more.w; vec4 sum = look(clamp(in_uv, lo, hi)); float all = 1; int n = int(ceil(w * 3));
     for (int k = 1; k <= n; k += 2) {

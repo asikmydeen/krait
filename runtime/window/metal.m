@@ -48,6 +48,26 @@ static float4 rare_gradient(constant Shape& s, constant Stop* stops, float2 q) {
   if (s.from.y > 0) { float a = c[0].place.x, by = c[n - 1].place.x - a; t = a + fract((t - a) / by) * by; }\n\
   for (int k = 1; k < n; k++) { float a = c[k - 1].place.x, b = c[k].place.x, f = t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t); g = mix(g, ready(c[k].color), f); hue = mix(hue, c[k].place.y, f); }\n\
   return (space > 0 ? shown_as(g, hue, space) : g) * part; }\n\
+/* How much of a pixel is in the shape of a `clip-path`: 1 is a box with corners, 2 an ellipse and 3 a polygon, whose corners are where others have the colors of a gradient. */\n\
+static float round_edge(float2 p, float2 c, float2 r) { float2 q = (p - c) / max(r, 1e-4); return (dot(q, q) - 1) / max(2 * length(q / max(r, 1e-4)), 1e-6); }\n\
+static bool in_lines(constant Stop* c, int n, bool is_odd, float2 p) {\n\
+  int turns = 0;\n\
+  for (int i = 0; i < n; i++) { float2 a = c[i].place.xy, b = c[i + 1 < n ? i + 1 : 0].place.xy, e = b - a, q = p - a; float side = e.x * q.y - q.x * e.y;\n\
+    if (a.y <= p.y && b.y > p.y && side > 0) turns++; else if (a.y > p.y && b.y <= p.y && side < 0) turns--; }\n\
+  return is_odd ? (turns & 1) != 0 : turns != 0; }\n\
+static float masked(constant Shape& s, constant Stop* stops, float2 p) {\n\
+  int kind = int(s.from.z); float4 v = s.uv;\n\
+  if (kind == 2) return all(v.zw > 0) ? cover(round_edge(p, v.xy, v.zw)) : 0;\n\
+  if (kind == 1) { if (any(v.zw <= v.xy)) return 0; float2 d = max(v.xy - p, p - v.zw); float e = max(d.x, d.y);\n\
+    for (int k = 0; k < 4; k++) { float2 r = float2(s.widths[k], s.sides[0][k]), to = float2(k == 0 || k == 3 ? -1 : 1, k < 2 ? -1 : 1), c = select(v.zw - r, v.xy + r, to < 0);\n\
+      if (all(r > 0) && all((p - c) * to > 0)) e = max(e, round_edge(p, c, r)); }\n\
+    return cover(e); }\n\
+  constant Stop* c = stops + int(s.from.x); int n = int(s.more.w); float near = 1e9; bool is_odd = s.from.y > 0;\n\
+  for (int i = 0; i < n; i++) { float2 a = c[i].place.xy, e = c[i + 1 < n ? i + 1 : 0].place.xy - a, q = p - a; near = min(near, length(q - e * saturate(dot(q, e) / max(dot(e, e), 1e-6)))); }\n\
+  if (near > 0.75) return in_lines(c, n, is_odd, p) ? 1 : 0;\n\
+  /* A line can have the inside on both sides, so near one it is 16 places in the pixel that say how much is in it. */\n\
+  int within = 0; for (int k = 0; k < 16; k++) within += in_lines(c, n, is_odd, p + (float2(k & 3, k >> 2) - 1.5) / 4) ? 1 : 0;\n\
+  return float(within) / 16; }\n\
 static float ramp(float x) { float t = 1 / (1 + 0.3275911 * abs(x)); float e = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-x * x); return x < 0 ? -e : e; }\n\
 static float blurred(float2 p, float2 h, float4 r, float sigma) {\n\
   if (sigma < 0.25) return cover(edge(p, h, r));\n\
@@ -83,6 +103,7 @@ fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer
       for (int k = 1; k < n; k++) { float a = c[k - 1].place.x, b = c[k].place.x; fill = mix(fill, ready(c[k].color), t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t)); } }\n\
     out = fill * whole; }\n\
   else if (has_rare && kind == 21) { constexpr sampler soft(filter::linear, mip_filter::linear); float2 q, size = s.sides[1].zw; float part = tiled(s, in.p, q); out = photo.sample(soft, q / size, gradient2d(float2(1 / size.x, 0), float2(0, 1 / size.y))) * s.color.a * part * cover(edge(p, h, s.radius)); }\n\
+  else if (has_rare && kind == 22) out = float4(masked(s, stops, in.p));\n\
   else if (kind == 1) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * blurred(p - c, h + s.uv.z, max(s.radius + (s.uv.z > 0 ? select(float4(0), float4(s.uv.z), s.radius > 0) : float4(s.uv.z)), 0.0), s.more.z) * (1 - cover(edge(p, h, s.radius))); }\n\
   else if (kind == 2) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * (1 - blurred(p - c, max(h - s.uv.z, 0.0), max(s.radius - s.uv.z, 0.0), s.more.z)) * cover(edge(p, h, s.radius)); }\n\
   else {\n\
@@ -194,9 +215,10 @@ fragment float4 kw_blend_fragment(PutOut in [[stage_in]], constant Put& s [[buff
   float4 c = filtered(t.sample(soft, in.uv), s.filters, int(s.more.y)) * s.more.x * clipped(s, in.at.xy + s.view.xy);\n\
   return blended(int(s.more.z), c * left(s, in.q, c.a), behind); }\n\
 /* Glass: what is behind it, bent at the edge as by a thick pane with a round rim, which also catches some light. */\n\
-fragment Mixed kw_glass_fragment(PutOut in [[stage_in]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]]) {\n\
+fragment Mixed kw_glass_fragment(PutOut in [[stage_in]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]], texture2d<float> shade [[texture(1)]]) {\n\
   constexpr sampler soft(filter::linear, address::clamp_to_edge);\n\
   float2 mid = (s.box.xy + s.box.zw) / 2, h = (s.box.zw - s.box.xy) / 2, p = in.q - mid; float d = edge(p, h, s.radius), whole = cover(d) * clipped(s, in.at.xy + s.view.xy) * left(s, in.q, 1);\n\
+  if (s.last.z > 0) whole *= shade.sample(soft, (in.q - s.box.xy) * s.last.zw).a;\n\
   float2 per = s.uv.zw, uv = (in.at.xy + s.view.xy - s.uv.xy) * per; float4 c; float bend = s.more.z;\n\
   if (bend > 0) {\n\
     float wide = min(bend, min(h.x, h.y)); float k = saturate(1 + d / wide);\n\
@@ -214,6 +236,7 @@ fragment Mixed kw_glass_fragment(PutOut in [[stage_in]], constant Put& s [[buffe
 fragment float4 kw_pass_fragment(PutOut in [[stage_in]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]], texture2d<float> shade [[texture(1)]]) {\n\
   constexpr sampler soft(filter::linear, address::clamp_to_edge); int what = int(s.more.x); float2 lo = s.clip.xy, hi = s.clip.zw;\n\
   if (what == 0) return filtered(t.sample(soft, clamp(in.uv, lo, hi)), s.filters, int(s.radius.x));\n\
+  if (what == 3) return t.sample(soft, clamp(in.uv, lo, hi)) * shade.sample(soft, (in.uv - s.uv.xy) / (s.uv.zw - s.uv.xy) * s.radius.zw).a;\n\
   if (what == 1) {\n\
     float2 by = s.more.yz; float w = s.more.w; float4 sum = t.sample(soft, clamp(in.uv, lo, hi)); float all = 1; int n = int(ceil(w * 3));\n\
     for (int k = 1; k <= n; k += 2) {\n\
@@ -514,7 +537,7 @@ static void gpu_put(int how, const kw_put* s, gpu_texture* from, gpu_texture* sh
         [mt_encoder setVertexBytes:s length:sizeof *s atIndex:0];
         [mt_encoder setFragmentBytes:s length:sizeof *s atIndex:0];
         [mt_encoder setFragmentTexture:from->t atIndex:0];
-        if (how == PUT_PASS || shade) [mt_encoder setFragmentTexture:(shade ? shade : from)->t atIndex:1];
+        if (how != PUT_LAYER || shade) [mt_encoder setFragmentTexture:(shade ? shade : from)->t atIndex:1];
         [mt_encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
         mt_has_shapes = false;
     }

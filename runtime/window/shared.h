@@ -30,7 +30,7 @@ typedef struct { kw_v4 what, color; } kw_filter;        /* kind, amount, x, y */
 enum { MOST_CUTS = 8 };                 /* so many lines can cut a layer */
 enum { MOST_FILTERS = 8, MOST_PIXELS = 8192, SHEET = 2048 };
 typedef struct { kw_m4 matrix; kw_v4 box, uv, view, clip, clip_radius, more, radius, last; kw_filter filters[MOST_FILTERS]; kw_v4 cuts[MOST_CUTS]; } kw_put;
-enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL, SH_LINE, SH_CONIC, SH_DRAWN, SH_PHOTO = 20, SH_TILES };
+enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL, SH_LINE, SH_CONIC, SH_DRAWN, SH_PHOTO = 20, SH_TILES, SH_MASK };
 
 /* ---- The queue of events (events.c). */
 enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_PICTURE, EV_BLINK = 17, EV_TICK, EV_MENU, EV_ANSWER, EV_AGAIN, EV_WHERE, EV_QUIT, EV_CARRY, EV_DROP, EV_OPEN, EV_REOPEN, EV_FINGER = 40 };   /* EV_AGAIN: draw again, nothing else is new. EV_CARRY, EV_DROP: see drop.c. EV_OPEN, EV_REOPEN: see told.c. EV_FINGER: see input.c */
@@ -163,7 +163,7 @@ static bool kw_has_rare;
    sheets of letters, and `photo` is for the shapes SH_PHOTO and SH_TILES. */
 static void gpu_shapes(size_t first, size_t count, const kw_v4* view, gpu_texture* gray, gpu_texture* colors, gpu_texture* photo);
 /* One rectangle: a layer, a pane of glass, or a pass over a whole texture without blending. `cuts` are the lines that cut a layer or a
-   pane, as `kw_cut_of` in draw.c has them, until one with a `w` of 0. `shade` is NULL or the shadow of a pass. In a layer `more.z` is its `mix-blend-mode`, by the numbers of `blend_name` in std/ui/style.kr. Where
+   pane, as `kw_cut_of` in draw.c has them, until one with a `w` of 0. `shade` is NULL, the shadow of a pass, or what of a pane can be seen, where `last` has then how much of it is for a pixel in `z` and `w`. In a layer `more.z` is its `mix-blend-mode`, by the numbers of `blend_name` in std/ui/style.kr. Where
    `gpu_sees_behind` says no, `shade` is then a copy of what is there, and `last` says where: its first pixel, and the part of it for a pixel. */
 enum { PUT_LAYER, PUT_GLASS, PUT_PASS };
 static void gpu_put(int how, const kw_put* s, gpu_texture* from, gpu_texture* shade);

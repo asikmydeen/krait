@@ -1133,7 +1133,7 @@ model, give it to the task, and compare it with that in the message.
 | `w.looks() -> String` | a line for each element that is not hidden, with its look |
 | `w.hover(name)`, `w.hold(name)`, `w.focus(name)` | moves the pointer over a button, tab, checkbox, slider or input, or for `hover` over any element or text, presses it without letting go, or gives it the focus; `""` ends that. `view` does not run, unless one there has `on_hover` or `on_focus` |
 | `w.drag(name, from, to)` | the left button goes down at `from`, moves to `to` and goes up: `w.drag("Position", (0, 6), (150, 6))`, in pixels from the corner of this element. Some `on_pointer` there has to take it, or it is on a `slider` |
-| `w.point(name, pointer) -> bool` | one of these alone, such as `std::ui::pointer(Phase::Down, 10.0, 6.0)`, whose fields say the rest. Returns whether there was a message |
+| `w.point(name, pointer) -> bool` | one of these alone, such as `std::ui::pointer(Phase::Down, 10.0, 6.0)`, whose fields say the rest. Returns whether there was a message: none where a `clip-path` cuts the element off |
 | `w.copied()`, `w.set_clipboard(text)` | what is in the clipboard, of which each test has its own |
 | `w.drop_on(name, &paths)`, `w.carry_over(name)` | drops files on the element or text with this name, which the innermost `on_drop` gets; has files over it without letting go, and `""` ends that |
 | `w.set_system(is_dark, has_less_motion)` | what the system says that its user wants, both `false` at first |

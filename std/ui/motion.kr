@@ -12,7 +12,7 @@ use std::vec::Vec;
 struct Part { what: i64, t: f64 }
 
 /// The properties of a `Look` that can change.
-fn drawn() -> [i64; 28] { [80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 93, 94, 95, 96, 100, 110, 111, 112, 113, 117, 119, 120, 124, 125, 129, 160, 163, 166] }
+fn drawn() -> [i64; 29] { [80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 93, 94, 95, 96, 100, 110, 111, 112, 113, 117, 119, 120, 124, 125, 129, 160, 163, 166, 170] }
 
 fn whole(x: f64) -> i64 { floor(min(max(x, -1000000000000000.0), 1000000000000000.0) + 0.5) as i64 }
 
@@ -317,6 +317,11 @@ fn differs(a: &Look, b: &Look, what: i64) -> bool {
         124 => !are_same_filters(&a.filters, &b.filters),
         125 => !are_same_filters(&a.backdrop, &b.backdrop),
         129 => a.refraction != b.refraction,
+        170 => {
+            if a.clip.kind != b.clip.kind || a.clip.is_odd != b.clip.is_odd || a.clip.lengths.len() != b.clip.lengths.len() { return true; }
+            for i in 0..a.clip.lengths.len() { if !is_same_size(&a.clip.lengths[i], &b.clip.lengths[i]) { return true; } }
+            false
+        }
         160 => !are_same_pairs(&a.background_size, &b.background_size),
         163 => !are_same_pairs(&a.background_at, &b.background_at),
         166 => {
@@ -355,6 +360,15 @@ fn put(out: &mut Look, a: &Look, b: &Look, what: i64, t: f64) {
         124 => { out.filters = mix_filters(&a.filters, &b.filters, t); }
         125 => { out.backdrop = mix_filters(&a.backdrop, &b.backdrop, t); }
         129 => { out.refraction = max(mix_whole(a.refraction, b.refraction, t), 0); }
+        170 => {
+            if std::ui::clip::is_alike(&a.clip, &b.clip) {
+                let mut lengths: Vec<Size> = Vec::new();
+                for i in 0..a.clip.lengths.len() { lengths.push(mix_size(&a.clip.lengths[i], &b.clip.lengths[i], t)); }
+                out.clip.lengths = lengths;
+            } else {
+                out.clip = if t < 0.5 { a.clip.clone() } else { b.clip.clone() };
+            }
+        }
         160 => { out.background_size = mix_pairs(&a.background_size, &b.background_size, std::ui::layout::auto(), t); }
         163 => { out.background_at = mix_pairs(&a.background_at, &b.background_at, std::ui::layout::length(0), t); }
         166 => { out.background_repeat = if t < 0.5 { a.background_repeat.clone() } else { b.background_repeat.clone() }; }
@@ -494,7 +508,7 @@ fn is_over(a: &Animation, now: i64) -> bool {
 fn heading(id: i64) -> i64 {
     if id == std::ui::style::NO_SHADOWS { return std::ui::style::SHADOWS; }
     if id >= 80 && id <= 95 || id == std::ui::style::GRADIENT || id >= 110 && id <= 113 { return id; }
-    if id == 117 || id == 119 || id == 120 || id >= 122 && id <= 125 || id == 129 || id == 160 || id == 163 || id == 166 { return id; }
+    if id == 117 || id == 119 || id == 120 || id >= 122 && id <= 125 || id == 129 || id == 160 || id == 163 || id == 166 || id == 170 { return id; }
     0
 }
 

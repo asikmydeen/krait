@@ -13,7 +13,10 @@ each is a `<canvas>`. One that nobody aligns is not stretched here, so the brows
 With `--sticky` they are boxes that scroll, scrolled to random places, with some in them that are `position: sticky`.
 These go through `ui { }` and `std::ui::test`, since layout alone knows nothing of scrolling.
 
-usage: python3 tests/ui/css_compare.py [--runs N] [--seed S] [--allowed N] [--pictures | --sticky] [--krait FILE]
+With `--shapes` they are boxes with random shapes of `clip-path`, and random places in them: both have to say the same about whether
+the pointer finds the box there. A place at the edge of the shape does not count.
+
+usage: python3 tests/ui/css_compare.py [--runs N] [--seed S] [--allowed N] [--pictures | --sticky | --shapes] [--krait FILE]
        [--browser FILE] [--save]
 """
 
@@ -569,6 +572,77 @@ def compare_sticky(args, tmp):
     return 1 if len(bad) * 300 > args.runs else 0
 
 
+def some_shape(r):
+    length = lambda least=-20, most=140: r.choice(["%dpx" % r.randrange(least, most), "%d%%" % r.randrange(min(least, 0), 110), "0"])
+    kind = r.randrange(6)
+    if kind < 2:
+        sides = [length(-10, 60) for _ in range(r.randrange(1, 5))]
+        corners = lambda: " ".join(length(0, 90) for _ in range(r.randrange(1, 5)))
+        return "inset(%s%s%s)" % (" ".join(sides), " round " + corners() if r.random() < 0.7 else "", "")
+    at = "" if r.random() < 0.3 else " at %s %s" % (length(), length())
+    if kind == 2:
+        return "circle(%s%s)" % (r.choice(["", "closest-side", "farthest-side", length(0, 90)]), at)
+    if kind == 3:
+        return "ellipse(%s%s)" % (r.choice(["", "%s %s" % (length(0, 90), r.choice(["closest-side", "farthest-side", length(0, 90)]))]), at)
+    return "polygon(%s%s)" % (r.choice(["", "evenodd, ", "nonzero, "]), ", ".join("%s %s" % (length(), length()) for _ in range(r.randrange(3, 9))))
+
+
+FOUND = """<!doctype html><meta charset=utf-8><style>body{margin:0} div{position:absolute;left:30px;top:30px;background:red}</style><body><script>
+const out=[]
+for(const [css,w,h,places] of %s){ const d=document.createElement("div"); d.style="width:"+w+"px;height:"+h+"px;clip-path:"+css; document.body.append(d)
+out.push(places.map(([x,y])=>document.elementFromPoint(30+x,30+y)==d?1:0)); d.remove() }
+document.body.textContent="PLACES"+JSON.stringify(out)+"END"</script>"""
+
+
+def compare_shapes(args, tmp):
+    r = random.Random(args.seed)
+    boxes = [(some_shape(r), r.randrange(10, 200), r.randrange(10, 200)) for _ in range(args.runs)]
+    boxes = [(css, w, h, [(r.randrange(w * 2) / 2, r.randrange(h * 2) / 2) for _ in range(40)]) for css, w, h in boxes]
+    exe = os.path.join(tmp, "main")
+    with open(os.path.join(tmp, "main.kr"), "w") as f:
+        f.write("mod std;\nuse std::ui::Ui;\n\nfn view(m: &i64) -> Ui<i64> {\n    ui {\n%s    }\n}\n" % "".join("        column(clip_path = \"%s\", width = %d, height = %d, flex_shrink = 0.0)\n" % b[:3] for b in boxes))
+        # For each place whether it is in the shape, and 2 if that is another answer one pixel further.
+        f.write("""
+fn main() {
+    let w = std::ui::test::open(0, |m: &mut i64, x: i64| {}, view);
+    let places = file_read(arg(1)).split("\\n");
+    for n in 0..%d {
+        let l = w.frame.looks[w.frame.look_of[n]].clone();
+        let e = w.frame.edges(n);
+        let s = std::ui::clip::shape(&l.clip, e[2] - e[0], e[3] - e[1]);
+        let at = places[n].split(" ");
+        for i in 0..at.len() / 2 {
+            let (x, y) = (str_parse_float(at[i * 2]) * 64.0, str_parse_float(at[i * 2 + 1]) * 64.0);
+            let is = std::ui::clip::holds(&s, x, y);
+            let mut near = false;
+            for by in [(64.0, 0.0), (-64.0, 0.0), (0.0, 64.0), (0.0, -64.0), (45.0, 45.0), (45.0, -45.0), (-45.0, 45.0), (-45.0, -45.0)] { if std::ui::clip::holds(&s, x + by.0, y + by.1) != is { near = true; } }
+            print(if near { "2" } else if is { "1" } else { "0" });
+        }
+        println("");
+    }
+}
+""" % len(boxes))
+    with open(os.path.join(tmp, "places"), "w") as f:
+        f.write("\n".join(" ".join("%g %g" % at for at in b[3]) for b in boxes))
+    with open(os.path.join(tmp, "p.html"), "w") as f:
+        f.write(FOUND % json.dumps(boxes))
+    built = subprocess.run([args.krait, "build", "main.kr", "-o", exe], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if built.returncode:
+        sys.exit(built.stdout.decode()[:4000])
+    ours = subprocess.run([exe, os.path.join(tmp, "places")], stdout=subprocess.PIPE, check=True).stdout.decode().split()
+    out = subprocess.run([args.browser, "--headless", *ALIKE, "--disable-gpu", "--no-sandbox", "--window-size=600,600", "--user-data-dir=" + os.path.join(tmp, "u"), "--virtual-time-budget=100000", "--dump-dom", "file://" + os.path.join(tmp, "p.html")], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300).stdout.decode()
+    theirs = json.loads(re.search(r"PLACES(\[.*?)END", out, re.S).group(1))
+    bad, sure = 0, 0
+    for (css, w, h, places), a, b in zip(boxes, ours, theirs):
+        sure += sum(x != "2" for x in a)
+        wrong = [at for at, x, y in zip(places, a, b) if x != "2" and int(x) != y]
+        bad += bool(wrong)
+        if wrong and bad <= args.show:
+            print("FAIL %s in %d x %d: other than in the browser at %s" % (css, w, h, wrong[:4]))
+    print("%d of %d shapes have what %s finds in them, at %d places" % (len(boxes) - bad, len(boxes), os.path.basename(args.browser), sure))
+    return 1 if bad else 0
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--runs", type=int, default=2000)
@@ -577,6 +651,7 @@ def main():
     p.add_argument("--save", action="store_true", help="keep the trees that are right as trees.txt and trees.out, for tests/run.sh")
     p.add_argument("--pictures", action="store_true")
     p.add_argument("--sticky", action="store_true")
+    p.add_argument("--shapes", action="store_true")
     p.add_argument("--show", type=int, default=5)
     p.add_argument("--krait", default=os.path.join(ROOT, "target", "release", "krait"))
     p.add_argument("--browser", default=next((shutil.which(b) for b in BROWSERS if shutil.which(b)), None))
@@ -586,6 +661,8 @@ def main():
     if not args.browser:
         sys.exit("no Chrome or Chromium; name one with --browser")
     with tempfile.TemporaryDirectory() as tmp:
+        if args.shapes:
+            return compare_shapes(args, tmp)
         if args.sticky:
             return compare_sticky(args, tmp)
         args.exe = os.path.join(tmp, "places")

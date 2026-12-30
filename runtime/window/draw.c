@@ -72,8 +72,10 @@ typedef struct {
     int texture;
     kw_v4 uv;
     int pending;                                                        /* the first filter that is left for the end */
+    size_t mask;                                                        /* the shape of its `clip-path`, counted from 1, or 0 */
+    kw_v4 mask_box;                                                     /* around that */
 } kw_layer_of;
-typedef struct { kw_m4 matrix; kw_v4 seen, box, radius, clip, clip_radius; kw_filter filters[MOST_FILTERS]; int filter_count; float bend; } kw_pane;
+typedef struct { kw_m4 matrix; kw_v4 seen, box, radius, clip, clip_radius; kw_filter filters[MOST_FILTERS]; int filter_count; float bend; size_t mask; } kw_pane;
 static kw_layer_of* kw_layers;
 static size_t kw_layer_count, kw_layer_room;
 static int kw_in;                                                       /* the layer that is drawn into */
@@ -435,6 +437,47 @@ static kw_v4 kw_corners_of(const kw_m4* m, kw_v4 box) {
     return b;
 }
 
+/* ---- `clip-path`: a shape that says how much of a layer or a pane of glass is left. It is drawn into a picture of its own, by which that is multiplied. */
+static float* kw_mask_numbers;
+static size_t kw_mask_count, kw_mask_room;
+static size_t kw_next_mask;
+static kw_v4 kw_next_mask_box;
+void kw_mask_number(double x) {
+    kw_mask_numbers = kw_grown(kw_mask_numbers, kw_mask_count, &kw_mask_room, sizeof *kw_mask_numbers);
+    kw_mask_numbers[kw_mask_count++] = (float)(x / 64 * kw_px);
+}
+/* The numbers are those of a `Shape` in std/ui/clip.kr, with this kind, from `x`, `y` on. It is for the layer that has just begun, or else for the next glass. */
+void kw_mask(int64_t kind, bool is_odd, int64_t x, int64_t y, bool is_layer) {
+    kw_shapes = kw_grown(kw_shapes, kw_shape_count, &kw_shape_room, sizeof *kw_shapes);
+    kw_shape* s = &kw_shapes[kw_shape_count++];
+    memset(s, 0, sizeof *s);
+    float* v = kw_mask_numbers;
+    float left = kw_len(x), top = kw_len(y);
+    kw_v4 box = { 1e6f, 1e6f, -1e6f, -1e6f };
+    s->more.x = SH_MASK;
+    s->clip = (kw_v4){ -1e6f, -1e6f, 1e6f, 1e6f };
+    s->from.y = is_odd;
+    s->from.z = kind == 1 ? 1 : kind == 4 ? 3 : 2;
+    if (kind == 1) {
+        s->uv = box = (kw_v4){ left + v[0], top + v[1], left + v[2], top + v[3] };
+        for (int i = 0; i < 4; i++) { kw_each(&s->widths)[i] = v[4 + i * 2]; kw_each(&s->sides[0])[i] = v[5 + i * 2]; }
+    } else if (kind == 4) {
+        s->from.x = (float)kw_stop_count;
+        s->more.w = (float)(kw_mask_count / 2);
+        for (size_t i = 0; i + 1 < kw_mask_count; i += 2) {
+            float a = left + v[i], b = top + v[i + 1];
+            kw_put_stop(kw_nothing, a, b);
+            box = (kw_v4){ fminf(box.x, a), fminf(box.y, b), fmaxf(box.z, a), fmaxf(box.w, b) };
+        }
+    } else {
+        s->uv = (kw_v4){ left + v[0], top + v[1], v[2], v[3] };
+        box = (kw_v4){ s->uv.x - v[2], s->uv.y - v[3], s->uv.x + v[2], s->uv.y + v[3] };
+    }
+    kw_mask_count = 0;
+    kw_has_rare = true;
+    if (is_layer) { kw_layers[kw_in].mask = kw_shape_count; kw_layers[kw_in].mask_box = box; } else { kw_next_mask = kw_shape_count; kw_next_mask_box = box; }
+}
+
 /* What follows is a picture of its own, until `kw_layer_end`. It has `scale` times as many pixels. */
 void kw_layer_begin(double opacity, double scale) {
     int around = kw_in, i = kw_new_layer();
@@ -505,9 +548,12 @@ void kw_layer_end(void) {
     }
     if (!kw_is_empty(box)) box = kw_wider(box, more);
     if (!l->is_moved) box = kw_within(box, kw_wider(l->clip, more));
+    /* Of what a filter needs around it nothing is left out before. */
+    if (l->mask) box = kw_is_empty(l->mask_box) ? kw_nothing : kw_within(box, kw_wider(l->mask_box, more));
     l->drawn = box;
     if (l->is_moved && !kw_is_empty(box)) box = kw_wider(box, 1);
     l->box = box;
+    if (l->mask) kw_shapes[l->mask - 1].box = (kw_v4){ box.x, box.y, box.z - box.x, box.w - box.y };
     l->uses = 1;
     int me = kw_in;
     kw_in = l->around;
@@ -537,7 +583,11 @@ void kw_glass(int64_t x, int64_t y, int64_t w, int64_t h, int64_t bend) {
     kw_next_count = 0;
     g->matrix = kw_has_matrix ? kw_between(kw_px, kw_px) : kw_identity;
     kw_has_matrix = false;
-    g->seen = kw_within(kw_corners_of(&g->matrix, g->box), g->clip);
+    g->mask = kw_next_mask;
+    kw_next_mask = 0;
+    kw_v4 seen = g->mask ? kw_within(g->box, kw_wider(kw_next_mask_box, 0)) : g->box;
+    g->seen = kw_is_empty(seen) ? kw_nothing : kw_within(kw_corners_of(&g->matrix, seen), g->clip);
+    if (g->mask) kw_shapes[g->mask - 1].box = b;
     if (!kw_is_empty(g->seen)) kw_do(OP_GLASS, kw_pane_count++);
 }
 
@@ -1406,12 +1456,21 @@ static uint64_t kw_mixed(uint64_t h, const void* p, size_t n) {
     }
     return h;
 }
+static uint64_t kw_mixed_shape(uint64_t h, size_t j) {
+    /* Where the colors of a gradient are in this frame says nothing, but they do. */
+    kw_shape s = kw_shapes[j];
+    size_t from = (size_t)s.from.x, count = (size_t)s.more.w;
+    s.from.x = 0;
+    h = kw_mixed(h, &s, sizeof s);
+    return count ? kw_mixed(h, kw_stops + from, count * sizeof *kw_stops) : h;
+}
 /* A number for all that layer `i` draws, or 0 when that depends on what is behind it. */
 static uint64_t kw_key(int i) {
     kw_layer_of* l = &kw_layers[i];
     uint64_t h = kw_mixed(1469598103934665603ull, &l->box, sizeof l->box);
     float px = (float)l->px;
     h = kw_mixed(kw_mixed(h, &px, sizeof px), l->filters, (size_t)l->filter_count * sizeof *l->filters);
+    if (l->mask) h = kw_mixed_shape(h, l->mask - 1);
     for (size_t k = 0; k < l->ops.count; k++) {
         kw_op o = l->ops.all[k];
         if (o.kind == OP_GLASS) return 0;
@@ -1426,13 +1485,8 @@ static uint64_t kw_key(int i) {
             continue;
         }
         for (size_t j = o.at; j < o.at + o.count; j++) {
-            /* Where the colors of a gradient are in this frame says nothing, but they do. */
-            kw_shape s = kw_shapes[j];
-            size_t from = (size_t)s.from.x, count = (size_t)s.more.w;
-            s.from.x = 0;
-            h = kw_mixed(h, &s, sizeof s);
-            if (count) h = kw_mixed(h, kw_stops + from, count * sizeof *kw_stops);
-            if (s.more.x == SH_PHOTO || s.more.x == SH_DRAWN || s.more.x == SH_TILES) { size_t p = kw_photo_from(j); if (p < kw_photo_count && kw_photos[p].shape == j) { uint64_t t = kw_photos[p].key ? kw_photos[p].key : gpu_texture_number(kw_photos[p].texture); h = kw_mixed(h, &t, sizeof t); } }
+            h = kw_mixed_shape(h, j);
+            if (kw_shapes[j].more.x == SH_PHOTO || kw_shapes[j].more.x == SH_DRAWN || kw_shapes[j].more.x == SH_TILES) { size_t p = kw_photo_from(j); if (p < kw_photo_count && kw_photos[p].shape == j) { uint64_t t = kw_photos[p].key ? kw_photos[p].key : gpu_texture_number(kw_photos[p].texture); h = kw_mixed(h, &t, sizeof t); } }
         }
     }
     return h ? h : 1;
@@ -1448,6 +1502,23 @@ static void kw_draw_shapes(size_t from, size_t to, const kw_v4* view) {
         if (at < to) photo = kw_photos[i].texture;
         from = at;
     }
+}
+
+/* How much is left of each pixel of a layer or a pane that has a `clip-path`: the first `w` x `h` pixels of its box. */
+static kw_image kw_mask_of(size_t mask, int w, int h) {
+    kw_v4 b = kw_shapes[mask - 1].box, view = { b.x, b.y, (float)w, (float)h };
+    kw_image m = { kw_take(w, h, false), w, h };
+    gpu_pass(kw_texture(m.texture), w, h, &kw_nothing);
+    kw_draw_shapes(mask - 1, mask, &view);
+    gpu_pass_end();
+    return m;
+}
+static kw_image kw_masked(kw_image a, size_t mask, int w, int h) {
+    kw_image m = kw_mask_of(mask, w, h), b = { kw_take(w, h, false), w, h };
+    kw_pass(kw_texture(a.texture), kw_part_of(a), kw_texture(m.texture), b, (kw_v4){ 3, 0, 0, 0 }, kw_part_of(m), NULL, 0);
+    kw_give_back(a.texture);
+    kw_give_back(m.texture);
+    return b;
 }
 
 /* Gives `s` the lines that cut it, for places in there, of which there are `scale` for a pixel around it. */
@@ -1499,7 +1570,9 @@ static void kw_encode(int i, gpu_texture* target, float x, float y, int w, int h
         kw_image a = { 0, (int)(o->box.z - o->box.x), (int)(o->box.w - o->box.y) };
         a.texture = kw_take(a.w, a.h, false);
         kw_encode(in, kw_texture(a.texture), o->box.x, o->box.y, a.w, a.h, &kw_nothing);
+        int all_w = a.w, all_h = a.h;
         a = kw_filtered(a, o->filters, o->filter_count, (float)o->px, &o->pending);
+        if (o->mask) a = kw_masked(a, o->mask, all_w, all_h);
         o->texture = a.texture;
         kw_target* t = &kw_targets[a.texture];
         t->key = key;
@@ -1548,6 +1621,8 @@ static void kw_encode(int i, gpu_texture* target, float x, float y, int w, int h
             if (!kw_copy_behind(target, x, y, w, h, (kw_v4){ g->seen.x - more, g->seen.y - more, g->seen.z + more, g->seen.w + more }, &b, &a)) continue;
             int pending = 0;
             a = kw_filtered(a, g->filters, g->filter_count, (float)l->px, &pending);
+            kw_image m = { -1, 0, 0 };
+            if (g->mask) m = kw_mask_of(g->mask, (int)fminf(g->box.z - g->box.x, MOST_PIXELS), (int)fminf(g->box.w - g->box.y, MOST_PIXELS));
             gpu_pass(target, w, h, NULL);
             gpu_texture* t = kw_texture(a.texture);
             kw_v4 all = kw_part_of(a);
@@ -1559,7 +1634,9 @@ static void kw_encode(int i, gpu_texture* target, float x, float y, int w, int h
             s.last = (kw_v4){ all.z - 0.5f / (float)gpu_texture_width(t), all.w - 0.5f / (float)gpu_texture_height(t), 0, 0 };
             memcpy(s.filters, g->filters + pending, (size_t)count * sizeof *s.filters);
             kw_add_cuts(&s, o.cut, 1);
-            gpu_put(PUT_GLASS, &s, t, NULL);
+            if (g->mask) { s.last.z = 1 / (float)gpu_texture_width(kw_texture(m.texture)); s.last.w = 1 / (float)gpu_texture_height(kw_texture(m.texture)); }
+            gpu_put(PUT_GLASS, &s, t, g->mask ? kw_texture(m.texture) : NULL);
+            kw_give_back(m.texture);
             kw_give_back(a.texture);
         }
     }

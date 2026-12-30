@@ -1,0 +1,50 @@
+// `clip-path`: what the CSS comes to, what is in a shape, what is between two of them while they change, and that the pointer does not
+// find what is cut off.
+mod std;
+use std::result::Maybe;
+use std::ui::{Phase, Pointer, Ui};
+
+struct Model { is_wide: bool, count: i64 }
+enum Msg { Down }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(padding = 10) {
+            for s in 0..6 {
+                column(label = int_to_str(s), width = 100, height = 60, flex_shrink = 0.0, clip_path = match s { 0 => "inset(10px 20% round 10px / 50%)", 1 => "circle(20px at right 30px top 50%)", 2 => "ellipse()", 3 => "polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, 25% 25%, 75% 25%, 75% 75%, 25% 75%, 25% 25%)", 4 => "inset(80% 0)", _ => "none" })
+            }
+            column(label = "moves", width = 100, height = 60, clip_path = if m.is_wide { "circle(50px at 50% 50%)" } else { "circle(10% at 0 20px)" }, transition = "clip-path 1s linear")
+            column(label = "around", width = 100, height = 60, clip_path = "circle(30px)") {
+                column(label = "disc", width = 100, height = 60, transform = "rotate(90deg)", on_pointer = |p: Pointer| -> Maybe<Msg> { if p.phase == Phase::Down { Maybe::Yes(Msg::Down) } else { Maybe::No } })
+            }
+        }
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { is_wide: false, count: 0 }, |m: &mut Model, msg: Msg| { m.count += 1; }, view);
+    for s in 0..6 {
+        let name = int_to_str(s);
+        println(w.look(name));
+        let l = w.frame.looks[w.frame.look_of[w.find(name)]].clone();
+        if !std::ui::clip::has_clip(&l) { continue; }
+        let shape = std::ui::clip::shape(&l.clip, 6400, 3840);
+        // A sign for each 5 pixels across and 10 down.
+        for y in 0..6 {
+            let mut line = str_from("  ");
+            for x in 0..20 { str_push(line, if std::ui::clip::holds(&shape, x as f64 * 320.0 + 160.0, y as f64 * 640.0 + 320.0) { "#" } else { "." }); }
+            println(line);
+        }
+    }
+    w.start_clock();
+    w.model.is_wide = true;
+    w.refresh();
+    w.advance(500);
+    println(w.look_now("moves"));
+    // In the middle, and in two corners of the box around it, of which the shape of that has none.
+    for at in [(50.0, 30.0), (24.0, 4.0), (76.0, 58.0)] {
+        let is_there = w.point("disc", std::ui::pointer(Phase::Down, at.0, at.1));
+        println(at.0, at.1, is_there, w.model.count);
+        if is_there { w.point("disc", std::ui::pointer(Phase::Up, at.0, at.1)); }
+    }
+}

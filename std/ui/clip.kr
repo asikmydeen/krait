@@ -1,0 +1,166 @@
+//! `clip-path`: which part of an element can be seen, and where the pointer finds it. The shape is about the box of the element, with its
+//! border. A window draws the element into a picture of its own and takes away what is outside, and a page has the CSS.
+
+use std::ui::layout::Size;
+use std::ui::style::Look;
+use std::vec::Vec;
+
+// Kinds of a `Clip`.
+const NONE: i64 = 0;
+/// How far from each side, clockwise from above, and then how round the corners are: four times across and four times down.
+const INSET: i64 = 1;
+/// The middle, and one radius.
+const CIRCLE: i64 = 2;
+/// The middle, and two.
+const ELLIPSE: i64 = 3;
+/// Its corners.
+const POLYGON: i64 = 4;
+
+// Kinds of a radius that is none of a length: as far as the side that is closest to the middle, or farthest from it.
+const CLOSEST: i64 = 22;
+const FARTHEST: i64 = 23;
+
+/// `is_odd` is about a polygon whose lines cross: what is behind an odd number of them is in it then.
+struct Clip { kind: i64, is_odd: bool, lengths: Vec<Size> }
+
+/// The shape in a box, in 1/64 of a pixel from its corner. For `INSET` two corners of it and the radii of the four, clockwise from the upper
+/// left, for an ellipse the middle and the radii, and for a polygon its corners: always x and then y.
+struct Shape { kind: i64, is_odd: bool, at: Vec<f64> }
+
+/// `src/ui.rs` puts `false` here for a program in which nothing has a `clip-path`.
+fn is_used() -> bool { true }
+
+fn none() -> Clip { Clip { kind: NONE, is_odd: false, lengths: Vec::new() } }
+
+fn has_clip(l: &Look) -> bool { is_used() && l.clip.kind != NONE }
+
+fn part_of(s: &Size, whole: i64) -> f64 { s.px as f64 + whole as f64 * (s.part as f64 / std::ui::layout::WHOLE as f64) }
+
+/// A radius around `middle`, along an axis that is `whole` long.
+fn reach(s: &Size, middle: f64, whole: i64, of: f64) -> f64 {
+    let far = whole as f64 - middle;
+    let low = if middle < 0.0 { 0.0 - middle } else { middle };
+    let high = if far < 0.0 { 0.0 - far } else { far };
+    if s.kind == CLOSEST { min(low, high) } else if s.kind == FARTHEST { max(low, high) } else { max(s.px as f64 + of * (s.part as f64 / std::ui::layout::WHOLE as f64), 0.0) }
+}
+
+fn shape(c: &Clip, w: i64, h: i64) -> Shape {
+    let mut at: Vec<f64> = Vec::new();
+    if c.kind == INSET {
+        let mut side = [part_of(&c.lengths[3], w), part_of(&c.lengths[0], h), part_of(&c.lengths[1], w), part_of(&c.lengths[2], h)];
+        // More than there is leaves nothing, in the middle of both.
+        for a in 0..2 {
+            let whole = (if a == 0 { w } else { h }) as f64;
+            let both = side[a] + side[a + 2];
+            if both > whole && both > 0.0 { side[a] = side[a] * whole / both; side[a + 2] = whole - side[a]; }
+        }
+        at.push(side[0]);
+        at.push(side[1]);
+        at.push(w as f64 - side[2]);
+        at.push(h as f64 - side[3]);
+        let (wide, high) = (at[2] - at[0], at[3] - at[1]);
+        let mut r: Vec<f64> = Vec::new();
+        for i in 0..4 { r.push(max(part_of(&c.lengths[4 + i], w), 0.0)); r.push(max(part_of(&c.lengths[8 + i], h), 0.0)); }
+        // Corners that do not fit are smaller, all by the same factor.
+        let mut f = 1.0;
+        for both in [(r[0] + r[2], wide), (r[4] + r[6], wide), (r[1] + r[7], high), (r[3] + r[5], high)] { if both.0 > both.1 && both.0 > 0.0 { f = min(f, both.1 / both.0); } }
+        for x in r { at.push(x * f); }
+    } else if c.kind == CIRCLE || c.kind == ELLIPSE {
+        let (x, y) = (part_of(&c.lengths[0], w), part_of(&c.lengths[1], h));
+        at.push(x);
+        at.push(y);
+        if c.kind == ELLIPSE {
+            at.push(reach(&c.lengths[2], x, w, w as f64));
+            at.push(reach(&c.lengths[3], y, h, h as f64));
+        } else {
+            let whole = sqrt((w as f64 * w as f64 + h as f64 * h as f64) / 2.0);
+            let across = reach(&c.lengths[2], x, w, whole);
+            let down = reach(&c.lengths[2], y, h, whole);
+            let r = if c.lengths[2].kind == FARTHEST { max(across, down) } else { min(across, down) };
+            at.push(r);
+            at.push(r);
+        }
+    } else {
+        for i in 0..c.lengths.len() { at.push(part_of(&c.lengths[i], if i % 2 == 0 { w } else { h })); }
+    }
+    Shape { kind: c.kind, is_odd: c.is_odd, at: at }
+}
+
+fn is_in_ellipse(x: f64, y: f64, wide: f64, high: f64) -> bool { wide > 0.0 && high > 0.0 && (x / wide) * (x / wide) + (y / high) * (y / high) <= 1.0 }
+
+/// Whether the shape has what is at `x` and `y` from the corner of the box.
+fn holds(s: &Shape, x: f64, y: f64) -> bool {
+    if s.kind == CIRCLE || s.kind == ELLIPSE { return is_in_ellipse(x - s.at[0], y - s.at[1], s.at[2], s.at[3]); }
+    if s.kind == INSET {
+        if x < s.at[0] || x >= s.at[2] || y < s.at[1] || y >= s.at[3] { return false; }
+        for i in 0..4 {
+            let (wide, high) = (s.at[4 + i * 2], s.at[5 + i * 2]);
+            if wide <= 0.0 || high <= 0.0 { continue; }
+            // How far it is from the middle of the corner, towards the corner.
+            let across = if i == 0 || i == 3 { s.at[0] + wide - x } else { x - (s.at[2] - wide) };
+            let down = if i < 2 { s.at[1] + high - y } else { y - (s.at[3] - high) };
+            if across > 0.0 && down > 0.0 && !is_in_ellipse(across, down, wide, high) { return false; }
+        }
+        return true;
+    }
+    // How often the lines go around it.
+    let mut turns = 0;
+    let count = s.at.len() / 2;
+    for i in 0..count {
+        let j = (i + 1) % count;
+        let (ax, ay, bx, by) = (s.at[i * 2], s.at[i * 2 + 1], s.at[j * 2], s.at[j * 2 + 1]);
+        let side = (bx - ax) * (y - ay) - (x - ax) * (by - ay);
+        if ay <= y && by > y && side > 0.0 { turns += 1; } else if ay > y && by <= y && side < 0.0 { turns -= 1; }
+    }
+    if s.is_odd { turns % 2 != 0 } else { turns != 0 }
+}
+
+/// Whether two of them can go over into each other step by step.
+fn is_alike(a: &Clip, b: &Clip) -> bool {
+    if a.kind != b.kind || a.is_odd != b.is_odd || a.lengths.len() != b.lengths.len() { return false; }
+    for i in 0..a.lengths.len() { if a.lengths[i].kind >= CLOSEST || b.lengths[i].kind >= CLOSEST { return false; } }
+    true
+}
+
+/// Whether nothing cuts off this place of the window in `n`: not its own shape, and not that of an element around it.
+fn is_seen<M>(f: &std::ui::Frame<M>, n: i64, x: i64, y: i64) -> bool {
+    if !is_used() { return true; }
+    let mut at = n;
+    while at >= 0 {
+        let l = f.shown[at];
+        if has_clip(&f.looks[l]) {
+            let e = f.edges(at);
+            let space = std::ui::space::upto(f, at);
+            let (u, v) = if space.is_same { (x, y) } else { std::ui::space::back_in(&space, x, y) };
+            if !holds(&shape(&f.looks[l].clip, e[2] - e[0], e[3] - e[1]), (u - e[0]) as f64, (v - e[1]) as f64) { return false; }
+        }
+        // What is around a dialog does not cut it off.
+        if f.kind[at] == std::ui::DIALOG { return true; }
+        at = f.around(at);
+    }
+    true
+}
+
+// --- for tests ---------------------------------------------------------------
+
+fn length_text(s: &Size) -> String { if s.kind == CLOSEST { str_from("closest-side") } else if s.kind == FARTHEST { str_from("farthest-side") } else { std::ui::style::place_text(s) } }
+
+/// In the words of CSS, with all that can be left out.
+fn text(c: &Clip) -> String {
+    let z = |i: i64| -> String { length_text(&c.lengths[i]) };
+    match c.kind {
+        1 => {
+            let mut all: Vec<String> = Vec::new();
+            for i in 0..12 { all.push(z(i)); if i == 3 { all.push(str_from("round")); } if i == 7 { all.push(str_from("/")); } }
+            format("inset({})", [all.join(" ")])
+        }
+        2 => format("circle({} at {} {})", [z(2), z(0), z(1)]),
+        3 => format("ellipse({} {} at {} {})", [z(2), z(3), z(0), z(1)]),
+        4 => {
+            let mut all: Vec<String> = Vec::new();
+            for i in 0..c.lengths.len() / 2 { all.push(format("{} {}", [z(i * 2), z(i * 2 + 1)])); }
+            format("polygon({}{})", [str_from(if c.is_odd { "evenodd, " } else { "" }), all.join(", ")])
+        }
+        _ => str_from("none"),
+    }
+}

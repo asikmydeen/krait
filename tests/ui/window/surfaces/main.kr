@@ -1,9 +1,21 @@
-// Pictures in a background: files of the program that its CSS names, once, as large as the box, and again and again.
-// `events.txt` takes a picture, and `surfaces.py` looks at it.
+// Pictures in a background: files of the program that its CSS names, once, as large as the box, and again and again. Below them are
+// shapes of a `clip-path`, over a button: a click and the pointer find what one sees there. `events.txt` takes a picture, at which
+// `surfaces.py` looks. tests/web/ui.py does the same in a page.
 mod std;
-use std::ui::Ui;
+use std::ui::{Inbox, Ui};
 
-fn view(m: &i64) -> Ui<i64> {
+enum Msg { Press(String), In(String, bool) }
+
+fn update(m: &mut i64, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Press(name) => println(name),
+        Msg::In(name, is) => println(if is { "in" } else { "out of" }, name),
+    }
+}
+
+fn named(name: str) -> Msg { Msg::Press(str_from(name)) }
+
+fn view(m: &i64) -> Ui<Msg> {
     ui {
         stack(width = "100%", height = "100%", background = "white") {
             column(class = "once", position = "absolute", left = 10, top = 10, width = 80, height = 60) {}
@@ -12,6 +24,14 @@ fn view(m: &i64) -> Ui<i64> {
             column(class = "above", position = "absolute", left = 310, top = 10, width = 100, height = 60) {}
             column(class = "dots", position = "absolute", left = 430, top = 10, width = 60, height = 60) {}
             column(background_image = "url(look/quarters.png)", background_size = if m > 0 { "100% 100%" } else { "auto" }, position = "absolute", left = 510, top = 10, width = 80, height = 60) {}
+            button(label = "below", on_click = named("below"), position = "absolute", left = 0, top = 80, width = 600, height = 160, border_radius = 0, background = "#e2e8f0") {}
+            button(label = "circle", on_click = named("circle"), class = "circle", position = "absolute", left = 10, top = 90, width = 100, height = 100, background = "#dc2626") {}
+            button(label = "triangle", on_click = named("triangle"), class = "triangle", position = "absolute", left = 130, top = 90, width = 100, height = 100, background = "#2563eb") {}
+            column(class = "inset", position = "absolute", left = 250, top = 90, width = 100, height = 100, background = "#facc15", on_hover = |is: bool| -> Msg { Msg::In(str_from("inset"), is) }) {
+                button(label = "in the inset", on_click = named("in the inset"), width = 100, height = 50, border_radius = 0, background = "#16a34a") {}
+            }
+            button(label = "star", on_click = named("star"), class = "star", position = "absolute", left = 370, top = 90, width = 100, height = 100, background = "#be123c", transform = "rotate(180deg)") {}
+            column(class = "glass", position = "absolute", left = 490, top = 90, width = 100, height = 100) {}
         }
     }
 }
@@ -20,6 +40,6 @@ fn main() {
     let mut o = std::ui::options("Surfaces");
     o.width = 600;
     o.height = 240;
-    std::ui::run_as(o, 1, std::ui::Inbox::new<i64>(), |m: &mut i64, x: i64, inbox: &std::ui::Inbox<i64>| {}, view);
+    std::ui::run_as(o, 1, Inbox::new<Msg>(), update, view);
     println("closed");
 }

@@ -41,6 +41,26 @@ vec4 rare_gradient(vec2 q) {
   if (from.y > 0) { float a = stops[at].place.x, by = stops[at + n - 1].place.x - a; t = a + fract((t - a) / by) * by; }
   for (int k = 1; k < n; k++) { float a = stops[at + k - 1].place.x, b = stops[at + k].place.x, f = t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t); g = mix(g, ready(stops[at + k].color), f); hue = mix(hue, stops[at + k].place.y, f); }
   return (space > 0 ? shown_as(g, hue, space) : g) * part; }
+/* How much of a pixel is in the shape of a `clip-path`: 1 is a box with corners, 2 an ellipse and 3 a polygon, whose corners are where others have the colors of a gradient. */
+float round_edge(vec2 p, vec2 c, vec2 r) { vec2 q = (p - c) / max(r, 1e-4); return (dot(q, q) - 1) / max(2 * length(q / max(r, 1e-4)), 1e-6); }
+bool in_lines(vec2 p) {
+  int at = int(S.from.x), n = int(S.more.w), turns = 0;
+  for (int i = 0; i < n; i++) { vec2 a = stops[at + i].place.xy, b = stops[at + (i + 1 < n ? i + 1 : 0)].place.xy, e = b - a, q = p - a; float side = e.x * q.y - q.x * e.y;
+    if (a.y <= p.y && b.y > p.y && side > 0) turns++; else if (a.y > p.y && b.y <= p.y && side < 0) turns--; }
+  return S.from.y > 0 ? (turns & 1) != 0 : turns != 0; }
+float masked(vec2 p) {
+  int kind = int(S.from.z); vec4 v = S.uv;
+  if (kind == 2) return all(greaterThan(v.zw, vec2(0))) ? cover(round_edge(p, v.xy, v.zw)) : 0;
+  if (kind == 1) { if (any(lessThanEqual(v.zw, v.xy))) return 0; vec2 d = max(v.xy - p, p - v.zw); float e = max(d.x, d.y); vec4 wide = S.widths, high = S.sides[0];
+    for (int k = 0; k < 4; k++) { vec2 r = vec2(wide[k], high[k]), to = vec2(k == 0 || k == 3 ? -1 : 1, k < 2 ? -1 : 1), c = mix(v.zw - r, v.xy + r, lessThan(to, vec2(0)));
+      if (all(greaterThan(r, vec2(0))) && all(greaterThan((p - c) * to, vec2(0)))) e = max(e, round_edge(p, c, r)); }
+    return cover(e); }
+  int at = int(S.from.x), n = int(S.more.w); float near = 1e9;
+  for (int i = 0; i < n; i++) { vec2 a = stops[at + i].place.xy, e = stops[at + (i + 1 < n ? i + 1 : 0)].place.xy - a, q = p - a; near = min(near, length(q - e * saturate(dot(q, e) / max(dot(e, e), 1e-6)))); }
+  if (near > 0.75) return in_lines(p) ? 1 : 0;
+  /* A line can have the inside on both sides, so near one it is 16 places in the pixel that say how much is in it. */
+  int within = 0; for (int k = 0; k < 16; k++) within += in_lines(p + (vec2(k & 3, k >> 2) - 1.5) / 4) ? 1 : 0;
+  return float(within) / 16; }
 #endif
 float ramp(float x) { float t = 1 / (1 + 0.3275911 * abs(x)); float e = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-x * x); return x < 0 ? -e : e; }
 float blurred(vec2 p, vec2 h, vec4 r, float sigma) {
@@ -78,6 +98,7 @@ void main() {
     c = fill * whole; }
 #ifdef RARE
   else if (kind == 21) { vec2 q, size = S.sides[1].zw; float part = tiled(in_p, q); c = textureGrad(sampler2D(photo, smaller), q / size, vec2(1 / size.x, 0), vec2(0, 1 / size.y)) * S.color.a * part * cover(edge(p, h, S.radius)); }
+  else if (kind == 22) c = vec4(masked(in_p));
 #endif
   else if (kind == 1) { vec4 uv = S.uv, r = S.radius; c = ready(S.color) * blurred(p - uv.xy, h + uv.z, max(r + (uv.z > 0 ? mix(vec4(0), vec4(uv.z), greaterThan(r, vec4(0))) : vec4(uv.z)), 0.0), S.more.z) * (1 - cover(edge(p, h, r))); }
   else if (kind == 2) { vec4 uv = S.uv, r = S.radius; c = ready(S.color) * (1 - blurred(p - uv.xy, max(h - uv.z, 0.0), max(r - uv.z, 0.0), S.more.z)) * cover(edge(p, h, r)); }

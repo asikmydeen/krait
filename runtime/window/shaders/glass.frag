@@ -6,6 +6,7 @@
 /* Glass: what is behind it, bent at the edge as by a thick pane with a round rim, which also catches some light.
    How much of it is there has to be blended apart from its alpha. A GPU that cannot do that gets two shaders, for two
    draws: with COVER the first takes away what was there, and with COLOR the second adds the glass. */
+layout(set = 2, binding = 0) uniform texture2D shade;
 layout(location = 0, index = 0) out vec4 color;
 #if !defined COVER && !defined COLOR
 layout(location = 0, index = 1) out vec4 cover_of;
@@ -13,6 +14,7 @@ layout(location = 0, index = 1) out vec4 cover_of;
 
 void main() {
   vec2 mid = (s.box.xy + s.box.zw) / 2, h = (s.box.zw - s.box.xy) / 2, p = in_q - mid; float d = edge(p, h, s.radius), whole = cover(d) * clipped(gl_FragCoord.xy + s.view.xy) * left_of(in_q, 1);
+  if (s.last.z > 0) whole *= textureLod(sampler2D(shade, soft), (in_q - s.box.xy) * s.last.zw, 0).a;
 #ifdef COVER
   color = vec4(whole);
 #else

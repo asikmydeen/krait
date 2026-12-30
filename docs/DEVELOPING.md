@@ -333,7 +333,7 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
   page and a test each put their own there, so a test sees it all. `runtime/window/told.c` has what is the same on both systems, `system.m` the side of macOS, and `session.c` all of it on Linux, which is D-Bus: notifications,
   `StatusNotifierItem` with `com.canonical.dbusmenu`, and `org.freedesktop.Application` for a second start. A `tray` is a node like a `menu` (`std/ui/menu.kr`), and a choice in it is the event of a menu.
 - Rows of a `list` with several heights, and headers: `rows.kr` finds them and says where they are, and `stuck.kr` moves what stays at an edge after everything has its place. `lower` puts `false` into
-  the `is_used` of both when no element needs them, so other programs do not have that code.
+  the `is_used` of both when no element needs them, so other programs do not have that code. `tiles.kr` and `clip.kr` have one too.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
   `is_pure_builtin` knows it.
@@ -899,7 +899,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/ui/css_compare.py`**: random trees of boxes, laid out by `std/ui/layout.kr` and by Chrome or
   Chromium, with a font that `font.py` makes. A tree that differs is made smaller first. With `--save` it keeps
   the trees that are right for `tests/run.sh`, which needs no browser. With `--sticky` they are boxes that scroll,
-  with some in them that are `position: sticky`, and go through a whole `ui { }`.
+  with some in them that are `position: sticky`, and go through a whole `ui { }`. With `--shapes` it is about where
+  the pointer finds a box with a `clip-path`.
 - **`tests/ui/class_compare.py`**: random elements with random classes of `tests/ui/tailwind.css`, as a
   program and as a page in Chrome or Chromium: places, colors, borders, corners, shadows and texts,
   also in states such as `:hover`. `tailwind_classes.py` says how that file was made. With `--page` it

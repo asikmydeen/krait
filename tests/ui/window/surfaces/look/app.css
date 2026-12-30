@@ -3,4 +3,10 @@
 .cover { background-image: url("quarters.png"); background-size: cover; background-position: right }
 .many { background: url(./quarters.png) 5px 0 / 20px auto }
 .above { background: url(quarters.png) center no-repeat, linear-gradient(#0f766e, #0f766e) 0 0 / 50% 100% no-repeat, #fef9c3; border: 10px solid #1e293b80 }
+.circle { clip-path: circle(40px) }
+.triangle { clip-path: polygon(50% 0, 100% 100%, 0 100%) }
+.inset { clip-path: inset(10px 20% round 20px) }
+/* The lines of it cross, and in the middle is nothing. */
+.star { clip-path: polygon(evenodd, 50% 0, 80% 100%, 0 40%, 100% 40%, 20% 100%) }
+.glass { clip-path: ellipse(50px 25px); backdrop-filter: invert(1) }
 .dots { background-image: radial-gradient(circle, #be123c 5px, transparent 5px); background-size: 20px 20px }

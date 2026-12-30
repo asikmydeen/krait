@@ -1,1 +1,15 @@
+circle
+below
+triangle
+below
+in inset
+in the inset
+out of inset
+below
+below
+in inset
+out of inset
+star
+below
+below
 closed

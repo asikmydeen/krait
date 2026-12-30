@@ -47,12 +47,12 @@ def names(css):
 
 BOX = r"(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y)-|-m|(w|h|min-w|min-h|max-w|max-h|size)-|(grow|shrink)|flex-(1|auto|none|wrap|nowrap|row|col)|(items|self|justify|content|place)-|(grid|col|row|auto-rows|auto-cols)-?|(flex|hidden|absolute)$|(top|left|right|bottom|inset)-|overflow-"
 INHERITED = r"text-|leading-|tracking-|font-|italic|not-italic"
-DRAWN = r"bg-|mix-blend-|isolat|border|rounded|shadow|ring|opacity-|outline|inset-shadow|from-|to-|via-"
+DRAWN = r"\[clip-path|bg-|mix-blend-|isolat|border|rounded|shadow|ring|opacity-|outline|inset-shadow|from-|to-|via-"
 MOVED = r"-?(translate|rotate|scale|skew|origin|perspective|backface|transform|hue-rotate|backdrop)-?|(blur|brightness|contrast|drop-shadow|grayscale|invert|saturate|sepia|filter)(-|$)"
 TIMED = r"(transition|duration|delay|ease|animate|will-change|pointer-events|select)(-|$)"
 TEXT = r"underline|overline|line-through|no-underline|truncate|line-clamp-|whitespace-"
 # What `std/ui/layout.kr` does in its own way (docs/UI_DESIGN.md), and gradients, which are not compared.
-NOT = r"baseline|aspect-|(^|:)block$|\[clip-path|bg-\[url\(dots\.png\),linear|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|radial|conic|none|\[(repeating|conic|linear))|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
+NOT = r"baseline|aspect-|(^|:)block$|bg-\[url\(dots\.png\),linear|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|radial|conic|none|\[(repeating|conic|linear))|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
 
 
 def pick(r, all, pattern, most):
@@ -234,7 +234,7 @@ d.fonts.load("16px T").then(()=>{
   timed.set(e,t) }
  every.forEach(e=>important(e,{transition:"none",animation:"none"}))
  for(const e of every){ const c=f.contentWindow.getComputedStyle(e); if(!e.checkVisibility())continue
-  const m={filter:filters(c.filter),"backdrop-filter":filters(c.backdropFilter),"transform-style":c.transformStyle,"backface-visibility":c.backfaceVisibility,"pointer-events":c.pointerEvents,"mix-blend-mode":c.mixBlendMode,isolation:c.isolation,"background-blend-mode":c.backgroundBlendMode,"background-image":c.backgroundImage,"background-size":c.backgroundSize,"background-position":c.backgroundPosition,"background-repeat":c.backgroundRepeat,"user-select":c.userSelect}
+  const m={filter:filters(c.filter),"backdrop-filter":filters(c.backdropFilter),"transform-style":c.transformStyle,"backface-visibility":c.backfaceVisibility,"pointer-events":c.pointerEvents,"mix-blend-mode":c.mixBlendMode,isolation:c.isolation,"background-blend-mode":c.backgroundBlendMode,"background-image":c.backgroundImage,"clip-path":c.clipPath,"background-size":c.backgroundSize,"background-position":c.backgroundPosition,"background-repeat":c.backgroundRepeat,"user-select":c.userSelect}
   m.depth=rows(c.perspective=="none"?new DOMMatrix():around(new DOMMatrix("perspective("+c.perspective+")"),c.perspectiveOrigin))
   important(e,{transform:single(c)||"none",translate:"none",rotate:"none",scale:"none"})
   m.matrix=rows(around(new DOMMatrix(c.transform),c.transformOrigin)); moved.set(e,m) }
@@ -400,6 +400,32 @@ def places(text):
     return layers(text, one)
 
 
+def shape(text):
+    """The function of a `clip-path` and its lengths, each in percent and pixels, with what may be left out."""
+    m = re.match(r"(\w+)\((.*)\)$", text)
+    if not m:
+        return [text]
+    name, inside = m.groups()
+    parts = lambda t: re.findall(r"calc\([^()]*\)|[^ ,/]+", t)
+    four = lambda w: w[:1] * 4 if len(w) == 1 else w * 2 if len(w) == 2 else w + w[1:2] if len(w) == 3 else w
+    if name == "inset":
+        sides, _, corners = inside.partition(" round ")
+        across, _, down = corners.partition("/")
+        return [name] + places(", ".join("0px " + x for x in four(parts(sides)) + four(parts(across or "0px")) + four(parts(down or across or "0px"))))
+    if name == "polygon":
+        return [name, "evenodd" in inside] + places(re.sub(r"^(evenodd|nonzero), *", "", inside))
+    radii, _, at = inside.partition("at ")
+    words = parts(radii) or ["closest-side"] * (1 if name == "circle" else 2)
+    return [name] + [w if w.endswith("side") else places("0px " + w) for w in words] + places(at or "50% 50%")
+
+
+def same_shape(a, b):
+    def flat(x):
+        return [z for y in x for z in flat(y)] if isinstance(x, list) else [x]
+    x, y = flat(shape(a)), flat(shape(b))
+    return len(x) == len(y) and all(near(p, q, 0.02) for p, q in zip(x, y))
+
+
 def near(a, b, most):
     return a == b or isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(a - b) <= most
 
@@ -479,6 +505,7 @@ def differs(ours, theirs):
             ("filter", same_filters(look["filter"], want["filter"])), ("backdrop-filter", same_filters(look["backdrop-filter"], want["backdrop-filter"])),
             ("transform-style", at("transform-style", "flat") == want["transform-style"]), ("backface-visibility", at("backface-visibility", "visible") == want["backface-visibility"]),
             ("pointer-events", at("pointer-events", "auto") == want["pointer-events"]), ("mix-blend-mode", at("mix-blend-mode", "normal") == want["mix-blend-mode"]),
+            ("clip-path", same_shape(at("clip-path", "none"), want["clip-path"])),
             ("background-image", at("background-image", "none") == re.sub(r"url\((.*?)\)", lambda m: PICTURES[m.group(1).strip('"').split("/")[-1]], want["background-image"])),
             ("background-size", sizes(at("background-size", "auto")) == sizes(want["background-size"])), ("background-position", places(at("background-position", "0% 0%")) == places(want["background-position"])),
             ("background-repeat", repeats(at("background-repeat", "repeat")) == repeats(want["background-repeat"])),

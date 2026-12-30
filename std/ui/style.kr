@@ -511,6 +511,8 @@ struct Look {
     /// part of the room that is left.
     fit: i64,
     fit_at: [Size; 2],
+    /// `clip-path`.
+    clip: std::ui::clip::Clip,
 }
 
 /// A list that is too short starts again.
@@ -528,7 +530,7 @@ fn look(color: i64) -> Look {
         outline: 0, outline_color: color, outline_offset: 0, has_ellipsis: false, has_level: false, level: 0, gradients: Vec::new(), background_size: Vec::new(), background_at: Vec::new(), background_repeat: Vec::new(), background_blend: Vec::new(), blend: 0, is_isolated: false,
         moves: Vec::new(), move_counts: [0; 4], origin: middle(), origin_depth: 0, perspective: 0, perspective_origin: middle(), keeps_depth: false, hides_back: false,
         filters: Vec::new(), backdrop: Vec::new(), refraction: 0, transitions: Vec::new(), animations: Vec::new(), timing: Vec::new(),
-        fit: std::ui::pictures::FILL, fit_at: middle(),
+        fit: std::ui::pictures::FILL, fit_at: middle(), clip: std::ui::clip::none(),
     }
 }
 
@@ -582,6 +584,8 @@ impl Look {
                 165 => { let last = self.background_at.len() - 1; self.background_at[last][1] = size_of(kind, a, b, w, h); }
                 166 => { self.background_repeat = Vec::new(); }
                 167 => self.background_repeat.push([a, b]),
+                170 => { self.clip = std::ui::clip::Clip { kind: kind, is_odd: a == 1, lengths: Vec::new() }; }
+                171 => self.clip.lengths.push(size_of(kind, a, b, w, h)),
                 152 => self.gradients.push(Gradient {
                     kind: kind, how: b, angle: if kind == RADIAL { 0 } else { a }, at: middle(), extent: if kind == RADIAL { a } else { 0 },
                     size: [std::ui::layout::auto(), std::ui::layout::auto()], stops: Vec::new(),
@@ -827,6 +831,7 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
     describe_moving(l, &mut out);
     if l.has_level { out.push(format("z-index: {}", [int_to_str(l.level)])); }
     if l.has_ellipsis { out.push(str_from("text-overflow: ellipsis")); }
+    if std::ui::clip::has_clip(l) { out.push(format("clip-path: {}", [std::ui::clip::text(&l.clip)])); }
     if l.fit != std::ui::pictures::FILL { out.push(format("object-fit: {}", [str_from(["fill", "contain", "cover", "none", "scale-down"][l.fit])])); }
     let at = [place_text(&l.fit_at[0]), place_text(&l.fit_at[1])];
     if at[0] != "50%" || at[1] != "50%" { out.push(format("object-position: {} {}", [at[0].clone(), at[1].clone()])); }
@@ -1032,6 +1037,7 @@ fn property_name(what: i64) -> String {
         129 => "-krait-refraction",
         160 => "background-size",
         163 => "background-position",
+        170 => "clip-path",
         _ => "?",
     })
 }

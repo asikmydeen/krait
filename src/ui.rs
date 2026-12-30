@@ -601,7 +601,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         return Err(l.errors);
     }
     l.has_stuck |= l.looks.table.has_sticky();
-    let has_tiles = l.looks.table.has_tiles();
+    let (has_tiles, has_clips) = (l.looks.table.has_tiles(), l.looks.table.has_clips());
     // A page has all that as CSS and SVG, which the program does not see.
     if let Some(page) = l.looks.page.take() {
         crate::web::keep(crate::web::Looks {
@@ -626,11 +626,12 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         ("std::ui::fonts::names", l.looks.fonts.names()),
     ];
     // These say whether something is there that this program does not have.
-    let switches: [(bool, &[&str]); 8] = [
+    let switches: [(bool, &[&str]); 9] = [
         (l.has_ears, &["std::ui::pointer::is_used"]),
         (l.has_talls, &["std::ui::rows::is_used"]),
         (l.has_stuck, &["std::ui::stuck::is_used"]),
         (has_tiles, &["std::ui::tiles::is_used", "std::ui::tiles::has_tiles"]),
+        (has_clips, &["std::ui::clip::is_used", "std::ui::clip::has_clip"]),
         (l.has_canvas, &["std::ui::canvas::is_used"]),
         (l.has_gauges, &["std::ui::gauge::is_used", "std::ui::gauge::is_gauge", "std::ui::gauge::is_held"]),
         (l.has_tabs, &["std::ui::tabs::is_used"]),

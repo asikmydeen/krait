@@ -489,7 +489,7 @@ A row is three: what layout needs, what texts inherit, and what is only drawn. S
 | Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |
 | Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative`, `absolute` and `sticky`, `inset`, `z-index` (among the elements in one), `overflow` | `float`, `inline-*`, `table`, `fixed` |
 | Text | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration-line`, `text-overflow`, `white-space` (`normal`, `nowrap`, `pre-wrap`), `line-clamp` | `columns`, `writing-mode` |
-| Drawing | `background-color`, `background-image` and `background` with any number of `linear-gradient`, `radial-gradient` and `conic-gradient`, also `repeating-`, and of `url()` with a file, `background-size`, `background-position`, `background-repeat`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `mix-blend-mode`, `isolation`, `background-blend-mode`, `object-fit`, `object-position`, `pointer-events` (`auto`, `none`), `user-select` (`auto`, `text`, `all`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | `background-origin`, `background-clip`, `background-attachment`, `url()` with an address or in a filter, `clip-path`, `mask` |
+| Drawing | `background-color`, `background-image` and `background` with any number of `linear-gradient`, `radial-gradient` and `conic-gradient`, also `repeating-`, and of `url()` with a file, `background-size`, `background-position`, `background-repeat`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `mix-blend-mode`, `isolation`, `background-blend-mode`, `object-fit`, `object-position`, `clip-path` with `inset()`, `circle()`, `ellipse()` and `polygon()`, `pointer-events` (`auto`, `none`), `user-select` (`auto`, `text`, `all`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | `background-origin`, `background-clip`, `background-attachment`, `url()` with an address or in a filter, `clip-path` with `path()`, `shape()`, `url()` or another box than that with the border, `mask` |
 | Transforms | `translate`, `rotate`, `scale`, `transform`, `transform-origin`, `transform-style`, `perspective`, `perspective-origin`, `backface-visibility` | |
 | Time | `transition` and `animation` with all their parts, `@keyframes`, `cubic-bezier()`, `steps()`, `linear()` | in `@keyframes`: what is for layout, a text but its `color`, custom properties; `@keyframes` in an `@media`; `animation-composition`, timelines |
 
@@ -500,6 +500,10 @@ moves the boxes afterwards, so a step of scrolling lays out nothing. 3,000 of 3,
 **`url()`** in a background names a PNG, JPEG, GIF or WebP that goes into the program, or next to its page. In a file of CSS the path is from the folder that this file is in, and in a property such as
 `background_image = "url(img/a.png)"` from the folder with `krait.toml`. The compiler reads how large it is (`src/ui/picture.rs`), so nothing moves when it is there. A picture or gradient is one shape
 in the window however often it is there: `std/ui/tiles.kr` says where the first one is and how far the next, and the shaders do the rest.
+
+**`clip-path`** cuts off an element with all that is in it, its shadow, and what is seen through it as glass. What is cut off is not there for the pointer either, in a window, a page and a test.
+In a window such an element is a layer: its shape is drawn into a picture of its own, by which the layer is multiplied after its filters. So it is flat, as one with a `filter` is. Two
+shapes of one kind with as many lengths go over into each other step by step, and others in the middle. A `polygon()` has at most 256 corners, since the shaders look at each line for each pixel at an edge.
 
 **What is not supported is an error where a program uses the class**, `E_UI_STYLE`, with the class, the property and the place in the CSS.
 Nothing is left out silently. Rules that no element uses are not looked at.
@@ -678,7 +682,8 @@ Missing in this step:
 `tests/ui/picture_compare.py` draws boxes in a window and in Chrome, and compares the pixels. Of 29 gradients 0.01% of the pixels differ by more than 2 of 255, under a border that one can look through
 0.06%, and of those of Tailwind none. When they are turned, 1.3% differ by more than 8: the edges between two colors, and the round corners.
 Of 30 backgrounds with pictures and gradients of all sizes, places and repetitions 1.1% differ by more than 8: lines of one pixel where one picture ends and the next begins, which Chrome mixes when they are
-larger or smaller than their file.
+larger or smaller than their file. Of 25 elements with a `clip-path` it is 0.3%, all at edges. Whether the pointer finds something in a shape was the same at 57,634 places in 1,500 random shapes
+(`css_compare.py --shapes`).
 Of all blend modes on all colors 0.2% differ by more than 8, where a dark color with little of it makes a hue, and of blends in groups 0.02%. Of planes that go through each other it is 0.6%, all at
 edges, which are smoother here.
 
@@ -861,7 +866,7 @@ built, because each skip is something that can be wrong. **It takes 0.10 ms, so 
 | the same with `derive`, copies of `Vec`s that share elements, and tasks | derived values that were wrongly skipped |
 | `KRAIT_WILD_GUESSES`, which then leaves out writes on purpose | that the two tests above would notice |
 | `tests/ui/css_compare.py`: random trees, with the test font, laid out by Krait and by a browser | layout: each edge within 1/64 of a pixel for each level of nesting |
-| `tests/ui/picture_compare.py`, `film_compare.py`: what a window shows and what a browser shows | gradients, backgrounds, blend modes, 3D and pictures that move |
+| `tests/ui/picture_compare.py`, `film_compare.py`: what a window shows and what a browser shows | gradients, backgrounds, shapes, blend modes, 3D and pictures that move |
 | `tests/fail/ui_*.kr` | each error in this design, with a message in words of the program |
 | `tests/sanitize_check.sh`, `tests/leak_check.sh`, `tests/fault_test.py` on a program with a window | nodes and blocks that are used after they are gone, or never go |
 

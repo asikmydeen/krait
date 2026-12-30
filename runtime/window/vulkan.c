@@ -1260,7 +1260,7 @@ static void gpu_put(int how, const kw_put* s, gpu_texture* from, gpu_texture* sh
     vk_bound[0] = vk_f->pages[page].set;
     vk.CmdBindDescriptorSets(vk_f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_layout, 0, 1, vk_bound, 1, &at);
     vk_use_texture(1, from);
-    if (how == PUT_PASS || shade) vk_use_texture(2, shade ? shade : from);
+    if (how != PUT_LAYER || shade) vk_use_texture(2, shade ? shade : from);
     int blend = how == PUT_LAYER ? (int)s->more.z : 0;
     bool is_twice = how == PUT_GLASS && !vk_has_dual;
     vk_use(shade && blend ? VK_BLEND : blend == 2 ? VK_BRIGHTEN : blend == 16 ? VK_ADD : how == PUT_LAYER ? (s->cuts[0].w != 0 ? VK_CUT : VK_LAYER) : how == PUT_PASS ? VK_PASS : is_twice ? VK_GLASS_COVER : VK_GLASS);
