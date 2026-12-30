@@ -3,7 +3,8 @@
 //! once or twice.
 //!
 //! This goes through what they call, from the program as it was checked last. It knows which
-//! function each method call runs. A function that is handed on as a value counts as called.
+//! function each method call runs. A function that is handed on as a value counts as called: `mono.rs`
+//! has made it a closure that calls it. So a variable is never a function, whatever its name is.
 //! What a function out of a field of the model does is not known, and is not looked at.
 
 use std::collections::HashMap;
@@ -82,7 +83,6 @@ impl<'p> Walk<'p> {
         let by_name = |n: &str| self.fns.get(n).map(|f| Called::Fn(f));
         match &e.kind {
             ExprKind::Call(n, _) => by_name(n).or_else(|| (crate::check::is_builtin(n) || Lang::of(n).is_some()).then(|| Called::Builtin(n.clone()))).into_iter().collect(),
-            ExprKind::Var(n) => by_name(n).into_iter().collect(),
             ExprKind::MethodCall(_, m, _) => {
                 let Some(target) = self.checked.methods.get(&(e as *const Expr as usize)) else { return Vec::new() };
                 if let Some(f) = by_name(target) {

@@ -1,0 +1,12 @@
+// A function that prints does so as well when the view only hands it on.
+mod std;
+use std::ui::Ui;
+
+fn loud(n: i64) -> i64 { println("shown"); n }
+fn shown(n: i64, by: fn(i64) -> i64) -> Ui<i64> { ui { text(int_to_str(by(n))) } }
+
+fn view(n: &i64) -> Ui<i64> { ui { shown(n, loud) } }
+
+fn main() {
+    let w = std::ui::test::open(1, |m: &mut i64, message: i64| {}, view);
+}

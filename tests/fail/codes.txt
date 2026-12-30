@@ -191,6 +191,7 @@ u64_literal E_SYNTAX
 u64_mixed_bits E_CHECK
 ui_component_types E_TYPE_MISMATCH
 ui_effects E_UI
+ui_handed_on E_UI
 ui_icon E_UI E_UI_STYLE
 ui_image E_MONO
 ui_list E_UI
