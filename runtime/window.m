@@ -516,7 +516,8 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     if (!own || own->number) return;
     pthread_mutex_lock(&kw_lock);
     kw_is_dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
-    kw_less_motion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    /* A play is the same on every machine: there only `calm` says so. */
+    if (!getenv("KRAIT_UI_PLAY")) kw_less_motion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     pthread_mutex_unlock(&kw_lock);
     [self push:(kw_event){ .kind = EV_LOOK }];
 }

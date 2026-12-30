@@ -409,7 +409,8 @@ static void ds_read_buttons(const char* s) {
 /* With `ds_lock` and `kw_lock`. */
 static void ds_set_look(void) {
     kw_is_dark = ds_set.scheme ? ds_set.scheme == 1 : ds_set.has_dark_theme;
-    kw_less_motion = ds_set.is_calm || ds_set.has_calm_theme;
+    /* A play is the same on every machine: there only `calm` says so. */
+    if (!getenv("KRAIT_UI_PLAY")) kw_less_motion = ds_set.is_calm || ds_set.has_calm_theme;
 }
 /* One setting. Returns whether it is one that counts. */
 static bool ds_read_setting(const char* group, const char* key, void* v) {
