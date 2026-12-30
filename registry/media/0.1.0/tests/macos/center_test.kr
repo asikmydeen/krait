@@ -1,0 +1,144 @@
+//! The package against Now Playing of macOS. It makes no sound, and `center.m` keeps from the system that something plays.
+mod std;
+mod media;
+use media::{Command, Key, Session, Track};
+use std::result::{Maybe, Result};
+
+extern fn center_watch();
+extern fn center_read(what: CStr, to: Ptr, room: i64);
+extern fn center_is_enabled(key: i32) -> bool;
+extern fn center_press(key: i32, position: f64) -> i32;
+extern fn center_press_last() -> i32;
+extern fn center_press_soon(key: i32);
+extern fn center_picture() -> Ptr;
+
+fn has(what: str, wanted: str) {
+    let text: Buffer<u8> = buffer_filled(512, 0);
+    center_read(cstr_from(what), buffer_ptr(text), buffer_len(text));
+    let got = str_from(ptr_read_str(buffer_ptr(text)));
+    assert(got == wanted, format("{}: got {}, wanted {}", [str_from(what), got, str_from(wanted)]));
+}
+
+fn open() -> Session {
+    center_watch();
+    media::open("org.example.player", "A Player").unwrap()
+}
+
+fn comes(s: &Session, wanted: str) {
+    let got = match s.port().try_receive() {
+        Maybe::Yes(n) => match media::command(n) {
+            Command::Play => str_from("play"), Command::Pause => str_from("pause"), Command::Toggle => str_from("toggle"), Command::Stop => str_from("stop"),
+            Command::Next => str_from("next"), Command::Previous => str_from("previous"), Command::SeekTo(x) => float_to_str(x, 3),
+        },
+        Maybe::No => str_from("nothing"),
+    };
+    assert(got == wanted, format("got {}, wanted {}", [got, str_from(wanted)]));
+}
+
+/// A PNG with one point.
+fn picture() -> String {
+    let path = str_from(ptr_read_str(center_picture()));
+    let bytes = std::fs::read(path).unwrap();
+    remove_file(path);
+    bytes
+}
+
+fn test_shown() {
+    let s = open();
+    has("title", "-");
+    s.now_playing(&Track::new("Só What").with_artist("Miles Davis").with_album("Kind of Blue").with_length(562.5).with_cover(picture())).unwrap();
+    has("title", "Só What");
+    has("artist", "Miles Davis");
+    has("album", "Kind of Blue");
+    has("length", "562.5");
+    has("live", "-");
+    has("cover", "1x1");
+    has("position", "0");
+    has("rate", "0");
+    has("state", "paused");
+    s.playing(12.25, 1.5);
+    has("position", "12.25");
+    has("rate", "1.5");
+    has("state", "playing");
+    has("title", "Só What");
+    // The next one goes on.
+    s.now_playing(&Track::new("Radio")).unwrap();
+    has("title", "Radio");
+    has("artist", "-");
+    has("live", "1");
+    has("cover", "-");
+    has("position", "0");
+    has("rate", "1.5");
+    has("state", "playing");
+    s.paused(-3.0);
+    has("position", "0");
+    has("rate", "0");
+    has("state", "paused");
+    match s.now_playing(&Track::new("Broken").with_cover(picture().slice(0, 30))) {
+        Result::Err(e) => assert(e == "the cover cannot be shown", e),
+        Result::Ok(_) => assert(false, "half a picture"),
+    }
+    has("title", "Broken");
+    s.clear();
+    has("title", "-");
+    has("state", "stopped");
+    s.playing(5.0, 1.0);
+    has("position", "-");
+    has("state", "stopped");
+}
+
+fn test_keys() {
+    let s = open();
+    for key in 0..7 { assert(center_press(key as i32, 1.0) == -1, "at first there is no handler"); }
+    s.take_all();
+    let wanted = "play pause toggle stop next previous 61.500".split(" ");
+    for key in 0..7 {
+        assert(center_is_enabled(key as i32) && center_press(key as i32, 61.5) == 0, "it takes this key");
+        comes(&s, wanted[key]);
+    }
+    s.take(Key::Next, false);
+    s.take(Key::Next, false);
+    assert(!center_is_enabled(4) && center_press(4, 0.0) == -1, "the last track");
+    s.take(Key::Next, true);
+    assert(center_is_enabled(4) && center_press(4, 0.0) == 0, "and not the last any more");
+    comes(&s, "next");
+    comes(&s, "nothing");
+    // A program that does not look: the system hears that nothing happened.
+    let mut sent = 0;
+    while center_press(0, 0.0) == 0 { sent += 1; }
+    assert(sent == 64 && center_press(0, 0.0) == 200, format("room for {}", [int_to_str(sent)]));
+}
+
+fn test_waiting() {
+    let s = open();
+    s.take_all();
+    center_press_soon(2);
+    let command = s.next().unwrap();
+    match command { Command::Toggle => {}, _ => assert(false, "the key wakes the program") }
+}
+
+fn test_the_end() {
+    {
+        let s = open();
+        s.take_all();
+        s.now_playing(&Track::new("x")).unwrap();
+        s.playing(0.0, 1.0);
+        match media::open("org.example.other", "Other") { Result::Err(e) => assert(e.contains("there is a session already"), e), Result::Ok(_) => assert(false, "two at once") }
+    }
+    has("title", "-");
+    has("state", "stopped");
+    for key in 0..7 { assert(center_is_enabled(key as i32) && center_press(key as i32, 1.0) == -1, "as before"); }
+    assert(center_press_last() == 200, "a key that comes too late");
+}
+
+fn test_again_and_again() {
+    center_watch();
+    let cover = picture();
+    for i in 0..300 {
+        let s = media::open("org.example.player", "A Player").unwrap();
+        s.take_all();
+        s.now_playing(&Track::new("x").with_cover(cover.clone())).unwrap();
+        s.playing(1.0, 1.0);
+    }
+    has("title", "-");
+}
