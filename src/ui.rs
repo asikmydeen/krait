@@ -18,6 +18,7 @@
 //! it is like this.
 
 mod css;
+pub mod files;
 mod icons;
 mod page;
 mod style;
@@ -192,8 +193,9 @@ pub struct Said {
     pub elements: Vec<(String, String)>,
     /// Where the sources of images are that are no plain texts.
     sources: Vec<Span>,
-    /// The files with the icons that the program uses.
+    /// The files with the icons that the program uses, and those that its CSS names with `url()`.
     pub icons: Vec<PathBuf>,
+    pub files: Vec<PathBuf>,
 }
 
 /// Where something is wrong.
@@ -220,6 +222,8 @@ struct Looks {
     /// The names of the files that were read. `css::Spot` counts them.
     files: Vec<String>,
     known: HashMap<(usize, String), i64>,
+    /// What `url()` names in the CSS that the program uses.
+    named: files::Files,
     table: style::Table,
     /// The same as CSS, for `--target web`.
     page: Option<page::Page>,
@@ -435,6 +439,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         sheets: HashMap::new(),
         files: Vec::new(),
         known: HashMap::new(),
+        named: files::Files::default(),
         table: style::Table::new(),
         page: crate::web::is_on().then(page::Page::default),
     };
@@ -527,6 +532,8 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         }
     }
     l.said.icons = l.icons.files;
+    l.said.files = l.looks.named.paths();
+    l.looks.named.keep();
     // What is in an element is longer, and comes first.
     l.said.elements.sort_by_key(|(long, _)| std::cmp::Reverse(long.len()));
     Ok(l.said)

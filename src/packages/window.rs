@@ -2,6 +2,7 @@
 //! compiled once and kept with the programs in the cache.
 
 use crate::objects::{self, Code, Object};
+use crate::ui::files::File;
 use std::path::Path;
 
 /// The first one includes the others, by these names.
@@ -49,9 +50,7 @@ pub fn build(target: Option<&str>, static_link: bool) -> Result<(Object, Vec<Str
             Some("x86_64-apple-darwin") => Some("x86_64"),
             Some(t) => return Err(format!("a program with a window is built on the system that it is for, and `{t}` is not this one")),
         };
-        let clang = crate::cc::on_path("clang".as_ref()).ok_or("there is no `clang` on the PATH, which a window needs; install it with `xcode-select --install`")?;
-        let flags: Vec<&str> = ["-fobjc-arc", "-O2", "-w"].into_iter().chain(arch.iter().flat_map(|a| ["-arch", a])).collect();
-        let object = compile(&MAC, &clang, &flags)?;
+        let object = compile(&MAC, &[], &clang()?, &[&["-fobjc-arc", "-O2", "-w"], arch_flags(arch).as_slice()].concat())?;
         return Ok((object, FRAMEWORKS.iter().flat_map(|f| ["-framework".to_string(), f.to_string()]).collect()));
     }
     if !cfg!(target_os = "linux") {
@@ -65,12 +64,65 @@ pub fn build(target: Option<&str>, static_link: bool) -> Result<(Object, Vec<Str
         return Err("a window opens libraries of the system when it runs, which a program with `--static` cannot".to_string());
     }
     let flags = [&["-std=c11", "-O2", "-w", "-pthread"], crate::cc::stack_guard(true)].concat();
-    Ok((compile(&LINUX, &crate::cc::compiler()?, &flags)?, vec!["-ldl".to_string()]))
+    Ok((compile(&LINUX, &[], &crate::cc::compiler()?, &flags)?, vec!["-ldl".to_string()]))
 }
 
-/// Compiles these files as one with `cc`, unless the cache has what comes out.
-fn compile(files: &[(&str, &str)], cc: &Path, flags: &[&str]) -> Result<Object, String> {
+fn clang() -> Result<std::path::PathBuf, String> {
+    crate::cc::on_path("clang".as_ref()).ok_or("there is no `clang` on the PATH, which a window needs; install it with `xcode-select --install`".to_string())
+}
+
+fn arch_flags(arch: Option<&'static str>) -> Vec<&'static str> {
+    arch.iter().flat_map(|a| ["-arch", a]).collect()
+}
+
+/// An object with the bytes of these files, which `kw_file` in it gives by their numbers. The assembler takes them as they are.
+pub fn files(all: &[File], target: Option<&str>) -> Result<Object, String> {
+    let is_mac = cfg!(target_os = "macos");
+    let arch = target.filter(|_| is_mac).map(|t| if t.starts_with("x86_64") { "x86_64" } else { "arm64" });
+    let mut text = String::from(
+        "#include <stdint.h>\n#ifdef __APPLE__\n#define FILE_OF(n) __asm__(\".section __TEXT,__const\\n.globl _kw_file_\" #n \"\\n.p2align 4\\n_kw_file_\" #n \":\\n.incbin \\\"\" #n \"\\\"\\n.byte 0\\n.text\\n\"); extern const char kw_file_##n[];\n\
+         #else\n#define FILE_OF(n) __asm__(\".pushsection .rodata\\n.globl kw_file_\" #n \"\\n.p2align 4\\nkw_file_\" #n \":\\n.incbin \\\"\" #n \"\\\"\\n.byte 0\\n.popsection\\n\"); extern const char kw_file_##n[];\n#endif\n",
+    );
+    (0..all.len()).for_each(|i| text += &format!("FILE_OF({i})\n"));
+    let list = |f: &dyn Fn(usize) -> String| (0..all.len()).map(f).collect::<Vec<_>>().join(", ");
+    text += &format!("static const char* const starts[] = {{ {} }};\nstatic const int64_t sizes[] = {{ {} }};\n", list(&|i| format!("kw_file_{i}")), list(&|i| all[i].bytes.len().to_string()));
+    text += "const char* kw_file(int64_t i, int64_t* n) { *n = sizes[i]; return starts[i]; }\n";
+    let bytes: Vec<&[u8]> = all.iter().map(|f| f.bytes.as_slice()).collect();
+    let cc = if is_mac { clang()? } else { crate::cc::compiler()? };
+    compile(&[("files.c", &text)], &bytes, &cc, &arch_flags(arch))
+}
+
+/// Compiles these files as one with `cc`, unless the cache has what comes out. It finds `bytes` under their numbers.
+fn compile(files: &[(&str, &str)], bytes: &[&[u8]], cc: &Path, flags: &[&str]) -> Result<Object, String> {
     let flags: Vec<String> = flags.iter().map(|f| f.to_string()).collect();
     let toolchain = crate::cc::fingerprint_anywhere(cc);
-    objects::compile(cc, toolchain.as_deref(), &flags, &Code::Own(files))
+    objects::compile(cc, toolchain.as_deref(), &flags, &Code::Own(files, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    #[test]
+    fn files_come_back_whole() {
+        if cfg!(windows) || crate::cc::compiler().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("krait-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // What a text in C would need signs for, and a file with nothing in it.
+        let all = [vec![0, 34, 92, 10, 255, 63, 63, 47], Vec::new(), (0..=255).collect::<Vec<u8>>()];
+        let files_of: Vec<File> = all.iter().map(|b| File { path: PathBuf::new(), bytes: b.clone(), name: String::new() }).collect();
+        let object = files(&files_of, None).unwrap();
+        let c = dir.join("main.c");
+        std::fs::write(&c, "#include <stdint.h>\n#include <stdio.h>\nextern const char* kw_file(int64_t i, int64_t* n);\nint main(void) { for (int i = 0; i < 3; i++) { int64_t n; const char* s = kw_file(i, &n); printf(\"%lld:\", (long long)n); for (int64_t k = 0; k <= n; k++) printf(\" %d\", (unsigned char)s[k]); puts(\"\"); } return 0; }\n").unwrap();
+        let built = Command::new(crate::cc::compiler().unwrap()).arg(&c).arg(&object.path).arg("-o").arg(dir.join("main")).status().unwrap();
+        assert!(built.success());
+        let said = String::from_utf8(Command::new(dir.join("main")).output().unwrap().stdout).unwrap();
+        let wanted: String = all.iter().map(|b| format!("{}:{} 0\n", b.len(), b.iter().map(|x| format!(" {}", x)).collect::<String>())).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(said, wanted);
+    }
 }

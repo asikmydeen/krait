@@ -23,8 +23,8 @@ const KEEP: usize = 400;
 /// What is compiled.
 pub enum Code<'a> {
     File(&'a Path),
-    /// Files of Krait itself. The first one includes the others, by these names.
-    Own(&'a [(&'a str, &'a str)]),
+    /// Files of Krait itself. The first one includes the others, by these names, and the bytes by their numbers.
+    Own(&'a [(&'a str, &'a str)], &'a [&'a [u8]]),
 }
 
 pub struct Object {
@@ -95,7 +95,7 @@ pub fn compile(cc: &Path, toolchain: Option<&str>, flags: &[String], code: &Code
     let root = cache::root().ok_or("no cache directory: set HOME or KRAIT_CACHE")?;
     let (what, main) = match code {
         Code::File(path) => (format!("{path:?}"), *path),
-        Code::Own(files) => (format!("{files:?}"), Path::new(files[0].0)),
+        Code::Own(files, bytes) => (format!("{files:?} {:?}", bytes.iter().map(|b| sha256(b)).collect::<Vec<_>>()), Path::new(files[0].0)),
     };
     // Messages of the linker have this name.
     let object = format!("{}.o", main.file_stem().unwrap_or_default().to_string_lossy());
@@ -112,11 +112,12 @@ pub fn compile(cc: &Path, toolchain: Option<&str>, flags: &[String], code: &Code
     cache::private_dir(&work.0).map_err(denied)?;
     let source = match code {
         Code::File(path) => path.to_path_buf(),
-        Code::Own(files) => {
+        Code::Own(files, bytes) => {
             for (name, text) in files.iter() {
                 let path = work.0.join(name);
                 std::fs::create_dir_all(path.parent().unwrap_or(&work.0)).and_then(|_| std::fs::write(path, text)).map_err(denied)?;
             }
+            bytes.iter().enumerate().try_for_each(|(i, b)| std::fs::write(work.0.join(i.to_string()), b)).map_err(denied)?;
             work.0.join(files[0].0)
         }
     };
@@ -128,6 +129,8 @@ pub fn compile(cc: &Path, toolchain: Option<&str>, flags: &[String], code: &Code
     if let Code::File(_) = code {
         let dir = shipped(&root).map_err(denied)?;
         cmd.arg("-idirafter").arg(dir);
+    } else if matches!(code, Code::Own(_, [_, ..])) {
+        cmd.arg("-I").arg(&work.0);
     }
     cmd.arg("-c").arg(&source).arg("-o").arg(&made).args(["-MD", "-MT", "o", "-MF"]).arg(&rule);
     let name = cc.display();

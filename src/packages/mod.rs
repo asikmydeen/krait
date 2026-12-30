@@ -194,8 +194,8 @@ pub struct Native {
     pub defines: String,
     /// Whether Node.js loads the program: see `runtime/launch.c`.
     pub addon: bool,
-    /// Is among the flags, and may be there for this build only.
-    window: Option<crate::objects::Object>,
+    /// Those of a window. They are among the flags, and may be there for this build only.
+    window: Vec<crate::objects::Object>,
 }
 
 fn on_path(name: &Path) -> Option<PathBuf> {
@@ -267,7 +267,16 @@ pub fn native(file: &str, program: &Program, checked: &Checked, c: &str, roots: 
         native.flags.push(object.path.display().to_string());
         native.flags.extend(flags);
         native.inputs.push(object.path.clone());
-        native.window = Some(object);
+        native.window.push(object);
+        let files = crate::ui::files::take();
+        if !files.is_empty() {
+            let object = window::files(&files, target)?;
+            native.defines.push_str("#define KRAIT_WINDOW_FILES
+");
+            native.flags.push(object.path.display().to_string());
+            native.inputs.push(object.path.clone());
+            native.window.push(object);
+        }
     }
     let cargo = root.join(CARGO).is_file();
     let calls = c.contains(crate::codegen_c::foreign::RUST);

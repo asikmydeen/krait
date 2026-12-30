@@ -142,8 +142,8 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
     for package in &graph.packages {
         files.extend(package.styles.iter().map(|(f, _)| ("styles", "", f.clone())));
     }
-    // So do the icons, of which only those count that the program uses.
-    if graph.packages.iter().any(|p| p.icons.is_some()) {
+    // So do the icons, of which only those count that the program uses, and the files that the CSS of it names.
+    if graph.packages.iter().any(|p| p.icons.is_some() || !p.styles.is_empty()) {
         let said = crate::ui::lower(&mut program.clone(), &graph).map_err(|errors| {
             errors
                 .into_iter()
@@ -155,6 +155,7 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
                 .join("\n")
         })?;
         files.extend(said.icons.into_iter().map(|f| ("icons", "", f)));
+        files.extend(said.files.into_iter().map(|f| ("files", "", f)));
     }
     // File id zero denotes the entry. All other ids are allocated by the
     // loader, including for modules containing only further mod declarations.

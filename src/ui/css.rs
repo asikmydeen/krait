@@ -191,12 +191,19 @@ fn tokens(text: &str) -> Result<Tokens, (usize, String)> {
             if at(i) == '(' {
                 i += 1;
                 let n = n.to_ascii_lowercase();
-                if n == "url" && !matches!(at(i), '"' | '\'') {
+                let is_url = n == "url";
+                out.push((Token::Function(n), start));
+                while is_url && at(i).is_whitespace() {
+                    i += 1;
+                }
+                // Without quotes it is one text all the same.
+                if is_url && !matches!(at(i), '"' | '\'') {
+                    let from = i;
                     while i < s.len() && at(i) != ')' {
                         i += 1;
                     }
+                    out.push((Token::Text(s[from..i].iter().collect::<String>().trim().to_string()), start));
                 }
-                out.push((Token::Function(n), start));
             } else {
                 out.push((Token::Ident(n), start));
             }

@@ -180,7 +180,7 @@ pub fn executable(b: &Build) -> Result<Program, String> {
         if !plain && lasting.is_some() {
             // A change in one of the files leaves the others as they are, and the C of the program too.
             let flags: Vec<String> = how.iter().cloned().chain(link::for_sources(&cc_flags)).collect();
-            objects.push(objects::compile(&cc, lasting, &flags, &Code::Own(&[("program.c", b.c)]))?);
+            objects.push(objects::compile(&cc, lasting, &flags, &Code::Own(&[("program.c", b.c)], &[]))?);
             objects.extend(objects::compile_all(&cc, lasting, sources.into_iter().map(|f| (f, flags.clone())).collect())?);
         }
         let theirs: Vec<String> = ["-O2", "-pthread"].iter().chain(crate::cc::unwinding(b.c)).copied().chain(b.packages.addon.then_some("-fPIC")).map(str::to_string).collect();

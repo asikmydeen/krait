@@ -62,6 +62,9 @@ pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Resu
     let looks = LOOKS.take();
     put(&folder.join("app.wasm"), &module)?;
     crate::bundle::beside_a_page(source, folder)?;
+    for f in crate::ui::files::take() {
+        put(&folder.join(&f.name), &f.bytes)?;
+    }
     let mut images = Vec::new();
     for path in &looks.images {
         if let Some(mark) = copy_image(path, source, folder)? {
@@ -78,7 +81,7 @@ pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Resu
 
 /// Files are asked for with a mark of what is in them, `app.js?v=...`. So no cache gives a file of another build,
 /// whatever the server says about caching, and no old files stay behind.
-fn mark(data: &[u8]) -> String {
+pub fn mark(data: &[u8]) -> String {
     crate::lock::sha256(data)[..16].to_string()
 }
 

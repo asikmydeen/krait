@@ -59,6 +59,13 @@ static void krait_win_window_close(int64_t number) { kw_window_close(number); }
 static void krait_win_window_title(krait_str title) { kw_window_title(title.ptr, title.len); }
 static int64_t krait_win_event_window(void) { return kw_event_window(); }
 static bool krait_win_is_free(void) { return kw_is_free(); }
+/* A file that is in the program, by the number that `src/ui/files.rs` gave it. */
+#ifdef KRAIT_WINDOW_FILES
+extern const char* kw_file(int64_t i, int64_t* n);
+static krait_string krait_win_file(int64_t i) { int64_t n; const char* s = kw_file(i, &n); return krait_string_from(s, n); }
+#else
+static krait_string krait_win_file(int64_t i) { return krait_string_from("", 0); }
+#endif
 static krait_string krait_win_text_of(const char* s) { return krait_string_from(s, (int64_t)strlen(s)); }
 static krait_string krait_win_event_text(void) { return krait_win_text_of(kw_event_text()); }
 static krait_string krait_win_paste(void) { return krait_win_text_of(kw_paste()); }
