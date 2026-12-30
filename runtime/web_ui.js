@@ -89,7 +89,7 @@ export function page(tables) {
       // The browser closes no dialog by itself: whether it goes is up to the program.
       on("cancel", e => { if (e.target.$k == DIALOG) e.preventDefault() }, true)
       on("scroll", e => { if (e.target.$k == ROLL) slide(e.target); if (e.target.$h & OF_SCROLL) scrolled(e.target); measure() }, { capture: true, passive: true })
-      on("dragover", over)
+      on("dragover", dragged)
       on("dragleave", e => carry(taker(e.relatedTarget)))
       on("drop", drop)
       addEventListener("resize", () => { send(SIZE, innerHeight); measure() })
@@ -244,7 +244,7 @@ export function page(tables) {
       return null
     }
     function carry(el) { if (el == carried) return; if (carried) carried.removeAttribute("data-drop"); if (el) el.setAttribute("data-drop", ""); carried = el }
-    function over(e) {
+    function dragged(e) {
       if (!takes || !e.dataTransfer.types.includes("Files")) return
       e.preventDefault()
       carry(taker(e.target))

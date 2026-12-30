@@ -61,11 +61,11 @@ fn main() {
         let mut s = std::settings::open(format("case{}", [int_to_str(i)]));
         println("=", s.problem != "", s.names.len());
         for name in ["a", "b", "c"] {
-            match s.get(name) { Maybe::Yes(t) => println("text", std::json::quote(t.replace("\0", "<0>"))), Maybe::No => println("no text") }
+            match s.get(name) { Maybe::Yes(t) => println("text", std::json::quote(t)), Maybe::No => println("no text") }
             match s.get_int(name) { Maybe::Yes(n) => println("int", n), Maybe::No => println("no int") }
             match s.get_float(name) { Maybe::Yes(x) => println("float", float_shortest(x)), Maybe::No => println("no float") }
             match s.get_bool(name) { Maybe::Yes(b) => println("bool", b), Maybe::No => println("no bool") }
-            match s.get_list(name) { Maybe::Yes(l) => println("list", l.len(), std::json::quote(l.join("|").replace("\0", "<0>"))), Maybe::No => println("no list") }
+            match s.get_list(name) { Maybe::Yes(l) => println("list", l.len(), std::json::quote(l.join("|"))), Maybe::No => println("no list") }
         }
         s.set("new \"one\"\n", format("\0{}\t\\\"é😀", [str_from(arg(2))]));
         s.set_int("least", -9223372036854775807 - 1);
@@ -225,7 +225,7 @@ def strict(data):
 def seen(found, words):
     """The lines that the program has to say about these. `words` are the numbers as they are written."""
     out = [f"= {str(found is None).lower()} {len(found or {})}"]
-    quote = lambda s: '"' + s.replace("\0", "<0>").replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r") + '"'
+    quote = lambda s: json.dumps(s, ensure_ascii=False)
     for name in "abc":
         v = (found or {}).get(name)
         is_number = isinstance(v, (int, float)) and not isinstance(v, bool)

@@ -1176,16 +1176,16 @@ No nested objects/arrays: for these and for large files there is the package `js
 
 | Function | Meaning |
 |---|---|
-| `escape(s: str) -> String` | escape `"`, `\`, newline, tab, carriage return |
+| `escape(s: str) -> String` | what stands in a JSON string for this text: `"`, `\` and control characters are escaped |
 | `quote(s: str) -> String` | `"` + escaped text + `"` |
 | `object(keys: &Vec<String>, values: &Vec<String>) -> String` | render `{"k":"v",...}` with both sides quoted |
 | `parse(text: str) -> JsonObject` | returns members read before the first error. Lookup returns the first duplicate. Iteration keeps all members in order |
 | `parse_strict(text: str) -> Result<JsonObject, String>` | require one complete UTF-8 flat object with unique names and JSON scalar values |
 
-The strict flat parser accepts literal UTF-8 and the escapes for quotes, slash,
-backslash, newline, carriage return and tab. Other escapes (including `\u`),
-nested values, invalid scalar spellings and trailing input return an error.
-The registry package supports Unicode escapes and nested objects. Its default
+Both parsers read all escapes of JSON, also `\u00e9` and pairs such as `\ud83d\ude00`. For `parse_strict`
+half of a pair is an error, and so are escapes that JSON does not have, nested values, invalid scalar
+spellings and trailing input. For `parse` half of a pair is a `U+FFFD`.
+The registry package supports nested objects. Its default
 parser keeps the last value for a repeated key. Use `json::parse_strict` in
 package 0.2.3 to reject repeated decoded names at any depth.
 
