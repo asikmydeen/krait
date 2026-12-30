@@ -141,7 +141,7 @@ fn together() -> Result<(), String> {
     let mut all = Vec::new();
     for i in 0..100 {
         let mine = client.clone();
-        all.push(async -> String { match mine.post(at(format("/slow/{}", [int_to_str(i % 7)])), int_to_str(i)) { Result::Ok(r) => r.body(), Result::Err(e) => e } });
+        all.push(async -> String { match mine.post(at(format("/slow/{}", [int_to_str(60 + i % 7)])), int_to_str(i)) { Result::Ok(r) => r.body(), Result::Err(e) => e } });
     }
     let mut good = 0;
     for i in 0..100 { if all.remove(0).await == int_to_str(i) { good += 1; } }

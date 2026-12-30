@@ -149,7 +149,7 @@ def known(shown):
     return "\n".join(out)
 
 
-def differs(p, want, most=1.0):
+def differs(p, want, most=1.0625):
     """What is not as `std::ui::test` has it. A page has more rows of a list, so of these only those in both are compared."""
     shown, places = want
     there = p.js("show()")

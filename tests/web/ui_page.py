@@ -14,9 +14,10 @@ import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui"))
-from css_compare import BROWSERS
+from css_compare import ALIKE, BROWSERS
 
-SHIFT, CONTROL, ALT, COMMAND = 8, 2, 1, 4
+# What Command is on a Mac, Control is elsewhere.
+SHIFT, CONTROL, ALT, COMMAND = 8, 2, 1, 4 if sys.platform == "darwin" else 2
 CODES = {"Enter": 13, "Escape": 27, "Tab": 9, "Backspace": 8, "Delete": 46, "ArrowUp": 38, "ArrowDown": 40, "ArrowLeft": 37, "ArrowRight": 39, "Home": 36, "End": 35, "PageUp": 33, "PageDown": 34, " ": 32}
 
 
@@ -53,7 +54,7 @@ class Chrome:
             os.dup2(a, 3)
             os.dup2(b, 4)
 
-        args = [browser, "--headless=new", "--remote-debugging-pipe", "--no-sandbox", "--no-first-run", "--disable-extensions", "--hide-scrollbars", "--disable-gpu", "--user-data-dir=" + self.folder, "about:blank"]
+        args = [browser, "--headless=new", *ALIKE, "--remote-debugging-pipe", "--no-sandbox", "--no-first-run", "--disable-extensions", "--hide-scrollbars", "--disable-gpu", "--user-data-dir=" + self.folder, "about:blank"]
         self.process = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=pipes, close_fds=False)
         os.close(to_read)
         os.close(to_write)
@@ -163,7 +164,8 @@ class Page:
 
     def key(self, key, mods=0):
         text = {"Enter": "\r"}.get(key, key if len(key) == 1 and not mods & ~SHIFT else "")
-        code = CODES.get(key, ord(key.upper()) if len(key) == 1 else 0)
+        # The code of a sign such as `!` is that of another key: 33 is PageUp.
+        code = CODES.get(key, ord(key.upper()) if len(key) == 1 and key.isascii() and key.isalnum() else 0)
         more = {"text": text} if text else {}
         self.call("Input.dispatchKeyEvent", type="keyDown" if text else "rawKeyDown", key=key, windowsVirtualKeyCode=code, modifiers=mods, **more)
         self.call("Input.dispatchKeyEvent", type="keyUp", key=key, windowsVirtualKeyCode=code, modifiers=mods)

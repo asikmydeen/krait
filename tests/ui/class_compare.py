@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from css_compare import BROWSERS, ROOT
+from css_compare import ALIKE, BROWSERS, ROOT
 from font import test_font
 
 EACH = 60
@@ -250,7 +250,7 @@ def write_page(trees, css, size, dark, page):
 def in_browser(trees, css, size, dark, args, tmp, number):
     page = os.path.join(tmp, "c%d.html" % number)
     write_page(trees, css, size, dark, page)
-    cmd = [args.browser, "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--user-data-dir=" + os.path.join(tmp, "v%d" % number), "--virtual-time-budget=100000", "--dump-dom", "file://" + page]
+    cmd = [args.browser, "--headless", *ALIKE, "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--user-data-dir=" + os.path.join(tmp, "v%d" % number), "--virtual-time-budget=100000", "--dump-dom", "file://" + page]
     for _ in range(5):
         out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300).stdout.decode()
         found = re.search(r"PLACES(\[.*?)END", out, re.S)
