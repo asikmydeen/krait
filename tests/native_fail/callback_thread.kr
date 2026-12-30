@@ -1,0 +1,9 @@
+// C calls a function of the program on a thread of its own.
+// cc-flags: tests/native/extern_callback.c
+
+extern fn call_on_thread(f: fn(i64) -> i64, x: i64) -> i64;
+
+fn main() {
+    let by = 3;
+    println(call_on_thread(|x: i64| -> i64 { println("it ran"); x + by }, 4));
+}

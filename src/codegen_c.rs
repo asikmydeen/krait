@@ -1052,7 +1052,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
         );
     }
     // A host may call a library from several threads.
-    s.push_str(if threads || opts.library.is_some() { "#define KRAIT_PER_THREAD _Thread_local\n" } else { "#define KRAIT_PER_THREAD\n" });
+    s.push_str(if threads || opts.library.is_some() { "#define KRAIT_PER_THREAD _Thread_local\n" } else { "#define KRAIT_ONE_THREAD 1\n#define KRAIT_PER_THREAD\n" });
     s.push_str("#define KRAIT_SETTLE() ((void)0)\n#define KRAIT_THREAD_BEGIN() ((void)0)\n#define KRAIT_THREAD_END() ((void)0)\n");
     // Python lets go of its lock while the program waits.
     s.push_str(if langs.contains(&Lang::Python) { "static void krait_py_rest(void);\n#define KRAIT_WAITS() krait_py_rest()\n" } else { "#define KRAIT_WAITS() ((void)0)\n" });
@@ -2130,6 +2130,24 @@ static void krait_report(const char* kind, const char* fn, const char* msg, int 
 #endif
 #endif
 }
+"#;
+
+/// What stops the program when C calls a function of it on a thread that nobody gave it to C on.
+const CALLED_AWAY: &str = "C called this on another thread than the one that gave it to C, the only one where it can run";
+
+/// Where C finds a closure that it was given, and on which thread. A variable of the thread costs a
+/// call on a Mac, and a program with one thread need not pay that: which one it is on says a register.
+const CALLBACKS: &str = r#"#if defined(KRAIT_ONE_THREAD) && defined(__APPLE__) && defined(__aarch64__)
+#define KRAIT_CB_SLOT
+static uintptr_t krait_cb_home;
+static inline uintptr_t krait_cb_thread(void) { uintptr_t at; __asm__("mrs %0, TPIDRRO_EL0" : "=r"(at)); return at & ~(uintptr_t)7; }
+#define KRAIT_CB_GIVEN() (void)(krait_cb_home = krait_cb_thread())
+#define KRAIT_CB_HERE(slot) __builtin_expect(krait_cb_home == krait_cb_thread(), 1)
+#else
+#define KRAIT_CB_SLOT _Thread_local
+#define KRAIT_CB_GIVEN() ((void)0)
+#define KRAIT_CB_HERE(slot) __builtin_expect((slot).f != NULL, 1)
+#endif
 "#;
 
 /// Tools that look for errors with memory want every block from `malloc`, and all of them
@@ -5814,11 +5832,16 @@ impl<'a> CGen<'a> {
                 let abi_params: Vec<String> =
                     params.iter().enumerate().map(|(i, t)| format!("{} a{}", abi_ctype(t), i)).collect();
                 let call_args: Vec<String> = (0..params.len()).map(|i| format!("a{}", i)).collect();
-                let mut code = format!("static KRAIT_PER_THREAD {} {};\n", sig_c, slot);
+                if self.callback_counter == 1 {
+                    self.closures.push_str(CALLBACKS);
+                }
+                let mut code = format!("static KRAIT_CB_SLOT {} {};\n", sig_c, slot);
+                // Its values are counted, and its tasks have their turns, as if no other thread had them.
+                let away = format!("if (!KRAIT_CB_HERE({slot})) krait_fail(\"unsupported\", \"{}\", {}, {});", self.cur_fn, c_string(CALLED_AWAY), a.span.code());
                 if **ret == Type::Unit {
                     let _ = writeln!(
                         code,
-                        "static void {}({}) {{ (void){}({}, {}); }}",
+                        "static void {}({}) {{ {away} (void){}({}, {}); }}",
                         tramp,
                         abi_params.join(", "),
                         helper,
@@ -5828,7 +5851,7 @@ impl<'a> CGen<'a> {
                 } else {
                     let _ = writeln!(
                         code,
-                        "static {} {}({}) {{ return ({}){}({}, {}); }}",
+                        "static {} {}({}) {{ {away} return ({}){}({}, {}); }}",
                         abi_ret,
                         tramp,
                         abi_params.join(", "),
@@ -5842,7 +5865,7 @@ impl<'a> CGen<'a> {
                 // A temporary closure is dropped at the end of the statement
                 // (after the synchronous C call); a variable stays owned by it.
 let closure_code = self.borrowed_expr(a, Some(&ft))?;
-                Ok(format!("({} = {}, {})", slot, closure_code, tramp))
+                Ok(format!("({} = {}, KRAIT_CB_GIVEN(), {})", slot, closure_code, tramp))
             }
             _ => {
                 let at = self.type_of(a);

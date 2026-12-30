@@ -1,0 +1,11 @@
+// The same in a program that has threads itself, and gives the function to C on one of them.
+// cc-flags: tests/native/extern_callback.c
+
+extern fn call_on_thread(f: fn(i64) -> i64, x: i64) -> i64;
+
+fn main() {
+    let t = spawn(|| {
+        println(call_on_thread(|x: i64| -> i64 { println("it ran"); x + 1 }, 4));
+    });
+    join(t);
+}

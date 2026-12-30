@@ -314,6 +314,8 @@ fn main() {
 Limitations of callbacks: the closure is stored in a static slot before the call,
 so a callback must not be invoked asynchronously after the extern call returns,
 and recursive/re-entrant callbacks of the same call site are not supported.
+C can call it only on the thread that gave it to C, also one that the program started with `spawn`. On
+another thread the closure does not run, and the program stops with `E_RUNTIME_UNSUPPORTED`.
 Callback arguments are raw pointers; use `ptr_read_i64`, `ptr_read_ptr`,
 `ptr_read_str` and `ptr_offset` to read them.
 

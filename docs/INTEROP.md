@@ -865,7 +865,8 @@ geo.area(-1, 4)     # raises geo.KraitError: contract in `area`: ...
 - Text ends at the first NUL. Pass bytes as `&Buffer<u8>`.
 - A failed call waits for the threads it lent something to, before it returns.
 - An error inside a thread the library `spawn`ed still ends the process, and
-  so does running out of stack.
+  so does running out of stack, or C that calls a function of Krait on another thread than the
+  one that gave it to C.
 
 ### Linking a program with the library
 

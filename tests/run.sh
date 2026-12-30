@@ -563,7 +563,7 @@ for f in tests/native_fail/*.kr; do
     has_languages "${f##*/}" || continue
     lane_of "$f"
     on "$f, stopped with its message" || continue
-    actual=$("$BIN" build "$f" -o "$TMP/stops" 2>&1 >/dev/null && "$TMP/stops" 2>&1)
+    actual=$("$BIN" build "$f" -o "$TMP/stops" --cc-flags "$(cc_flags_of "$f")" 2>&1 >/dev/null && "$TMP/stops" 2>&1)
     code=$?
     if [ "$code" -ne 2 ] || [ "${actual//$PWD\//}" != "$(cat "${f%.kr}.out")" ]; then
         echo "FAIL (native, expected a runtime failure, exit 2, got $code): $f"

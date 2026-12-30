@@ -1,0 +1,2 @@
+runtime error[E_RUNTIME_UNSUPPORTED] (unsupported) in `main`: C called this on another thread than the one that gave it to C, the only one where it can run
+  --> tests/native_fail/callback_thread_spawn.kr:8:32

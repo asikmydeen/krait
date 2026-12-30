@@ -10,6 +10,7 @@ A program that uses the network has that effect, and nothing else that it does n
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -40,7 +41,9 @@ def lines(args):
 
 def check(path):
     """None when the program does not stop with an error, else whether it was listed."""
-    errors = [e for e in lines(["run", str(path), "--json"]) if e.get("phase") == "runtime"]
+    # The C files that it needs, as `cc_flags_of` in languages.sh has them.
+    flags = " ".join(re.findall(r"^// cc-flags: *(.*)", (ROOT / path).read_text(), re.M))
+    errors = [e for e in lines(["run", str(path), "--json", *(["--cc-flags", flags] if flags else [])]) if e.get("phase") == "runtime"]
     if not errors:
         return None
     e = errors[-1]
