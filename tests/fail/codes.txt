@@ -226,6 +226,7 @@ value_literal_range E_LITERAL_RANGE
 value_moved E_MOVED_VALUE
 value_no_else E_SYNTAX
 value_types E_TYPE_MISMATCH
+variant_function E_CHECK E_TYPE_MISMATCH
 vec_element_alias E_BORROW
 vec_element_immutable E_IMMUTABLE
 vec_element_kept_borrow E_BORROW

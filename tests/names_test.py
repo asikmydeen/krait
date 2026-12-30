@@ -643,6 +643,12 @@ def messages():
 
 MESSAGES.update({
     "map_float_key": [(9, "`std::map::Map<Shape, i64>::insert` is not for this type: cannot hash a `Shape`: a key of a `Map` or an element of a `Set` is made of whole numbers, `bool` and text, also in tuples, arrays, structs and enums")],
+    "variant_function": [
+        (5, "`Error::Io` needs 1 payload value(s)"),
+        (7, "argument 1 of `std::result::Result<i64, i64>::map_err<Error>`: expected `fn(i64) -> Error`, found `fn(String) -> Error`"),
+        (8, "argument 1 of `give`: expected `fn(i64) -> Error`, found `fn(String) -> Error`"),
+        (9, "argument 1 of `give`: expected `fn(i64) -> Error`, found `Error`"),
+    ],
     "vec_no_equal": [
         (7, "`std::vec::Vec<Album>::contains` is not for this type: cannot compare values of type `Album`; compare the lengths, and the elements in a loop"),
         (8, "`std::vec::Vec<Album>::sort` is not for this type: cannot order `Album` and `Album`; write `sort_by(|a: &T, b: &T| -> bool { ... })`, which says whether `a` comes before `b`"),

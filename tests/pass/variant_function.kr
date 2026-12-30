@@ -1,0 +1,40 @@
+// A variant with values in it is a function wherever one is wanted.
+mod std;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+struct Point { x: i64, y: String }
+enum Error { Io(String), Status(i64), Both(i64, String), At(Point), Nothing }
+
+fn read(n: i64) -> Result<i64, String> { if n > 1 { Result::Ok(n) } else { Result::Err(str_from("bad")) } }
+fn both(make: fn(i64, String) -> Error) -> Error { make(4, str_from("four")) }
+fn twice<T>(x: i64, make: fn(i64) -> T) -> (T, T) { (make(x), make(x + 1)) }
+
+fn sum(n: i64) -> Result<i64, Error> {
+    let x = read(n).map_err(Error::Io)?;
+    let y = std::result::map_err(read(n - 1), Error::Io)?;
+    Result::Ok(x + y)
+}
+
+fn main() {
+    println(sum(3));
+    println(sum(2));
+    println(both(Error::Both));
+    println(twice(3, Error::Status));
+    println(Maybe::Yes(5).map(Error::Status));
+
+    // Those of a generic enum as well: the place says for which type.
+    let (a, b) = twice(7, Maybe::Yes);
+    println(a.unwrap(), b);
+    let r: Result<Maybe<i64>, String> = read(9).map(Maybe::Yes);
+    println(r);
+
+    // Where the function gets a reference, a copy goes in.
+    let mut points = Vec::new();
+    points.push(Point { x: 1, y: str_from("one") });
+    for e in points.map(Error::At) { println(e); }
+    println(points[0]);
+    let mut numbers = Vec::new();
+    numbers.push(8);
+    for e in numbers.map(Error::Status) { println(e, Error::Nothing); }
+}

@@ -1,0 +1,10 @@
+std::result::Result<i64, Error>::Ok(5)
+std::result::Result<i64, Error>::Err(Error::Io(bad))
+Error::Both(4, four)
+(Error::Status(3), Error::Status(4))
+std::result::Maybe<Error>::Yes(Error::Status(5))
+7 std::result::Maybe<i64>::Yes(8)
+std::result::Result<std::result::Maybe<i64>, String>::Ok(std::result::Maybe<i64>::Yes(9))
+Error::At(Point { x: 1, y: one })
+Point { x: 1, y: one }
+Error::Status(8) Error::Nothing

@@ -503,6 +503,9 @@ fn main() {
   `apply(double, 5)`, `map_err(r, describe)`. It is a closure that calls the
   function; a generic one takes its types from the context. Builtins that accept
   several types (`len`, `println`, `min`, ...) need a closure.
+- So is the name of a variant with values in it, where a function is wanted: `r.map_err(Error::Io)`,
+  `m.map(Maybe::Yes)`. Where that function takes a `&T`, the variant gets a copy. Anywhere else
+  `Error::Io` without its value is an error.
 - Function values take `&T` and `&mut T` parameters, with the same rules as a
   direct call: `f(&c)`, `f(&mut c)`, or `f(r)` for a variable that is a
   reference. A closure cannot return a reference or a struct that holds one.

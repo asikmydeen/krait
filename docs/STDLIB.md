@@ -329,6 +329,8 @@ fn main() {
 }
 ```
 
+A variant is a function here too: `read(path).map_err(Error::Io)?`, where `Io(String)` is a variant of `Error`.
+
 The error given to `ok_or` is built even when there is a value. A `str` as the error becomes the `String`
 that the function returns.
 

@@ -592,6 +592,8 @@ fn main() {
 }
 ```
 
+So does a variant with a value in it: `read(path).map_err(Error::Io)`.
+
 Function values can take references, so large values need no copy:
 
 ```krait

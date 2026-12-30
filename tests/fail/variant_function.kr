@@ -1,0 +1,10 @@
+mod std;
+enum Error { Io(String), Empty }
+fn give(f: fn(i64) -> Error) { println(f(1)); }
+fn main() {
+    let e = Error::Io;
+    let r: std::result::Result<i64, i64> = std::result::Result::Err(1);
+    println(r.map_err(Error::Io));
+    give(Error::Io);
+    give(Error::Empty);
+}

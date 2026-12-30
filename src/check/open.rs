@@ -265,7 +265,9 @@ impl FnCtx<'_> {
         let with: HashMap<String, Type> = params.iter().cloned().zip(ts.iter().cloned()).collect();
         for (a, (_, p)) in args.iter().zip(m.params.iter().skip(1)) {
             let p = fill(p, &with, reg);
+            let before = std::mem::replace(&mut self.unsure, true);
             let t = self.argument(a, Some(&p));
+            self.unsure = before;
             self.settle(&p, &t, a.span);
         }
         fill(&m.ret, &with, reg)

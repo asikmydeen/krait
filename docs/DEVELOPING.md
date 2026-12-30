@@ -312,7 +312,7 @@ spellings, such as `&x` for an argument that a builtin only reads (`reads`).
   `literals` holds what only integer literals decided. It is used when a round finds
   nothing else, since any other use may ask for another number type.
 - A function's name as a value: `fn_value` in `check.rs` records its type the same
-  way and `apply_fn_value` writes a closure that calls it.
+  way and `apply_fn_value` writes a closure that calls it. `variant_value` does so for `Error::Io`.
 - `e?` (`ExprKind::Try`) needs types too: `check.rs` `try_expr` records the enclosing
   return type in `TraitRegistry::found`, and `apply_try` then writes the `match`.
 - `monomorphize(&Program, &mut TraitRegistry) -> Result<Program, Vec<MonoError>>`:

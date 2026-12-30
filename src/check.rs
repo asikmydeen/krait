@@ -300,6 +300,8 @@ struct FnCtx<'a> {
     gives: Vec<Gives>,
     /// Type arguments that later uses decide.
     holes: open::Holes,
+    /// Whether this is an argument of a method of a type that is not known yet.
+    unsure: bool,
     /// See `Checked::vacant`.
     vacant: HashMap<usize, Type>,
     /// What the last `for` loop goes through, by address.
@@ -528,6 +530,11 @@ impl<'a> FnCtx<'a> {
                     self.err(e.span, format!("enum `{}` has no variant `{}`", base, variant));
                     return Some(Type::Never);
                 };
+                if let (ExprKind::Var(_), false) = (&e.kind, payload.is_empty()) {
+                    if let Some(t) = self.variant_value(e, name) {
+                        return Some(t);
+                    }
+                }
                 ((0..args.len()).map(|i| payload.get(i).cloned()).collect(), own)
             }
             _ => return None,
@@ -912,6 +919,45 @@ impl<'a> FnCtx<'a> {
         Some(t)
     }
 
+    /// `Error::Io` where something wants a function: a variant takes what is in it, and gives the
+    /// enum. None if nothing here wants one.
+    fn variant_value(&mut self, e: &Expr, name: &str) -> Option<Type> {
+        let want = self.wanted.get(&(e as *const Expr as usize)).cloned().map(function_of);
+        let Some(Type::Fn(wants, _)) = &want else { return None };
+        let (base, variant) = name.rsplit_once("::")?;
+        let reg = self.registry;
+        let (tparams, mut params, ret) = match (self.checked.enums.get(base), reg.generics.get(base)) {
+            (Some(vs), _) => (&[][..], vs.iter().find(|(v, _)| v == variant)?.1.clone(), Type::Named(base.to_string())),
+            (None, Some((tparams, crate::mono::Generic::Enum(vs)))) => {
+                let of = tparams.iter().map(|p| Type::Param(p.clone())).collect();
+                (tparams.as_slice(), vs.iter().find(|(v, _)| v == variant)?.1.clone(), Type::App(base.to_string(), of))
+            }
+            _ => return None,
+        };
+        let mut found = HashMap::new();
+        bind(&Type::Fn(params.clone(), Box::new(ret.clone())), want.as_ref()?, reg, &mut found);
+        found.values_mut().for_each(|t| *t = pinned(t));
+        let open = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never));
+        if let Some(p) = tparams.iter().find(|p| found.get(*p).is_none_or(open)) {
+            self.err(e.span, format!("cannot infer type parameter `{}` of `{}` here; use a closure that makes it", p, name));
+            return Some(Type::Never);
+        }
+        for (i, p) in params.iter_mut().enumerate() {
+            *p = fill(p, &found, reg);
+            // What is only lent goes in as a copy.
+            if let Some(Type::Ref(of, false)) = wants.get(i).filter(|w| matches!(w, Type::Ref(of, _) if lends(of, p))) {
+                *p = Type::Ref(of.clone(), false);
+            }
+        }
+        let t = Type::Fn(params, Box::new(fill(&ret, &found, reg)));
+        let types = tparams.iter().map(|p| unnamed(&found[p], reg));
+        // `impl Vec<i64>` may want another function than `impl<T> Vec<T>`.
+        if !self.unsure {
+            self.record(e.span, [Type::Never, unnamed(&t, reg)].into_iter().chain(types).collect());
+        }
+        Some(t)
+    }
+
     /// Checks `x?` and records what monomorphization needs to write it out.
     fn try_expr(&mut self, e: &Expr, x: &Expr) -> Type {
         let before = self.errors.len();
@@ -1213,6 +1259,9 @@ impl<'a> FnCtx<'a> {
                     if let Some(variants) = self.checked.enums.get(en).cloned() {
                         if let Some((_, payload)) = variants.iter().find(|(v, _)| v == variant) {
                             if !payload.is_empty() {
+                                if let Some(t) = self.variant_value(e, name) {
+                                    return t;
+                                }
                                 self.err(
                                     e.span,
                                     format!("`{}` needs {} payload value(s)", name, payload.len()),
@@ -1356,6 +1405,9 @@ impl<'a> FnCtx<'a> {
                     if let Some(variants) = self.checked.enums.get(en).cloned() {
                         if let Some((_, payload)) = variants.iter().find(|(v, _)| v == variant) {
                             if !payload.is_empty() {
+                                if let Some(t) = self.variant_value(e, name) {
+                                    return t;
+                                }
                                 self.err(
                                     e.span,
                                     format!("`{}` needs {} payload value(s)", name, payload.len()),
@@ -4843,6 +4895,7 @@ fn typed(f: &FnDecl, whole: &Whole) -> Typed {
         builtin: None,
         gives: Vec::new(),
         holes: Default::default(),
+        unsure: false,
         vacant: HashMap::new(),
         looped: 0,
     };
