@@ -41,11 +41,13 @@ with tempfile.TemporaryDirectory() as work:
     # A marker with no proof and a marker naming a real but unproved operation are rejected.
     open_id = next(o["id"] for o in claims if o["status"] == "unproved" and o["kind"] == "arithmetic")
     before = c.read_text()
-    def refused(label, output):
+    def refused(label, output, reason=None):
         c.write_text(output)
         try:
             verify(c, evidence)
-        except Wrong:
+        except Wrong as e:
+            if reason is not None:
+                assert str(e) == reason, (label, str(e))
             return
         raise AssertionError(label)
 
@@ -75,6 +77,46 @@ with tempfile.TemporaryDirectory() as work:
     digest = hashlib.sha256(("(" + wrong).encode()).hexdigest()
     changed = before[:add.end()] + before[add.end():].replace(code, wrong, 1)
     refused("changed native operator with matching checksum", changed.replace(add[2], digest))
+
+    # Released v1 C shares one pair of parentheses between the length and its addition.
+    src = tmp / "buffer.kr"
+    src.write_text("fn main() {\n    let b: Buffer<i64> = buffer_filled(1 + 2, 0);\n    println(buffer_len(b));\n}\n")
+    run(krait, "build", src, "--emit-c", c, "-o", app)
+    run(krait, "proofs", src, "-o", evidence)
+    assert run(app) == run(krait, "run", "--interp", src) == "3\n"
+    assert verify(c, evidence) == 2
+    before = c.read_text()
+    outer, inner = MARK.finditer(before)
+    assert before[outer.end():inner.start()] == " "
+    assert outer[1].startswith("bounds-") and inner[1].startswith("arithmetic-")
+    wrong_helper = before.replace("krait_buf_filled_i64((" + outer[0], "krait_bad_filled_i64((" + outer[0])
+    refused("changed outer helper", wrong_helper, "lowered operation disagrees with evidence at " + outer[1])
+    stop = before.index(", ", inner.end())
+    bare = hashlib.sha256(before[outer.end() + 1:stop - 1].encode()).hexdigest()
+    refused("outer digest omits shared parentheses", before.replace(outer[2], bare),
+            "lowered expression differs at " + outer[1])
+    # Recompute both nested digests from the inside out and update their inventory rows.
+    # The length helper still matches, but the inner proof only permits addition.
+    changed = before[:inner.end()] + before[inner.end():].replace(" + ", " - ", 1)
+    for marker in (inner, outer):
+        digest = hashlib.sha256(("(" + changed[marker.end() + 1:stop]).encode()).hexdigest()
+        changed = changed.replace(marker[2], digest)
+    refused("changed inner operation", changed, "lowered operation disagrees with evidence at " + inner[1])
+
+    src = tmp / "sum.kr"
+    src.write_text("fn main() { let mut sum = 0; for i in 0..1000 { sum += 1; } println(sum); }\n")
+    run(krait, "build", src, "--parallel", "--emit-c", c, "-o", app)
+    run(krait, "proofs", src, "-o", evidence)
+    assert run(app) == run(krait, "run", "--interp", src) == "1000\n"
+    assert verify(c, evidence) > 0
+    before = c.read_text()
+    partial = next(m for m in MARK.finditer(before) if before.startswith(" (int64_t)((uint64_t)(", m.end()))
+    expression = before[partial.end() + 1:before.index(";", partial.end())]
+    changed = expression.replace(" + (uint64_t)(", " * (uint64_t)(", 1)
+    digest = hashlib.sha256(("(" + changed).encode()).hexdigest()
+    refused("changed parallel reduction", before.replace(expression, changed).replace(partial[2], digest),
+            "lowered operation disagrees with evidence at " + partial[1])
+
     # As many terms as without the annotations, each of which is one more level in C.
     long = tmp / "long.kr"
     long.write_text("fn total(v: i64) -> i64 {\n    let a = v & 255;\n    " + " + ".join(["a"] * 340) + "\n}\nfn main() { println(total(arg_count())); }\n")
@@ -82,7 +124,10 @@ with tempfile.TemporaryDirectory() as work:
     guest = tmp / "guest.kr"
     guest.write_text("mod std;\nuse python::math;\nfn main() {\n    let a = [1, 2, 3];\n    let mut s = 0;\n    for i in 0..3 { s = (s + a[i]) % 100; }\n    println(s, math.sqrt(16.0) as f64);\n}\n")
     has_python = subprocess.run(["python3-config", "--embed", "--ldflags"], capture_output=True).returncode == 0
-    for src in (long, guest) if has_python else (long,):
+    programs = [long, repo / "benchmarks/real/gunzip.kr"]
+    if has_python:
+        programs.append(guest)
+    for src in programs:
         run(krait, "build", src, "--emit-c", c, "-o", app)
         run(krait, "proofs", src, "-o", evidence)
         assert verify(c, evidence) > 0, src
