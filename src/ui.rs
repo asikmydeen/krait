@@ -70,10 +70,16 @@ const ELEMENTS: &[Element] = &[
     Element { name: "item", kind: "ITEM", first: Some("text"), properties: &["text", "icon", "shortcut", "checked", "disabled"], events: &[("on_click", "CLICK")], has_children: false },
     Element { name: "separator", kind: "SEPARATOR", first: None, properties: &[], events: &[], has_children: false },
     Element { name: "canvas", kind: "CANVAS", first: None, properties: &["draw"], events: &[], has_children: false },
+    Element { name: "slider", kind: "SLIDER", first: None, properties: &["value", "min", "max", "step", "disabled"], events: &[("on_input", "INPUT_TEXT"), ("on_change", "CHANGE")], has_children: false },
+    Element { name: "progress", kind: "PROGRESS", first: None, properties: &["value", "max"], events: &[], has_children: false },
+    Element { name: "tabs", kind: "TABS", first: None, properties: &["gap", "padding"], events: &[], has_children: true },
+    Element { name: "tab", kind: "TAB", first: None, properties: &["selected", "disabled"], events: &[("on_click", "CLICK")], has_children: true },
 ];
+/// The properties of a `slider` and a `progress` that are numbers, and the constant for each in `std/ui/gauge.kr`.
+const AMOUNTS: [(&str, &str); 4] = [("value", "VALUE"), ("min", "MIN"), ("max", "MAX"), ("step", "STEP")];
 const NESTED: &str = "a `ui { }` cannot stand in another one; its elements can, without the `ui { }` around them";
 /// Properties of every element.
-const COMMON: &[&str] = &["label", "hidden"];
+const COMMON: &[&str] = &["label", "hidden", "tip"];
 /// Of these a `window` has its own: how large it is at first and at least, in pixels.
 const WINDOW_SIZES: &[&str] = &["width", "height", "min_width", "min_height"];
 /// The event of every element. It takes a function that gives a `Maybe` of a message.
@@ -189,6 +195,10 @@ struct Lower {
     /// Whether an element hears one of `HEARD` or has something to `show`.
     has_ears: bool,
     has_canvas: bool,
+    /// Whether one is a `slider` or `progress`, whether one is a `tab`, and whether one has a `tip`.
+    has_gauges: bool,
+    has_tabs: bool,
+    has_tips: bool,
     /// Which of `ASKED` the function wants to know that is being rewritten.
     asks: [bool; 2],
 }
@@ -204,6 +214,9 @@ pub struct Said {
     pub elements: Vec<(String, String)>,
     /// Where the sources of images are that are no plain texts.
     sources: Vec<Span>,
+    /// Where the numbers of sliders and so on are that are no plain numbers, and what a slider sends.
+    amounts: Vec<Span>,
+    slides: Vec<Span>,
     /// The files with the icons that the program uses, and those that its CSS names with `url()`.
     pub icons: Vec<PathBuf>,
     pub files: Vec<PathBuf>,
@@ -517,7 +530,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. }) => Some(name.clone()),
         _ => None,
     });
-    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons, tops: HashSet::new(), images: Vec::new(), has_keys: false, has_ears: false, has_canvas: false, asks: [false; 2] };
+    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons, tops: HashSet::new(), images: Vec::new(), has_keys: false, has_ears: false, has_canvas: false, has_gauges: false, has_tabs: false, has_tips: false, asks: [false; 2] };
     for item in &program.items {
         match item {
             Item::Fn(f) if message_of(&f.ret).is_some() => {
@@ -573,6 +586,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
             images: std::mem::take(&mut l.images),
             has_keys: l.has_keys,
             has_canvas: l.has_canvas,
+            has_controls: l.has_gauges || l.has_tabs || l.has_tips,
         });
         (l.looks.table, l.icons.shapes) = (style::Table::new(), Vec::new());
     }
@@ -583,16 +597,29 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         ("std::ui::fonts::table", l.looks.fonts.text()),
         ("std::ui::fonts::names", l.looks.fonts.names()),
     ];
+    // These say whether something is there that this program does not have.
+    let switches: [(bool, &[&str]); 5] = [
+        (l.has_ears, &["std::ui::pointer::is_used"]),
+        (l.has_canvas, &["std::ui::canvas::is_used"]),
+        (l.has_gauges, &["std::ui::gauge::is_used", "std::ui::gauge::is_gauge", "std::ui::gauge::is_held"]),
+        (l.has_tabs, &["std::ui::tabs::is_used"]),
+        (l.has_tips, &["std::ui::tip::is_used"]),
+    ];
+    let off: Vec<&str> = switches.iter().filter(|s| !s.0).flat_map(|s| s.1).copied().collect();
     for item in &mut program.items {
+        match item {
+            Item::Fn(f) if f.name.starts_with("std::ui::") => leave_out(&mut f.body, &off),
+            Item::Impl { ty, methods, .. } if ty.to_string().starts_with("std::ui::") => methods.iter_mut().for_each(|f| leave_out(&mut f.body, &off)),
+            _ => {}
+        }
         if let Item::Fn(f) = item {
             if let Some((_, text)) = texts.iter_mut().find(|t| t.0 == f.name) {
                 let span = f.span;
                 f.body = block(vec![Stmt { kind: StmtKind::Return(Some(at(ExprKind::Str(std::mem::take(text)), span))), span }], span);
             }
-            let is_used = match f.name.as_str() { "std::ui::pointer::is_used" => Some(l.has_ears), "std::ui::canvas::is_used" => Some(l.has_canvas), _ => None };
-            if let Some(is) = is_used {
+            if off.contains(&f.name.as_str()) {
                 let span = f.span;
-                f.body = block(vec![Stmt { kind: StmtKind::Return(Some(at(ExprKind::Bool(is), span))), span }], span);
+                f.body = block(vec![Stmt { kind: StmtKind::Return(Some(at(ExprKind::Bool(false), span))), span }], span);
             }
         }
     }
@@ -603,6 +630,70 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
     // What is in an element is longer, and comes first.
     l.said.elements.sort_by_key(|(long, _)| std::cmp::Reverse(long.len()));
     Ok(l.said)
+}
+
+/// Leaves out what `std::ui` does only behind one of the switches in `off`, so that `loader::prune` leaves out the functions for it as well.
+fn leave_out(b: &mut Block, off: &[&str]) {
+    for mut s in std::mem::take(&mut b.stmts) {
+        if let StmtKind::If { cond, then_block, else_block } = &mut s.kind {
+            if let Some(is) = switched(cond, off) {
+                let Some(mut kept) = (if is { Some(std::mem::replace(then_block, block(Vec::new(), s.span))) } else { else_block.take() }) else { continue };
+                leave_out(&mut kept, off);
+                // Nothing comes after these.
+                match kept.stmts.last().map(|s| &s.kind) {
+                    Some(StmtKind::Give(_)) => return b.stmts.extend(kept.stmts),
+                    Some(StmtKind::Return(_)) => return b.stmts.push(Stmt { kind: StmtKind::Block(kept), ..s }),
+                    _ => b.stmts.push(Stmt { kind: StmtKind::Block(kept), ..s }),
+                }
+                continue;
+            }
+        }
+        match &mut s.kind {
+            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) | StmtKind::Guard(e) => leave_out_of(e, off),
+            StmtKind::Assign { target, value } => {
+                leave_out_of(target, off);
+                leave_out_of(value, off);
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                leave_out_of(cond, off);
+                leave_out(then_block, off);
+                else_block.iter_mut().for_each(|b| leave_out(b, off));
+            }
+            StmtKind::While { cond, body, .. } => {
+                leave_out_of(cond, off);
+                leave_out(body, off);
+            }
+            StmtKind::Block(b) => leave_out(b, off),
+            StmtKind::Match { scrutinee, arms } => {
+                leave_out_of(scrutinee, off);
+                arms.iter_mut().for_each(|a| leave_out(&mut a.body, off));
+            }
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+        }
+        b.stmts.push(s);
+    }
+}
+
+fn leave_out_of(e: &mut Expr, off: &[&str]) {
+    if let Some(is) = switched(e, off) {
+        e.kind = ExprKind::Bool(is);
+        return;
+    }
+    match &mut e.kind {
+        ExprKind::Closure(c) => leave_out(&mut c.body, off),
+        ExprKind::Value(b) => leave_out(b, off),
+        _ => e.children_mut().into_iter().for_each(|x| leave_out_of(x, off)),
+    }
+}
+
+/// What a condition in `std::ui` is, if that is clear from switches that are off. What stands before one in an `&&` only looks at something.
+fn switched(e: &Expr, off: &[&str]) -> Option<bool> {
+    match &e.kind {
+        ExprKind::Call(name, _) if off.contains(&name.as_str()) => Some(false),
+        ExprKind::Unary(UnOp::Not, x) => switched(x, off).map(|is| !is),
+        ExprKind::Binary(BinOp::And, a, b) if switched(a, off) == Some(false) || switched(b, off) == Some(false) => Some(false),
+        _ => None,
+    }
 }
 
 /// Calls `f` for each expression in a function, but not in its elements.
@@ -645,14 +736,21 @@ fn signature(f: &FnDecl) -> FnDecl {
     FnDecl { body: Block { stmts: Vec::new(), span: f.span }, requires: Vec::new(), ensures: Vec::new(), decreases: Vec::new(), ..f.clone() }
 }
 
-/// What an error in `std` says about the source of an `image`, and where that is.
-pub fn of_source(msg: &str, said: &Said) -> Option<(Span, String)> {
-    let (ty, _) = msg.strip_prefix('`')?.split_once(&format!("` does not implement trait `{}`", SOURCE))?;
-    let msg = format!("an `image` takes a path, which is a text, or a `std::ui::Picture`, not `{}`", ty);
+/// What an error in the file `at` of `std` says about the source of an `image` or the numbers of a `slider`, and where that is.
+pub fn of_source(msg: &str, at: &str, said: &Said) -> Option<(Span, String)> {
+    let cast = msg.strip_prefix("cannot cast `").and_then(|t| t.strip_suffix('`')).filter(|_| at.ends_with("std/ui/mod.kr"));
+    let (places, msg) = if let Some(ty) = cast.and_then(|t| t.strip_suffix("` to `f64")) {
+        (&said.amounts, format!("the numbers of a `slider` and a `progress` are an `i64` or an `f64`, not `{}`", ty))
+    } else if let Some(ty) = cast.and_then(|t| t.strip_prefix("f64` to `")) {
+        (&said.slides, format!("a `slider` sends an `i64` or an `f64`, not `{}`", ty))
+    } else {
+        let (ty, _) = msg.strip_prefix('`')?.split_once(&format!("` does not implement trait `{}`", SOURCE))?;
+        (&said.sources, format!("an `image` takes a path, which is a text, or a `std::ui::Picture`, not `{}`", ty))
+    };
     // The checker does not say for which one, so it may be another.
-    let lines: Vec<String> = said.sources.iter().map(|s| s.line.to_string()).collect();
+    let lines: Vec<String> = places.iter().map(|s| s.line.to_string()).collect();
     let msg = if lines.len() == 1 { msg } else { format!("{}; it is one of those in the lines {}", msg, lines.join(", ")) };
-    Some((*said.sources.first()?, msg))
+    Some((*places.first()?, msg))
 }
 
 /// A message of the checker in the words of the program: with the elements it has, not the
@@ -1476,6 +1574,8 @@ impl Lower {
         if let Some(page) = &mut self.looks.page {
             page.elements.insert(el.name);
         }
+        self.has_gauges |= matches!(el.name, "slider" | "progress");
+        self.has_tabs |= matches!(el.name, "tab" | "tabs");
         let within = &Place { within: if matches!(el.name, "menu" | "select") { Within::Menu } else { Within::Element }, ..place.clone() };
         let own = site.nodes;
         site.nodes += 1;
@@ -1500,9 +1600,10 @@ impl Lower {
             if is_entry && !el.properties.contains(&property.as_str()) && !el.events.iter().any(|(p, _)| *p == property) {
                 let has = el.properties.iter().copied().chain(el.events.iter().map(|(p, _)| *p));
                 self.error(here, format!("`{}` has no property `{}`; the system shows it, and it has {}", el.name, property, listed(has)));
-            } else if is_window && matches!(property.as_str(), "label" | "hidden" | "max_width" | "max_height") {
+            } else if is_window && matches!(property.as_str(), "label" | "hidden" | "tip" | "max_width" | "max_height") {
                 let instead = match property.as_str() {
                     "label" => "a screen reader says its title",
+                    "tip" => "give one to an element in it",
                     "hidden" => "it is there as long as the view has it, so put it in an `if`",
                     _ => "the user can make it as large as the screen, or with `resizable = false` not change it",
                 };
@@ -1554,6 +1655,15 @@ impl Lower {
                 lends(&mut value);
                 self.expr(&mut value, place);
                 out.push(run(ask("set_draw", vec![plus("__n", own, here), value], here)));
+            } else if let (true, Some((_, which))) = (matches!(el.name, "slider" | "progress") && el.properties.contains(&property.as_str()), AMOUNTS.iter().find(|a| a.0 == property)) {
+                // An `i64` or an `f64`, which is known once there are types.
+                let constant = is_constant(&value);
+                if !matches!(value.kind, ExprKind::Int(_) | ExprKind::Float(_)) {
+                    self.said.amounts.push(value.span);
+                }
+                self.expr(&mut value, place);
+                let set = run(ask("set_amount", vec![plus("__n", own, here), var(&format!("std::ui::gauge::{}", which), here), value], here));
+                if constant { site.make.push(set) } else { out.push(set) }
             } else if property == "show" && el.properties.contains(&"show") {
                 self.has_ears = true;
                 self.said.properties.push((value.span, property.clone()));
@@ -1567,11 +1677,15 @@ impl Lower {
                 }
                 let node = plus("__n", own, here);
                 let value_of = match *event {
+                    "INPUT_TEXT" | "CHANGE" if el.name == "slider" => Some("slid"),
                     "INPUT_TEXT" => Some("typed"),
                     "CHANGE" => Some("checked_now"),
                     "DROP" => Some("dropped"),
                     _ => None,
                 };
+                if value_of == Some("slid") {
+                    self.said.slides.push(value.span);
+                }
                 let message = self.message(value, value_of, place);
                 let asked = ask("asks", vec![node, var(&format!("std::ui::{}", event), here)], here);
                 let then_block = block(vec![run(ask("answers", vec![message], here))], here);
@@ -1620,6 +1734,7 @@ impl Lower {
                 self.look(&property, value, own, here, out, place);
             } else if el.properties.contains(&property.as_str()) || COMMON.contains(&property.as_str()) {
                 is_named |= property == "label";
+                self.has_tips |= property == "tip";
                 let constant = is_constant(&value);
                 self.expr(&mut value, place);
                 let set = run(ask(&format!("set_{}", property), vec![plus("__n", own, here), value], here));
@@ -1641,12 +1756,12 @@ impl Lower {
             self.error(span, format!("`{}` needs its {}; write `{}(...)`", el.name, first, el.name));
         }
         let needs_name = match el.name {
-            "input" | "textarea" | "checkbox" | "select" | "dialog" => !is_named,
-            "button" => !is_named && !inside.as_ref().is_some_and(has_text),
+            "input" | "textarea" | "checkbox" | "select" | "dialog" | "slider" | "progress" => !is_named,
+            "button" | "tab" => !is_named && !inside.as_ref().is_some_and(has_text),
             _ => false,
         };
         if needs_name {
-            let or = if el.name == "button" { "a `text` in it or " } else { "" };
+            let or = if matches!(el.name, "button" | "tab") { "a `text` in it or " } else { "" };
             self.error(span, format!("`{}` needs {}a `label`, which is what a screen reader says; write `label = \"...\"`", el.name, or));
         }
         if el.name == "canvas" {

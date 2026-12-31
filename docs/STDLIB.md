@@ -568,8 +568,12 @@ text "saved 1 times"
 | `item` | the text | `icon`, `checked`, `disabled`, `shortcut`, `on_click` |
 | `separator` | | a line between items |
 | `canvas` | | `draw`, what is drawn in it, [see below](#drawing). Needs a height; without a `label` a screen reader does not know of it |
+| `slider` | | `value`, `min`, `max`, `step`, `disabled`, `on_input`, `on_change`; needs a `label`. [See below](#sliders-tabs-and-tips) |
+| `progress` | | `value`, `max`; needs a `label`. Without a `value` it moves and says "busy" |
+| `tabs` | | `gap`, `padding`; the `tab`s in it are next to each other, or below each other with `flex_direction = "column"` |
+| `tab` | | `selected`, `disabled`, `on_click`; needs a `text` in it or a `label` |
 
-All that are in the window have [`class`, `style` and the properties of CSS](SPEC.md#classes-and-properties-of-css), such as `width` and `background`. All have `label`, which is what a screen reader says and what tests find them by, and `hidden`. All but `text` are also
+All that are in the window have [`class`, `style` and the properties of CSS](SPEC.md#classes-and-properties-of-css), such as `width` and `background`. All have `label`, which is what a screen reader says and what tests find them by, `hidden`, and `tip`, a few words that are shown when the pointer rests there. All but `text` are also
 useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` for keys that it does not take. A `Key` has a
 `code` and the flags `shift`, `control`, `alt` and `command`. The `KeyCode` is `Text(String)`, `Enter`, `Escape`, `Tab`,
 `Backspace`, `Delete`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown` or `Function(n)`.
@@ -919,7 +923,50 @@ fn main() {
 - **`inbox.copy(text)`** puts a text into the clipboard, and `inbox.paste(|t: String| -> Msg { Msg::Pasted(t) })` gives `update` the one that is there, or `""`. In a page the browser may ask the user
   first. It allows both only for a while after a click or a key.
 - **`std::ui::is_dark()`** and **`std::ui::less_motion()`** say in a view what the user has chosen in the system. CSS has `prefers-color-scheme` and `prefers-reduced-motion` for the same.
-- With a finger on Linux `on_pointer` only gets a tap, since moving it scrolls. In a page a finger on an element with `on_pointer` does not scroll.
+- A finger is the pointer for an element that takes its `Down`, on Linux and in a page. Where nobody takes it, and it is on no `slider`, moving it scrolls.
+
+#### Sliders, tabs and tips
+
+```krait
+mod std;
+use std::ui::Ui;
+
+struct Model { volume: f64, page: i64 }
+enum Msg { Volume(f64), Save(f64), Page(i64) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Volume(x) => { m.volume = x; }
+        Msg::Save(x) => println("saved", x),
+        Msg::Page(i) => { m.page = i; }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        slider(label = "Volume", value = m.volume, max = 1, step = 0.05, on_input = Msg::Volume, on_change = Msg::Save, tip = "How loud it is")
+        tabs(label = "Pages", gap = 4) {
+            for i in 0..3 { tab(selected = m.page == i, on_click = Msg::Page(i)) { text(["Songs", "Albums", "Artists"][i]) } }
+        }
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { volume: 0.3, page: 0 }, update, view);
+    w.slide("Volume", 0.52);                                          // saved 0.500000
+    w.press("Songs", std::ui::key(std::ui::KeyCode::Right));
+    println(w.value("Volume"), w.model.page, w.tip("Volume"));        // 0.5 1 How loud it is
+}
+```
+
+- **`slider`**: `on_input` gets each number while it moves, and `on_change` the last one at the end: what is slow, such as saving, belongs there. The numbers are an `i64` or an `f64`. Without `min`, `max` and `step`
+  it goes from 0 to 100 by 1; `step = 0` allows every number between them. The keys are those of `<input type="range">`: arrows go a step, Page Up and Page Down a tenth of the way, Home and End to the ends.
+  When it is higher than wide, up is more.
+- Its parts have styles of their own in the CSS: `.volume::slider-track`, `::slider-fill`, which a `progress` has too, and `::slider-thumb`. They take `width`, `height`, `background`, `border`, `border-radius`, `box-shadow`, `outline`,
+  `opacity`, `display` and `color`. A state stands before the part: `.volume:hover::slider-thumb { background: white }`.
+- **`tabs`**: the Tab key stops at one `tab`, the selected one, and the arrows, Home and End go to the others and choose them. Which page is shown is up to the `view`: `if m.page == 0 { songs(m) }`. In CSS the selected
+  one is `:checked`.
+- **`tip`** is shown after 0.6 s, below the element or where there is room, and goes with the next click or key. It is for what helps but is not needed: with a finger nobody sees it.
 
 #### Drawing
 
@@ -1033,13 +1080,15 @@ model, give it to the task, and compare it with that in the message.
 |---|---|
 | `open(model, update, view) -> Window` | a window for this model |
 | `open_with(model, inbox, update, view) -> Window`, `w.wait()` | the same for an `update` with an `Inbox`; waits until a task has sent a message, and gives it to `update`. If no task can send one, that is an error (`E_RUNTIME_DEADLOCK`) |
-| `w.click(name)`, `w.click_nth(name, i)` | clicks the button or checkbox with this name, or that at place `i` of several |
+| `w.click(name)`, `w.click_nth(name, i)` | clicks the button, tab or checkbox with this name, or that at place `i` of several |
 | `w.choose(name, item)` | chooses an item of the `select` with this name |
 | `w.choose_menu(path)`, `w.open_menu(name, path)` | chooses an item in the menu bar, such as `"File/Recent/a.txt"`, or in the context menu of the element or text with this name |
 | `w.type_into(name, text)`, `w.submit(name)` | puts a text into an input; presses Enter in it |
+| `w.slide(name, to)` | moves the `slider` with this name to the number that is nearest to `to`, and lets go of it |
+| `w.tip(name) -> String` | the `tip` that is shown when the pointer rests on the element or text with this name, which can be that of one around it, or `""` |
 | `w.press(name, key)` | presses a key while this element has the focus, or none for `""`; an item with this `shortcut` gets it, or else `on_key` |
 | `w.select(from, to)`, `w.select_all()`, `w.selected() -> String` | selects from the start of one `text` to the end of another one, or of the same; `from` and `to` are the whole text, or a part that only one has. Or all of them; and what `cmd+c` would copy |
-| `w.has_text(text) -> bool`, `w.value(name) -> String` | whether a `text` is exactly this; what is in an input, or what a `select` shows |
+| `w.has_text(text) -> bool`, `w.value(name) -> String` | whether a `text` is exactly this; what is in an input, what a `select` shows, or the number of a `slider` |
 | `w.show() -> String` | a line for each element, with what it is and its properties |
 | `w.spoken() -> String` | what a screen reader finds: a line for each element that says something, with its name and state |
 | `w.places() -> String` | a line for each element that is not hidden, with its `x y width height` in the window, in pixels |
@@ -1047,8 +1096,8 @@ model, give it to the task, and compare it with that in the message.
 | `w.resize(width, height)` | another size for the window. The main one has 800 x 600 at first, a `window` what it says |
 | `w.look(name) -> String` | how the one element or text with this name looks in the end, in the words of CSS: `background-color: #2b7fff; color: #ffffff` |
 | `w.looks() -> String` | a line for each element that is not hidden, with its look |
-| `w.hover(name)`, `w.hold(name)`, `w.focus(name)` | moves the pointer over a button, checkbox or input, or for `hover` over any element or text, presses it without letting go, or gives it the focus; `""` ends that. `view` does not run, unless one there has `on_hover` or `on_focus` |
-| `w.drag(name, from, to)` | the left button goes down at `from`, moves to `to` and goes up: `w.drag("Position", (0, 6), (150, 6))`, in pixels from the corner of this element. Some `on_pointer` there has to take it |
+| `w.hover(name)`, `w.hold(name)`, `w.focus(name)` | moves the pointer over a button, tab, checkbox, slider or input, or for `hover` over any element or text, presses it without letting go, or gives it the focus; `""` ends that. `view` does not run, unless one there has `on_hover` or `on_focus` |
+| `w.drag(name, from, to)` | the left button goes down at `from`, moves to `to` and goes up: `w.drag("Position", (0, 6), (150, 6))`, in pixels from the corner of this element. Some `on_pointer` there has to take it, or it is on a `slider` |
 | `w.point(name, pointer) -> bool` | one of these alone, such as `std::ui::pointer(Phase::Down, 10.0, 6.0)`, whose fields say the rest. Returns whether there was a message |
 | `w.copied()`, `w.set_clipboard(text)` | what is in the clipboard, of which each test has its own |
 | `w.drop_on(name, &paths)`, `w.carry_over(name)` | drops files on the element or text with this name, which the innermost `on_drop` gets; has files over it without letting go, and `""` ends that |

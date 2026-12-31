@@ -179,6 +179,10 @@ static void krait_win_item_texts(krait_str name, krait_str value, krait_str plac
     kw_item_text(2, placeholder.ptr, placeholder.len);
 }
 static void krait_win_item_row(int64_t row, int64_t rows) { kw_item_row(row, rows); }
+extern void kw_item_range(double now, double least, double most, double step, bool is_upright), kw_finger(int64_t what);
+static void krait_win_item_tip(krait_str text) { kw_item_text(3, text.ptr, text.len); }
+static void krait_win_item_range(double now, double least, double most, double step, bool is_upright) { kw_item_range(now, least, most, step, is_upright); }
+static void krait_win_finger(int64_t what) { kw_finger(what); }
 static void krait_win_item_marks(int64_t anchor, int64_t caret) { kw_item_marks(anchor, caret); }
 static void krait_win_items_end(int64_t anchor, int64_t caret) { kw_items_end(anchor, caret); }
 static void krait_win_where(bool is_known, int64_t a, int64_t b, int64_t c, int64_t d) { kw_where(is_known, a, b, c, d); }

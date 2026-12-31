@@ -1,0 +1,121 @@
+// `slider`, `progress`, `tabs`, `tab` and `tip`: which numbers a slider can have, what it tells and when, what the keys do, where the Tab key stops, and what a
+// screen reader says. `tests/ui/window/controls` has them once more, in a window and in a page.
+mod std;
+use std::result::Maybe;
+use std::ui::{Key, KeyCode, Phase, Pointer, Ui};
+use std::vec::Vec;
+
+struct Model { x: f64, n: i64, page: i64, gone: bool, open: bool, done: Maybe<i64>, tip: String, from: f64, to: f64, step: f64, is_fixed: bool }
+enum Msg { X(f64), N(i64), Set(f64), Page(i64), Gone(f64), Open, Key, Drag(f64) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::X(x) => { println("x", x); m.x = x; }
+        Msg::N(n) => { println("n", n); if !m.is_fixed { m.n = n; } }
+        Msg::Set(x) => println("set", x),
+        Msg::Page(i) => { println("page", i); m.page = i; }
+        Msg::Gone(x) => { println("gone", x); m.gone = true; }
+        Msg::Open => { println("open"); m.open = !m.open; }
+        Msg::Key => println("key"),
+        Msg::Drag(x) => println("drag", x),
+    }
+}
+
+// A component can have the tabs in it, and any message.
+fn pages<M>(names: &Vec<String>, at: i64, go: fn(i64) -> M) -> Ui<M> {
+    ui { for i in 0..names.len() { tab(selected = i == at, on_click = go(i), disabled = names[i] == "Off", hidden = names[i] == "Away") { text(names[i]) } } }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    let names: Vec<String> = "One Off Away Two Three".split(" ");
+    ui {
+        column(on_key = |k: Key| -> Maybe<Msg> { match k.code { KeyCode::Up | KeyCode::Right | KeyCode::Enter => Maybe::Yes(Msg::Key), _ => Maybe::No } }, tip = m.tip) {
+            slider(label = "X", value = m.x, min = m.from, max = m.to, step = m.step, on_input = Msg::X, on_change = Msg::Set, tip = "What x is", width = 116)
+            slider(label = "N", value = m.n, max = 10, on_change = Msg::N, height = 116, width = 20)
+            slider(label = "Plain")
+            if !m.gone { slider(label = "Once", value = 1, on_input = Msg::Gone, on_change = Msg::Set) }
+            slider(label = "Own", value = 5, max = 10, width = 100, on_pointer = |p: Pointer| -> Maybe<Msg> { Maybe::Yes(Msg::Drag(p.x)) })
+            if let Maybe::Yes(n) = m.done { progress(label = "Copied", value = n, max = 4) } else { progress(label = "Copied") }
+            progress(label = "Half", value = 0.5)
+            tabs(label = "Pages", gap = 4) {
+                pages(&names, m.page, |i: i64| -> Msg { Msg::Page(i) })
+                row { tab(label = "Last", selected = m.page == 9, on_click = Msg::Page(9)) {} }
+            }
+            tabs(label = "Below", flex_direction = "column") { tab(on_click = Msg::Page(0)) { text("Up") } tab(on_click = Msg::Page(1)) { text("Down") } }
+            button(on_click = Msg::Open, label = "Ask")
+            if m.open { dialog(label = "Really?") { button(label = "Sure") } }
+        }
+    }
+}
+
+fn press(w: &mut std::ui::test::Window<Model, Msg>, name: str, code: KeyCode) { w.press(name, std::ui::key(code)); println(name, w.value(name)); }
+
+fn main() {
+    let mut w = std::ui::test::open(Model { x: 0.3, n: 4, page: 0, gone: false, open: false, done: Maybe::No, tip: str_from(""), from: 0.0, to: 1.0, step: 0.1, is_fixed: false }, update, view);
+    w.resize(300, 600);
+    print(w.show());
+    print(w.spoken());
+    println("-- a slider");
+    w.slide("X", 0.72);
+    w.slide("X", 0.7);
+    press(&mut w, "X", KeyCode::Right);
+    press(&mut w, "X", KeyCode::PageDown);
+    press(&mut w, "X", KeyCode::Home);
+    press(&mut w, "X", KeyCode::Left);
+    press(&mut w, "X", KeyCode::End);
+    // Enter means nothing to it, and with Command an arrow is for the program.
+    w.press("X", std::ui::key(KeyCode::Enter));
+    let mut k = std::ui::key(KeyCode::Up);
+    k.command = true;
+    w.press("X", k);
+    w.slide("N", 7);
+    println("-- the pointer");
+    w.point("X", std::ui::pointer(Phase::Down, 8.0, 8.0));
+    w.point("X", std::ui::pointer(Phase::Move, 58.0, 8.0));
+    println("moved to", w.value("X"));
+    w.point("X", std::ui::pointer(Phase::Up, 58.0, 8.0));
+    // It is higher than wide, so up is more. A program that hears only of the end does not know yet.
+    w.point("N", std::ui::pointer(Phase::Down, 10.0, 108.0));
+    w.point("N", std::ui::pointer(Phase::Move, 10.0, 58.0));
+    println("shown", w.value("N"), "known", w.model.n);
+    w.point("N", std::ui::pointer(Phase::Up, 10.0, 58.0));
+    // What the program does not take goes back.
+    w.model.is_fixed = true;
+    w.slide("N", 1);
+    println("still", w.value("N"));
+    // An `on_pointer` that takes the button has it instead.
+    w.drag("Own", (10, 5), (90, 5));
+    println("own", w.value("Own"));
+    println("-- one that goes while the user has it");
+    w.slide("Once", 3);
+    println("-- numbers");
+    for all in [(0.0, 1.0, 0.0), (-1.0, 1.0, 0.25), (0.0, 10.0, 3.0), (5.0, 1.0, 1.0), (0.1, 0.7, 0.2)] {
+        let (from, to, step) = all;
+        w.model.from = from; w.model.to = to; w.model.step = step;
+        w.refresh();
+        w.slide("X", 1000);
+        println("most", w.value("X"));
+        w.slide("X", from + (to - from) * 0.6);
+        println("then", w.value("X"));
+    }
+    println("-- tabs");
+    w.click("Two");
+    w.press("Two", std::ui::key(KeyCode::Right));
+    w.press("Three", std::ui::key(KeyCode::Right));
+    w.press("Last", std::ui::key(KeyCode::Right));
+    w.press("One", std::ui::key(KeyCode::Left));
+    w.press("Last", std::ui::key(KeyCode::Home));
+    w.press("One", std::ui::key(KeyCode::Up));
+    w.press("Up", std::ui::key(KeyCode::Down));
+    w.press("Down", std::ui::key(KeyCode::Right));
+    println("-- tips");
+    println(w.tip("X"), "|", w.tip("N"), "|");
+    w.model.tip = str_from("All of it");
+    w.model.done = Maybe::Yes(3);
+    w.refresh();
+    println(w.tip("X"), "|", w.tip("Two"), "|", w.tip("Copied"));
+    print(w.spoken());
+    // What is around a dialog is behind it.
+    w.click("Ask");
+    println("in a dialog:", std::json::quote(w.tip("Sure")));
+}

@@ -27,6 +27,8 @@ pub struct Looks {
     pub fonts: Vec<(String, bool)>,
     /// Whether it draws in a `canvas`, which needs `runtime/web_canvas.js`.
     pub has_canvas: bool,
+    /// Whether it needs [`CONTROLS`].
+    pub has_controls: bool,
 }
 
 thread_local! {
@@ -54,6 +56,9 @@ const CANVAS: &str = include_str!("../runtime/web_canvas.js");
 const NET: &str = include_str!("../runtime/web_net.js");
 const STORE: &str = include_str!("../runtime/web_store.js");
 const CSS: &str = include_str!("../runtime/web.css");
+/// What `slider`, `progress`, `tabs` and a `tip` need, and how they start.
+const CONTROLS: &str = include_str!("../runtime/web_controls.js");
+const CONTROLS_CSS: &str = include_str!("../runtime/web_controls.css");
 
 /// Writes the folder `out` for the program with this C.
 pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Result<(), String> {
@@ -77,7 +82,7 @@ pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Resu
         }
     }
     let script = script(&looks, &images, &wasm, c.contains("\nstatic void krait_page_open("), c.contains("\nstatic krait_net* krait_net_page(void)"), c.contains("\nstatic krait_string krait_store_read("));
-    let css = small_css(CSS) + &looks.css;
+    let css = small_css(CSS) + &if looks.has_controls { small_css(CONTROLS_CSS) } else { String::new() } + &looks.css;
     put(&folder.join("app.js"), script.as_bytes())?;
     put(&folder.join("app.css"), css.as_bytes())?;
     // The last one, because it names the others.
@@ -139,10 +144,11 @@ fn script(looks: &Looks, images: &[(&str, String)], wasm: &str, has_ui: bool, ha
     let choices = looks.choices.iter().map(|(id, pairs)| format!("{}:{}", id, list(pairs.iter().map(|(n, v)| pair(n, v)).collect()))).collect::<Vec<_>>();
     out += &small_js(UI);
     let canvas = if looks.has_canvas { out += &small_js(CANVAS); ",canvas:drawing" } else { "" };
+    let controls = if looks.has_controls { out += &small_js(CONTROLS); ",controls" } else { "" };
     out + &format!(
-        "start(fetch(new URL(\"app.wasm?v={}\",import.meta.url)),page({{absolute:{},placed:{},choices:{{{}}},icons:{},images:{{{}}},keys:{}{}}}){})\n",
+        "start(fetch(new URL(\"app.wasm?v={}\",import.meta.url)),page({{absolute:{},placed:{},choices:{{{}}},icons:{},images:{{{}}},keys:{}{}{}}}){})\n",
         wasm, list(looks.absolute.iter().map(|c| text(c)).collect()), list(looks.placed.iter().map(|c| text(c)).collect()), choices.join(","), list(looks.icons.iter().map(|(size, inside)| pair(size, inside)).collect()),
-        images.iter().map(|(path, mark)| format!("{}:{}", text(path), text(mark))).collect::<Vec<_>>().join(","), looks.has_keys, canvas, more
+        images.iter().map(|(path, mark)| format!("{}:{}", text(path), text(mark))).collect::<Vec<_>>().join(","), looks.has_keys, canvas, controls, more
     )
 }
 

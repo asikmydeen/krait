@@ -1,0 +1,110 @@
+// A slider that a mouse, keys and a finger move, one of those with a look of its own, one that goes up, bars, tabs, and the words of a `tip`. Prints each
+// message. `events.txt` plays it in a window, and with `test` it does the same to a window for tests. tests/web/ui.py plays it in a page. All of them have to
+// print `events_expected.txt`. `touch.txt` is for a finger, on Linux and in a page.
+mod std;
+use std::result::Maybe;
+use std::ui::{Inbox, Key, KeyCode, Phase, Pointer, Scroll, Ui};
+
+struct Model { volume: f64, count: i64, height: f64, inside: f64, page: i64, is_locked: bool, is_scrolled: bool }
+
+enum Msg { Volume(f64), Set(f64), Count(i64), Height(f64), Inside(f64), Page(i64), Lock, Focus(bool), Pad(Pointer), Went(Scroll) }
+
+fn short(x: f64) -> String { float_to_str(x, 2) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Volume(x) => { println("volume", short(x)); m.volume = x; }
+        Msg::Set(x) => println("set", short(x)),
+        Msg::Count(n) => { println("count", n); m.count = n; }
+        // What the program does not want does not stay.
+        Msg::Height(x) => { println("height", short(x)); m.height = min(x, 150.0); }
+        Msg::Inside(x) => { println("inside", short(x)); m.inside = x; }
+        Msg::Page(i) => { println("page", i); m.page = i; }
+        Msg::Lock => { m.is_locked = !m.is_locked; println("locked", m.is_locked); }
+        Msg::Focus(has) => println("tabs", if has { "have the focus" } else { "lost the focus" }),
+        Msg::Pad(p) => println("pad", match p.phase { Phase::Down => "down", Phase::Move => "move", Phase::Up => "up", Phase::Cancel => "cancel" }, short(p.x), short(p.y)),
+        Msg::Went(s) => { if !m.is_scrolled { println("page is scrolled"); } m.is_scrolled = true; }
+    }
+}
+
+fn keys(k: Key) -> Maybe<Msg> { match k.code { KeyCode::Function(n) => if n == 2 { Maybe::Yes(Msg::Lock) } else { Maybe::No }, _ => Maybe::No } }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        row(width = 500, height = 400, align_items = "flex-start", on_key = keys) {
+            column(width = 300, height = 400, align_items = "flex-start") {
+                slider(label = "Volume", value = m.volume, max = 1.0, step = 0.1, on_input = Msg::Volume, on_change = Msg::Set, disabled = m.is_locked, tip = "How loud it is", width = 216, height = 40)
+                slider(label = "Count", value = m.count, min = -5, max = 5, on_change = Msg::Count, class = "thick", width = 220, height = 40)
+                slider(label = "Fixed", value = 50, disabled = true, width = 216, height = 40)
+                progress(label = "Copied", value = m.count + 5, max = 10, width = 216, height = 8, margin_top = 6)
+                progress(label = "Busy", width = 216, height = 8, margin_top = 12, margin_bottom = 6)
+                tabs(label = "Pages", on_focus = Msg::Focus) {
+                    for i in 0..4 { tab(selected = m.page == i, on_click = Msg::Page(i), disabled = i == 2, class = "tab", tip = if i == 1 { "The second page, with words that need more than one line of a tip, since they go on and on" } else { "" }) { text(["One", "Two", "Three", "Four"][i], font_size = 14) } }
+                }
+                button(label = "Next", width = 60, height = 40)
+                scroll(label = "Page", width = 216, height = 130, on_scroll = Msg::Went) {
+                    slider(label = "Inside", value = m.inside, on_input = Msg::Inside, width = 216, height = 40)
+                    row(label = "Pad", width = 216, height = 40, background = "#bae6fd", on_pointer = |p: Pointer| -> Maybe<Msg> { Maybe::Yes(Msg::Pad(p)) }) {}
+                    row(label = "Rest", width = 216, height = 600, background = "#e2e8f0") {}
+                }
+            }
+            slider(label = "Height", value = m.height, max = 200, step = 10, on_input = Msg::Height, width = 40, height = 216)
+        }
+    }
+}
+
+fn start() -> Model { Model { volume: 0.3, count: 2, height: 50.0, inside: 0.0, page: 0, is_locked: false, is_scrolled: false } }
+
+fn at(phase: Phase, x: f64, y: f64) -> Pointer { std::ui::pointer(phase, x, y) }
+
+fn test() {
+    let mut w = std::ui::test::open(start(), update, view);
+    w.resize(500, 400);
+    // On the thumb a press alone moves nothing.
+    w.point("Volume", at(Phase::Down, 68.0, 20.0));
+    w.point("Volume", at(Phase::Move, 108.0, 22.0));
+    w.point("Volume", at(Phase::Move, 148.0, 20.0));
+    w.point("Volume", at(Phase::Up, 148.0, 20.0));
+    w.point("Volume", at(Phase::Down, 28.0, 20.0));
+    w.point("Volume", at(Phase::Up, 28.0, 20.0));
+    for k in [KeyCode::Right, KeyCode::Up, KeyCode::Left, KeyCode::Down, KeyCode::PageUp, KeyCode::PageDown, KeyCode::End, KeyCode::End, KeyCode::Home] { w.press("Volume", std::ui::key(k)); }
+    // One that hears only of the end.
+    w.point("Count", at(Phase::Down, 30.0, 20.0));
+    w.point("Count", at(Phase::Move, 70.0, 20.0));
+    assert(w.value("Count") == "-2", w.value("Count"));
+    w.point("Count", at(Phase::Up, 70.0, 20.0));
+    for k in [KeyCode::Right] { w.press("Count", std::ui::key(k)); }
+    // Up is more, and so far away is as much as there is.
+    w.point("Height", at(Phase::Down, 20.0, 108.0));
+    w.point("Height", at(Phase::Move, 20.0, -500.0));
+    w.point("Height", at(Phase::Up, 20.0, -500.0));
+    assert(w.value("Height") == "150", w.value("Height"));
+    for k in [KeyCode::Up, KeyCode::Down, KeyCode::Home] { w.press("Height", std::ui::key(k)); }
+    // It is taken away while the user has it.
+    w.point("Volume", at(Phase::Down, 8.0, 20.0));
+    w.point("Volume", at(Phase::Move, 58.0, 20.0));
+    w.press("", std::ui::key(KeyCode::Function(2)));
+    w.press("", std::ui::key(KeyCode::Function(2)));
+    // Tabs.
+    w.focus("Two");
+    w.click("Two");
+    for k in [KeyCode::Right] { w.press("Two", std::ui::key(k)); }
+    for k in [KeyCode::Right] { w.press("Four", std::ui::key(k)); }
+    for k in [KeyCode::Left] { w.press("One", std::ui::key(k)); }
+    for k in [KeyCode::Home] { w.press("Four", std::ui::key(k)); }
+    for k in [KeyCode::End, KeyCode::Down] { w.press("One", std::ui::key(k)); }
+    w.focus("Next");
+    w.focus("Four");
+    w.focus("");
+    assert(w.tip("Volume") == "How loud it is" && w.tip("One") == "", w.tip("Volume"));
+    println("closed");
+}
+
+fn main() {
+    if arg_count() > 1 && arg(1) == "test" { test(); return; }
+    let mut o = std::ui::options("Controls");
+    o.width = 500;
+    o.height = 400;
+    std::ui::run_as(o, start(), Inbox::new<Msg>(), |m: &mut Model, msg: Msg, inbox: &Inbox<Msg>| { update(m, msg); }, view);
+    println("closed");
+}

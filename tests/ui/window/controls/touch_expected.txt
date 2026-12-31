@@ -1,0 +1,8 @@
+inside 25.00
+inside 50.00
+inside 10.00
+pad down 50.00 20.00
+pad move 60.00 60.00
+pad up 60.00 60.00
+page is scrolled
+closed

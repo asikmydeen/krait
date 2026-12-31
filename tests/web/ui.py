@@ -32,7 +32,7 @@ import remake
 
 # Functions for the page: what is there, as `show` and `places` of `std/ui/test.kr` write it.
 HELP = r"""
-window.kinds = { 2: "column", 3: "row", 4: "text", 5: "button", 6: "input", 7: "checkbox", 8: "grid", 9: "stack", 10: "scroll", 11: "list", 12: "icon", 13: "image", 14: "textarea", 15: "select", 17: "menu", 18: "item", 19: "separator", 20: "dialog", 30: "canvas" }
+window.kinds = { 2: "column", 3: "row", 4: "text", 5: "button", 6: "input", 7: "checkbox", 8: "grid", 9: "stack", 10: "scroll", 11: "list", 12: "icon", 13: "image", 14: "textarea", 15: "select", 17: "menu", 18: "item", 19: "separator", 20: "dialog", 24: "slider", 25: "progress", 26: "tabs", 27: "tab", 30: "canvas" }
 window.kids = e => [...e.children].flatMap(c => c.$n === undefined ? kids(c) : [c])
 window.label = e => e.getAttribute("aria-label") || (e.$k == 13 ? e.alt : e.$k == 17 ? e.label : "")
 window.show = () => { let out = []
@@ -428,10 +428,10 @@ CLOCK = """
 window.time=1000; const real=requestAnimationFrame; window.requestAnimationFrame=f=>real(()=>f(window.time))
 window.frames=n=>new Promise(r=>{ const next=()=>n--?real(next):r(); next() })
 """
-KEYS = {"2": "Escape", "102": "F2", "103": "F3", "104": "F4", "106": "F6"}
+KEYS = {"2": "Escape", "3": "Tab", "6": "ArrowUp", "7": "ArrowDown", "8": "ArrowLeft", "9": "ArrowRight", "10": "Home", "11": "End", "12": "PageUp", "13": "PageDown", "102": "F2", "103": "F3", "104": "F4", "106": "F6"}
 
 
-def played(chrome, name, program, size, args, tmp, play=None):
+def played(chrome, name, program, size, args, tmp, play=None, touches=False):
     """A program of `tests/ui/window`, which is played as its window is, and has to print the same. Returns its pictures."""
     play = play or os.path.splitext(program)[0]
     folder = os.path.join(tmp, name)
@@ -442,9 +442,10 @@ def played(chrome, name, program, size, args, tmp, play=None):
     chrome.call("Browser.grantPermissions", origin=url.rstrip("/"), permissions=["clipboardReadWrite", "clipboardSanitizedWrite"])
     p = open_page(chrome, url, size, before=CLOCK, has_font=False)
     p.js("document.fonts.ready.then(() => frames(4))")
-    shots = []
+    if touches:
+        p.call("Emulation.setTouchEmulationEnabled", enabled=True)
     look = {"prefers-color-scheme": "light", "prefers-reduced-motion": "no-preference"}
-    held = [None]
+    held, finger, shots = [None], [None], []
 
     def button(kind, x, y, name, clicks, mods):
         p.mouse(kind, x, y, button=name, clickCount=clicks, modifiers=mods)
@@ -466,7 +467,12 @@ def played(chrome, name, program, size, args, tmp, play=None):
             for kind in ("mousePressed", "mouseReleased"):
                 button(kind, *at, "left", int(rest[2]) if what == "clicks" else 1, 0)
         elif what == "key":
-            p.key(KEYS[rest[0]])
+            p.key(KEYS[rest[0]], SHIFT if rest[1:] == ["1"] else 0)
+        elif what == "finger":
+            # It goes down, or moves, and without a place it goes up.
+            kind = "touchEnd" if not at else "touchMove" if finger[0] else "touchStart"
+            p.call("Input.dispatchTouchEvent", type=kind, touchPoints=[{"x": at[0], "y": at[1]}] if at else [])
+            finger[0] = at
         elif what == "answer":
             p.wait("document.querySelector('.q')")
             p.js("console.log('asks '+document.querySelector('.q p').textContent)")
@@ -479,7 +485,7 @@ def played(chrome, name, program, size, args, tmp, play=None):
             look["prefers-reduced-motion" if what == "calm" else "prefers-color-scheme"] = "reduce" if what == "calm" else what
             p.call("Emulation.setEmulatedMedia", features=[{"name": k, "value": v} for k, v in look.items()])
         elif what == "shot":
-            shots.append(os.path.join(tmp, name + rest[0]))
+            shots.append(os.path.join(args.pictures or tmp, name + "-" + rest[0] + ("" if rest[0].endswith(".png") else ".png")))
             p.picture(shots[-1])
         elif what == "wait" and int(rest[0]) > 200:
             time.sleep(int(rest[0]) / 1000)
@@ -502,8 +508,25 @@ def heard(chrome, args, tmp):
 def drawn(chrome, args, tmp):
     """What a program draws by itself: `canvas.py` looks at a page as at a window."""
     shots = played(chrome, "canvas", os.path.join(ROOT, "tests/ui/window/canvas.kr"), (900, 640), args, tmp)
-    looked = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tests/ui/window/canvas.py"), *shots], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    check("pictures of a canvas", looked.returncode and looked.stdout.decode())
+    looked_at("pictures of a canvas", "canvas.py", shots)
+
+
+def moved(chrome, args, tmp):
+    """Sliders, tabs and tips, with a mouse and keys: `controls.py` looks at a page as at a window."""
+    folder = os.path.join(ROOT, "tests/ui/window/controls")
+    shots = played(chrome, "controls", os.path.join(folder, "main.kr"), (500, 400), args, tmp, os.path.join(folder, "events"))
+    looked_at("pictures of controls", "controls/controls.py", shots)
+
+
+def touched(chrome, args, tmp):
+    """The same with a finger."""
+    folder = os.path.join(ROOT, "tests/ui/window/controls")
+    played(chrome, "touch", os.path.join(folder, "main.kr"), (500, 400), args, tmp, os.path.join(folder, "touch"), touches=True)
+
+
+def looked_at(what, script, shots):
+    looked = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tests/ui/window", script), *shots], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    check(what, looked.returncode and looked.stdout.decode())
 
 
 def written(chrome, args, tmp):
@@ -649,7 +672,7 @@ def main():
             if args.measure:
                 return measure(chrome, args, tmp)
             refused(args, tmp)
-            for name, of in [("pointer", heard), ("canvas", drawn), ("fonts", written)]:
+            for name, of in [("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched)]:
                 if not args.only or args.only == name:
                     of(chrome, args, tmp)
             for name, folder, steps, size in [("tasks", "examples/ui/tasks", TASKS, (900, 640)), ("covers", "examples/ui/covers", COVERS, (860, 560)), ("all", "tests/web/ui", ALL, (800, 600))]:

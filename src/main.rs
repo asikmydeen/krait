@@ -1637,7 +1637,7 @@ fn lowered<T>(file: &str, mut program: ast::Program, graph: &registry::graph::Gr
     then(program).map_err(|mut errors| {
         if has_ui {
             errors.iter_mut().for_each(|e| {
-                if let Some((span, msg)) = ui::of_source(&e.msg, &said) {
+                if let Some((span, msg)) = ui::of_source(&e.msg, &e.file, &said) {
                     (e.file, e.line, e.col, e.msg) = (span.file_name(file), span.line, span.col, msg);
                 }
                 e.msg = ui::plain(&e.msg, &said, |span| span.line == e.line && span.col == e.col && span.file_name(file) == e.file);

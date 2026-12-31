@@ -1,0 +1,323 @@
+//! `slider` and `progress`: a number between two others. The window, a page and a test say where the pointer is or which key was pressed, and this
+//! says which number that is, so that all three tell a program the same. It also knows where the parts are and how they look.
+//!
+//! What the user does with a slider belongs to the window until it is over: a program that hears only of the end sees the thumb go with the pointer all the same.
+
+use std::result::Maybe;
+use std::ui::Frame;
+use std::ui::style::Look;
+use std::vec::Vec;
+
+// Which of the numbers `set` is about.
+const VALUE: i64 = 0;
+const MIN: i64 = 1;
+const MAX: i64 = 2;
+const STEP: i64 = 3;
+
+// The parts, in the order in which they are drawn. A `progress` has no thumb.
+const TRACK: i64 = 0;
+const FILL: i64 = 1;
+const THUMB: i64 = 2;
+
+const PIXEL: i64 = 64;
+/// How large a thumb is that no CSS says something about, how thick the track of a slider, and how long a `progress` takes from one side to the other, in microseconds.
+const ROUND: i64 = 16 * PIXEL;
+const THIN: i64 = 4 * PIXEL;
+const SWING: i64 = 1600000;
+
+struct Gauge {
+    node: i64,
+    value: f64,
+    least: f64,
+    most: f64,
+    /// 0 for any number between them.
+    step: f64,
+    /// A `progress` without a `value`.
+    is_busy: bool,
+    /// Where the user has it, whether that is shown, and whether `on_change` has still to be told.
+    to: f64,
+    is_moved: bool,
+    is_owed: bool,
+    /// Of each part: its look and its style, by their numbers in the frame.
+    looks: [i64; 3],
+    styles: [i64; 3],
+}
+
+/// For a program that has neither, `src/ui.rs` puts `false` here and into `is_gauge` and `is_held`, and leaves out what is only done then.
+fn is_used() -> bool { true }
+
+/// Whether the pointer has a slider of this window until the button goes up.
+fn is_held<M>(f: &Frame<M>) -> bool { f.sliding >= 0 && f.is_here(f.sliding) }
+
+fn is_gauge(kind: i64) -> bool { kind == std::ui::SLIDER || kind == std::ui::PROGRESS }
+
+/// `n` is one, and starts anew. `total` of it is its place among all.
+fn add<M>(f: &mut Frame<M>, n: i64) {
+    let is_slider = f.kind[n] == std::ui::SLIDER;
+    f.total[n] = f.gauges.len();
+    f.gauges.push(Gauge { node: n, value: 0.0, least: 0.0, most: if is_slider { 100.0 } else { 1.0 }, step: if is_slider { 1.0 } else { 0.0 }, is_busy: !is_slider, to: 0.0, is_moved: false, is_owed: false, looks: [0; 3], styles: [0; 3] });
+}
+
+fn remove<M>(f: &mut Frame<M>, n: i64) {
+    let i = f.total[n];
+    let last = f.gauges.pop();
+    if i < f.gauges.len() { f.total[last.node] = i; f.gauges[i] = last; }
+    if f.sliding == n { f.sliding = -1; }
+    f.total[n] = 0;
+}
+
+/// Returns whether it is another number than before.
+fn set<M>(f: &mut Frame<M>, n: i64, which: i64, number: f64) -> bool {
+    // What is no number is as little as possible.
+    let x = if number == number { number } else { -1e300 };
+    let i = f.total[n];
+    let was = match which { 0 => f.gauges[i].value, 1 => f.gauges[i].least, 2 => f.gauges[i].most, _ => f.gauges[i].step };
+    let is_new = was != x || which == VALUE && f.gauges[i].is_busy;
+    match which { 0 => { f.gauges[i].value = x; f.gauges[i].is_busy = false; } 1 => { f.gauges[i].least = x; } 2 => { f.gauges[i].most = x; } _ => { f.gauges[i].step = x; } }
+    is_new
+}
+
+fn whole(x: f64) -> f64 { floor(x + 0.5) }
+
+fn is_whole(x: f64) -> bool { let by = x - whole(x); max(by, -by) < 0.000001 }
+
+impl Gauge {
+    fn top(&self) -> f64 { max(self.most, self.least) }
+
+    /// The number that is nearest to `x` of those that it can have: by steps from the least on, as with `<input type="range">`.
+    fn nearest(&self, x: f64) -> f64 {
+        let within = min(max(x, self.least), self.top());
+        if self.step <= 0.0 { return within; }
+        let steps = min(whole((within - self.least) / self.step), floor((self.top() - self.least) / self.step + 0.000001));
+        // Three steps of 0.1 are 0.3, which 3.0 * 0.1 is not.
+        let mut by = 1.0;
+        for i in 0..10 {
+            if is_whole(self.step * by) && is_whole(self.least * by) { return (whole(self.least * by) + steps * whole(self.step * by)) / by; }
+            by *= 10.0;
+        }
+        self.least + steps * self.step
+    }
+
+    /// What it shows.
+    fn shown(&self) -> f64 { if self.is_moved { self.to } else { self.nearest(self.value) } }
+
+    /// How much of the way that is, from 0 to 1.
+    fn part(&self) -> f64 { let room = self.top() - self.least; if room > 0.0 { (self.shown() - self.least) / room } else { 0.0 } }
+
+    /// Where a key takes it, or `No` for one that means nothing here. The keys have the numbers of `KeyCode`, from 1 on. Page Up goes a tenth of the way.
+    fn by_key(&self, code: i64) -> Maybe<f64> {
+        let room = self.top() - self.least;
+        let step = if self.step > 0.0 { self.step } else { room / 100.0 };
+        let far = max(room / 10.0, step);
+        let now = self.shown();
+        match code {
+            6 | 9 => Maybe::Yes(now + step),
+            7 | 8 => Maybe::Yes(now - step),
+            10 => Maybe::Yes(self.least),
+            11 => Maybe::Yes(self.top()),
+            12 => Maybe::Yes(now + far),
+            13 => Maybe::Yes(now - far),
+            _ => Maybe::No,
+        }
+    }
+}
+
+/// For a screen reader: the number, between which it is, and how far a key takes it. One that is busy has four times 0.
+fn range<M>(f: &Frame<M>, n: i64) -> [f64; 4] {
+    let i = f.total[n];
+    if f.gauges[i].is_busy { return [0.0; 4]; }
+    let room = f.gauges[i].top() - f.gauges[i].least;
+    [f.gauges[i].shown(), f.gauges[i].least, f.gauges[i].top(), if f.gauges[i].step > 0.0 { f.gauges[i].step } else { room / 100.0 }]
+}
+
+/// The same for a page, which has the step as the program says it.
+fn written_out<M>(f: &Frame<M>, n: i64) -> [f64; 4] {
+    let i = f.total[n];
+    [f.gauges[i].shown(), f.gauges[i].least, f.gauges[i].top(), f.gauges[i].step]
+}
+
+/// What `show` of a test prints: what the program says, whatever the user does with it at the moment.
+fn said<M>(f: &Frame<M>, n: i64) -> String {
+    let i = f.total[n];
+    let short = std::ui::test::short;
+    if f.gauges[i].is_busy { return str_from(" busy"); }
+    let value = short(f.gauges[i].nearest(f.gauges[i].value));
+    if f.kind[n] == std::ui::PROGRESS { return format(" value={} max={}", [value, short(f.gauges[i].most)]); }
+    format(" value={} min={} max={} step={}", [value, short(f.gauges[i].least), short(f.gauges[i].most), short(f.gauges[i].step)])
+}
+
+/// The same as a text, for tests.
+fn written(range: &[f64; 4]) -> String {
+    let short = std::ui::test::short;
+    if range[1] == range[2] { str_from(" busy") } else { format(" value={} from {} to {}", [short(range[0]), short(range[1]), short(range[2])]) }
+}
+
+// --- what the user does ------------------------------------------------------
+
+/// The user has `n` at the number that is nearest to `x`. Returns whether that is another one than before, so that `on_input` has to be told.
+fn move_to<M>(f: &mut Frame<M>, n: i64, x: f64) -> bool {
+    let i = f.total[n];
+    let to = f.gauges[i].nearest(x);
+    if to == (if f.gauges[i].is_owed { f.gauges[i].to } else { f.gauges[i].shown() }) { return false; }
+    f.gauges[i].to = to;
+    f.gauges[i].is_moved = true;
+    f.gauges[i].is_owed = true;
+    f.slid = to;
+    true
+}
+
+/// Whether `n` is still the slider that had this number. The program can have taken it away.
+fn is_there<M>(f: &Frame<M>, n: i64, id: i64) -> bool { n >= 0 && f.kind[n] == std::ui::SLIDER && f.id_of(n) == id && f.total[n] < f.gauges.len() && f.gauges[f.total[n]].node == n }
+
+/// The program has a message for that, so from now on its model says what is shown.
+fn heard<M>(f: &mut Frame<M>, n: i64) { let i = f.total[n]; f.gauges[i].is_moved = false; }
+
+/// The user lets go of `n`. Returns whether `on_change` has to be told.
+fn finish<M>(f: &mut Frame<M>, n: i64) -> bool {
+    let i = f.total[n];
+    let is_owed = f.gauges[i].is_owed;
+    f.slid = f.gauges[i].to;
+    f.gauges[i].is_owed = false;
+    f.gauges[i].is_moved = false;
+    is_owed
+}
+
+/// Whether the slider that the pointer has cannot be used any more.
+fn is_lost<M>(f: &Frame<M>) -> bool { let n = f.sliding; n >= 0 && (!is_there(f, n, f.sliding_id) || f.is_disabled[n] || !f.is_usable(n)) }
+
+/// The number at a place in `n`, whose inside begins at 0, 0 and is `w` x `h` large. The middle of the thumb goes there.
+fn number_at<M>(f: &Frame<M>, n: i64, x: i64, y: i64, w: i64, h: i64) -> f64 {
+    let i = f.total[n];
+    let is_upright = h > w;
+    let thumb = across(f, i, THUMB, if is_upright { 1 } else { 0 }, if is_upright { h } else { w }, ROUND);
+    let room = max((if is_upright { h } else { w }) - thumb, 0);
+    let at = max(min((if is_upright { h - y } else { x }) - thumb / 2, room), 0);
+    f.gauges[i].least + (if room > 0 { at as f64 / room as f64 } else { 0.0 }) * (f.gauges[i].top() - f.gauges[i].least)
+}
+
+/// Whether the thumb is at this place, so that a press there moves nothing yet.
+fn is_on_thumb<M>(f: &Frame<M>, n: i64, x: i64, y: i64, w: i64, h: i64) -> bool {
+    let t = places(f, n, w, h)[THUMB];
+    x >= t[0] && x < t[0] + t[2] && y >= t[1] && y < t[1] + t[3]
+}
+
+// --- how it looks ------------------------------------------------------------
+
+/// How large a part is in one direction, of `whole`: what the CSS says, or `other`.
+fn across<M>(f: &Frame<M>, i: i64, part: i64, axis: i64, whole: i64, other: i64) -> i64 {
+    let s = f.gauges[i].styles[part];
+    if f.boxes.styles[s].size[axis].kind == std::ui::layout::AUTO { other } else { max(std::ui::layout::given(&f.boxes.styles[s].size[axis], whole), 0) }
+}
+
+/// Where the parts are in `n`, each with its place and size.
+fn places<M>(f: &Frame<M>, n: i64, w: i64, h: i64) -> [[i64; 4]; 3] {
+    let i = f.total[n];
+    let is_upright = h > w;
+    let is_slider = f.kind[n] == std::ui::SLIDER;
+    let (along, thick) = if is_upright { (1, 0) } else { (0, 1) };
+    let size = [w, h];
+    let mut out = [[0; 4]; 3];
+    // The track first: `[place, size]` for each direction.
+    let mut track = [0; 2];
+    track[along] = across(f, i, TRACK, along, size[along], size[along]);
+    track[thick] = across(f, i, TRACK, thick, size[thick], if is_slider { THIN } else { size[thick] });
+    for k in 0..2 { out[TRACK][k] = (size[k] - track[k]) / 2; out[TRACK][k + 2] = track[k]; }
+    let mut thumb = [0; 2];
+    if is_slider { for k in 0..2 { thumb[k] = across(f, i, THUMB, k, size[k], ROUND); } }
+    let room = max((if is_slider { size[along] } else { track[along] }) - thumb[along], 0);
+    let mut from = 0;
+    let mut long = (room as f64 * f.gauges[i].part() + 0.5) as i64;
+    if is_slider {
+        out[THUMB][along] = if is_upright { room - long } else { long };
+        out[THUMB][thick] = (size[thick] - thumb[thick]) / 2;
+        out[THUMB][2] = thumb[0];
+        out[THUMB][3] = thumb[1];
+        long += thumb[along] / 2;
+    } else if f.gauges[i].is_busy {
+        long = room * 2 / 5;
+        from = ((room - long) as f64 * swing(f) + 0.5) as i64;
+    }
+    let start = if is_slider { 0 } else { out[TRACK][along] };
+    let wide = across(f, i, FILL, thick, size[thick], track[thick]);
+    out[FILL][along] = if is_upright { start + (if is_slider { size[along] } else { track[along] }) - from - long } else { start + from };
+    out[FILL][along + 2] = long;
+    out[FILL][thick] = (size[thick] - wide) / 2;
+    out[FILL][thick + 2] = wide;
+    out
+}
+
+/// Where a `progress` without a value is now on its way there and back, from 0 to 1. It stands in the middle for who wants less motion.
+fn swing<M>(f: &Frame<M>) -> f64 {
+    if f.less_motion() { return 0.5; }
+    let t = (f.now % (2 * SWING)) as f64 / SWING as f64;
+    std::ui::motion::eased(&std::ui::style::Ease { kind: std::ui::style::CUBIC, x1: 0.42, y1: 0.0, x2: 0.58, y2: 1.0, points: Vec::new() }, if t > 1.0 { 2.0 - t } else { t })
+}
+
+/// Whether one of those in this window can be seen, so that the next frame is another one.
+fn is_moving<M>(f: &Frame<M>) -> bool {
+    if f.less_motion() { return false; }
+    for i in 0..f.gauges.len() { if f.gauges[i].is_busy && f.is_here(f.gauges[i].node) && std::ui::pointer::can_be_seen(f, f.gauges[i].node) { return true; } }
+    false
+}
+
+/// Finds the look and the style of each part: how it starts, and then what the classes say for `::slider-track` and so on. An element that is gone by now has no numbers any more.
+fn dress<M>(f: &mut Frame<M>, n: i64) {
+    let i = f.total[n];
+    if i >= f.gauges.len() || f.gauges[i].node != n { return; }
+    let states = f.states_of(n);
+    let width = f.width * PIXEL;
+    let height = f.height * PIXEL;
+    let color = f.fonts[f.font_of[n]].color;
+    for part in 0..(if f.kind[n] == std::ui::SLIDER { 3 } else { 2 }) {
+        // First that of `class`, then that of `style`: a row for layout, and one for drawing.
+        let mut rows = [0; 4];
+        let ids = [f.table.part_of(f.class[n], part), f.table.part_of(f.style[n], part)];
+        for k in 0..2 {
+            if ids[k] == 0 { continue; }
+            let at = f.table.at(ids[k], states, width);
+            rows[k] = f.table.classes[ids[k]].rows[at];
+            rows[k + 2] = f.table.classes[ids[k]].rows[at + 2];
+        }
+        let start = states & (std::ui::style::FOCUS | std::ui::style::ACTIVE | std::ui::style::DARK);
+        let look_key = (PARTS + part * 2048 + start, rows[2], rows[3], 0, f.sized(), color);
+        let mut look = f.look_ids.get_or(look_key, -1);
+        if look < 0 {
+            let mut l = start_look(part, start, color);
+            l.apply(&f.table.look[rows[2]], color, width, height);
+            l.apply(&f.table.look[rows[3]], color, width, height);
+            look = f.looks.len();
+            f.looks.push(l);
+            f.look_ids.insert(look_key, look);
+        }
+        f.gauges[i].looks[part] = look;
+        let style_key = (PARTS + part, 0, 0, 0, rows[0], rows[1], 0, f.sized(), 0);
+        let mut style = f.style_ids.get_or(style_key, -1);
+        if style < 0 {
+            let mut z = std::ui::layout::style();
+            let is_there = std::ui::style::apply_layout(&mut z, &f.table.layout[rows[0]], width, height, true);
+            f.is_there.push(std::ui::style::apply_layout(&mut z, &f.table.layout[rows[1]], width, height, is_there));
+            style = f.boxes.styles.len();
+            f.boxes.styles.push(z);
+            f.style_ids.insert(style_key, style);
+        }
+        f.gauges[i].styles[part] = style;
+    }
+}
+
+/// No element has a key as high as this for its look or its style.
+const PARTS: i64 = 1000000000;
+
+/// The same as in `runtime/web.css`.
+fn start_look(part: i64, states: i64, color: i64) -> Look {
+    let dark = states & std::ui::style::DARK != 0;
+    let mut l = std::ui::style::look(color);
+    let round = std::ui::layout::length(10000 * PIXEL);
+    l.radius = [round.clone(), round.clone(), round.clone(), round];
+    l.background = if part == TRACK { if dark { 0x475569ff } else { 0xcbd5e1ff } } else if part == FILL { 0x2563ebff } else if states & std::ui::style::ACTIVE != 0 { 0xe2e8f0ff } else { 0xffffffff };
+    if part == THUMB {
+        l.shadows.push(std::ui::style::Shadow { is_inside: false, x: 0, y: 0, blur: 0, spread: PIXEL, color: 0x0f172a33, place: 0 });
+        l.shadows.push(std::ui::style::Shadow { is_inside: false, x: 0, y: PIXEL, blur: 3 * PIXEL, spread: 0, color: 0x0f172a4d, place: 1 });
+        if states & std::ui::style::FOCUS != 0 { l.outline = 2 * PIXEL; l.outline_offset = PIXEL; l.outline_color = 0x3b82f6ff; }
+    }
+    l
+}

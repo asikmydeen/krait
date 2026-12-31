@@ -28,6 +28,13 @@ uvw
 
 abcdefghij SelectedTextRange=0+0 at 0 380 100 100
 AXImage Description=Level at 0 480 100 20
+AXSlider Description=Volume Value=0.3 MinValue=0 MaxValue=1 Help=How loud it is AXIncrement AXDecrement at 0 520 400 20
+AXSlider Description=Locked Value=5 MinValue=0 MaxValue=100 disabled at 0 540 10 20
+AXProgressIndicator Description=Copied Value=3 MinValue=0 MaxValue=4 at 0 560 400 10
+AXProgressIndicator Description=Busy at 0 570 400 10
+AXTabGroup Description=Pages at 0 580 400 30
+  AXRadioButton Description=One Value=1 AXPress at 0 580 60 30
+  AXRadioButton Description=Two Value=0 Help=The other one AXPress at 60 580 60 30
 at Name
 at abcdefghij klmnopqrst uvwxyz
 at Row 0
@@ -72,6 +79,13 @@ uvw
 
 abcdefghij SelectedTextRange=0+0 at 0 400 100 100
 AXImage Description=Level at 0 500 100 20
+AXSlider Description=Volume Value=0.3 MinValue=0 MaxValue=1 Help=How loud it is AXIncrement AXDecrement at 0 540 400 20
+AXSlider Description=Locked Value=5 MinValue=0 MaxValue=100 disabled at 0 560 10 20
+AXProgressIndicator Description=Copied Value=3 MinValue=0 MaxValue=4 at 0 580 400 10
+AXProgressIndicator Description=Busy at 0 590 400 10
+AXTabGroup Description=Pages at 0 600 400 30
+  AXRadioButton Description=One Value=1 AXPress at 0 600 60 30
+  AXRadioButton Description=Two Value=0 Help=The other one AXPress at 60 600 60 30
 told AXFocusedUIElementChanged On
 told AXLayoutChanged Reader
 row 23
@@ -117,6 +131,13 @@ uvw
 
 abcdefghij SelectedTextRange=0+0 at 0 400 100 100
 AXImage Description=Level at 0 500 100 20
+AXSlider Description=Volume Value=0.3 MinValue=0 MaxValue=1 Help=How loud it is AXIncrement AXDecrement at 0 540 400 20
+AXSlider Description=Locked Value=5 MinValue=0 MaxValue=100 disabled at 0 560 10 20
+AXProgressIndicator Description=Copied Value=3 MinValue=0 MaxValue=4 at 0 580 400 10
+AXProgressIndicator Description=Busy at 0 590 400 10
+AXTabGroup Description=Pages at 0 600 400 30
+  AXRadioButton Description=One Value=1 AXPress at 0 600 60 30
+  AXRadioButton Description=Two Value=0 Help=The other one AXPress at 60 600 60 30
 line 0+11 abcdefghij 
 line 11+11 klmnopqrst 
 line 22+6 uvwxyz
@@ -176,5 +197,67 @@ uvw
 
 abcdefghij SelectedTextRange=0+0 at 0 400 100 100
 AXImage Description=Level at 0 500 100 20
+AXSlider Description=Volume Value=0.3 MinValue=0 MaxValue=1 Help=How loud it is AXIncrement AXDecrement at 0 540 400 20
+AXSlider Description=Locked Value=5 MinValue=0 MaxValue=100 disabled at 0 560 10 20
+AXProgressIndicator Description=Copied Value=3 MinValue=0 MaxValue=4 at 0 580 400 10
+AXProgressIndicator Description=Busy at 0 590 400 10
+AXTabGroup Description=Pages at 0 600 400 30
+  AXRadioButton Description=One Value=1 AXPress at 0 600 60 30
+  AXRadioButton Description=Two Value=0 Help=The other one AXPress at 60 600 60 30
 told AXSelectedTextChanged abcdefghij klmnopqrst uvwxyz
+volume 0.400000
+told AXValueChanged Volume
+volume 0.300000
+told AXValueChanged Volume
+volume 0.700000
+told AXValueChanged Volume
+page 1
+told AXValueChanged One
+told AXValueChanged Two
+AXStaticText Value=Count: 1 at 0 0 400 20
+AXGroup Description=Person at 0 20 400 40
+  AXTextField Description=Name Value=Ada 👋é PlaceholderValue=Who? SelectedTextRange=0+0 at 0 20 300 40
+AXButton Description=Up AXPress at 0 60 100 40
+AXButton Description=Never disabled at 0 100 100 40
+AXCheckBox Description=On Value=1 AXPress at 0 140 40 40
+AXButton Description=More AXPress at 0 180 100 40
+AXStaticText Value=There is more at 0 220 400 20
+AXList Description=Rows at 0 260 400 80
+  AXButton Description=Row 8 AXPress row 9 of 1000000 at 0 -300 400 40
+  AXButton Description=Row 9 AXPress row 10 of 1000000 at 0 -260 400 40
+  AXButton Description=Row 10 AXPress row 11 of 1000000 at 0 -220 400 40
+  AXButton Description=Row 11 AXPress row 12 of 1000000 at 0 -180 400 40
+  AXButton Description=Row 12 AXPress row 13 of 1000000 at 0 -140 400 40
+  AXButton Description=Row 13 AXPress row 14 of 1000000 at 0 -100 400 40
+  AXButton Description=Row 14 AXPress row 15 of 1000000 at 0 -60 400 40
+  AXButton Description=Row 15 AXPress row 16 of 1000000 at 0 -20 400 40
+  AXButton Description=Row 16 AXPress row 17 of 1000000 at 0 20 400 40
+  AXButton Description=Row 17 AXPress row 18 of 1000000 at 0 60 400 40
+  AXButton Description=Row 18 AXPress row 19 of 1000000 at 0 100 400 40
+  AXButton Description=Row 19 AXPress row 20 of 1000000 at 0 140 400 40
+  AXButton Description=Row 20 AXPress row 21 of 1000000 at 0 180 400 40
+  AXButton Description=Row 21 AXPress row 22 of 1000000 at 0 220 400 40
+  AXButton Description=Row 22 AXPress row 23 of 1000000 at 0 260 400 40
+  AXButton Description=Row 23 AXPress row 24 of 1000000 at 0 300 400 40
+  AXButton Description=Row 24 AXPress row 25 of 1000000 at 0 340 400 40
+  AXButton Description=Row 25 AXPress row 26 of 1000000 at 0 380 400 40
+  AXButton Description=Row 26 AXPress row 27 of 1000000 at 0 420 400 40
+  AXButton Description=Row 27 AXPress row 28 of 1000000 at 0 460 400 40
+  AXButton Description=Row 28 AXPress row 29 of 1000000 at 0 500 400 40
+  AXButton Description=Row 29 AXPress row 30 of 1000000 at 0 540 400 40
+  AXButton Description=Row 30 AXPress row 31 of 1000000 at 0 580 400 40
+  AXButton Description=Row 31 AXPress row 32 of 1000000 at 0 620 400 40
+AXStaticText Value=abcdefghij klmnopqrst uvwxyz at 0 340 100 60
+AXTextArea Description=Note Value=abcdefghij klmnopqrst
+uvw
+
+abcdefghij SelectedTextRange=0+0 at 0 400 100 100
+AXImage Description=Level at 0 500 100 20
+AXSlider Description=Volume Value=0.7 MinValue=0 MaxValue=1 Help=How loud it is AXIncrement AXDecrement at 0 540 400 20
+AXSlider Description=Locked Value=5 MinValue=0 MaxValue=100 disabled at 0 560 10 20
+AXProgressIndicator Description=Copied Value=3 MinValue=0 MaxValue=4 at 0 580 400 10
+AXProgressIndicator Description=Busy at 0 590 400 10
+AXTabGroup Description=Pages at 0 600 400 30
+  AXRadioButton Description=One Value=0 AXPress at 0 600 60 30
+  AXRadioButton Description=Two Value=1 Help=The other one AXPress at 60 600 60 30
 closed

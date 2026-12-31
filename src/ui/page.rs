@@ -23,6 +23,8 @@ pub enum Place {
 #[derive(Default)]
 pub struct Page {
     rules: BTreeMap<(Place, i64), Vec<Block>>,
+    /// The same for the parts of a `slider` or `progress`, by their numbers in [`css::Rule`].
+    parts: BTreeMap<(Place, i64, usize), Vec<Block>>,
     /// Properties that change with a program and are texts: each value has a number.
     choices: BTreeMap<i64, Vec<(String, String)>>,
     /// By package and name: custom properties whose value depends on the system or the width, which `:root` has.
@@ -58,7 +60,7 @@ struct Values<'s> {
 
 impl<'s> Values<'s> {
     fn new(sheet: &'s Sheet, own: Vec<(&'s Condition, &'s Declaration)>) -> Values<'s> {
-        Values { sheet, own, shared: style::declarations(sheet, None), open: BTreeSet::new() }
+        Values { sheet, own, shared: style::declarations(sheet, None, 0), open: BTreeSet::new() }
     }
 
     fn of(&self, name: &str) -> Value<'s> {
@@ -119,8 +121,15 @@ impl Page {
     /// The look with this number is that of the classes in `text`.
     pub fn classes(&mut self, sheet: &Sheet, package: usize, place: Place, id: i64, text: &str) {
         if id != 0 && !self.rules.contains_key(&(place, id)) {
-            let blocks = self.blocks(sheet, package, style::declarations(sheet, Some(text)));
+            let blocks = self.blocks(sheet, package, style::declarations(sheet, Some(text), 0));
             self.rules.insert((place, id), blocks);
+            for part in 1..=css::PARTS.len() {
+                let all = style::declarations(sheet, Some(text), part);
+                if !all.is_empty() {
+                    let blocks = self.blocks(sheet, package, all);
+                    self.parts.insert((place, id, part), blocks);
+                }
+            }
         }
     }
 
@@ -225,7 +234,7 @@ impl Page {
         // What `absolute` means goes before everything that a program says.
         for ((place, id), blocks) in &self.rules {
             for b in blocks.iter().filter(|b| is_absolute(&b.pairs)) {
-                let selector = format!("{}{}", class(*place, *id), states(&b.when));
+                let selector = format!("{}{}", class(*place, *id), self.states(&b.when));
                 out += &within(&b.when, &format!(":where({}){{grid-area:auto}}:where(button,input,textarea,select):where({}){{justify-self:stretch}}", selector, selector));
             }
         }
@@ -247,7 +256,7 @@ impl Page {
         out += &root.concat();
         for ((place, id), blocks) in &self.rules {
             for b in blocks {
-                let selector = format!("{}{}", class(*place, *id), states(&b.when));
+                let selector = format!("{}{}", class(*place, *id), self.states(&b.when));
                 let is_asked = |n: &str| match n { ALIGNED => self.elements.contains("image"), MARK => self.elements.contains("checkbox"), BEHIND => self.elements.contains("select"), _ => true };
                 let (shows, rest): (Vec<_>, Vec<_>) = b.pairs.iter().filter(|(n, _)| is_asked(n)).partition(|(n, _)| n == "display");
                 let (edges, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(n, _)| is_loose(blocks) && is_edge(n));
@@ -258,16 +267,46 @@ impl Page {
                     }
                 }
                 if let Some((_, how)) = shows.last() {
-                    // A text is laid out as one, whatever it says.
-                    rules += &if matches!(how.as_str(), "none" | "-webkit-box") { format!("{}{{display:{}}}", selector, how) } else { format!(":where(p){}{{display:block}}:where(:not(p)){}{{display:{}}}", selector, selector, how) };
+                    // A text is laid out as one, whatever it says, and what has parts for these.
+                    let not = if self.has_gauges() { "p,.z" } else { "p" };
+                    rules += &if matches!(how.as_str(), "none" | "-webkit-box") { format!("{}{{display:{}}}", selector, how) } else { format!(":where(p){}{{display:block}}:where(:not({})){}{{display:{}}}", selector, not, selector, how) };
                 }
                 out += &within(&b.when, &rules);
+            }
+        }
+        if self.has_gauges() {
+            for ((place, id, part), blocks) in &self.parts {
+                for b in blocks {
+                    let selector = format!("{}{}", class(*place, *id), self.states(&b.when));
+                    // How large a part is also decides where the others are, so `runtime/web_controls.css` has it from the element.
+                    let (sizes, rest): (Vec<_>, Vec<_>) = b.pairs.iter().filter(|(n, _)| n != MARK).partition(|(n, _)| matches!(n.as_str(), "width" | "height"));
+                    let mut rules = String::new();
+                    if !sizes.is_empty() {
+                        let all: Vec<String> = sizes.iter().map(|(n, v)| format!("--{}{}:{}", ["k", "f", "t"][part - 1], &n[..1], if v == "auto" { "initial" } else { v })).collect();
+                        rules += &format!("{}:where(.z){{{}}}", selector, all.join(";"));
+                    }
+                    if !rest.is_empty() {
+                        let all: Vec<String> = rest.iter().map(|(n, v)| format!("{}:{}", n, if n == "display" && v != "none" { "block" } else { v })).collect();
+                        rules += &format!("{}>.z{}{{{}}}", selector, part, all.join(";"));
+                    }
+                    out += &within(&b.when, &rules);
+                }
             }
         }
         for (i, (_, _, steps)) in self.frames.iter().enumerate() {
             out += &format!("@keyframes a{}{{{}}}", i, steps);
         }
         out
+    }
+
+    fn has_gauges(&self) -> bool {
+        self.elements.contains("slider") || self.elements.contains("progress")
+    }
+
+    /// The states of an element. Those of a `slider` are of the `<input>` in it, and a `tab` is no box that is checked.
+    fn states(&self, when: &Condition) -> String {
+        let all = states(when);
+        if self.elements.contains("slider") || self.elements.contains("tab") { all_ways(&all, self.elements.contains("slider"), self.elements.contains("tab")) } else { all }
     }
 
     /// The looks that make an element `absolute`, by their class.
@@ -377,6 +416,23 @@ fn states(when: &Condition) -> String {
     if all.is_empty() { all } else { format!(":where({})", all) }
 }
 
+/// The same states where they can also be those of something in the element, or have another name.
+fn all_ways(states: &str, has_slider: bool, has_tab: bool) -> String {
+    // They are `:where(:hover:not(:focus))`, so each name has a sign behind it.
+    let mut out = states.to_string();
+    for name in [":focus-visible", ":focus", ":disabled", ":enabled"].iter().filter(|_| has_slider) {
+        for end in [":", ")"] {
+            out = out.replace(&format!("{}{}", name, end), &format!(":is({},:has(>.z0{})){}", name, name.replace(':', "\u{1}"), end));
+        }
+    }
+    if has_tab {
+        for end in [":", ")"] {
+            out = out.replace(&format!(":checked{}", end), &format!(":is(:checked,[aria-selected=true]){}", end));
+        }
+    }
+    out.replace('\u{1}', ":")
+}
+
 /// `rules` in the `@media` that `when` needs.
 fn within(when: &Condition, rules: &str) -> String {
     let mut all = Vec::new();
@@ -397,9 +453,14 @@ mod tests {
     use super::*;
 
     fn css(text: &str, classes: &str) -> String {
+        css_with(text, classes, &[])
+    }
+
+    fn css_with(text: &str, classes: &str, elements: &[&'static str]) -> String {
         let mut sheet = Sheet::default();
         sheet.read(text, 0).unwrap();
         let mut page = Page::default();
+        page.elements.extend(elements);
         page.classes(&sheet, 0, Place::Class, 1, classes);
         page.css(&HashMap::from([(0, sheet)]))
     }
@@ -441,5 +502,14 @@ mod tests {
             page.classes(&sheet, package, Place::Class, 1, "x");
             assert_eq!(page.css(&HashMap::from([(package, sheet)])), wanted);
         }
+    }
+
+    #[test]
+    fn parts_of_a_slider_are_elements_in_it() {
+        let text = ".x { opacity: 0.5 } .x::slider-thumb { width: 20px; background: red } .x:focus::slider-track { height: auto; display: none }";
+        assert_eq!(css_with(text, "x", &["slider"]), ".c1{opacity:.5}.c1:where(:is(:focus,:has(>.z0:focus))):where(.z){--kh:initial}.c1:where(:is(:focus,:has(>.z0:focus)))>.z1{display:none}.c1:where(.z){--tw:20px}.c1>.z3{background:red}");
+        // Without one of them they say nothing.
+        assert_eq!(css(text, "x"), ".c1{opacity:.5}");
+        assert_eq!(css_with(".x:checked { color: red }", "x", &["tab"]), ".c1:where(:is(:checked,[aria-selected=true])){color:red}");
     }
 }

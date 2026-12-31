@@ -1,0 +1,41 @@
+//! `tip`: a few words about an element, which are shown when the pointer rests on it or the keyboard brought the focus to it, and which a screen reader says
+//! after its name. The view does not run for that. A page shows them by itself, with the same numbers: `runtime/web_ui.js`.
+
+use std::ui::Frame;
+
+/// `src/ui.rs` puts `false` here for a program that has none.
+fn is_used() -> bool { true }
+
+const PIXEL: i64 = 64;
+/// How long the pointer has to rest, in microseconds.
+const DELAY: i64 = 600000;
+/// The room between the words and the element or the edge of the window, and the size of the letters.
+const GAP: i64 = 6 * PIXEL;
+const EDGE: i64 = 4 * PIXEL;
+const LETTERS: i64 = 13 * PIXEL;
+const LINE: i64 = 18 * PIXEL;
+/// Longer ones have several lines.
+const WIDEST: i64 = 300 * PIXEL;
+/// Around the letters.
+const BESIDE: i64 = 8 * PIXEL;
+const ABOVE: i64 = 4 * PIXEL;
+
+fn of<M>(f: &Frame<M>, n: i64) -> String { f.tips.get_or(n, str_new()) }
+
+/// The innermost element from `n` on that has one, or -1. What is around a `dialog` is behind it.
+fn owner<M>(f: &Frame<M>, n: i64) -> i64 {
+    let mut at = n;
+    while at >= 0 && !f.tips.contains(at) { at = if f.kind[at] == std::ui::DIALOG { -1 } else { f.around(at) }; }
+    at
+}
+
+/// Where a box of this size goes, for an element with these edges and a pointer at `x`, `y`, or no pointer with -1: below the element, or above it where there is more room. One that fills the
+/// window has it below the pointer. It never leaves the window.
+fn place(e: &[i64; 4], x: i64, y: i64, w: i64, h: i64, wide: i64, high: i64) -> (i64, i64) {
+    let left = (if x < 0 { (e[0] + e[2]) / 2 } else { x }) - w / 2;
+    let below = e[3] + GAP;
+    let above = e[1] - GAP - h;
+    let mut top = below;
+    if below + h > high - EDGE { top = if above >= EDGE || y < 0 { above } else if y + 3 * GAP + h > high - EDGE { y - GAP - h } else { y + 3 * GAP }; }
+    (max(min(left, wide - EDGE - w), EDGE), max(min(top, high - EDGE - h), EDGE))
+}

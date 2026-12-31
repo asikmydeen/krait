@@ -46,10 +46,10 @@ fn test_add() { // `krait test f.kr`: no screen
 ```
 
 - Elements: `column row grid stack scroll list text button input textarea checkbox select image icon
-  dialog window menu item`. `list(row_height = 24, height = 300)` with one `for`.
+  dialog window menu item slider progress tabs tab`. `list(row_height = 24, height = 90)`, one `for`.
   `canvas(height = 9, draw = |c: &mut Canvas| { c.rect(0, 0, 9, 9, "red"); })`.
-- All hear `on_key on_pointer on_hover on_focus on_scroll on_frame`. `inbox` has `every(ms, || -> Msg {..})`, `copy`, `paste`.
-- Properties are those of CSS with `_`: `padding = "8px"`. `class = "p-4"` is from CSS files (with
+- All have `tip`, `on_key on_drop on_pointer on_hover on_focus on_scroll on_frame`. `inbox` has `every(ms, || -> Msg {..})`, `copy`, `paste`.
+- CSS properties with `_`: `padding = "8px"`. `class = "p-4"` is from CSS files (with
   `@font-face`) or Tailwind in `krait.toml`: `[ui]`, `styles = ["app.css"]`.
-- `krait build f.kr --target web -o dist` makes a page (needs `WASI_SDK_PATH`).
-- A C call that blocks stops the window: `spawn` it and `t.await` (`krait guide async`). More: `docs/STDLIB.md`.
+- A page: `krait build f.kr --target web -o out` (needs `WASI_SDK_PATH`).
+- A blocking C call stops the window: `spawn` it, `t.await` (guide `async`). More: `docs/STDLIB.md`.

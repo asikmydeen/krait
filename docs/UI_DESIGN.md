@@ -175,13 +175,16 @@ fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
 | `item` | the text | `icon`, `checked`, `disabled`, `shortcut`, `on_click` |
 | `separator` | | |
 | `canvas` | | `draw` |
+| `slider` | | `label`, `value`, `min`, `max`, `step`, `disabled`, `on_input`, `on_change` |
+| `progress` | | `label`, `value`, `max` |
+| `tabs`, `tab` | | of a `tab` `selected`, `disabled`, `on_click` |
 | `scroll` | | `horizontal` |
 | `list` | | `row_height`; its block is one `for`, of which only the visible rows exist |
 
 A name that the program does not have is looked for in `std::ui`. All elements take `class`, `style`,
-`label`, `hidden`, `on_key`, `on_drop`, the events that every element can hear of, and [properties of style](#styles).
+`label`, `hidden`, `tip`, `on_key`, `on_drop`, the events that every element can hear of, and [properties of style](#styles).
 
-`input`, `checkbox` and `select` need a `label`, and a `button` needs a text in it or a `label`. A program without
+`input`, `checkbox`, `select`, `slider` and `progress` need a `label`, and a `button` or `tab` needs a text in it or a `label`. A program without
 them does not compile (`E_UI`). Screen readers say this name, and tests find elements by it.
 
 ### Events
@@ -203,7 +206,8 @@ gone in the meantime is dropped.
 (`tests/ui/window/pointer.kr`). An element says once, when it is made, which of these it wants. As long as none wants any, nothing is looked at, and a pointer that moves runs no `view`. Afterwards what each was told is compared with what is
 now, so nobody misses that something came or went, whatever the reason was. Frames are asked of the system only while an element with `on_frame` can be seen, so a window without one draws nothing by itself.
 
-`input` shows `value`. When `update` stores something else than what was typed, the input shows that.
+`input` shows `value`. When `update` stores something else than what was typed, the input shows that. The same goes for a `slider`, but only once `on_input` has told the program: with `on_change` alone the thumb goes with
+the user until that is told.
 
 ### What `view` may do
 
@@ -476,6 +480,7 @@ A row is three: what layout needs, what texts inherit, and what is only drawn. S
 | | Supported | Error |
 |---|---|---|
 | Selectors | `.name`, with the states `:hover`, `:focus`, `:focus-visible`, `:focus-within`, `:active`, `:disabled`, `:enabled`, `:checked`, `:placeholder-shown`, and `:drop-target`, which is no CSS of browsers; `:not` with one of these, `:is` and `:where` around them | descendants, siblings, `:nth-child`, `:has`, attributes, `::before` |
+| Parts | `::slider-track`, `::slider-fill` and `::slider-thumb` of a `slider`, of which a `progress` has the first two: size, `background`, `border`, `box-shadow`, `outline`, `opacity`, `display`, `color` | the states of a part itself, all other properties |
 | Conditions | `width` of the window, `prefers-color-scheme`, `prefers-reduced-motion`, `hover`; `@supports` is decided by the compiler | `@container`, others |
 | Structure | nesting, `@layer`, `@property`, custom properties on `:root` and in a class, `@font-face` with `src: url()`, `font-weight` and `font-style` | `@import` of an address, `unicode-range` and the rest of `@font-face`, WOFF |
 | Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |
@@ -628,6 +633,12 @@ keeps it in its cache. Nothing of a browser is in there.
 - **Keys of Linux**: `krait_win_kind` says once whose keys there are. The system reports Control as the bit of Command and Super as that of Control, so `cmd+s` needs nothing more. In a text `from_linux` in `std/ui/edit.kr`
   turns a key into the one that does the same on a Mac, so there is one editor. With `KRAIT_UI_KEYS=linux` a play on a Mac has these keys.
 - **Shortcuts** go to the menu bar of the system first, and to `std/ui/menu.kr` if that has none. What a text needs that is being typed in goes there before both.
+- **Sliders** are in `std/ui/gauge.kr`: which number is at a place or comes with a key, what the user has moved and nobody was told yet, and where the parts are. A window, a page and a test ask it, so all three send the same.
+  The parts are no nodes. Their looks are found with that of the element and drawn with it, and `::slider-thumb` is a look of its own in the table, whose number that of the class has. Neither AppKit nor GTK draws anything.
+- **`tabs`** (`std/ui/tabs.kr`) are a row and buttons with other roles. The arrows choose at once, as in the settings of a Mac: what is behind a `tab` is there already, since it is a branch of the view.
+- **A `tip`** (`std/ui/tip.kr`) is drawn over everything else in the window, and is no window of the system: so it is the same everywhere, but never larger than the window. One task waits until it is due, so nothing is asked again and again.
+- **A finger on Linux** either scrolls or is the pointer, and only the program knows which. So the window asks when it goes down (`EV_FINGER`), and keeps what the finger does until the answer is there. Moving it on a `slider` along that moves
+  it, and across that it scrolls. Each question has a number, since a finger can be up and down again before the answer.
 - **Scrolling**: a wheel or two fingers scroll the innermost element that can still go that way, for each direction by itself. A bar can be dragged,
   and comes to the pointer when that is pressed beside it. Keys that nobody takes scroll what is around the focus or the pointer.
 - **A frame on a Mac** is shown by the main thread, together with the size of the window that it is for. Of several drawables that are presented in one transaction Core Animation
@@ -706,6 +717,10 @@ the same, so `std::ui::run` needs to know nothing. Layout, drawing and the editi
 - **A `canvas`** is a `<canvas>` with as many pixels as the screen has there. The calls go over as numbers when they are new, and `runtime/web_canvas.js` keeps them, since a `<canvas>` is empty again when it gets another size. The page has that
   file only if the program draws. The browser tells the program how large the element is, and `draw` runs again then.
 - **An answer to a key is in time.** The program goes on as soon as the listener returns, and the browser asks after that whether it does something itself.
+- **A `slider` is an `<input type="range">`** that one cannot see, over three elements that are its parts: so the keys, the finger and the screen reader are those of the browser, and CSS can say how large and how colored each part is, which no
+  browser allows for an `<input>`. A `progress` has two of them, and is no `<progress>`. A `tab` is a `<button role="tab">`. A `tip` is a box over the page, since a `title` has no style and does not come with the keyboard.
+  All that is in `runtime/web_controls.js` and `web_controls.css`, which only a program with one of them gets.
+- **A finger scrolls** unless the program takes its `Down`: the answer is there when `touchstart` comes, and that is stopped then. `touch-action` would have to know before.
 - **`list`** has the rows that one sees, and eight more on each side. Browsers have a limit for heights, so one that is higher than 8,000,000 pixels
   scrolls by pixels near both ends, and in the middle a pixel of its bar is more than one.
 
@@ -715,6 +730,7 @@ What is different from a window:
 - An `<input>`, a `select` and the look of what is selected are those of the browser. A `select` shows no icons, and items in a `menu` in it are indented.
   On a text that is typed in, the context menu is that of the browser.
 - `-krait-refraction` does nothing.
+- A finger that goes across a `slider` to scroll puts the slider where it came down first, as in every page. In a window that moves nothing.
 - `open_file` gives a path of a copy in memory. What the program writes to the path of `save_file` goes to where the user wants it when it is closed.
 
 `tests/web/ui.py` plays the examples and a program with all elements in Chrome, next to `std::ui::test`: the same elements have to be there, and at the

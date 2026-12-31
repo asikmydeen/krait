@@ -1,0 +1,18 @@
+// The numbers of a `slider` are an `i64` or an `f64`, and its messages take the same.
+mod std;
+use std::ui::Ui;
+
+struct Model { name: String, count: i64 }
+enum Msg { Name(String), Count(i64) }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        slider(label = "a", value = m.count, on_input = Msg::Count)
+        slider(label = "b", value = m.name)
+        slider(label = "c", on_input = Msg::Name)
+        progress(label = "d", max = 3, tip = m.count)
+        tabs { tab(selected = m.count, on_click = Msg::Count(1)) { text("e") } }
+    }
+}
+
+fn main() { std::ui::run("Controls", Model { name: str_from(""), count: 0 }, |m: &mut Model, msg: Msg| {}, view); }

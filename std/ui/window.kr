@@ -59,12 +59,15 @@ extern fn krait_win_step(text: str, byte: i64, by: i64, is_word: bool) -> i64;
 extern fn krait_win_text(text: str, x: i64, y: i64, w: i64, line_height: i64, color: i64, align: i64, under: i64, most: i64, has_ellipsis: bool);
 extern fn krait_win_caret_is(x: i64, y: i64, w: i64, h: i64);
 extern fn krait_win_cursor(c: i64);
+extern fn krait_win_finger(what: i64);
 extern fn krait_win_copy(text: str);
 extern fn krait_win_is_read() -> bool;
 extern fn krait_win_item(node: i64, id: i64, around: i64, kind: i64, state: i64);
 extern fn krait_win_item_place(x: i64, y: i64, w: i64, h: i64);
 extern fn krait_win_item_texts(name: str, value: str, placeholder: str);
 extern fn krait_win_item_row(row: i64, rows: i64);
+extern fn krait_win_item_tip(text: str);
+extern fn krait_win_item_range(now: f64, least: f64, most: f64, step: f64, is_upright: bool);
 extern fn krait_win_item_marks(anchor: i64, caret: i64);
 extern fn krait_win_items_end(anchor: i64, caret: i64);
 extern fn krait_win_where(is_known: bool, a: i64, b: i64, c: i64, d: i64);
@@ -135,6 +138,8 @@ const QUIT: i64 = 23;
 /// Files are over the window, or no more, and files that were dropped.
 const CARRY: i64 = 24;
 const DROP: i64 = 25;
+/// A finger went down. The system waits for `krait_win_finger` to know whether moving it scrolls.
+const FINGER: i64 = 40;
 
 /// The Insert key, which `KeyCode` does not have.
 const INSERT: i64 = 14;
@@ -225,13 +230,25 @@ struct Pane {
     puller_id: i64,
     is_pulling: bool,
     pulled_at: i64,
+    /// The element whose `tip` is meant, with its number, or -1. Whether it is shown, whether the user has done something since, so that it does not come any more, when
+    /// it is due, and where the pointer was then, or -1 when the keyboard brought it.
+    tip: i64,
+    tip_id: i64,
+    is_tip: bool,
+    is_tip_over: bool,
+    tip_at: i64,
+    tip_x: i64,
+    tip_y: i64,
+    /// Whether the last thing that the user did was a key, and what had the focus before it.
+    is_by_key: bool,
+    was_focused: i64,
     is_dirty: bool,
 }
 
 fn new_pane(number: i64, title: str, has_glass: bool, has_bar: bool) -> Pane {
     Pane {
         number: number, title: str_from(title), is_open: false, edit: std::ui::edit::editing(-1, ""), kept: Vec::new(), is_lit: true, has_moved: false, is_active: number == 0, bar: no_bar(), bar_under: -1, dialog: -1, before: Vec::new(), has_glass: has_glass, has_bar: has_bar,
-        x: -1, y: -1, held: -1, is_selecting: false, picked: std::ui::select::selection(), marks: 0, puller: -1, puller_id: -1, is_pulling: false, pulled_at: 0, is_dirty: true,
+        x: -1, y: -1, held: -1, is_selecting: false, picked: std::ui::select::selection(), marks: 0, puller: -1, puller_id: -1, is_pulling: false, pulled_at: 0, tip: -1, tip_id: -1, is_tip: false, is_tip_over: false, tip_at: 0, tip_x: -1, tip_y: -1, is_by_key: false, was_focused: -1, is_dirty: true,
     }
 }
 
@@ -255,6 +272,9 @@ struct App<S, M> {
     menus: String,
     /// Whether the program has an item for `cmd+a` in there.
     has_own_all: bool,
+    /// Whether a task waits until a `tip` is due, and whether it is done with that.
+    waits_for_tip: bool,
+    tip_bell: std::task::Shared<bool>,
 }
 
 fn run<S, M>(title: str, model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) {
@@ -281,7 +301,7 @@ fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mu
     inbox.call.set(|| { krait_win_call(); });
     let mut a = App<S, M> {
         model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, before_quit: before_quit, pane: new_pane(0, options.title, glass > 0, options.has_title_bar), others: Vec::new(), front: 0,
-        asked: Vec::new(), numbers: Vec::new(), count: 0, menus: str_from(""), has_own_all: false,
+        asked: Vec::new(), numbers: Vec::new(), count: 0, menus: str_from(""), has_own_all: false, waits_for_tip: false, tip_bell: std::task::Shared::new(false),
     };
     a.frame.boxes.is_measured = true;
     a.frame.is_timed = true;
@@ -301,6 +321,7 @@ fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mu
         } else {
             a.receive();
             a.tell_scrolled();
+            if a.tip_bell.get() { a.tip_bell.set(false); a.waits_for_tip = false; a.mind_tips(); }
             if a.draw_all() { krait_win_pause(); } else { krait_win_wait(); }
         }
     }
@@ -446,6 +467,7 @@ impl<S, M> App<S, M> {
         self.point();
         self.arrange();
         self.pane.picked.is_known = false;
+        self.mind_tip();
     }
 
     /// A `dialog` that opens takes the focus, and gives it back when it goes.
@@ -581,15 +603,17 @@ impl<S, M> App<S, M> {
             // Of another window than the main one: what happens is up to the program.
             10 => { self.send(self.frame.window, std::ui::CLOSE, str_from(""), false); }
             1 => {
+                if self.pane.x != krait_win_event_x() || self.pane.y != krait_win_event_y() { self.pane.is_by_key = false; self.pane.tip_at = self.frame.now + std::ui::tip::DELAY; }
                 self.pane.x = krait_win_event_x();
                 self.pane.y = krait_win_event_y();
-                if self.has_pointer() { self.move_pointer(krait_win_event_mods()); } else if self.pane.bar.node >= 0 { self.drag_bar(); } else if self.pane.is_selecting { self.pane.edit.caret = self.byte_under(); self.move_caret(); } else if self.pane.marks > 0 { self.mark(); } else { self.point(); }
+                if self.has_pointer() { self.move_pointer(krait_win_event_mods()); } else if std::ui::gauge::is_held(&self.frame) { self.slide_here(false); } else if self.pane.bar.node >= 0 { self.drag_bar(); } else if self.pane.is_selecting { self.pane.edit.caret = self.byte_under(); self.move_caret(); } else if self.pane.marks > 0 { self.mark(); } else { self.point(); }
             }
             2 => {
                 self.pane.x = krait_win_event_x();
                 self.pane.y = krait_win_event_y();
+                self.end_tip();
                 let button = krait_win_event_key();
-                if self.has_pointer() {
+                if self.has_pointer() || std::ui::gauge::is_held(&self.frame) {
                     // Another button, while one is down.
                 } else if self.offer_pointer(button, krait_win_event_mods(), krait_win_event_clicks()) {
                     // Some element has it now.
@@ -608,9 +632,9 @@ impl<S, M> App<S, M> {
                 let is_lost = krait_win_event_clicks() == -1;
                 if !self.has_pointer() { if krait_win_event_key() == 0 || is_lost { self.release(); } } else if is_lost { self.lose_pointer(); } else if krait_win_event_key() == self.frame.ears.held { self.drop_pointer(krait_win_event_mods()); }
             }
-            4 => { self.scroll(krait_win_event_x(), krait_win_event_y(), krait_win_event_key(), krait_win_event_mods()); if self.pane.marks > 0 { self.mark(); } }
-            5 => { self.key(krait_win_event_key(), krait_win_event_mods(), krait_win_event_text()); }
-            6 => { self.typed(krait_win_event_text()); }
+            4 => { self.end_tip(); self.scroll(krait_win_event_x(), krait_win_event_y(), krait_win_event_key(), krait_win_event_mods()); if self.pane.marks > 0 { self.mark(); } }
+            5 => { self.type_key(); self.key(krait_win_event_key(), krait_win_event_mods(), krait_win_event_text()); }
+            6 => { self.type_key(); self.typed(krait_win_event_text()); }
             7 => {
                 self.pane.edit.marked = krait_win_event_text();
                 // The next key can arrive before a frame. Its paragraph offsets must already
@@ -628,7 +652,13 @@ impl<S, M> App<S, M> {
             14 => { self.hand_out_all(); }
             15 => { self.obey(krait_win_event_key(), krait_win_event_mods(), krait_win_event_clicks()); }
             19 => { self.choose(krait_win_event_key(), krait_win_event_mods()); }
-            11 => { if self.pane.marks == 0 && !self.has_pointer() { self.pane.x = -1; self.pane.y = -1; self.point(); } }
+            40 => {
+                self.pane.x = krait_win_event_x();
+                self.pane.y = krait_win_event_y();
+                self.end_tip();
+                krait_win_finger(self.meet_finger(krait_win_event_mods(), krait_win_event_clicks()));
+            }
+            11 => { if self.pane.marks == 0 && !self.has_pointer() && !std::ui::gauge::is_held(&self.frame) { self.pane.x = -1; self.pane.y = -1; self.point(); } }
             16 => { self.look_at_pictures(true); self.dirty_all(); }
             24 => { self.carry(krait_win_event_key() == 1); }
             25 => {
@@ -640,6 +670,145 @@ impl<S, M> App<S, M> {
         }
         self.settle();
         self.tell_news();
+        self.mind_tip();
+    }
+
+    // A slider: see `gauge.kr`.
+
+    /// Takes the slider that the pointer has to where that is. A press on the thumb moves nothing yet.
+    fn slide_here(&mut self, is_press: bool) {
+        let n = self.frame.sliding;
+        let (px, py) = std::ui::space::back(&self.frame, n, self.pane.x, self.pane.y);
+        let (x, y, w, h) = self.content(n);
+        if is_press && std::ui::gauge::is_on_thumb(&self.frame, n, px - x, py - y, w, h) { return; }
+        self.slide(n, std::ui::gauge::number_at(&self.frame, n, px - x, py - y, w, h));
+    }
+
+    /// The user has `n` at another number.
+    fn slide(&mut self, n: i64, to: f64) {
+        let id = self.frame.id_of(n);
+        if !std::ui::gauge::move_to(&mut self.frame, n, to) { return; }
+        let has_message = self.send(n, std::ui::INPUT_TEXT, str_from(""), false);
+        if has_message && std::ui::gauge::is_there(&self.frame, n, id) { std::ui::gauge::heard(&mut self.frame, n); }
+    }
+
+    /// And lets go of it.
+    fn end_slide(&mut self, n: i64, id: i64) { if std::ui::gauge::is_there(&self.frame, n, id) && std::ui::gauge::finish(&mut self.frame, n) { self.send(n, std::ui::CHANGE, str_from(""), false); } }
+
+    fn slide_once(&mut self, n: i64, to: f64) {
+        let id = self.frame.id_of(n);
+        self.slide(n, to);
+        self.end_slide(n, id);
+    }
+
+    /// The button went up, or something took the pointer away.
+    fn drop_slider(&mut self) {
+        let n = self.frame.sliding;
+        self.frame.sliding = -1;
+        self.frame.press_on(-1);
+        self.end_slide(n, self.frame.sliding_id);
+        self.point();
+    }
+
+    /// The same in whichever window that is.
+    fn lose_slider(&mut self) {
+        if self.frame.sliding < 0 { return; }
+        let now = self.pane.number;
+        for number in self.all_numbers() { self.turn_to(number); if std::ui::gauge::is_held(&self.frame) { self.drop_slider(); } }
+        self.turn_to(now);
+    }
+
+    // The words about an element: see `tip.kr`.
+
+    /// Finds out whose words are meant now, and shows them when it is time.
+    fn mind_tip(&mut self) {
+        if !std::ui::tip::is_used() { return; }
+        let f = self.frame.focused;
+        let is_held = self.pane.held >= 0 || self.pane.marks > 0 || self.pane.is_selecting || self.pane.bar.node >= 0 || self.has_pointer() || std::ui::gauge::is_held(&self.frame);
+        // After a click they do not come back while the pointer stays there.
+        if is_held { return; }
+        let n = if !self.pane.is_by_key { std::ui::tip::owner(&self.frame, self.frame.hovered) } else if f >= 0 && self.pane.is_active && self.frame.states[f] / std::ui::style::FOCUS_VISIBLE % 2 == 1 && self.frame.tips.contains(f) { f } else { -1 };
+        let id = if n < 0 { -1 } else { self.frame.id_of(n) };
+        if id != self.pane.tip_id {
+            if self.pane.is_tip { self.pane.is_tip = false; self.pane.is_dirty = true; }
+            self.pane.tip_id = id;
+            // A key that is for what had the focus already shows nothing.
+            self.pane.is_tip_over = self.pane.is_by_key && f == self.pane.was_focused;
+            self.pane.tip_at = self.frame.now + std::ui::tip::DELAY;
+        }
+        self.pane.tip = n;
+        if n < 0 || self.pane.is_tip || self.pane.is_tip_over { return; }
+        if self.frame.now >= self.pane.tip_at {
+            self.pane.is_tip = true;
+            self.pane.tip_x = if self.pane.is_by_key { -1 } else { self.pane.x };
+            self.pane.tip_y = if self.pane.is_by_key { -1 } else { self.pane.y };
+            self.pane.is_dirty = true;
+        } else if !self.waits_for_tip {
+            // While the pointer moves it is later each time, and then this waits once more.
+            self.waits_for_tip = true;
+            let bell = self.tip_bell.clone();
+            let ms = (self.pane.tip_at - self.frame.now) / 1000 + 1;
+            async { sleep_ms(ms); bell.set(true); krait_win_call(); };
+        }
+    }
+
+    fn mind_tips(&mut self) {
+        let now = self.pane.number;
+        for number in self.all_numbers() { self.turn_to(number); self.mind_tip(); }
+        self.turn_to(now);
+    }
+
+    fn type_key(&mut self) {
+        self.pane.is_by_key = true;
+        self.pane.was_focused = self.frame.focused;
+        self.end_tip();
+    }
+
+    /// The user does something else, so the words go until the pointer or the focus comes to another element.
+    fn end_tip(&mut self) {
+        if self.pane.is_tip { self.pane.is_dirty = true; }
+        self.pane.is_tip = false;
+        self.pane.is_tip_over = true;
+    }
+
+    fn paint_tip(&self) {
+        let n = self.pane.tip;
+        let text = std::ui::tip::of(&self.frame, n);
+        let wide = krait_win_width() * PIXEL;
+        let high = krait_win_height() * PIXEL;
+        let mut s = std::ui::layout::style();
+        s.font_size = std::ui::tip::LETTERS;
+        s.weight = 400;
+        s.white_space = std::ui::layout::KEEP_SPACES;
+        let most = max(min(std::ui::tip::WIDEST, wide - 2 * std::ui::tip::EDGE - 2 * std::ui::tip::BESIDE), PIXEL);
+        let (count, narrow, whole) = std::ui::layout::measured(text, &s, true, -1);
+        let lines = if whole <= most { count } else { let (broken, a, b) = std::ui::layout::measured(text, &s, true, most); broken };
+        // Whole pixels, so that its edges are sharp.
+        let room = min((whole + PIXEL - 1) / PIXEL * PIXEL, most);
+        let w = room + 2 * std::ui::tip::BESIDE;
+        let h = lines * std::ui::tip::LINE + 2 * std::ui::tip::ABOVE;
+        let (left, top) = std::ui::tip::place(&std::ui::space::seen(&self.frame, n), self.pane.tip_x, self.pane.tip_y, w, h, wide, high);
+        let x = left / PIXEL * PIXEL;
+        let y = top / PIXEL * PIXEL;
+        let round = 6 * PIXEL;
+        krait_win_fade(1.0);
+        krait_win_radius(round, round, round, round);
+        krait_win_shadow(x, y, w, h, 0, 2 * PIXEL, 8 * PIXEL, 0, 0x00000040, false);
+        krait_win_radius(round, round, round, round);
+        krait_win_fill(x, y, w, h, if self.frame.is_dark() { 0x475569ff } else { 0x1e293bff }, 0.0);
+        krait_win_font(std::ui::tip::LETTERS, 400, 0, 0, 0, std::ui::layout::KEEP_SPACES);
+        krait_win_text(text, x + std::ui::tip::BESIDE, y + std::ui::tip::ABOVE, room, std::ui::tip::LINE, 0xf8fafcff, 1, 0, 0, false);
+    }
+
+    /// What a finger is for that went down here: 1 if an element has taken it as the pointer, 2 if moving it to the side is for a slider, 3 if that is so up and down,
+    /// and 0 if it scrolls, or stands for a click when it goes up again.
+    fn meet_finger(&mut self, mods: i64, clicks: i64) -> i64 {
+        if self.offer_pointer(0, mods, clicks) { return 1; }
+        self.point();
+        let c = self.control(self.frame.hovered);
+        if c < 0 || self.frame.kind[c] != std::ui::SLIDER { return 0; }
+        let (x, y, w, h) = self.content(c);
+        if h > w { 3 } else { 2 }
     }
 
     // What elements hear of: see `pointer.kr`.
@@ -683,6 +852,7 @@ impl<S, M> App<S, M> {
 
     /// Something took the pointer away from the element that had it, in whichever window that is.
     fn lose_pointer(&mut self) {
+        if std::ui::gauge::is_used() { self.lose_slider(); }
         if self.frame.ears.holder < 0 { return; }
         let now = self.pane.number;
         for number in self.all_numbers() { self.turn_to(number); if self.has_pointer() { self.end_pointer(Phase::Cancel); } }
@@ -706,6 +876,7 @@ impl<S, M> App<S, M> {
     /// Tells elements what is new for them: that the pointer was taken away, or that it or the focus came or went. What they make of it can be new for
     /// others. When that does not end, the rest has to wait for the next event.
     fn tell_news(&mut self) {
+        if std::ui::gauge::is_used() && std::ui::gauge::is_lost(&self.frame) { self.lose_slider(); }
         if !std::ui::pointer::is_used() { return; }
         if std::ui::pointer::is_lost(&self.frame) { self.lose_pointer(); }
         let now = self.pane.number;
@@ -779,8 +950,8 @@ impl<S, M> App<S, M> {
     /// Notes what is under the pointer.
     fn point(&mut self) {
         // As long as an element has the pointer it is over that, wherever it is.
-        if self.has_pointer() {
-            let holder = self.frame.ears.holder;
+        if self.has_pointer() || std::ui::gauge::is_held(&self.frame) {
+            let holder = if std::ui::gauge::is_held(&self.frame) { self.frame.sliding } else { self.frame.ears.holder };
             if !std::ui::pointer::chain(&self.frame, self.frame.hovered).contains(holder) { self.frame.point_at(holder); }
             return;
         }
@@ -906,6 +1077,13 @@ impl<S, M> App<S, M> {
         let was = self.frame.focused;
         if c != was { self.focus(c, is_input); }
         if c >= 0 && self.frame.kind[c] == std::ui::SELECT { self.activate(c); return; }
+        if std::ui::gauge::is_used() && c >= 0 && self.frame.kind[c] == std::ui::SLIDER {
+            self.pane.held = -1;
+            self.frame.sliding = c;
+            self.frame.sliding_id = self.frame.id_of(c);
+            self.slide_here(true);
+            return;
+        }
         if c < 0 { if is_handle { self.forget_picked(); } else { self.start_marks(has_shift, clicks); } }
         if !is_input { return; }
         let at = self.byte_under();
@@ -923,6 +1101,7 @@ impl<S, M> App<S, M> {
     }
 
     fn release(&mut self) {
+        if std::ui::gauge::is_held(&self.frame) { self.drop_slider(); return; }
         if self.pane.is_selecting || self.pane.marks > 0 { self.offer(); }
         self.pane.is_selecting = false;
         self.pane.marks = 0;
@@ -936,7 +1115,7 @@ impl<S, M> App<S, M> {
     }
 
     fn activate(&mut self, c: i64) {
-        if self.frame.kind[c] == std::ui::BUTTON { self.send(c, std::ui::CLICK, str_from(""), false); }
+        if self.frame.kind[c] == std::ui::BUTTON || self.frame.kind[c] == std::ui::TAB { self.send(c, std::ui::CLICK, str_from(""), false); }
         if self.frame.kind[c] == std::ui::SELECT { self.open_select(c); }
         if self.frame.kind[c] == std::ui::CHECKBOX { self.send(c, std::ui::CHANGE, str_from(""), !self.frame.is_checked[c]); }
     }
@@ -1330,7 +1509,7 @@ impl<S, M> App<S, M> {
     fn controls(&self, n: i64, out: &mut Vec<i64>) {
         if self.frame.boxes.is_gone[n + 1] { return; }
         if std::ui::is_control(self.frame.kind[n]) {
-            if !self.frame.is_disabled[n] && !self.frame.fonts[self.frame.font_of[n]].is_invisible { out.push(n); }
+            if !self.frame.is_disabled[n] && !self.frame.fonts[self.frame.font_of[n]].is_invisible && !(std::ui::tabs::is_used() && self.frame.kind[n] == std::ui::TAB && !std::ui::tabs::is_stop(&self.frame, n)) { out.push(n); }
             return;
         }
         for c in self.frame.inside(n) { if self.frame.kind[c] != std::ui::DIALOG { self.controls(c, out); } }
@@ -1359,7 +1538,14 @@ impl<S, M> App<S, M> {
             if self.is_typing() { self.select_all(); }
             return;
         }
-        if code == 1 && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::BUTTON { self.activate(f); return; }
+        if code == 1 && mods == 0 && f >= 0 && (self.frame.kind[f] == std::ui::BUTTON || self.frame.kind[f] == std::ui::TAB) { self.activate(f); return; }
+        if std::ui::gauge::is_used() && mods < 2 && f >= 0 && self.frame.kind[f] == std::ui::SLIDER {
+            if let Maybe::Yes(to) = self.frame.gauges[self.frame.total[f]].by_key(code) { self.slide_once(f, to); return; }
+        }
+        if std::ui::tabs::is_used() && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::TAB {
+            let next = std::ui::tabs::by_key(&self.frame, f, code);
+            if next >= 0 { if next != f { self.focus(next, true); self.activate(next); } return; }
+        }
         if (code == 1 || code == 6 || code == 7) && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::SELECT { self.activate(f); return; }
         let text_low = text.to_lower();
         if self.tell(key_code(code, text), mods) { return; }
@@ -1417,6 +1603,8 @@ impl<S, M> App<S, M> {
             krait_win_item_place(e[0], e[1], e[2] - e[0], e[3] - e[1]);
             krait_win_item_texts(all[i].name, all[i].value, all[i].placeholder);
             if all[i].rows > 0 { krait_win_item_row(all[i].row, all[i].rows); }
+            if all[i].tip != "" { krait_win_item_tip(all[i].tip); }
+            if all[i].range[2] > all[i].range[1] { krait_win_item_range(all[i].range[0], all[i].range[1], all[i].range[2], all[i].range[3], all[i].is_upright); }
             if has_picked && all[i].can_select {
                 let (from, end) = self.pane.picked.part(&self.frame, n);
                 let to = min(end, all[i].name.len());
@@ -1442,7 +1630,12 @@ impl<S, M> App<S, M> {
             1 => self.activate(n),
             2 => { if self.frame.focused != n { self.focus(n, true); } }
             3 => { if self.frame.focused == n { self.focus(-1, false); } }
+            // A slider goes on by a step, or back, or to a number.
+            8 | 9 => {
+                if std::ui::gauge::is_used() && self.frame.kind[n] == std::ui::SLIDER { if let Maybe::Yes(to) = self.frame.gauges[self.frame.total[n]].by_key(if what == 8 { 6 } else { 7 }) { self.slide_once(n, to); } }
+            }
             _ => {
+                if std::ui::gauge::is_used() && what == 5 && self.frame.kind[n] == std::ui::SLIDER { self.slide_once(n, krait_win_event_text().to_float()); return; }
                 if !std::ui::is_typed_in(self.frame.kind[n]) { return; }
                 self.pane.is_dirty = true;
                 if what == 5 {
@@ -1848,11 +2041,12 @@ impl<S, M> App<S, M> {
             krait_win_begin();
             let high = krait_win_height() * PIXEL;
             for n in self.frame.on_top() { self.paint(n, 0, 0, 0, high, 1.0, &std::ui::space::same(), (-1, 0)); }
+            if std::ui::tip::is_used() && self.pane.is_tip && self.frame.tips.contains(self.pane.tip) { self.paint_tip(); }
             if krait_win_end(if self.pane.has_glass { 0 } else if krait_win_dark() { 0x0f172aff } else { 0xffffffff }) { break; }
         }
         if !self.pane.is_open { self.pane.is_open = true; krait_win_show(); }
         let sees_frames = self.frame.ears.any & std::ui::FRAME != 0 && std::ui::pointer::watch(&mut self.frame, false);
-        krait_win_tick(self.frame.is_moving || self.pane.is_pulling || sees_frames);
+        krait_win_tick(self.frame.is_moving || self.pane.is_pulling || sees_frames || std::ui::gauge::is_used() && std::ui::gauge::is_moving(&self.frame));
         if krait_win_is_read() { self.hand_out(); }
     }
 
@@ -1928,7 +2122,7 @@ impl<S, M> App<S, M> {
         let paints = if i < 0 { tint } else { (color, self.frame.movers[i].color) };
         // An element whose parts lie on each other is faded as one, and so is one with filters, one that is mixed with what is behind it, and
         // one that something in it is mixed with.
-        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || self.frame.has_blends && (self.frame.looks[l].blend > 0 || std::ui::space::is_context(&self.frame, n) && std::ui::space::has_blend_in(&self.frame, n)) || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.looks[l].background_blend.len() > 0 || self.frame.kind[n] == std::ui::TEXT || self.frame.kind[n] == std::ui::SELECT || self.frame.kind[n] == std::ui::CANVAS || std::ui::is_typed_in(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
+        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || self.frame.has_blends && (self.frame.looks[l].blend > 0 || std::ui::space::is_context(&self.frame, n) && std::ui::space::has_blend_in(&self.frame, n)) || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.looks[l].background_blend.len() > 0 || self.frame.kind[n] == std::ui::TEXT || self.frame.kind[n] == std::ui::SELECT || self.frame.kind[n] == std::ui::CANVAS || std::ui::is_typed_in(self.frame.kind[n]) || std::ui::gauge::is_gauge(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
         let is_seen = !self.frame.fonts[self.frame.font_of[n]].is_invisible;
         let has_space = self.frame.has_moves && self.frame.boxes.first[b] >= 0 && std::ui::space::is_deep(&self.frame, n);
         // One that is in such a space itself has its planes there too.
@@ -1962,6 +2156,7 @@ impl<S, M> App<S, M> {
         if is_group { self.start_layer(n, x, y, &own, faded * opacity); }
         krait_win_fade(shown);
         self.paint_own(n, x, y, is_seen, paints);
+        if is_seen && std::ui::gauge::is_gauge(self.frame.kind[n]) { self.paint_gauge(n, x, y, shown); }
         let s = self.frame.boxes.style[b];
         let clips = self.frame.boxes.styles[s].clips;
         let mut from = if is_turned { -FAR } else { above };
@@ -2060,6 +2255,23 @@ impl<S, M> App<S, M> {
             if to > from { krait_win_select_text(self.frame.text[n], from, to, left, top, room, self.frame.fonts[i].line_height(), self.selection(), self.frame.fonts[i].align, most, has_ellipsis); }
         }
         write(self.frame.text[n], &self.frame.fonts[i], self.color_of(n, tint), left, top, room, most, has_ellipsis);
+    }
+
+    /// The parts of a `slider` or a `progress`, each a box.
+    fn paint_gauge(&self, n: i64, left: i64, top: i64, faded: f64) {
+        let (x, y, w, h) = self.content_at(n, left, top);
+        let i = self.frame.total[n];
+        let all = std::ui::gauge::places(&self.frame, n, w, h);
+        for part in 0..(if self.frame.kind[n] == std::ui::SLIDER { 3 } else { 2 }) {
+            let e = all[part];
+            let l = self.frame.gauges[i].looks[part];
+            let s = self.frame.gauges[i].styles[part];
+            if !self.frame.is_there[s] || e[2] <= 0 || e[3] <= 0 || self.frame.looks[l].opacity <= 0 { continue; }
+            krait_win_fade(faded * self.frame.looks[l].opacity as f64 / 1000.0);
+            paint_box(&self.frame.looks[l], &self.frame.boxes.styles[s], x + e[0], y + e[1], e[2], e[3]);
+            paint_outline(&self.frame.looks[l], x + e[0], y + e[1], e[2], e[3]);
+        }
+        krait_win_fade(faded);
     }
 
     /// The chosen item, and two arrows in the room behind it.

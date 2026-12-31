@@ -1,0 +1,8 @@
+.thick::slider-track { height: 8px; background: #fecaca; }
+.thick::slider-fill { background: #dc2626; }
+.thick::slider-thumb { width: 20px; height: 20px; border-radius: 4px; background: #7f1d1d; }
+.thick:focus::slider-thumb { outline: 3px solid #facc15; }
+.tab { width: 60px; height: 40px; border-bottom: 2px solid transparent; }
+.tab:checked { border-color: #2563eb; color: #2563eb; }
+.tab:focus { background: #dbeafe; }
+.tab:disabled { opacity: 0.4; }

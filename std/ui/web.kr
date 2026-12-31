@@ -22,6 +22,7 @@ extern fn krait_page_text() -> String;
 extern fn krait_page_taken();
 extern fn krait_page_grab(n: i64);
 extern fn krait_page_put(x: i64);
+extern fn krait_page_put_real(x: f64);
 extern fn krait_page_put_text(text: str);
 extern fn krait_page_put_drawing(calls: Ptr, count: i64, texts: i64);
 extern fn krait_page_begin();
@@ -61,6 +62,8 @@ const FRAME: i64 = 15;
 const LOOK: i64 = 16;
 /// Files, as `drop.kr` lists them.
 const DROP: i64 = 17;
+/// Where the user has a `slider`, and whether that is where it stays.
+const SLID: i64 = 18;
 /// How large a `canvas` is within its padding, in pixels.
 const ROOM: i64 = 30;
 
@@ -78,8 +81,8 @@ const ENTRIES: i64 = 5;
 const SHOW: i64 = 6;
 
 // More of what can be new about a node, while the commands are written.
-const IS_LINKED: i64 = 1024;
-const IS_BORN: i64 = 2048;
+const IS_LINKED: i64 = 16777216;
+const IS_BORN: i64 = 33554432;
 
 struct App<S, M> {
     model: S,
@@ -239,6 +242,7 @@ impl<S, M> App<S, M> {
             }
             15 => { self.frame.ears.ms = x; self.happens(n, std::ui::FRAME); }
             17 => { if self.frame.taker(n) == n { self.send(n, std::ui::DROP, krait_page_text(), false); } }
+            18 => { if std::ui::gauge::is_used() { self.slide(n, krait_page_real(2), krait_page_number(3) == 1); } }
             30 => {
                 if std::ui::canvas::is_used() {
                     let i = std::ui::canvas::of(&self.frame, n);
@@ -249,6 +253,19 @@ impl<S, M> App<S, M> {
             }
             _ => {}
         }
+    }
+
+    /// See `gauge.kr`. The page hears what is shown then, also if the program has not changed it.
+    fn slide(&mut self, n: i64, to: f64, is_end: bool) {
+        let id = self.frame.id_of(n);
+        // At the end it is where the last event had it, whatever the program made of that. One that was disabled meanwhile only hears of the end.
+        if !is_end && !self.frame.is_disabled[n] && std::ui::gauge::move_to(&mut self.frame, n, to) {
+            let has_message = self.happens(n, std::ui::INPUT_TEXT);
+            if !std::ui::gauge::is_there(&self.frame, n, id) { return; }
+            if has_message { std::ui::gauge::heard(&mut self.frame, n); }
+        }
+        if is_end && std::ui::gauge::finish(&mut self.frame, n) { self.happens(n, std::ui::CHANGE); }
+        if std::ui::gauge::is_there(&self.frame, n, id) { self.frame.mark_new(n, std::ui::NEW_RANGE); }
     }
 
     // What elements hear of: see `pointer.kr`. The page knows where they are.
@@ -391,8 +408,8 @@ impl<S, M> App<S, M> {
         let mut what = self.frame.news[n];
         self.frame.news[n] = if what % 2 == 1 { IS_BORN } else { 0 };
         if what == 0 || what >= IS_LINKED || kind == std::ui::HOLE || kind == std::ui::LIST || std::ui::menu::is_part(kind) && !self.has_element(n) { return; }
-        // How it is without classes is a look too, and so are the columns of a grid and the first icon.
-        if what % 2 == 1 { what = what | std::ui::NEW_LOOK | (if kind == std::ui::GRID || kind == std::ui::AREA { std::ui::NEW_ROOM } else if kind == std::ui::ICON { std::ui::NEW_ICON } else { 0 }); }
+        // How it is without classes is a look too, and so are the columns of a grid, the first icon, and the numbers of a slider that nobody said.
+        if what % 2 == 1 { what = what | std::ui::NEW_LOOK | (if kind == std::ui::GRID || kind == std::ui::AREA { std::ui::NEW_ROOM } else if kind == std::ui::ICON { std::ui::NEW_ICON } else if std::ui::gauge::is_gauge(kind) { std::ui::NEW_RANGE } else { 0 }); }
         krait_page_put(NODE);
         krait_page_put(n);
         krait_page_put(what);
@@ -421,6 +438,12 @@ impl<S, M> App<S, M> {
             krait_page_put(self.frame.row_height[n]);
             krait_page_put(self.frame.row_from[n]);
         }
+        if std::ui::gauge::is_used() && what & std::ui::NEW_RANGE != 0 {
+            let numbers = std::ui::gauge::written_out(&self.frame, n);
+            krait_page_put(if self.frame.gauges[self.frame.total[n]].is_busy { 1 } else { 0 });
+            for x in numbers { krait_page_put_real(x); }
+        }
+        if std::ui::tip::is_used() && what & std::ui::NEW_TIP != 0 { krait_page_put_text(std::ui::tip::of(&self.frame, n)); }
     }
 
     /// What is in the elements where that is not what it was. First come those that are new, so that all of them are put

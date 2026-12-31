@@ -36,4 +36,10 @@ read select Note=36+0
 read select abcdefghij klmnopqrst uvwxyz=0+5
 read
 read select abcdefghij klmnopqrst uvwxyz=0+0
+read more Volume
+read less Volume
+read write Volume=0.72
+read more Locked
+read press Two
+read
 quit

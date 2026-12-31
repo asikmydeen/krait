@@ -626,7 +626,7 @@ open one in a [test](STDLIB.md#stdui).
 
 - `ui { }` is the result of a function or closure that returns a `std::ui::Ui<M>`, where `M` is the type of its messages.
   In the header of an `if`, `while`, `for` or `match`, `ui` is a variable.
-- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `window`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item`, `separator` and `canvas`. A function of the program with such a name
+- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `window`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item`, `separator`, `canvas`, `slider`, `progress`, `tabs` and `tab`. A function of the program with such a name
   comes first. Properties are `name = value`, behind what has no name. There is no `;` between elements.
 - A function that returns a `Ui<M>` is a component. It can stand between elements and take a block, which goes to its last
   parameter of the type `Ui<M>`. Its arguments can have names, and one of the type `Maybe<T>` can be left out.
@@ -644,13 +644,19 @@ open one in a [test](STDLIB.md#stdui).
   which the compiler reads, or a `std::ui::Color`. A text whose color depends on the window or on the text around it is an error there. [STDLIB](STDLIB.md#drawing) has the calls.
 - An event property takes a message. `on_input` and `on_change` also take a variant with one value, or a function: they
   get the text, or whether the box is checked now.
+- `value`, `min`, `max` and `step` of a `slider`, and `value` and `max` of a `progress`, are each an `i64` or an `f64`. Without them a `slider` goes from 0 to 100 by 1, and a `progress` to 1. `step = 0` allows any number.
+  A `slider` has only the numbers that are whole steps from `min` on, and shows the nearest one. Its `on_input` gets each new number while the user moves it, and `on_change` the last one when the user lets go of it, as the
+  type that they take: `i64` or `f64`. What `on_input` makes of the model is what it shows; while nobody hears `on_input` it stays with the user until the end. An `f64` that a program with `i64` gets is cut to a whole number.
+- A `tab` can only stand in a `tabs`, also with other elements or a component between them. Where it does not, the running program stops. `selected` says which one is chosen, and nothing changes that but the model. An arrow key
+  sends the `on_click` of the next `tab` that is not disabled.
+- `tip` is a text that the window shows when the pointer rests on the element or the keyboard brought the focus to it, and that a screen reader says after the name. `view` does not run for that. `""` is none.
 - A `Ui` cannot be in a variable, a field or a `Vec`. A function that gives one cannot be `async` or `extern`, or have `ensures`.
 - `on_key` takes a function `fn(Key) -> Maybe<Msg>`. A key goes to the innermost element around the one with the focus
   for which that gives a message.
 - `on_pointer` takes a function `fn(Pointer) -> Maybe<Msg>`. When a button of the mouse goes down, the innermost element there gets it for which that gives a
   message, and then has the pointer: each `Move` and the `Up` are for it alone, wherever the pointer is, or a `Cancel` when a `dialog`, a question of the system or
-  `hidden` comes in between. The element does nothing else with it then: nothing is selected, and its `on_click` sends nothing. A `button`, `input`, `textarea`, `checkbox` or
-  `select` that is not disabled keeps what goes down on it from the elements around it, and so does a `dialog`. A bar at the side comes before all of them.
+  `hidden` comes in between. The element does nothing else with it then: nothing is selected, and its `on_click` sends nothing. A `button`, `input`, `textarea`, `checkbox`,
+  `select`, `slider` or `tab` that is not disabled keeps what goes down on it from the elements around it, and so does a `dialog`. A bar at the side comes before all of them.
 - `on_hover` and `on_focus` take a `bool`: whether the pointer or the focus is in the element now, or in something in it. First come the messages of the elements that are left, the inner ones first, and
   then those of the elements that are entered, the outer ones first. An element that is gone sends none. `on_scroll` takes a `Scroll`, at most once for each frame, and `on_frame` the milliseconds
   since the last frame, as long as some of the element can be seen. Each takes a message, a variant with one value, or a function, as `on_input` does. A `menu`, `item` and `separator` have none of these.
@@ -665,7 +671,7 @@ open one in a [test](STDLIB.md#stdui).
 - A `window` is another window of the program, and there as long as the view has it. It can only stand at the outermost level of what `view` gives, also in an `if`,
   `match` or `for` there, or in a component that is used there. Elsewhere it is an error, and where a component hides that from the compiler, the running program
   stops. Its first argument is its title. `width`, `height`, `min_width` and `min_height` are whole numbers of pixels, and count, with `glass`, `has_title_bar` and `resizable`, only
-  when it opens. It has no `label` and no `hidden`. [STDLIB](STDLIB.md#more-windows) says what belongs to each window.
+  when it opens. It has no `label`, no `hidden` and no `tip`. [STDLIB](STDLIB.md#more-windows) says what belongs to each window.
 - What a block or a handler uses stays where it is: the code around it can still use it.
 - How often such a function runs is not specified, so it and all it calls must do nothing but compute: no printing, files,
   clock, random numbers, threads, tasks or code of other languages. A function that is handed on as a value counts as

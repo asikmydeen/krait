@@ -28,14 +28,15 @@ const SHARE: i64 = 9;
 const TIMES_HERE: i64 = 10;
 
 /// The compiler puts the table here.
-fn table_text() -> str { "1 0 0 0 0 0 1 0 1 0 1 0 0" }
+fn table_text() -> str { "1 0 0 0 0 0 1 0 1 0 1 0 0 0" }
 
 /// An element with some classes: its rows, first for the narrowest window, and there for each
 /// combination of `bits`. Three numbers for each: for layout, for texts, and for drawing.
 struct Class { bits: Vec<i64>, states: i64, widths: Vec<i64>, rows: Vec<i64> }
 
-/// Each row is four numbers for each property: which it is, the kind of its value, and two more.
-struct Table { classes: Vec<Class>, layout: Vec<Vec<i64>>, text: Vec<Vec<i64>>, look: Vec<Vec<i64>>, frames: Vec<Keyframes>, has_widths: bool, has_window: bool }
+/// Each row is four numbers for each property: which it is, the kind of its value, and two more. `parts` has four numbers for each class that says
+/// something about the parts of a `slider` or `progress`: that class, and those for the track, the fill and the thumb.
+struct Table { classes: Vec<Class>, layout: Vec<Vec<i64>>, text: Vec<Vec<i64>>, look: Vec<Vec<i64>>, frames: Vec<Keyframes>, parts: Vec<i64>, has_widths: bool, has_window: bool }
 
 /// What `@keyframes` say, by time.
 struct Keyframes { steps: Vec<Step> }
@@ -45,7 +46,7 @@ struct Keyframes { steps: Vec<Step> }
 struct Step { at: i64, look: i64, text: i64, has_ease: bool, ease: Ease }
 
 /// Before anything asks for it.
-fn no_table() -> Table { Table { classes: Vec::new(), layout: Vec::new(), text: Vec::new(), look: Vec::new(), frames: Vec::new(), has_widths: false, has_window: false } }
+fn no_table() -> Table { Table { classes: Vec::new(), layout: Vec::new(), text: Vec::new(), look: Vec::new(), frames: Vec::new(), parts: Vec::new(), has_widths: false, has_window: false } }
 
 fn table() -> Table {
     let numbers = std::ui::style::read(table_text());
@@ -100,6 +101,7 @@ fn table() -> Table {
         }
         t.frames.push(Keyframes { steps: steps });
     }
+    t.parts = numbers.slice(at + 1, at + 1 + numbers[at] * 4);
     t
 }
 
@@ -124,6 +126,12 @@ fn read(text: str) -> Vec<i64> {
 }
 
 impl Table {
+    /// What `class` says about a part (from 0 on), as another class, or 0.
+    fn part_of(&self, class: i64, part: i64) -> i64 {
+        for i in 0..self.parts.len() / 4 { if class != 0 && self.parts[i * 4] == class { return self.parts[i * 4 + 1 + part]; } }
+        0
+    }
+
     /// Where the rows of a class are for these states, and a window of this width in 1/64 of a
     /// pixel: the place of the first of three in `rows`.
     fn at(&self, class: i64, states: i64, width: i64) -> i64 {

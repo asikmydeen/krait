@@ -124,13 +124,15 @@ typedef struct {
     int64_t node, ident, around, kind;          /* `around` is the place in the list, or -1; `kind` is IT_... */
     bool checked, disabled, focused, has_menu;
     double x, y, w, h;
-    char* texts[3];                             /* name, value, placeholder */
+    char* texts[4];                             /* name, value, placeholder, and the `tip`, or NULL */
+    bool has_range, is_upright;                 /* `now` is a number between two others */
+    double now, least, most, step;
     bool has_words, can_select;                 /* its name is a text as it is shown, and that can be selected */
     int64_t anchor, caret;                      /* what is selected of that, in bytes: from where, and to where it went */
     int64_t row, rows;                          /* of the list around it, from 1 on, or 0 */
 } ds_item;
 typedef struct { ds_item* all; size_t count, room; int64_t anchor, caret; } ds_items;   /* and what is selected in the input with the focus, in bytes */
-enum { DO_PRESS = 1, DO_FOCUS, DO_LEAVE, DO_SHOW, DO_WRITE, DO_SELECT, DO_MENU };
+enum { DO_PRESS = 1, DO_FOCUS, DO_LEAVE, DO_SHOW, DO_WRITE, DO_SELECT, DO_MENU, DO_MORE, DO_LESS };
 typedef struct way_window way_window;           /* wayland.c */
 typedef struct x_window x_window;               /* x11.c */
 struct sys_window {
@@ -571,7 +573,7 @@ static ds_colors ds_palette(void) {
 }
 
 /* ---- Menus as data. */
-enum { IT_GROUP = 2, IT_TEXT = 4, IT_BUTTON, IT_INPUT, IT_CHECKBOX, IT_SCROLL = 10, IT_LIST, IT_IMAGE = 13, IT_AREA, IT_SELECT, IT_MENU = 17, IT_ITEM, IT_SEPARATOR };
+enum { IT_GROUP = 2, IT_TEXT = 4, IT_BUTTON, IT_INPUT, IT_CHECKBOX, IT_SCROLL = 10, IT_LIST, IT_IMAGE = 13, IT_AREA, IT_SELECT, IT_MENU = 17, IT_ITEM, IT_SEPARATOR, IT_SLIDER = 24, IT_PROGRESS, IT_TABS, IT_TAB };
 typedef struct {
     int64_t node, ident, around, kind, key, held, icon;     /* `icon` is -1 for none */
     bool checked, disabled;
@@ -1798,7 +1800,7 @@ bool kw_is_read(void) {
     return is;
 }
 static void ds_forget_items(ds_items* m) {
-    for (size_t i = 0; i < m->count; i++) for (int k = 0; k < 3; k++) free(m->all[i].texts[k]);
+    for (size_t i = 0; i < m->count; i++) for (int k = 0; k < 4; k++) free(m->all[i].texts[k]);
     m->count = 0;
 }
 void kw_item_is(int64_t node, int64_t ident, int64_t around, int64_t kind, int64_t state) {
@@ -1812,6 +1814,10 @@ void kw_item_place(int64_t x, int64_t y, int64_t w, int64_t h) {
 void kw_item_text(int which, const char* p, int64_t n) { ds_next_items.all[ds_next_items.count - 1].texts[which] = strndup(p, (size_t)n); }
 void kw_item_row(int64_t row, int64_t rows) { ds_item* i = &ds_next_items.all[ds_next_items.count - 1]; i->row = row; i->rows = rows; }
 void kw_item_marks(int64_t anchor, int64_t caret) { ds_item* i = &ds_next_items.all[ds_next_items.count - 1]; i->anchor = anchor; i->caret = caret; }
+void kw_item_range(double now, double least, double most, double step, bool is_upright) {
+    ds_item* i = &ds_next_items.all[ds_next_items.count - 1];
+    i->has_range = true; i->now = now; i->least = least; i->most = most; i->step = step; i->is_upright = is_upright;
+}
 void kw_items_end(int64_t anchor, int64_t caret) {
     ds_next_items.anchor = anchor;
     ds_next_items.caret = caret;
@@ -1998,6 +2004,7 @@ static int ds_words(char* s, char* out[8]) {
     }
     return n;
 }
+static void in_finger_down(int32_t id, int on, double x, double y), in_finger_moves(int32_t id, double x, double y), in_finger_up(int32_t id), in_finger_gone(void);     /* input.c */
 /* The window that the step is about has the focus now, as it would when a user does something there. */
 static void ds_play_focus(kw_win* w) {
     if (w == ds_front) return;
@@ -2058,6 +2065,15 @@ static void ds_play(void* of) {
     } else if (IS("carry") || IS("drop")) {
         const char* paths = n > 2 ? strchr(step + strlen(what) + 1 + strlen(w[1]) + 1, ' ') : "";
         ds_play_files(what, x, y, IS("carry") ? (n > 2 ? "yes" : "") : paths ? paths + 1 : "");
+    } else if (IS("finger")) {
+        /* `finger 20 40`: one goes down there, or is there now, and `finger` alone: it goes up. `finger gone`: the desktop took it. */
+        static bool is_there;
+        if (n > 2) ds_play_focus(kw_on);
+        if (n > 2 && !is_there) in_finger_down(1, -1, x, y);
+        else if (n > 2) in_finger_moves(1, x, y);
+        else if (n > 1) in_finger_gone();
+        else in_finger_up(1);
+        is_there = n > 2;
     } else if (IS("scroll")) { ds_push((kw_event){ .kind = EV_SCROLL, .x = x, .y = y, .key = n > 4 ? (int64_t)(atof(w[4]) * 64) : 0, .mods = n > 3 ? (int64_t)(atof(w[3]) * 64) : 0 });
     } else if (IS("glide")) {
         /* `glide x y by times`, 120 in a second. */

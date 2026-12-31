@@ -687,7 +687,7 @@ static const way_call way_pointer_calls[] = { (way_call)way_pointer_enter, (way_
 
 static void way_touch_down(void* of, void* p, uint32_t serial, uint32_t time, void* surface, int32_t id, int32_t x, int32_t y) {
     (void)of; (void)p; (void)time;
-    if (in_finger.is_down) return;
+    if (in_finger.is_down && !in_finger.is_up) return;
     pthread_mutex_lock(&ds_lock);
     way_in.press_serial = way_in.last_serial = serial;
     int on = way_what(surface);

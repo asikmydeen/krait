@@ -109,7 +109,7 @@ impl<S, M> Window<S, M> {
         out
     }
 
-    /// Clicks the button or checkbox with this name. There has to be one.
+    /// Clicks the button, tab or checkbox with this name. There has to be one.
     fn click(&mut self, name: str) {
         let all = self.named(name, true);
         assert(all.len() == 1, format("{} buttons and checkboxes are called `{}`; there are: {}", [int_to_str(all.len()), str_from(name), self.names(true)]));
@@ -135,6 +135,50 @@ impl<S, M> Window<S, M> {
     /// Puts `text` in place of what is in the input with this name.
     fn type_into(&mut self, name: str, text: str) {
         self.send(self.input(name), std::ui::INPUT_TEXT, text, false);
+    }
+
+    /// Takes the slider with this name to the number that is nearest to this one, and lets go of it: `w.slide("Volume", 0.5)`.
+    fn slide<T>(&mut self, name: str, to: T) {
+        self.slide_once(self.slider(name), to as f64);
+    }
+
+    fn slider(&self, name: str) -> i64 {
+        let mut found: Vec<i64> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        for n in self.visible() { if self.frame.kind[n] == std::ui::SLIDER { names.push(format("`{}`", [self.frame.label[n].clone()])); if self.frame.label[n] == name { found.push(n); } } }
+        assert(found.len() == 1, format("{} sliders are called `{}`; there are: {}", [int_to_str(found.len()), str_from(name), if names.len() == 0 { str_from("none") } else { names.join(", ") }]));
+        self.enabled(found[0], name);
+        found[0]
+    }
+
+    fn move_slider(&mut self, n: i64, to: f64) {
+        let id = self.frame.id_of(n);
+        if !std::ui::gauge::move_to(&mut self.frame, n, to) { return; }
+        let has_message = self.tell(n, std::ui::INPUT_TEXT, "", false);
+        if has_message && std::ui::gauge::is_there(&self.frame, n, id) { std::ui::gauge::heard(&mut self.frame, n); }
+        self.hear();
+    }
+
+    fn slide_once(&mut self, n: i64, to: f64) {
+        let id = self.frame.id_of(n);
+        self.frame.changed.clear();
+        self.move_slider(n, to);
+        self.end_slide(n, id);
+    }
+
+    fn end_slide(&mut self, n: i64, id: i64) {
+        self.frame.sliding = -1;
+        if !std::ui::gauge::is_there(&self.frame, n, id) || !std::ui::gauge::finish(&mut self.frame, n) { return; }
+        // `changes` counts those of both messages.
+        let before = self.frame.changed.clone();
+        self.send(n, std::ui::CHANGE, "", false);
+        for one in before { self.frame.changed.push(one); }
+    }
+
+    /// The words that are shown when the pointer rests on the element or text with this name: its `tip`, or that of the innermost element around it, or `""`.
+    fn tip(&self, name: str) -> String {
+        let n = std::ui::tip::owner(&self.frame, self.find(name));
+        if n < 0 { str_from("") } else { std::ui::tip::of(&self.frame, n) }
     }
 
     /// Presses Enter in the input with this name.
@@ -181,8 +225,8 @@ impl<S, M> Window<S, M> {
         found[0]
     }
 
-    /// Presses a key while the button, checkbox, `select` or input with this name has the focus, or,
-    /// for `""`, while none has it. An item with this `shortcut` comes first. Otherwise it goes to
+    /// Presses a key while the button, tab, checkbox, slider, `select` or input with this name has the focus, or,
+    /// for `""`, while none has it. An item with this `shortcut` comes first. Then a slider and a tab have some for themselves. Otherwise it goes to
     /// the innermost `on_key` that takes it.
     fn press(&mut self, name: str, key: Key) {
         self.frame.key_path.clear();
@@ -204,6 +248,24 @@ impl<S, M> Window<S, M> {
         }
         let item = std::ui::menu::with_shortcut(&self.frame, &key, focused);
         if item >= 0 { self.frame.key_path.clear(); self.send(item, std::ui::CLICK, "", false); return; }
+        if focused >= 0 && !key.control && !key.alt && !key.command {
+            let code = std::ui::menu::number_of(&key) / 16;
+            if std::ui::gauge::is_used() && self.frame.kind[focused] == std::ui::SLIDER {
+                if let Maybe::Yes(to) = self.frame.gauges[self.frame.total[focused]].by_key(code) {
+                    self.frame.key_path.clear();
+                    self.slide_once(focused, to);
+                    return;
+                }
+            }
+            if std::ui::tabs::is_used() && self.frame.kind[focused] == std::ui::TAB && !key.shift {
+                let next = std::ui::tabs::by_key(&self.frame, focused, code);
+                if next >= 0 {
+                    self.frame.key_path.clear();
+                    if next == focused { self.frame.changed.clear(); } else { self.focus_node(next); self.send(next, std::ui::CLICK, "", false); }
+                    return;
+                }
+            }
+        }
         self.frame.key = key;
         self.send(-1, std::ui::KEY, "", false);
         self.frame.key_path.clear();
@@ -213,6 +275,7 @@ impl<S, M> Window<S, M> {
         let all = self.named(name, false);
         assert(all.len() == 1, format("{} inputs and dropdowns are called `{}`; there are: {}", [int_to_str(all.len()), str_from(name), self.names(false)]));
         assert(self.frame.kind[all[0]] != std::ui::SELECT, format("`{}` is a `select`, in which nobody types; use `w.choose`", [str_from(name)]));
+        assert(self.frame.kind[all[0]] != std::ui::SLIDER, format("`{}` is a `slider`, in which nobody types; use `w.slide`", [str_from(name)]));
         self.enabled(all[0], name);
         all[0]
     }
@@ -250,6 +313,10 @@ impl<S, M> Window<S, M> {
 
     /// Tells elements what is new for them after an event: that the pointer was taken away, is in them now or not any more, or how far they are scrolled.
     fn hear(&mut self) {
+        if std::ui::gauge::is_used() && self.frame.sliding >= 0 && (self.inbox.questions.get().len() > 0 || std::ui::gauge::is_lost(&self.frame)) {
+            self.end_slide(self.frame.sliding, self.frame.sliding_id);
+            self.let_go();
+        }
         if self.frame.ears.any == 0 { return; }
         for i in 0..1000 {
             let mut n = -1;
@@ -522,10 +589,11 @@ impl<S, M> Window<S, M> {
         false
     }
 
-    /// What is in the input with this name, or what the `select` shows.
+    /// What is in the input with this name, what the `select` shows, or the number of the `slider`.
     fn value(&self, name: str) -> String {
         let all = self.named(name, false);
-        assert(all.len() == 1, format("{} inputs and dropdowns are called `{}`; there are: {}", [int_to_str(all.len()), str_from(name), self.names(false)]));
+        assert(all.len() == 1, format("{} inputs, sliders and dropdowns are called `{}`; there are: {}", [int_to_str(all.len()), str_from(name), self.names(false)]));
+        if self.frame.kind[all[0]] == std::ui::SLIDER { return short(self.frame.gauges[self.frame.total[all[0]]].shown()); }
         self.frame.text[all[0]].clone()
     }
 
@@ -564,7 +632,7 @@ impl<S, M> Window<S, M> {
         let all = self.visible();
         for n in all {
             let kind = self.frame.kind[n];
-            if self.frame.label[n] == name || kind == std::ui::TEXT && self.frame.text[n] == name || kind == std::ui::BUTTON && name_of(&self.frame, n) == name || self.frame.label[n] == "" && drawn(&self.frame, n) == name { found.push(n); }
+            if self.frame.label[n] == name || kind == std::ui::TEXT && self.frame.text[n] == name || (kind == std::ui::BUTTON || kind == std::ui::TAB) && name_of(&self.frame, n) == name || self.frame.label[n] == "" && drawn(&self.frame, n) == name { found.push(n); }
         }
         // Of a button and the text that names it, the button.
         while found.len() == 2 && self.frame.around(found[1]) == found[0] { let inner = found.pop(); }
@@ -600,7 +668,7 @@ impl<S, M> Window<S, M> {
         let n = self.find(name);
         let (x0, y0) = self.spot(n, from.0 as f64, from.1 as f64);
         let (x1, y1) = self.spot(n, to.0 as f64, to.1 as f64);
-        let is_taken = self.point_to(n, name, x0, y0, std::ui::pointer(Phase::Down, 0.0, 0.0));
+        let is_taken = self.point_to(n, name, x0, y0, std::ui::pointer(Phase::Down, 0.0, 0.0)) || self.frame.sliding >= 0;
         assert(is_taken, format("nothing takes the pointer at `{}`: neither that nor what is around it has an `on_pointer` that gives a message for `Phase::Down`", [str_from(name)]));
         self.point_to(n, name, x1, y1, std::ui::pointer(Phase::Move, 0.0, 0.0));
         self.point_to(n, name, x1, y1, std::ui::pointer(Phase::Up, 0.0, 0.0));
@@ -616,6 +684,27 @@ impl<S, M> Window<S, M> {
         (std::ui::space::whole(a), std::ui::space::whole(b))
     }
 
+    /// A slider that has no `on_pointer` of its own follows the pointer. Returns whether that was so. What it tells `update` counts as no message.
+    fn slide_to(&mut self, n: i64, x: i64, y: i64, phase: Phase) -> bool {
+        let c = if phase == Phase::Down { self.slider_at(n) } else { self.frame.sliding };
+        if c < 0 { return false; }
+        if phase != Phase::Down && phase != Phase::Move { self.end_slide(c, self.frame.sliding_id); self.let_go(); return true; }
+        if phase == Phase::Down { self.frame.press_on(c); self.frame.sliding = c; self.frame.sliding_id = self.frame.id_of(c); }
+        let e = self.frame.edges(c);
+        let b = c + 1;
+        let around = self.frame.boxes.parent[b];
+        let whole = if around < 0 { 0 } else { max(self.frame.boxes.w[around] - self.frame.boxes.edges(around, 0, 0), 0) };
+        let (u, v) = std::ui::space::back(&self.frame, c, x, y);
+        let (px, py) = (u - e[0] - self.frame.boxes.edge(b, 0, whole), v - e[1] - self.frame.boxes.edge(b, 1, whole));
+        let (w, h) = (self.frame.boxes.w[b] - self.frame.boxes.edges(b, 0, whole), self.frame.boxes.h[b] - self.frame.boxes.edges(b, 1, whole));
+        if phase == Phase::Move || !std::ui::gauge::is_on_thumb(&self.frame, c, px, py, w, h) { self.move_slider(c, std::ui::gauge::number_at(&self.frame, c, px, py, w, h)); }
+        self.settle();
+        true
+    }
+
+    /// The slider that `n` is, if it can be used, or -1.
+    fn slider_at(&self, n: i64) -> i64 { if self.frame.kind[n] == std::ui::SLIDER && !self.frame.is_disabled[n] && self.frame.is_usable(n) { n } else { -1 } }
+
     fn point_to(&mut self, n: i64, name: str, x: i64, y: i64, p: Pointer) -> bool {
         let mods = (if p.shift { 1 } else { 0 }) + (if p.control { 2 } else { 0 }) + (if p.alt { 4 } else { 0 }) + (if p.command { 8 } else { 0 });
         let mut to = -1;
@@ -626,8 +715,11 @@ impl<S, M> Window<S, M> {
             let is_asked = std::ui::pointer::begin(&mut self.frame, n, x, y, 0, p.button, p.clicks, mods);
             if is_asked { self.frame.press_on(n); }
             self.settle();
-            if !is_asked { return false; }
+            if !is_asked { if std::ui::gauge::is_used() && p.button == std::ui::Button::Left { self.slide_to(n, x, y, p.phase); } return false; }
             to = n;
+        } else if std::ui::gauge::is_used() && self.frame.sliding >= 0 {
+            self.slide_to(n, x, y, p.phase);
+            return false;
         } else if p.phase == Phase::Move {
             to = std::ui::pointer::move_to(&mut self.frame, x, y, mods);
         } else {
@@ -673,11 +765,15 @@ impl<S, M> Window<S, M> {
     /// Gives it the focus, as the Tab key does, or takes it away for `""`.
     fn focus(&mut self, name: str) {
         let n = self.target(name);
+        self.focus_node(n);
+        self.hear();
+    }
+
+    fn focus_node(&mut self, n: i64) {
         self.frame.changed.clear();
         if n < 0 { self.frame.choose(self.pane()); } else { self.frame.choose_for(n); }
         self.frame.focus_on(n, true);
         self.settle();
-        self.hear();
     }
 
     /// Presses the button of the mouse on it without letting go, or lets go for `""`.
@@ -839,7 +935,7 @@ fn give_up() {
 }
 
 fn is_wanted<M>(f: &Frame<M>, n: i64, buttons: bool) -> bool {
-    if buttons { f.kind[n] == std::ui::BUTTON || f.kind[n] == std::ui::CHECKBOX } else { f.kind[n] == std::ui::SELECT || std::ui::is_typed_in(f.kind[n]) }
+    if buttons { f.kind[n] == std::ui::BUTTON || f.kind[n] == std::ui::TAB || f.kind[n] == std::ui::CHECKBOX } else { f.kind[n] == std::ui::SELECT || f.kind[n] == std::ui::SLIDER || std::ui::is_typed_in(f.kind[n]) }
 }
 
 fn collect<M>(f: &Frame<M>, level: Vec<i64>, out: &mut Vec<i64>) {
@@ -902,7 +998,9 @@ fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
         if f.gap[n] != 0 { str_push(out, format(" gap={}", [int_to_str(f.gap[n])])); }
         if kind == std::ui::SCROLL { if f.columns[n] == 2 { str_push(out, " horizontal"); } } else if kind == std::ui::AREA { str_push(out, format(" rows={}", [int_to_str(f.columns[n])])); } else if f.columns[n] != 1 && kind != std::ui::SELECT { str_push(out, format(" columns={}", [int_to_str(f.columns[n])])); }
         if f.padding[n] != 0 { str_push(out, format(" padding={}", [int_to_str(f.padding[n])])); }
-        if f.is_checked[n] { str_push(out, " checked"); }
+        if std::ui::gauge::is_gauge(kind) { str_push(out, std::ui::gauge::said(f, n)); }
+        if std::ui::tip::is_used() && f.tips.contains(n) { str_push(out, format(" tip={}", [std::json::quote(std::ui::tip::of(f, n))])); }
+        if f.is_checked[n] { str_push(out, if kind == std::ui::TAB { " selected" } else { " checked" }); }
         if f.is_disabled[n] { str_push(out, " disabled"); }
         if f.is_hidden[n] { str_push(out, " hidden"); }
         str_push(out, "\n");
@@ -1001,6 +1099,10 @@ fn kind_name(kind: i64) -> str {
         19 => "separator",
         20 => "dialog",
         21 => "window",
+        24 => "slider",
+        25 => "progress",
+        26 => "tabs",
+        27 => "tab",
         30 => "canvas",
         _ => "?",
     }

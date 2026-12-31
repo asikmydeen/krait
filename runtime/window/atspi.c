@@ -58,9 +58,9 @@ typedef struct {
 } at_subtree;
 static struct { AT_GLIB(DS_FIELD) AT_GIO(DS_FIELD) AT_GOBJECT(DS_FIELD) } at_g;
 
-enum { IF_ACCESSIBLE = 1, IF_APPLICATION = 2, IF_COMPONENT = 4, IF_ACTION = 8, IF_TEXT = 16, IF_EDITABLE = 32, IF_SELECTION = 64, IF_COUNT = 7 };
+enum { IF_ACCESSIBLE = 1, IF_APPLICATION = 2, IF_COMPONENT = 4, IF_ACTION = 8, IF_TEXT = 16, IF_EDITABLE = 32, IF_SELECTION = 64, IF_VALUE = 128, IF_COUNT = 8 };
 #define A11Y "org.a11y.atspi."
-static const char* const at_names[IF_COUNT] = { A11Y "Accessible", A11Y "Application", A11Y "Component", A11Y "Action", A11Y "Text", A11Y "EditableText", A11Y "Selection" };
+static const char* const at_names[IF_COUNT] = { A11Y "Accessible", A11Y "Application", A11Y "Component", A11Y "Action", A11Y "Text", A11Y "EditableText", A11Y "Selection", A11Y "Value" };
 static void* at_infos[IF_COUNT], *at_cache_info;
 #define IN(type) "<arg direction='in' type='" type "'/>"
 #define OUT(type) "<arg direction='out' type='" type "'/>"
@@ -97,6 +97,8 @@ static const char at_xml[] = "<node><interface name='" A11Y "Accessible'>"
     "</interface><interface name='" A11Y "Selection'>"
     HAS("NSelectedChildren", "i") CALL("GetSelectedChild", IN("i") OUT("(so)")) CALL("SelectChild", IN("i") OUT("b")) CALL("DeselectSelectedChild", IN("i") OUT("b"))
     CALL("IsChildSelected", IN("i") OUT("b")) CALL("SelectAll", OUT("b")) CALL("ClearSelection", OUT("b")) CALL("DeselectChild", IN("i") OUT("b"))
+    "</interface><interface name='" A11Y "Value'>"
+    HAS("MinimumValue", "d") HAS("MaximumValue", "d") HAS("MinimumIncrement", "d") HAS("Text", "s") "<property name='CurrentValue' type='d' access='readwrite'/>"
     "</interface><interface name='" A11Y "Cache'>" CALL("GetItems", OUT("a((so)(so)(so)iiassusau)"))
     "<signal name='AddAccessible'><arg type='((so)(so)(so)iiassusau)'/></signal><signal name='RemoveAccessible'><arg type='(so)'/></signal></interface></node>";
 #undef IN
@@ -186,13 +188,14 @@ static void at_part(const char* s, int64_t offset, int by, int64_t out[2]) {
 
 /* ---- The tree. */
 enum { WHAT_APP = 1, WHAT_WINDOW, WHAT_BAR, WHAT_ENTRY, WHAT_MENU, WHAT_LINE, WHAT_ASK, WHAT_ANSWER, WHAT_ITEM, WHAT_BUTTON };
-enum { ROLE_CHECK_BOX = 7, ROLE_COMBO_BOX = 11, ROLE_DIALOG = 16, ROLE_FRAME = 23, ROLE_IMAGE = 27, ROLE_LABEL = 29, ROLE_LIST = 31, ROLE_MENU = 33, ROLE_MENU_BAR, ROLE_MENU_ITEM, ROLE_PANEL = 39,
-       ROLE_BUTTON = 43, ROLE_SCROLL_PANE = 49, ROLE_SEPARATOR = 50, ROLE_TEXT = 61, ROLE_APPLICATION = 75, ROLE_ENTRY = 79 };
-enum { ST_ACTIVE = 1, ST_CHECKED = 4, ST_EDITABLE = 7, ST_ENABLED, ST_EXPANDABLE, ST_EXPANDED, ST_FOCUSABLE, ST_FOCUSED, ST_MODAL = 16, ST_MULTI_LINE, ST_RESIZABLE = 21, ST_SELECTABLE, ST_SELECTED, ST_SENSITIVE,
-       ST_SHOWING, ST_SINGLE_LINE, ST_VISIBLE = 30, ST_SELECTABLE_TEXT = 38, ST_CHECKABLE = 41, ST_HAS_POPUP };
+enum { ROLE_CHECK_BOX = 7, ROLE_COMBO_BOX = 11, ROLE_DIALOG = 16, ROLE_FRAME = 23, ROLE_IMAGE = 27, ROLE_LABEL = 29, ROLE_LIST = 31, ROLE_MENU = 33, ROLE_MENU_BAR, ROLE_MENU_ITEM, ROLE_TAB = 37, ROLE_TABS, ROLE_PANEL = 39, ROLE_PROGRESS = 42,
+       ROLE_BUTTON = 43, ROLE_SCROLL_PANE = 49, ROLE_SEPARATOR = 50, ROLE_SLIDER = 51, ROLE_TEXT = 61, ROLE_APPLICATION = 75, ROLE_ENTRY = 79 };
+enum { ST_ACTIVE = 1, ST_BUSY = 3, ST_CHECKED = 4, ST_EDITABLE = 7, ST_ENABLED, ST_EXPANDABLE, ST_EXPANDED, ST_FOCUSABLE, ST_FOCUSED, ST_HORIZONTAL = 14, ST_MODAL = 16, ST_MULTI_LINE, ST_RESIZABLE = 21, ST_SELECTABLE, ST_SELECTED, ST_SENSITIVE,
+       ST_SHOWING, ST_SINGLE_LINE, ST_VERTICAL = 29, ST_VISIBLE, ST_SELECTABLE_TEXT = 38, ST_CHECKABLE = 41, ST_HAS_POPUP };
 #define ST(s) (UINT64_C(1) << ST_##s)
 /* Those that can change while a node is there. The focus and the active window are told apart from these. */
 static const struct { int state; const char* name; } at_states[] = {
+    { ST_BUSY, "busy" },
     { ST_CHECKED, "checked" }, { ST_EDITABLE, "editable" }, { ST_ENABLED, "enabled" }, { ST_EXPANDED, "expanded" }, { ST_FOCUSABLE, "focusable" }, { ST_SELECTED, "selected" }, { ST_SENSITIVE, "sensitive" }, { ST_SHOWING, "showing" },
 };
 typedef struct {
@@ -308,7 +311,7 @@ static bool at_is_typed_in(const at_node* n) { return n->role == ROLE_ENTRY || n
 /* Whether the program can be asked for places in its text, which is as it is shown. */
 static bool at_has_places(const at_tree* t, const at_node* n) { const ds_item* i = at_item(t, n); return i && (i->has_words || at_is_typed_in(n)); }
 static bool at_can_press(const at_node* n) {
-    return n->states & ST(ENABLED) && (n->role == ROLE_BUTTON || n->role == ROLE_CHECK_BOX || n->role == ROLE_COMBO_BOX || n->what == WHAT_LINE || n->what == WHAT_ENTRY);
+    return n->states & ST(ENABLED) && (n->role == ROLE_BUTTON || n->role == ROLE_CHECK_BOX || n->role == ROLE_COMBO_BOX || n->role == ROLE_TAB || n->what == WHAT_LINE || n->what == WHAT_ENTRY);
 }
 
 static void at_mark(at_node* n, int64_t anchor, int64_t caret) {
@@ -329,6 +332,10 @@ static void at_add_items(at_tree* t) {
         case IT_SELECT: n.role = ROLE_COMBO_BOX; n.states = ST(HAS_POPUP) | ST(EXPANDABLE); break;
         case IT_INPUT: n.role = ROLE_ENTRY; n.states = ST(SINGLE_LINE); is_text = true; break;
         case IT_AREA: n.role = ROLE_TEXT; n.states = ST(MULTI_LINE); is_text = true; break;
+        case IT_SLIDER: n.role = ROLE_SLIDER; n.states = i->is_upright ? ST(VERTICAL) : ST(HORIZONTAL); break;
+        case IT_TAB: n.role = ROLE_TAB; n.states = ST(SELECTABLE) | (i->checked ? ST(SELECTED) : 0); break;
+        case IT_PROGRESS: n.role = ROLE_PROGRESS; n.states = (i->is_upright ? ST(VERTICAL) : ST(HORIZONTAL)) | (i->has_range ? 0 : ST(BUSY)); is_control = false; break;
+        case IT_TABS: n.role = ROLE_TABS; is_control = false; break;
         default:
             is_control = false;
             n.role = i->kind == IT_TEXT ? ROLE_LABEL : i->kind == IT_SCROLL ? ROLE_SCROLL_PANE : i->kind == IT_LIST ? ROLE_LIST : i->kind == IT_IMAGE ? ROLE_IMAGE : ROLE_PANEL;
@@ -339,7 +346,7 @@ static void at_add_items(at_tree* t) {
         if (is_text || i->can_select) n.states |= ST(SELECTABLE_TEXT);
         if (i->anchor != i->caret && n.text) at_mark(&n, i->anchor, i->caret);
         if (is_text && i->focused) at_mark(&n, items->anchor, items->caret);
-        if (i->checked) n.states |= ST(CHECKED);
+        if (i->checked && i->kind != IT_TAB) n.states |= ST(CHECKED);
         int at = at_add(t, i->around < 0 ? at_last(t)->node : base + (int)i->around, n);
         if (at_can_be_seen(&t->all[at])) t->all[at].states |= ST(SHOWING);
         if (i->focused) t->focus = at;
@@ -480,12 +487,15 @@ static int at_interfaces(const at_tree* t, const at_node* n) {
     if (n->what == WHAT_APP) return IF_ACCESSIBLE | IF_APPLICATION;
     int all = IF_ACCESSIBLE | IF_COMPONENT;
     const ds_item* i = at_item(t, n);
-    if (n->role == ROLE_BUTTON || n->role == ROLE_CHECK_BOX || n->role == ROLE_COMBO_BOX || n->role == ROLE_MENU_ITEM || (n->role == ROLE_MENU && n->what != WHAT_MENU) || (i && i->has_menu)) all |= IF_ACTION;
+    if (i && i->has_range) all |= IF_VALUE;
+    if (n->role == ROLE_BUTTON || n->role == ROLE_CHECK_BOX || n->role == ROLE_COMBO_BOX || n->role == ROLE_TAB || n->role == ROLE_MENU_ITEM || (n->role == ROLE_MENU && n->what != WHAT_MENU) || (i && i->has_menu)) all |= IF_ACTION;
     if (n->text) all |= IF_TEXT;
     if (at_is_typed_in(n)) all |= IF_EDITABLE;
     if (n->what == WHAT_MENU) all |= IF_SELECTION;
     return all;
 }
+/* What it says after its name. */
+static const char* at_tip(const at_tree* t, const at_node* n) { const ds_item* i = at_item(t, n); return i && i->texts[3] ? i->texts[3] : ""; }
 /* Everything about a node at once, for those who keep it. */
 static void* at_summary(const at_tree* t, int i) {
     const at_node* n = &t->all[i];
@@ -494,7 +504,7 @@ static void* at_summary(const at_tree* t, int i) {
     at_g.g_variant_builder_add(states, "u", (uint32_t)n->states);
     at_g.g_variant_builder_add(states, "u", (uint32_t)(n->states >> 32));
     void* around = i ? at_ref(t, n->around) : at_g.g_variant_new("(so)", at_desktop_name, at_desktop);
-    void* v = at_g.g_variant_new("(@(so)@(so)@(so)iiassusau)", at_ref(t, i), at_ref(t, 0), around, i ? n->at : -1, n->count, names, n->name, (uint32_t)n->role, "", states);
+    void* v = at_g.g_variant_new("(@(so)@(so)@(so)iiassusau)", at_ref(t, i), at_ref(t, 0), around, i ? n->at : -1, n->count, names, n->name, (uint32_t)n->role, at_tip(t, n), states);
     at_g.g_variant_builder_unref(names);
     at_g.g_variant_builder_unref(states);
     return v;
@@ -572,6 +582,9 @@ static void at_tell(at_tree* was, at_tree* is) {
             if (n->role == ROLE_COMBO_BOX) at_tell_property(n->id, "accessible-value", at_g.g_variant_new("s", n->text));
         }
         if (at_is_other(n->name, o->name)) at_tell_property(n->id, "accessible-name", at_g.g_variant_new("s", n->name));
+        if (at_is_other(at_tip(is, n), at_tip(was, o))) at_tell_property(n->id, "accessible-description", at_g.g_variant_new("s", at_tip(is, n)));
+        const ds_item* i_is = at_item(is, n), *i_was = at_item(was, o);
+        if (i_is && i_was && i_is->has_range && (i_is->now < i_was->now || i_is->now > i_was->now)) at_tell_property(n->id, "accessible-value", at_g.g_variant_new("d", i_is->now));
         for (size_t k = 0; n->states != o->states && k < sizeof at_states / sizeof *at_states; k++) {
             uint64_t bit = UINT64_C(1) << at_states[k].state;
             if ((n->states ^ o->states) & bit) at_tell_state(n->id, at_states[k].name, n->states & bit);
@@ -632,7 +645,7 @@ static void at_take(void) {
     size_t count = has_items || has_panels ? ds_all_count : 0;
     pthread_mutex_unlock(&kw_lock);
     if (!count) return;
-    for (size_t p = 0; p < count; p++) for (size_t i = 0; i < t->parts[p].items.count; i++) for (int k = 0; k < 3; k++) at_clean(&t->parts[p].items.all[i].texts[k]);
+    for (size_t p = 0; p < count; p++) for (size_t i = 0; i < t->parts[p].items.count; i++) for (int k = 0; k < 4; k++) at_clean(&t->parts[p].items.all[i].texts[k]);
     t->focus = t->selected = t->selected_in = t->active = -1;
     t->part_count = 0;
     pthread_mutex_lock(&ds_lock);
@@ -769,6 +782,10 @@ static const char* at_role_name(int role) {
     case ROLE_BUTTON: return "push button";
     case ROLE_SCROLL_PANE: return "scroll pane";
     case ROLE_SEPARATOR: return "separator";
+    case ROLE_SLIDER: return "slider";
+    case ROLE_PROGRESS: return "progress bar";
+    case ROLE_TABS: return "page tab list";
+    case ROLE_TAB: return "page tab";
     case ROLE_TEXT: return "text";
     case ROLE_APPLICATION: return "application";
     case ROLE_ENTRY: return "entry";
@@ -1082,6 +1099,16 @@ static void* at_property(void* c, const char* who, const char* path, const char*
     if (n && IS("Name")) return V("s", n->name);
     if (n && IS("Parent")) return node ? at_ref(at_now, n->around) : V("(so)", at_desktop_name, at_desktop);
     if (n && IS("ChildCount")) return V("i", n->count);
+    const ds_item* i = n ? at_item(at_now, n) : NULL;
+    if (i && i->has_range) {
+        char text[32];
+        if (IS("CurrentValue")) return V("d", i->now);
+        if (IS("MinimumValue")) return V("d", i->least);
+        if (IS("MaximumValue")) return V("d", i->most);
+        if (IS("MinimumIncrement")) return V("d", n->role == ROLE_SLIDER ? i->step : 0.0);
+        if (IS("Text")) { snprintf(text, sizeof text, "%g", i->now); return V("s", text); }
+    }
+    if (n && IS("Description")) return V("s", at_tip(at_now, n));
     if (IS("Description") || IS("AccessibleId") || IS("HelpText") || IS("Version")) return V("s", "");
     if (IS("Locale")) return V("s", at_locale());
     if (IS("ToolkitName")) return V("s", "Krait");
@@ -1095,9 +1122,23 @@ static void* at_property(void* c, const char* who, const char* path, const char*
     return NULL;
 }
 static int at_set(void* c, const char* who, const char* path, const char* interface, const char* name, void* v, ds_gerror** e, void* of) {
-    (void)c; (void)who; (void)path; (void)interface; (void)name; (void)e; (void)of;
-    at_app_id = ds_g.g_variant_get_int32(v);    /* the only one that can be set */
-    return 1;
+    (void)who; (void)interface; (void)e; (void)of;
+    /* Only the number of the program can be set, and that of a slider. */
+    if (IS("Id")) { at_app_id = ds_g.g_variant_get_int32(v); return 1; }
+    int64_t id;
+    int node = -1;
+    if (c == at_bus) at_look();
+    if (c == at_bus && at_id(path, &id)) node = at_find(at_now, id);
+    if (node >= 0 && at_now->all[node].role == ROLE_SLIDER && at_now->all[node].states & ST(ENABLED)) {
+        double to;
+        char text[40];
+        at_g.g_variant_get(v, "d", &to);
+        snprintf(text, sizeof text, "%.17g", to);
+        if (isfinite(to)) at_want(&at_now->all[node], DO_WRITE, text, 0, 0);
+        return 1;
+    }
+    at_g.g_set_error_literal(e, at_g.g_dbus_error_quark(), 41, "it is gone");
+    return 0;
 }
 static void at_cached(void* c, const char* who, const char* path, const char* interface, const char* name, void* with, void* call, void* of) {
     (void)who; (void)path; (void)interface; (void)name; (void)with; (void)of;
@@ -1400,6 +1441,22 @@ static char* at_ask_name(const char* path) {
     at_drop(v);
     return out;
 }
+/* A number of a slider and the like, if it has that. */
+static bool at_ask_real(const char* path, const char* what, double* out) {
+    void* v = at_ask(path, "org.freedesktop.DBus.Properties", "Get", at_g.g_variant_new("(ss)", at_names[7], what), "(v)"), *in = NULL;
+    if (v) at_g.g_variant_get(v, "(v)", &in);
+    if (in) at_g.g_variant_get(in, "d", out);
+    bool is = in;
+    at_drop(in);
+    at_drop(v);
+    return is;
+}
+/* From where it is, it goes one step on or back, or to `to`. */
+static void at_ask_slide(const char* path, int by, double to) {
+    double now = 0, step = 0;
+    if (by && at_ask_real(path, "CurrentValue", &now) && at_ask_real(path, "MinimumIncrement", &step)) to = now + by * step;
+    at_drop(at_ask(path, "org.freedesktop.DBus.Properties", "Set", at_g.g_variant_new("(ssv)", at_names[7], "CurrentValue", at_g.g_variant_new("d", to)), NULL));
+}
 static const char* at_word(int role) {
     switch (role) {
     case ROLE_LABEL: return "AXStaticText";
@@ -1411,6 +1468,10 @@ static const char* at_word(int role) {
     case ROLE_LIST: return "AXList";
     case ROLE_IMAGE: return "AXImage";
     case ROLE_COMBO_BOX: return "AXPopUpButton";
+    case ROLE_SLIDER: return "AXSlider";
+    case ROLE_PROGRESS: return "AXProgressIndicator";
+    case ROLE_TABS: return "AXTabGroup";
+    case ROLE_TAB: return "AXRadioButton";
     case ROLE_FRAME: return "AXWindow";
     case ROLE_PANEL: return "AXGroup";
     }
@@ -1434,6 +1495,9 @@ static void at_read_one(const char* path, int depth) {
         free(text);
     }
     if (role == ROLE_CHECK_BOX) printf(" Value=%d", low & ST(CHECKED) ? 1 : 0);
+    if (role == ROLE_TAB) printf(" Value=%d", low & ST(SELECTED) ? 1 : 0);
+    static const char* const numbers[][2] = { { "CurrentValue", "Value" }, { "MinimumValue", "MinValue" }, { "MaximumValue", "MaxValue" } };
+    for (int i = 0; i < 3 && (role == ROLE_SLIDER || role == ROLE_PROGRESS); i++) { double x; if (at_ask_real(path, numbers[i][0], &x)) printf(" %s=%g", numbers[i][1], x); }
     void* more = at_ask(path, at_names[0], "GetAttributes", NULL, "(a{ss})"), *all = more ? ds_g.g_variant_get_child_value(more, 0) : NULL, *hint = all ? ds_g.g_variant_lookup_value(all, "placeholder-text", "s") : NULL;
     if (hint) printf(" PlaceholderValue=%s", ds_g.g_variant_get_string(hint, NULL));
     if (has_text) {
@@ -1450,8 +1514,15 @@ static void at_read_one(const char* path, int depth) {
         }
         if (is_typed_in || from != to) printf(" SelectedTextRange=%d+%d", from, to - from);
     }
+    void* said = at_ask(path, "org.freedesktop.DBus.Properties", "Get", at_g.g_variant_new("(ss)", at_names[0], "Description"), "(v)"), *help = NULL;
+    if (said) at_g.g_variant_get(said, "(v)", &help);
+    if (help && ds_g.g_variant_get_string(help, NULL)[0]) printf(" Help=%s", ds_g.g_variant_get_string(help, NULL));
+    at_drop(help);
+    at_drop(said);
     if (!(low & ST(ENABLED))) printf(" disabled");
     if (low & ST(FOCUSED)) printf(" focused");
+    /* Who can set a number can also go on and back by a step. */
+    if (role == ROLE_SLIDER && low & ST(ENABLED)) printf(" AXIncrement AXDecrement");
     void* v = at_ask(path, at_names[3], "GetActions", NULL, "(a(sss))"), *actions = v ? ds_g.g_variant_get_child_value(v, 0) : NULL;
     for (size_t i = 0; actions && i < ds_g.g_variant_n_children(actions); i++) {
         const char* s;
@@ -1512,6 +1583,7 @@ static void at_told(void* c, const char* who, const char* path, const char* inte
     at_g.g_variant_get(with, "(&sii@v@a{sv})", &detail, &a, &b, &any, &more);
     if (!strcmp(what, "ChildrenChanged")) { word = "AXLayoutChanged"; path = at_window_path; }
     if (!strcmp(what, "TextChanged") || (!strcmp(what, "PropertyChange") && !strcmp(detail, "accessible-value")) || (!strcmp(what, "StateChanged") && !strcmp(detail, "checked"))) word = "AXValueChanged";
+    if (!strcmp(what, "StateChanged") && !strcmp(detail, "selected") && at_ask_role(path) == ROLE_TAB) word = "AXValueChanged";
     if (!strcmp(what, "StateChanged") && !strcmp(detail, "focused") && a) word = "AXFocusedUIElementChanged";
     if (!strcmp(what, "TextCaretMoved") || !strcmp(what, "TextSelectionChanged")) word = "AXSelectedTextChanged";
     ds_g.g_variant_unref(any);
@@ -1546,7 +1618,7 @@ static void* at_answer(void* of) {
     return NULL;
 }
 static void at_read_done(void* of);
-/* `read`, `read at 20 30`, `read watch` for what is told from then on, or `read press Add`, `read focus Name`, `read show Row`, `read write Name=text`,
+/* `read`, `read at 20 30`, `read watch` for what is told from then on, or `read press Add`, `read more Volume`, `read less Volume`, `read focus Name`, `read show Row`, `read write Name=text`,
    `read select Name=1+2`. `read lines Name` says how a text is broken into lines, and `read place Name=1+2` where that part of it is, and which
    letter is in its middle. */
 static void at_read_lines(const char* path) {
@@ -1606,6 +1678,8 @@ static int at_read_now(void* of) {
         else if (!strcmp(step, "press")) at_drop(at_ask(w.path, at_names[3], "DoAction", at_g.g_variant_new("(i)", 0), NULL));
         else if (!strcmp(step, "show")) at_drop(at_ask(w.path, at_names[2], "ScrollTo", at_g.g_variant_new("(u)", 6), NULL));
         else if (!strcmp(step, "focus")) at_drop(at_ask(w.path, at_names[2], "GrabFocus", NULL, NULL));
+        else if (!strcmp(step, "more") || !strcmp(step, "less")) at_ask_slide(w.path, !strcmp(step, "more") ? 1 : -1, 0);
+        else if (!strcmp(step, "write") && with && at_ask_role(w.path) == ROLE_SLIDER) at_ask_slide(w.path, 0, atof(with));
         else if (!strcmp(step, "write") && with) at_drop(at_ask(w.path, at_names[5], "SetTextContents", at_g.g_variant_new("(s)", with), NULL));
         else if (!strcmp(step, "lines")) at_read_lines(w.path);
         else if (!strcmp(step, "place") && with) {

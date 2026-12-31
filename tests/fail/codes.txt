@@ -213,6 +213,8 @@ u64_mixed_bits E_CHECK
 ui_canvas E_UI E_UI_STYLE
 ui_canvas_types E_ARITY E_CHECK E_TYPE_MISMATCH
 ui_component_types E_TYPE_MISMATCH
+ui_controls E_UI
+ui_controls_types E_CHECK E_TYPE_MISMATCH
 ui_drop E_UI
 ui_drop_types E_TYPE_MISMATCH
 ui_effects E_UI

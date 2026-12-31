@@ -1,0 +1,19 @@
+// What `slider`, `progress`, `tabs`, `tab` and `tip` do not take, and parts that have no such property.
+mod std;
+use std::ui::Ui;
+
+enum Msg { At(f64), Page }
+
+fn view(m: &f64) -> Ui<Msg> {
+    ui {
+        slider(value = m, on_input = Msg::At)
+        progress(value = m)
+        slider(label = "a", value = m, on_input = Msg::Page)
+        progress(label = "b", value = m, on_change = Msg::At)
+        tabs(label = "c") { tab(on_click = Msg::Page) {} tab(checked = true) { text("d") } }
+        menu("e") { item("f", tip = "g") }
+        window("h", tip = "i") { text("j") }
+    }
+}
+
+fn main() { std::ui::run("Controls", 0.0, |m: &mut f64, msg: Msg| {}, view); }

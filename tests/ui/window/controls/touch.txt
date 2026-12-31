@@ -1,0 +1,17 @@
+wait 200
+finger 8 258
+finger 58 258
+finger 108 268
+finger
+finger 28 258
+finger
+finger 50 300
+finger 60 340
+finger
+finger 50 340
+finger
+finger 50 340
+finger 50 300
+finger 50 270
+finger
+quit

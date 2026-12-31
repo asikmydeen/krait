@@ -1,0 +1,43 @@
+volume 0.50
+volume 0.70
+set 0.70
+volume 0.10
+set 0.10
+volume 0.20
+set 0.20
+volume 0.30
+set 0.30
+volume 0.20
+set 0.20
+volume 0.10
+set 0.10
+volume 0.20
+set 0.20
+volume 0.10
+set 0.10
+volume 1.00
+set 1.00
+volume 0.00
+set 0.00
+count -2
+count -1
+height 100.00
+height 200.00
+height 160.00
+height 140.00
+height 0.00
+volume 0.30
+locked true
+set 0.30
+locked false
+tabs have the focus
+page 1
+page 3
+page 0
+page 3
+page 0
+page 3
+tabs lost the focus
+tabs have the focus
+tabs lost the focus
+closed

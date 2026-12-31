@@ -76,10 +76,11 @@ static NSPasteboard* kw_board(void) {
 
 /* ---- Screen readers and others that use the window for its user. The program hands out what is
    in the window after each frame, but only while somebody asks for it: see `kw_is_read`. */
-enum { IT_GROUP = 2, IT_TEXT = 4, IT_BUTTON, IT_INPUT, IT_CHECKBOX, IT_SCROLL = 10, IT_LIST, IT_IMAGE = 13, IT_AREA, IT_SELECT, IT_MENU = 17, IT_ITEM, IT_SEPARATOR };
+enum { IT_GROUP = 2, IT_TEXT = 4, IT_BUTTON, IT_INPUT, IT_CHECKBOX, IT_SCROLL = 10, IT_LIST, IT_IMAGE = 13, IT_AREA, IT_SELECT, IT_MENU = 17, IT_ITEM, IT_SEPARATOR, IT_SLIDER = 24, IT_PROGRESS, IT_TABS, IT_TAB };
 static bool kw_is_typed_in(int64_t kind) { return kind == IT_INPUT || kind == IT_AREA; }
-enum { DO_PRESS = 1, DO_FOCUS, DO_LEAVE, DO_SHOW, DO_WRITE, DO_SELECT, DO_MENU };
-@interface KWItem : NSObject { @public int64_t node, ident, around, kind; bool checked, disabled, focused, has_menu, has_words, can_select; NSRect box; NSString* texts[3]; int64_t anchor, caret, row, rows; }
+enum { DO_PRESS = 1, DO_FOCUS, DO_LEAVE, DO_SHOW, DO_WRITE, DO_SELECT, DO_MENU, DO_MORE, DO_LESS };
+/* `texts` are the name, the value, the placeholder and the `tip`. `has_range` says that `now` is a number between two others. */
+@interface KWItem : NSObject { @public int64_t node, ident, around, kind; bool checked, disabled, focused, has_menu, has_words, can_select, has_range, is_upright; NSRect box; NSString* texts[4]; int64_t anchor, caret, row, rows; double now, least, most; }
 @end
 @implementation KWItem
 @end
@@ -129,7 +130,7 @@ static void kw_take_items(KWOwn* o) {
         NSNumber* key = @(i->ident);
         KWElement* e = old[key];
         if (!e) { e = [KWElement new]; e->own = o; is_new = true; }
-        else if (![e->item->texts[1] isEqualToString:i->texts[1]] || e->item->checked != i->checked || (i->kind == IT_TEXT && ![e->item->texts[0] isEqualToString:i->texts[0]])) [told addObject:e];
+        else if (![e->item->texts[1] isEqualToString:i->texts[1]] || e->item->checked != i->checked || e->item->now < i->now || e->item->now > i->now || (i->kind == IT_TEXT && ![e->item->texts[0] isEqualToString:i->texts[0]])) [told addObject:e];
         e->item = i;
         e->kids = [NSMutableArray new];
         e->around = i->around < 0 ? nil : list[(NSUInteger)i->around];
@@ -195,6 +196,9 @@ void kw_item_is(int64_t node, int64_t ident, int64_t around, int64_t kind, int64
 void kw_item_place(int64_t x, int64_t y, int64_t w, int64_t h) { kw_next_items.lastObject->box = NSMakeRect((double)x / 64, (double)y / 64, (double)w / 64, (double)h / 64); }
 void kw_item_text(int which, const char* p, int64_t n) { kw_next_items.lastObject->texts[which] = n ? [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: @"" : @""; }
 void kw_item_row(int64_t row, int64_t rows) { KWItem* i = kw_next_items.lastObject; i->row = row; i->rows = rows; }
+void kw_item_range(double now, double least, double most, double step, bool is_upright) { KWItem* i = kw_next_items.lastObject; i->has_range = true; i->now = now; i->least = least; i->most = most; i->is_upright = is_upright; }
+/* There are none on a Mac. */
+void kw_finger(int64_t what) {}
 void kw_item_marks(int64_t anchor, int64_t caret) { KWItem* i = kw_next_items.lastObject; i->anchor = anchor; i->caret = caret; }
 void kw_items_end(int64_t anchor, int64_t caret) {
     @autoreleasepool {
@@ -229,7 +233,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (void)want:(int)what text:(NSString*)s from:(int64_t)a to:(int64_t)b {
     if (own) kw_push((kw_event){ .kind = EV_DO, .window = own->number, .key = item->node, .mods = item->ident, .clicks = what, .x = (double)a / 64, .y = (double)b / 64, .text = s ? strdup(s.UTF8String ?: "") : NULL });
 }
-- (bool)controls { return item->kind == IT_BUTTON || item->kind == IT_CHECKBOX || item->kind == IT_SELECT || kw_is_typed_in(item->kind); }
+- (bool)controls { return item->kind == IT_BUTTON || item->kind == IT_CHECKBOX || item->kind == IT_SELECT || item->kind == IT_SLIDER || item->kind == IT_TAB || kw_is_typed_in(item->kind); }
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSAccessibilityRole)accessibilityRole {
     switch (item->kind) {
@@ -242,13 +246,27 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     case IT_LIST: return NSAccessibilityListRole;
     case IT_IMAGE: return NSAccessibilityImageRole;
     case IT_SELECT: return NSAccessibilityPopUpButtonRole;
+    case IT_SLIDER: return NSAccessibilitySliderRole;
+    case IT_PROGRESS: return NSAccessibilityProgressIndicatorRole;
+    case IT_TABS: return NSAccessibilityTabGroupRole;
+    case IT_TAB: return NSAccessibilityRadioButtonRole;
     }
     return NSAccessibilityGroupRole;
 }
-- (NSString*)accessibilityRoleDescription { return NSAccessibilityRoleDescription(self.accessibilityRole, nil); }
+- (NSAccessibilitySubrole)accessibilitySubrole { return item->kind == IT_TAB ? NSAccessibilityTabButtonSubrole : nil; }
+- (NSString*)accessibilityRoleDescription { return NSAccessibilityRoleDescription(self.accessibilityRole, self.accessibilitySubrole); }
+- (NSString*)accessibilityHelp { return item->texts[3].length ? item->texts[3] : nil; }
+- (id)accessibilityMinValue { return item->has_range ? @(item->least) : nil; }
+- (id)accessibilityMaxValue { return item->has_range ? @(item->most) : nil; }
+- (NSAccessibilityOrientation)accessibilityOrientation { return item->is_upright ? NSAccessibilityOrientationVertical : NSAccessibilityOrientationHorizontal; }
+- (NSArray*)accessibilityTabs { return item->kind == IT_TABS ? kids : nil; }
+- (BOOL)accessibilityPerformIncrement { [self want:DO_MORE]; return YES; }
+- (BOOL)accessibilityPerformDecrement { [self want:DO_LESS]; return YES; }
 - (NSString*)accessibilityLabel { kw_look_again(own); return item->kind == IT_TEXT ? nil : item->texts[0]; }
 - (id)accessibilityValue {
     kw_look_again(own);
+    if (item->has_range) return @(item->now);
+    if (item->kind == IT_TAB) return @(item->checked ? 1 : 0);
     return item->kind == IT_TEXT ? item->texts[0] : kw_is_typed_in(item->kind) || item->kind == IT_SELECT ? item->texts[1] : item->kind == IT_CHECKBOX ? @(item->checked ? 1 : 0) : nil;
 }
 - (NSString*)accessibilityPlaceholderValue { return item->texts[2].length ? item->texts[2] : nil; }
@@ -266,7 +284,10 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (BOOL)accessibilityPerformPress { [self want:DO_PRESS]; return YES; }
 - (BOOL)accessibilityPerformShowMenu { [self want:DO_MENU]; return YES; }
 - (void)setAccessibilityFocused:(BOOL)on { [self want:on ? DO_FOCUS : DO_LEAVE]; }
-- (void)setAccessibilityValue:(id)v { if ([v isKindOfClass:NSString.class]) [self want:DO_WRITE text:v from:0 to:0]; }
+- (void)setAccessibilityValue:(id)v {
+    if (item->kind == IT_SLIDER && [v isKindOfClass:NSNumber.class]) [self want:DO_WRITE text:[NSString stringWithFormat:@"%.17g", [v doubleValue]] from:0 to:0];
+    else if (item->kind != IT_SLIDER && [v isKindOfClass:NSString.class]) [self want:DO_WRITE text:v from:0 to:0];
+}
 /* Of an input, and of a text as it is shown. In an input nothing is selected without the focus. */
 - (NSString*)words { return item->texts[item->kind == IT_TEXT ? 0 : 1]; }
 - (NSInteger)accessibilityNumberOfCharacters { return (NSInteger)self.words.length; }
@@ -326,13 +347,19 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 }
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)s {
     bool is_input = kw_is_typed_in(item->kind);
-    if (s == @selector(accessibilityPerformPress)) return !item->disabled && (item->kind == IT_BUTTON || item->kind == IT_CHECKBOX || item->kind == IT_SELECT);
+    if (s == @selector(accessibilityPerformPress)) return !item->disabled && (item->kind == IT_BUTTON || item->kind == IT_CHECKBOX || item->kind == IT_SELECT || item->kind == IT_TAB);
+    if (s == @selector(accessibilityPerformIncrement) || s == @selector(accessibilityPerformDecrement)) return !item->disabled && item->kind == IT_SLIDER;
+    if (s == @selector(accessibilityMinValue) || s == @selector(accessibilityMaxValue)) return item->has_range;
+    if (s == @selector(accessibilityOrientation)) return item->kind == IT_SLIDER || item->kind == IT_PROGRESS;
+    if (s == @selector(accessibilityHelp)) return item->texts[3].length > 0;
+    if (s == @selector(accessibilityTabs)) return item->kind == IT_TABS;
     if (s == @selector(accessibilityPerformShowMenu)) return item->has_menu;
     if (s == @selector(setAccessibilityFocused:)) return !item->disabled && [self controls];
     if (s == @selector(setAccessibilitySelectedTextRange:)) return is_input ? !item->disabled : item->can_select;
+    if (s == @selector(setAccessibilityValue:) && item->kind == IT_SLIDER) return !item->disabled;
     if (s == @selector(setAccessibilityValue:) || s == @selector(setAccessibilitySelectedText:)) return is_input && !item->disabled;
     if (s == @selector(accessibilityPlaceholderValue)) return is_input;
-    if (s == @selector(accessibilityValue)) return is_input || item->kind == IT_TEXT || item->kind == IT_CHECKBOX || item->kind == IT_SELECT;
+    if (s == @selector(accessibilityValue)) return is_input || item->has_range || item->kind == IT_TAB || item->kind == IT_TEXT || item->kind == IT_CHECKBOX || item->kind == IT_SELECT;
     if (s == @selector(accessibilityLabel)) return item->kind != IT_TEXT;
     if (s == @selector(accessibilityEnabled) || s == @selector(isAccessibilityEnabled) || s == @selector(isAccessibilityFocused)) return [self controls];
     static NSSet<NSString*>* of_words;
@@ -345,6 +372,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (NSArray*)accessibilityActionNames {
     NSMutableArray* all = [NSMutableArray new];
     if ([self isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)]) [all addObject:NSAccessibilityPressAction];
+    if ([self isAccessibilitySelectorAllowed:@selector(accessibilityPerformIncrement)]) [all addObjectsFromArray:@[ NSAccessibilityIncrementAction, NSAccessibilityDecrementAction ]];
     if (item->has_menu) [all addObject:NSAccessibilityShowMenuAction];
     [all addObject:@"AXScrollToVisible"];
     return all;
@@ -352,6 +380,8 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (NSString*)accessibilityActionDescription:(NSString*)a { return NSAccessibilityActionDescription(a); }
 - (void)accessibilityPerformAction:(NSString*)a {
     if ([a isEqualToString:NSAccessibilityPressAction]) [self want:DO_PRESS];
+    if ([a isEqualToString:NSAccessibilityIncrementAction]) [self want:DO_MORE];
+    if ([a isEqualToString:NSAccessibilityDecrementAction]) [self want:DO_LESS];
     if ([a isEqualToString:NSAccessibilityShowMenuAction]) [self want:DO_MENU];
     if ([a isEqualToString:@"AXScrollToVisible"]) [self want:DO_SHOW];
 }
@@ -845,7 +875,7 @@ static void kw_read_out(AXUIElementRef e, int depth, NSMutableString* out) {
     NSUInteger start = out.length;
     if (depth) {
         [out appendFormat:@"%*s%@", depth * 2 - 2, "", role];
-        for (NSString* what in @[ @"AXDescription", @"AXValue", @"AXPlaceholderValue", @"AXSelectedTextRange" ]) {
+        for (NSString* what in @[ @"AXDescription", @"AXValue", @"AXMinValue", @"AXMaxValue", @"AXPlaceholderValue", @"AXSelectedTextRange", @"AXHelp" ]) {
             id v = kw_read(e, what);
             CFRange r;
             if (!v || [v isEqual:@""]) continue;
@@ -925,7 +955,7 @@ static void kw_read_place(AXUIElementRef x, CFRange r) {
     if (r.length <= 3) printf(", has %ld", letter.location == NSNotFound ? -1 : letter.location);
     printf("\n");
 }
-/* `read`, `read at 20 30`, `read watch` for what is told from then on, or `read press Add`, `read focus Name`, `read show Row`, `read write Name=text`, `read select Name=1+2`,
+/* `read`, `read at 20 30`, `read watch` for what is told from then on, or `read press Add`, `read more Volume`, `read less Volume`, `read focus Name`, `read show Row`, `read write Name=text`, `read select Name=1+2`,
    `read lines Name`, `read place Name=1+2`. */
 static void kw_play_reader(NSArray<NSString*>* w, void (^then)(void)) {
     /* On the main thread, where the questions of other programs come too: the system answers those of a program to itself on the thread that asks. */
@@ -959,9 +989,11 @@ static void kw_play_reader(NSArray<NSString*>* w, void (^then)(void)) {
             AXUIElementRef x = (__bridge AXUIElementRef)found;
             if (!x) e = kAXErrorNoValue;
             else if ([w[1] isEqualToString:@"press"]) e = AXUIElementPerformAction(x, kAXPressAction);
+            else if ([w[1] isEqualToString:@"more"]) e = AXUIElementPerformAction(x, kAXIncrementAction);
+            else if ([w[1] isEqualToString:@"less"]) e = AXUIElementPerformAction(x, kAXDecrementAction);
             else if ([w[1] isEqualToString:@"show"]) e = AXUIElementPerformAction(x, CFSTR("AXScrollToVisible"));
             else if ([w[1] isEqualToString:@"focus"]) e = AXUIElementSetAttributeValue(x, kAXFocusedAttribute, kCFBooleanTrue);
-            else if ([w[1] isEqualToString:@"write"]) e = AXUIElementSetAttributeValue(x, kAXValueAttribute, (__bridge CFTypeRef)rest[1]);
+            else if ([w[1] isEqualToString:@"write"]) e = AXUIElementSetAttributeValue(x, kAXValueAttribute, [kw_read(x, @"AXRole") isEqual:@"AXSlider"] ? (__bridge CFTypeRef)@([rest[1] doubleValue]) : (__bridge CFTypeRef)rest[1]);
             else if ([w[1] isEqualToString:@"lines"]) kw_read_lines(x);
             else if ([w[1] isEqualToString:@"place"]) kw_read_place(x, CFRangeMake([rest[1] integerValue], [[rest[1] componentsSeparatedByString:@"+"][1] integerValue]));
             else if ([w[1] isEqualToString:@"select"]) {

@@ -3,9 +3,11 @@
 // `tables` is what the compiler knows of the program: see `src/web.rs`.
 
 // Kinds of nodes, as in `std/ui/mod.kr`.
-const ROW = 3, TEXT = 4, BUTTON = 5, INPUT = 6, CHECKBOX = 7, GRID = 8, STACK = 9, SCROLL = 10, ROLL = 11, ICON = 12, IMAGE = 13, AREA = 14, SELECT = 15, MENU = 17, ITEM = 18, SEPARATOR = 19, DIALOG = 20, CANVAS = 30
-const TAGS = { [TEXT]: "p", [BUTTON]: "button", [INPUT]: "input", [CHECKBOX]: "input", [IMAGE]: "img", [AREA]: "textarea", [SELECT]: "select", [MENU]: "optgroup", [ITEM]: "option", [SEPARATOR]: "hr", [DIALOG]: "dialog" }
+const ROW = 3, TEXT = 4, BUTTON = 5, INPUT = 6, CHECKBOX = 7, GRID = 8, STACK = 9, SCROLL = 10, ROLL = 11, ICON = 12, IMAGE = 13, AREA = 14, SELECT = 15, MENU = 17, ITEM = 18, SEPARATOR = 19, DIALOG = 20, SLIDER = 24, TAB = 27, CANVAS = 30
+const TAGS = { [TEXT]: "p", [BUTTON]: "button", [INPUT]: "input", [CHECKBOX]: "input", [IMAGE]: "img", [AREA]: "textarea", [SELECT]: "select", [MENU]: "optgroup", [ITEM]: "option", [SEPARATOR]: "hr", [DIALOG]: "dialog", [TAB]: "button" }
 const BASES = { [ROW]: "r", [GRID]: "g", [STACK]: "k", [SCROLL]: "v", [ROLL]: "l", [CANVAS]: "w" }
+// Those that `web_controls.js` knows.
+const isControl = kind => kind >= SLIDER && kind <= TAB
 // Events, as in `web.kr`.
 const CLICK = 1, TYPED = 2, SUBMIT = 3, CHECK = 4, KEY = 5, CLOSE = 6, SIGHT = 7, SIZE = 8, OPEN_MENU = 9, ANSWER = 10, POINTER = 11, OVER = 12, FOCUS = 13, SCROLLED = 14, FRAME = 15, LOOK = 16, DROP = 17, ROOM = 30
 const DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3
@@ -14,7 +16,7 @@ const OF_POINTER = 8, OF_HOVER = 16, OF_FOCUS = 32, OF_SCROLL = 64, OF_FRAME = 1
 const KEYS = { Enter: 1, Escape: 2, Tab: 3, Backspace: 4, Delete: 5, ArrowUp: 6, ArrowDown: 7, ArrowLeft: 8, ArrowRight: 9, Home: 10, End: 11, PageUp: 12, PageDown: 13 }
 // Commands, and what can be new about a node, as in `web.kr` and `mod.kr`.
 const NODE = 1, INSIDE = 2, ROWS = 3, DIALOGS = 4, SHOW = 6
-const NEW_NODE = 1, NEW_TEXT = 2, NEW_LABEL = 4, NEW_HINT = 8, NEW_LOOK = 16, NEW_OWN = 32, NEW_ROOM = 64, NEW_STATE = 128, NEW_ICON = 256, NEW_ROWS = 512
+const NEW_NODE = 1, NEW_TEXT = 2, NEW_LABEL = 4, NEW_HINT = 8, NEW_LOOK = 16, NEW_OWN = 32, NEW_ROOM = 64, NEW_STATE = 128, NEW_ICON = 256, NEW_ROWS = 512, NEW_RANGE = 4096, NEW_TIP = 8192
 // Bits of a state.
 const IS_CHECKED = 1, IS_DISABLED = 2, IS_HIDDEN = 4, TAKES_FILES = 8
 // Browsers have a limit for how high something can be, from 17,000,000 pixels on.
@@ -46,6 +48,8 @@ export function page(tables) {
     let hears = 0, grabbed = null, last = null, swallows = false, overIs = [], focusIs = [], turns = false
     const shows = [], films = new Set()
     let words, bytes
+    // `web_controls.js`, if the program has something that is in there.
+    let more = null
 
     // What is in a `canvas` is in a file of its own, which only a page with one has.
     const drawings = tables.canvas && tables.canvas((el, size) => send(ROOM, el, size))
@@ -70,6 +74,7 @@ export function page(tables) {
     }
     const owner = t => { while (t && t.$n === undefined) t = t.parentNode; return t || null }
     const isTyped = el => el && (el.$k == INPUT || el.$k == AREA)
+    if (tables.controls) more = tables.controls(send, owner, dirty)
 
     function listen() {
       const on = (name, f, how) => doc.addEventListener(name, f, how)
@@ -77,7 +82,7 @@ export function page(tables) {
         if (swallows && e.detail) return e.preventDefault()
         // Beside what is in a dialog.
         if (e.target.$k == DIALOG) return send(CLOSE, e.target)
-        for (let t = e.target; t && t != doc; t = t.parentNode) if (t.$k == BUTTON) return send(CLICK, t)
+        for (let t = e.target; t && t != doc; t = t.parentNode) if (t.$k == BUTTON || t.$k == TAB) return send(CLICK, t)
       })
       on("input", e => { if (isTyped(e.target) && !e.isComposing && composing != e.target) typed(e.target) })
       on("compositionstart", e => { composing = e.target })
@@ -103,6 +108,8 @@ export function page(tables) {
       on("pointermove", e => { if (grabbed && e.pointerId == grabbed.id) go(e.buttons & 1 << grabbed.held ? MOVE : UP, e) })
       // What comes of a click comes right after this.
       const ends = phase => e => { if (grabbed && e.pointerId == grabbed.id) go(phase, e); setTimeout(() => { if (!grabbed) swallows = false }) }
+      // A finger that an element has as the pointer does not scroll. All others do.
+      on("touchstart", e => { if (swallows && grabbed && e.cancelable) e.preventDefault() }, { passive: false })
       on("pointerup", ends(UP))
       on("pointercancel", ends(CANCEL))
       on("pointerover", e => { if (!grabbed) over(e.target) })
@@ -278,6 +285,7 @@ export function page(tables) {
       if (code == 3 && mods < 2) return
       if (isTyped(el) && code == 1 && (kind == INPUT || command)) return send(SUBMIT, el)
       if (mods < 2 && ((kind == BUTTON || kind == SELECT) && (code == 1 || e.key == " ") || kind == CHECKBOX && e.key == " " || kind == SELECT && (code == 6 || code == 7 || isSign))) return
+      if (el && isControl(kind) && more.key(e, el, code, mods)) return
       const own = isTyped(el) && isForText(code, mods, e.key.toLowerCase(), kind == AREA)
       if (own && mods < 2 || !tables.keys && !(code == 2 && dialogs.length)) return
       send(KEY, el, [code, mods, own ? 1 : 0], code ? "" : e.key, e)
@@ -315,6 +323,7 @@ export function page(tables) {
       if (touched) { settle(touched); touched = null }
       for (const el of dirty) settle(el)
       dirty.clear()
+      if (more) more.after()
       if (dialogs.length) open()
       if (entries) menu()
       for (const [el, what] of shows) bring(el, what)
@@ -342,7 +351,7 @@ export function page(tables) {
       if (kind == DIALOG) el.setAttribute("closedby", "none")
       if (kind == CANVAS) { el.setAttribute("aria-hidden", "true"); drawings.make(el) }
       el.$told = [0, 0]
-      if (hear & OF_POINTER) el.style.touchAction = "none"
+      if (isControl(kind)) more.make(el)
       if (kind == ROLL) {
         el.setAttribute("role", "list")
         el.append(el.$b = doc.createElement("div"))
@@ -390,9 +399,11 @@ export function page(tables) {
         const now = words[i++], other = el.$state ^ now
         el.$state = now
         if (now & TAKES_FILES) takes = true
-        if (other & IS_DISABLED) el.disabled = !!(now & IS_DISABLED)
+        if (other & IS_DISABLED && kind != SLIDER) el.disabled = !!(now & IS_DISABLED)
         if (other & IS_HIDDEN) el.toggleAttribute("hidden", !!(now & IS_HIDDEN))
         if (other & IS_CHECKED) { if (kind == CHECKBOX) el.checked = !!(now & IS_CHECKED); if (kind == ITEM) dirty.add(selectOf(el) || el) }
+        if (isControl(kind)) more.state(el, !!(now & IS_CHECKED), !!(now & IS_DISABLED))
+        if (more) more.changed(el)
       }
       if (what & NEW_ICON) { const icon = tables.icons[words[i++]]; if (kind == ICON) { el.setAttribute("viewBox", icon[0]); el.innerHTML = icon[1] } }
       if (what & NEW_TEXT && kind == CANVAS) {
@@ -418,13 +429,15 @@ export function page(tables) {
         i += 4
         size(el)
       }
+      if (what & NEW_RANGE) i = more.range(el, words, i)
+      if (what & NEW_TIP) { more.tip(el, text(words[i], words[i + 1])); i += 2 }
       return i
     }
 
     // The classes of an element: how its kind starts, and then what the program says.
     function dress(el) {
       const { $k: kind, $c: c, $s: s, $o: o } = el, isBare = !c && !s
-      let all = kind == SCROLL && el.$columns == 2 ? "h" : BASES[kind] || ""
+      let all = kind == SCROLL && el.$columns == 2 ? "h" : isControl(kind) ? more.base(el, isBare) : BASES[kind] || ""
       if (kind == GRID && (isBare || el.$columns != 1)) all += " n"
       if (isBare && (kind == BUTTON || kind == CHECKBOX || kind == SELECT || kind == DIALOG || isTyped(el))) all += " d"
       if (c) all += " c" + c
@@ -469,6 +482,7 @@ export function page(tables) {
       const kind = el.$k
       if (kind == MENU) { el.label = s; return }
       if (kind == IMAGE) { el.alt = s; return }
+      if (isControl(kind) && more.name(el, s)) return
       if (s) el.setAttribute("aria-label", s); else el.removeAttribute("aria-label")
       if (kind == ICON || kind == CANVAS) { if (s) { el.setAttribute("role", "img"); el.removeAttribute("aria-hidden") } else { el.removeAttribute("role"); el.setAttribute("aria-hidden", "true") } }
       else if (!TAGS[kind] && kind != ROLL) { if (s) el.setAttribute("role", "group"); else el.removeAttribute("role") }
@@ -487,6 +501,7 @@ export function page(tables) {
       if (el.$k == CHECKBOX) el.checked = !!(el.$state & IS_CHECKED)
       else if (el.$k == SELECT) { const all = [...el.options]; el.selectedIndex = all.findIndex(o => o.$state & IS_CHECKED) }
       else if (el.$k == ITEM) { const s = selectOf(el); if (s) settle(s) }
+      else if (more && !isTyped(el)) more.settle(el)
       // An input method has its own text in there until it is done, and then this is an event again.
       else if (isTyped(el) && el != composing && el.value != el.$v) write(el)
     }
@@ -507,6 +522,7 @@ export function page(tables) {
       const n = words[i++], count = words[i++], el = n < 0 ? root : els[n], all = new Array(count)
       for (let k = 0; k < count; k++) { const kid = els[words[i + k]]; all[k] = kid; if (kid.$free) hold(el) }
       if (el.$k == SELECT || el.$k == MENU) dirty.add(selectOf(el) || el)
+      if (more && el != root) more.changed(el)
       place(el, all)
       return i + count
     }

@@ -14,6 +14,7 @@ mod app;
 mod canvas;
 mod edit;
 mod fonts;
+mod gauge;
 mod layout;
 mod matrix;
 mod menu;
@@ -25,7 +26,9 @@ mod reader;
 mod select;
 mod space;
 mod style;
+mod tabs;
 mod test;
+mod tip;
 mod window;
 mod drop;
 
@@ -87,6 +90,12 @@ const ITEM: i64 = 18;
 const SEPARATOR: i64 = 19;
 /// `canvas`: the program draws in it. See `std/ui/canvas.kr`.
 const CANVAS: i64 = 30;
+/// These two show a number, see `std/ui/gauge.kr`.
+const SLIDER: i64 = 24;
+const PROGRESS: i64 = 25;
+const TABS: i64 = 26;
+/// A button of which one is selected.
+const TAB: i64 = 27;
 
 /// Rows of a `list` come and go this many at a time, so that not each step of scrolling needs
 /// a run of the view.
@@ -108,6 +117,9 @@ const NEW_STATE: i64 = 128;
 const NEW_ICON: i64 = 256;
 /// Which rows of a `list` are there, and how many there would be.
 const NEW_ROWS: i64 = 512;
+/// The numbers of a `slider` or a `progress`.
+const NEW_RANGE: i64 = 4096;
+const NEW_TIP: i64 = 8192;
 
 // Events.
 const CLICK: i64 = 1;
@@ -643,6 +655,12 @@ struct Frame<M> {
     papers: Vec<Paper>,
     /// What each `canvas` that is there draws.
     canvases: Vec<Canvas>,
+    /// The numbers of each `slider` and `progress` that is there, whose place in here `total` has. Then the slider that the pointer has, or -1, with its number.
+    gauges: Vec<std::ui::gauge::Gauge>,
+    sliding: i64,
+    sliding_id: i64,
+    /// By node, the `tip` of those that have one.
+    tips: Map<i64, String>,
     /// Whether there was ever a menu or a `select`, whether those of the menu bar may be others than
     /// before, and each `select` whose items may be.
     has_menus: bool,
@@ -666,6 +684,7 @@ struct Frame<M> {
     event: i64,
     typed_text: String,
     checked_value: bool,
+    slid: f64,
     /// The elements that a key goes to, and the key.
     key_path: Vec<i64>,
     key: Key,
@@ -695,8 +714,8 @@ fn frame<M>() -> Frame<M> {
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false, has_blends: false,
-        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), canvases: Vec::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
-        asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No, takers: Vec::new(), carried: -1, ears: std::ui::pointer::ears(),
+        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), canvases: Vec::new(), gauges: Vec::new(), sliding: -1, sliding_id: 0, tips: Map::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
+        asked: -1, event: 0, typed_text: str_from(""), checked_value: false, slid: 0.0, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No, takers: Vec::new(), carried: -1, ears: std::ui::pointer::ears(),
     }
 }
 
@@ -800,6 +819,8 @@ impl<M> Frame<M> {
         if kind == AREA { self.columns[n] = 3; self.areas.push(n); self.papers.push(std::ui::edit::paper()); }
         if kind == IMAGE { self.has_images = true; }
         if std::ui::canvas::is_used() && kind == CANVAS { self.canvases.push(std::ui::canvas::canvas(n)); }
+        if std::ui::gauge::is_gauge(kind) { std::ui::gauge::add(self, n); }
+        if std::ui::tabs::is_used() && kind == TAB { assert(std::ui::tabs::around(self, n) >= 0, "a `tab` is in no `tabs`, and can only stand in one"); }
         self.mark_new(n, NEW_NODE);
         self.relinked.push(n);
         let before = if parent < 0 { self.tail[self.made] } else { self.last[parent] };
@@ -857,6 +878,8 @@ impl<M> Frame<M> {
             if std::ui::canvas::is_used() && self.kind[n] == CANVAS { self.canvases.remove(std::ui::canvas::of(self, n)); }
             if self.kind[n] == DIALOG { self.dialogs.remove(self.dialogs.index_of(n)); self.relinked.push(self.window_of(n)); }
             if self.kind[n] == WINDOW { self.drop_window(n); }
+            if std::ui::gauge::is_gauge(self.kind[n]) { std::ui::gauge::remove(self, n); }
+            if self.tips.len() > 0 { self.tips.remove(n); }
             if self.kind[n] == ROLL {
                 self.rolls.remove(self.rolls.index_of(n));
                 self.total[n] = 0;
@@ -1270,6 +1293,15 @@ impl<M> Frame<M> {
         if self.label[n] != text { self.label[n] = str_from(text); self.mark_new(n, NEW_LABEL); }
     }
 
+    fn set_tip(&mut self, n: i64, text: str) {
+        if self.tips.get_or(n, str_new()) == text { return; }
+        if text == "" { self.tips.remove(n); } else { self.tips.insert(n, str_from(text)); }
+        self.mark_new(n, NEW_TIP);
+    }
+
+    /// One of the numbers of a `slider` or `progress`, which can be an `i64` or an `f64`: see `std/ui/gauge.kr`.
+    fn set_amount<T>(&mut self, n: i64, which: i64, number: T) { if std::ui::gauge::set(self, n, which, number as f64) { self.mark_new(n, NEW_RANGE); } }
+
     fn set_icon(&mut self, n: i64, icon: i64) { if self.drawing[n] != icon { self.drawing[n] = icon; self.mark_new(n, NEW_ICON); } }
 
     /// The icon of an `item`: one more than its number, or 0 for none.
@@ -1372,6 +1404,8 @@ impl<M> Frame<M> {
         if self.is_checked[n] != on { self.is_checked[n] = on; self.mark_new(n, NEW_STATE); }
     }
 
+    fn set_selected(&mut self, n: i64, on: bool) { self.set_checked(n, on); }
+
     fn set_disabled(&mut self, n: i64, on: bool) {
         if self.is_disabled[n] != on { self.is_disabled[n] = on; self.mark_new(n, NEW_STATE); }
     }
@@ -1399,6 +1433,9 @@ impl<M> Frame<M> {
     fn typed(&self) -> String { self.typed_text.clone() }
 
     fn checked_now(&self) -> bool { self.checked_value }
+
+    /// Where the user has a slider, as the type that the program takes.
+    fn slid<T>(&self) -> T { self.slid as T }
 
     // What every element can hear of: see `pointer.kr`.
 
@@ -1552,14 +1589,15 @@ impl<M> Frame<M> {
         }
         let own = self.own_id(n);
         let has_class = ids[0] != 0 || ids[1] != 0;
-        // How it starts: as in the system, or bare when it has classes.
-        let start = if has_class { 0 } else { base_state(kind, states) };
+        // How it starts: as in the system, or bare when it has classes. Those of a slider are about its box, and not about the parts in there.
+        let is_bare = has_class && kind != SLIDER;
+        let start = if is_bare { 0 } else { base_state(kind, states) };
 
         let outer = self.around(n);
         let around = if outer < 0 { 0 } else { max(self.font_of[outer], 0) };
         let mut font = around;
         // The colors of what the system draws go together.
-        let has_base = !has_class && is_control(kind);
+        let has_base = !has_class && is_control(kind) && kind != TAB;
         if rows[1] != 0 || rows[4] != 0 || rows[7] != 0 || own != 0 || has_base || outer < 0 && self.settings != 0 {
             let key = (around, rows[1], rows[4], rows[7], own * 4 + (if outer < 0 { 1 } else { 0 }) + (if has_base { 2 } else { 0 }));
             font = self.font_ids.get_or(key, -1);
@@ -1589,7 +1627,7 @@ impl<M> Frame<M> {
         let look_key = ((kind * 2 + (if has_class { 1 } else { 0 })) * 2048 + start, rows[2], rows[5], rows[8], own + self.sized(), color);
         let mut look = self.look_ids.get_or(look_key, -1);
         if look < 0 {
-            let mut l = base_look(if has_class { 0 } else { kind }, start, color);
+            let mut l = base_look(if is_bare { 0 } else { kind }, start, color);
             l.apply(&self.table.look[rows[2]], color, width, self.height * std::ui::layout::PIXEL);
             l.apply(&self.table.look[rows[5]], color, width, self.height * std::ui::layout::PIXEL);
             l.apply(&self.table.look[rows[8]], color, width, self.height * std::ui::layout::PIXEL);
@@ -1635,6 +1673,7 @@ impl<M> Frame<M> {
             if kind == AREA { z.white_space = std::ui::layout::KEEP_SPACES; }
             if kind == ROLL { z.flow = std::ui::layout::ROWS; }
             if kind == IMAGE { z.set_picture(self.natural[n]); }
+            if kind == SLIDER || kind == PROGRESS { z.content = [128 * std::ui::layout::PIXEL, (if kind == SLIDER { 16 } else { 8 }) * std::ui::layout::PIXEL]; }
             if kind == SELECT { std::ui::menu::style_select(&mut z, self.columns[n] == std::ui::menu::WITH_ICONS); }
             z.seal();
             s = self.boxes.styles.len();
@@ -1642,6 +1681,7 @@ impl<M> Frame<M> {
             self.is_there.push(there);
             self.style_ids.insert(key, s);
         }
+        if std::ui::gauge::is_gauge(kind) { std::ui::gauge::dress(self, n); }
         // A `select` gets its text once all its items are known.
         let is_text = kind == TEXT || kind == SELECT;
         let is_gone = (self.is_hidden[n] || !self.is_there[s]) && kind != WINDOW;
@@ -1917,7 +1957,7 @@ impl<M> Frame<M> {
 fn in_between(x: i64, least: i64, most: i64) -> i64 { max(min(x, most), least) }
 
 /// Whether it can have the focus.
-fn is_control(kind: i64) -> bool { kind == BUTTON || kind == CHECKBOX || kind == SELECT || is_typed_in(kind) }
+fn is_control(kind: i64) -> bool { kind == BUTTON || kind == CHECKBOX || kind == SELECT || is_typed_in(kind) || kind == SLIDER || kind == TAB }
 
 fn is_typed_in(kind: i64) -> bool { kind == INPUT || kind == AREA }
 
@@ -1929,8 +1969,8 @@ fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Sty
     let px = |x: i64| -> std::ui::layout::Size { std::ui::layout::length(x * std::ui::layout::PIXEL) };
     let mut s = std::ui::layout::style();
     match kind {
-        3 => { s.flow = std::ui::layout::ROW; }
-        5 => {
+        3 | 26 => { s.flow = std::ui::layout::ROW; }
+        5 | 27 => {
             s.align_items = std::ui::layout::CENTER;
             s.justify_content = std::ui::layout::CENTER;
             if !has_class { s.before = [px(12), px(4)]; s.after = [px(12), px(4)]; }
@@ -1978,6 +2018,7 @@ fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Sty
 fn base_state(kind: i64, states: i64) -> i64 {
     if !is_control(kind) { return 0; }
     let has = |bit: i64| -> i64 { if states / bit % 2 == 1 { bit } else { 0 } };
+    if kind == SLIDER { return has(std::ui::style::DISABLED); }
     has(std::ui::style::HOVER) + has(std::ui::style::FOCUS) + has(std::ui::style::ACTIVE) + has(std::ui::style::DISABLED) + has(std::ui::style::CHECKED) + has(std::ui::style::DARK)
 }
 
@@ -1986,12 +2027,16 @@ fn base_look(kind: i64, states: i64, color: i64) -> Look {
     let mut l = std::ui::style::look(color);
     if kind == DIALOG { l.background = 0x00000066; }
     if !is_control(kind) { return l; }
+    if kind == SLIDER { if states > 0 { l.opacity = 500; } return l; }
     let has = |bit: i64| -> bool { states / bit % 2 == 1 };
     let dark = has(std::ui::style::DARK);
     let corner = std::ui::layout::length(if kind == CHECKBOX { 4 * 64 } else { 6 * 64 });
     l.radius = [corner.clone(), corner.clone(), corner.clone(), corner];
     if kind == BUTTON || kind == SELECT {
         l.background = if has(std::ui::style::ACTIVE) { if dark { 0x64748bff } else { 0xcbd5e1ff } } else if has(std::ui::style::HOVER) { if dark { 0x475569ff } else { 0xe2e8f0ff } } else if dark { 0x334155ff } else { 0xf1f5f9ff };
+    } else if kind == TAB {
+        // Only the selected one looks like a button.
+        l.background = if has(std::ui::style::CHECKED) { if dark { 0x475569ff } else { 0xe2e8f0ff } } else if has(std::ui::style::HOVER) || has(std::ui::style::ACTIVE) { if dark { 0x334155ff } else { 0xf1f5f9ff } } else { 0 };
     } else {
         let line = if dark { 0x475569ff } else { 0xcbd5e1ff };
         l.border_color = [line; 4];

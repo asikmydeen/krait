@@ -3,8 +3,8 @@
 mod std;
 use std::ui::{Canvas, Ui};
 
-struct Model { name: String, note: String, count: i64, is_on: bool, has_more: bool }
-enum Msg { Name(String), Note(String), Up, On(bool), Enter, Row(i64), More }
+struct Model { name: String, note: String, count: i64, is_on: bool, has_more: bool, volume: f64, page: i64 }
+enum Msg { Name(String), Note(String), Up, On(bool), Enter, Row(i64), More, Volume(f64), Page(i64) }
 
 fn update(m: &mut Model, msg: Msg) {
     match msg {
@@ -14,6 +14,8 @@ fn update(m: &mut Model, msg: Msg) {
         Msg::On(b) => { println("on", b); m.is_on = b; }
         Msg::Enter => println("enter"),
         Msg::Row(i) => println("row", i),
+        Msg::Volume(x) => { println("volume", x); m.volume = x; }
+        Msg::Page(i) => { println("page", i); m.page = i; }
         Msg::More => { m.has_more = !m.has_more; }
     }
 }
@@ -39,11 +41,19 @@ fn view(m: &Model) -> Ui<Msg> {
             textarea(label = "Note", value = m.note, on_input = Msg::Note, width = 100, height = 100, padding = 0, border_width = 0, line_height = "20px", font_size = 14)
             canvas(label = "Level", width = 100, height = 20, draw = |c: &mut Canvas| { c.rect(0, 0, 50, 20, "red"); })
             canvas(width = 100, height = 20, draw = |c: &mut Canvas| {})
+            slider(label = "Volume", value = m.volume, max = 1, step = 0.1, on_input = Msg::Volume, tip = "How loud it is", height = 20)
+            slider(label = "Locked", value = 5, disabled = true, height = 20, width = 10)
+            progress(label = "Copied", value = 3, max = 4, height = 10)
+            progress(label = "Busy", height = 10)
+            tabs(label = "Pages", height = 30) {
+                tab(selected = m.page == 0, on_click = Msg::Page(0), width = 60, height = 30) { text("One") }
+                tab(selected = m.page == 1, on_click = Msg::Page(1), width = 60, height = 30, tip = "The other one") { text("Two") }
+            }
         }
     }
 }
 
 fn main() {
-    std::ui::run("Reader", Model { name: str_from(""), note: str_from("abcdefghij klmnopqrst\nuvw\n\nabcdefghij"), count: 0, is_on: false, has_more: false }, update, view);
+    std::ui::run("Reader", Model { name: str_from(""), note: str_from("abcdefghij klmnopqrst\nuvw\n\nabcdefghij"), count: 0, is_on: false, has_more: false, volume: 0.3, page: 0 }, update, view);
     println("closed");
 }

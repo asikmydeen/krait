@@ -280,6 +280,8 @@ pub struct Declaration {
 pub struct Rule {
     /// The class, or nothing for `:root`, `*` and what stands for the whole window.
     pub class: Option<String>,
+    /// Which part of a `slider` or `progress` it is about, one more than its place in [`PARTS`], or 0 for the element itself.
+    pub part: usize,
     pub when: Condition,
     pub declarations: Vec<Declaration>,
     /// Later layers win, and what is in none wins over all of them.
@@ -342,6 +344,7 @@ pub fn font_name(t: &[Token]) -> Option<String> {
 #[derive(Clone)]
 struct Selector {
     class: Option<String>,
+    part: usize,
     when: Condition,
     specificity: u32,
     problem: Option<(Spot, String)>,
@@ -474,6 +477,7 @@ impl Reader<'_> {
             let order = self.sheet.rules.len();
             self.sheet.rules.push(Rule {
                 class: s.class.clone(),
+                part: s.part,
                 when: s.when.and(&around.when),
                 declarations: own.clone(),
                 layer: layer.clone(),
@@ -541,7 +545,7 @@ impl Reader<'_> {
             "property" if has_block => {
                 let name = head.iter().find_map(|t| if let Token::Ident(n) = t { Some(n.clone()) } else { None });
                 let before = self.sheet.rules.len();
-                let selectors = vec![Selector { class: None, when: Condition::ALWAYS, specificity: 0, problem: None }];
+                let selectors = vec![Selector { class: None, part: 0, when: Condition::ALWAYS, specificity: 0, problem: None }];
                 self.block(&Around { selectors, ..around.clone() }, true)?;
                 for r in self.sheet.rules.split_off(before) {
                     for d in r.declarations {
@@ -565,7 +569,7 @@ impl Reader<'_> {
 
     fn font_face(&mut self, around: &Around, spot: Spot) -> Result<(), (usize, String)> {
         let before = self.sheet.rules.len();
-        let selectors = vec![Selector { class: None, when: Condition::ALWAYS, specificity: 0, problem: None }];
+        let selectors = vec![Selector { class: None, part: 0, when: Condition::ALWAYS, specificity: 0, problem: None }];
         self.block(&Around { selectors, when: Condition::ALWAYS, layer: Vec::new(), problem: None }, true)?;
         let mut face = Face { family: String::new(), files: Vec::new(), weights: (400, 400), is_italic: false, spot, problem: None };
         if around.when != Condition::ALWAYS || around.problem.is_some() {
@@ -761,7 +765,7 @@ fn selectors(head: &[Token], around: &Around, spot: Spot) -> Vec<Selector> {
     let mut out = Vec::new();
     for part in split(head, ',') {
         let outer = if around.selectors.is_empty() {
-            vec![Selector { class: None, when: Condition::ALWAYS, specificity: 0, problem: None }]
+            vec![Selector { class: None, part: 0, when: Condition::ALWAYS, specificity: 0, problem: None }]
         } else {
             around.selectors.clone()
         };
@@ -772,6 +776,9 @@ fn selectors(head: &[Token], around: &Around, spot: Spot) -> Vec<Selector> {
     }
     out
 }
+
+/// `::slider-track` and so on, as "CSS Form Control Styling" has them, in the order of `std/ui/gauge.kr`.
+pub const PARTS: [&str; 3] = ["slider-track", "slider-fill", "slider-thumb"];
 
 /// One selector. `:is` makes several.
 fn selector(part: &[Token], outer: &Selector, is_nested: bool, spot: Spot) -> Vec<Selector> {
@@ -803,7 +810,14 @@ fn selector(part: &[Token], outer: &Selector, is_nested: bool, spot: Spot) -> Ve
             Token::Delim(':') => {
                 let is_element = part.get(i + 1) == Some(&Token::Delim(':'));
                 i += 1 + usize::from(is_element);
+                if let Some(part) = all.iter().find_map(|s| s.part.checked_sub(1)) {
+                    fail(&mut all, format!("nothing can stand behind `::{0}`; write a state before it, as in `:hover::{0}`", PARTS[part]));
+                }
                 match part.get(i) {
+                    Some(Token::Ident(n)) if is_element && PARTS.contains(&n.to_ascii_lowercase().as_str()) => {
+                        let part = PARTS.iter().position(|p| n.eq_ignore_ascii_case(p)).map_or(0, |i| i + 1);
+                        all.iter_mut().for_each(|s| { s.part = part; s.specificity += 1; });
+                    }
                     Some(Token::Ident(n)) if !is_element && (n == "root" || n == "host") => {}
                     Some(Token::Ident(n)) if !is_element => match state(&n.to_ascii_lowercase()) {
                         Some(bit) => all.iter_mut().for_each(|s| { s.when.is |= bit; s.specificity += 100; }),

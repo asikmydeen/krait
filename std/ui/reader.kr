@@ -16,6 +16,11 @@ struct Item {
     /// What is in an input, and what a `select` shows.
     value: String,
     placeholder: String,
+    /// What it says after the name, from `tip`.
+    tip: String,
+    /// Of a `slider` and a `progress` the number and between which it is, or three times 0. Then how far a key takes it, and whether it goes up.
+    range: [f64; 4],
+    is_upright: bool,
     is_checked: bool,
     is_disabled: bool,
     has_focus: bool,
@@ -58,19 +63,21 @@ fn find<M>(f: &Frame<M>, n: i64, around: i64, row: i64, rows: i64, is_name: bool
     if kind == std::ui::WINDOW && !f.can_scroll(n) { find_all(f, &f.inside(n), around, row, rows, out); return; }
     let has_words = kind == std::ui::TEXT && f.label[n] == "";
     let is_control = std::ui::is_control(kind);
-    let scrolls = !is_control && f.can_scroll(n);
-    let name = if kind == std::ui::BUTTON { std::ui::test::name_of(f, n) } else if has_words { std::ui::select::shown(f, n) } else { f.label[n].clone() };
+    let is_known = is_control || kind == std::ui::PROGRESS || kind == std::ui::TABS;
+    let scrolls = !is_known && f.can_scroll(n);
+    let name = if kind == std::ui::BUTTON || kind == std::ui::TAB { std::ui::test::name_of(f, n) } else if has_words { std::ui::select::shown(f, n) } else { f.label[n].clone() };
     let mut inner = around;
     let mut inner_row = row;
     let mut inner_rows = rows;
     // With `visibility: hidden` it is not there, but what is in it may be.
-    if (is_control || scrolls || name.trim() != "") && !f.fonts[f.font_of[n]].is_invisible {
+    if (is_known || scrolls || name.trim() != "") && !f.fonts[f.font_of[n]].is_invisible {
         inner = out.len();
         inner_row = 0;
         inner_rows = 0;
         out.push(Item {
-            node: n, id: f.id_of(n), around: around, kind: if is_control || kind == std::ui::ROLL || kind == std::ui::TEXT { kind } else if scrolls { std::ui::SCROLL } else if kind == std::ui::ICON || kind == std::ui::IMAGE || kind == std::ui::CANVAS { std::ui::IMAGE } else { std::ui::COLUMN }, name: name,
+            node: n, id: f.id_of(n), around: around, kind: if is_known || kind == std::ui::ROLL || kind == std::ui::TEXT { kind } else if scrolls { std::ui::SCROLL } else if kind == std::ui::ICON || kind == std::ui::IMAGE || kind == std::ui::CANVAS { std::ui::IMAGE } else { std::ui::COLUMN }, name: name,
             value: if std::ui::is_typed_in(kind) || kind == std::ui::SELECT { f.text[n].clone() } else { str_from("") }, placeholder: f.placeholder[n].clone(),
+            tip: if std::ui::tip::is_used() { std::ui::tip::of(f, n) } else { str_from("") }, range: if std::ui::gauge::is_gauge(kind) { std::ui::gauge::range(f, n) } else { [0.0; 4] }, is_upright: f.boxes.h[n + 1] > f.boxes.w[n + 1],
             is_checked: f.is_checked[n], is_disabled: f.is_disabled[n], has_focus: f.states[n] / std::ui::style::FOCUS % 2 == 1, has_menu: f.has_menus && std::ui::menu::context(f, n).len() > 0,
             row: row, rows: rows, has_words: has_words, can_select: has_words && std::ui::select::allows(f, n) && (!is_name || f.fonts[f.font_of[n]].select != std::ui::select::AUTO),
         });
@@ -82,7 +89,7 @@ fn find<M>(f: &Frame<M>, n: i64, around: i64, row: i64, rows: i64, is_name: bool
     for i in 0..f.row_count(n) { find_all(f, &f.row_at(n, i), inner, f.row_from[n] + i + 1, f.total[n], out); }
 }
 
-fn has_name<M>(f: &Frame<M>, n: i64) -> bool { let kind = f.kind[n]; kind == std::ui::CHECKBOX || kind == std::ui::SELECT || std::ui::is_typed_in(kind) }
+fn has_name<M>(f: &Frame<M>, n: i64) -> bool { let kind = f.kind[n]; kind == std::ui::CHECKBOX || kind == std::ui::SELECT || std::ui::is_typed_in(kind) || std::ui::gauge::is_gauge(kind) }
 
 fn is_said<M>(f: &Frame<M>, named: &Vec<i64>, name: str) -> bool {
     for n in named { if f.label[n] == name { return true; } }
@@ -106,10 +113,12 @@ fn written(all: &Vec<Item>, inside: i64) -> String {
             if all[i].placeholder != "" { str_push(out, format(" placeholder={}", [std::json::quote(all[i].placeholder)])); }
         }
         if kind == std::ui::SELECT { str_push(out, format(" value={}", [std::json::quote(all[i].value)])); }
-        if all[i].is_checked { str_push(out, " checked"); }
+        if std::ui::gauge::is_gauge(kind) { str_push(out, std::ui::gauge::written(&all[i].range)); }
+        if all[i].is_checked { str_push(out, if kind == std::ui::TAB { " selected" } else { " checked" }); }
         if all[i].is_disabled { str_push(out, " disabled"); }
         if all[i].has_focus { str_push(out, " focused"); }
         if all[i].has_menu { str_push(out, " menu"); }
+        if all[i].tip != "" { str_push(out, format(" tip={}", [std::json::quote(all[i].tip)])); }
         str_push(out, "\n");
     }
     out

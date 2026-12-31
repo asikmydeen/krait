@@ -325,6 +325,9 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
 - A `canvas`: `ui.rs` turns the colors in calls on a `Canvas` into numbers (`PAINTS` says which arguments they are). A new call is a number in `canvas.kr` with its place in `COUNTS`, `name_of` and `written`, the same in `runtime/window/canvas.c` and in
   `runtime/web_canvas.js`, and a line in the scenes of `tests/ui/picture_compare.py`.
 - Fonts: `css.rs` reads `@font-face`, `style.rs` finds the names of a `font-family`, `fonts.rs` gives them numbers, and `files.rs` has the bytes. `runtime/window/fonts.c` reads the table that `fonts.rs` writes.
+- `slider`, `progress`, `tabs` and `tip`: what they do is in `std/ui/{gauge,tabs,tip}.kr`, for a window, a page and a test, and how they look in a page in `runtime/web_controls.css` with the same numbers. `lower` puts `false` into
+  `is_used` of each file whose element the program does not have, so that `prune` leaves the rest out. Their parts in CSS (`PARTS` in `ui/css.rs`) are looks of their own in the table, behind that of the element. The numbers of an
+  element are a `Gauge` of the `Frame`, which is gone with it: who has told `update` something asks `gauge::is_there` before it goes on.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
   `is_pure_builtin` knows it.

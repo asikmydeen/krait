@@ -128,6 +128,8 @@ pub struct Look {
     pub rows: Vec<Vec<Entry>>,
     /// Those that the rows name by number.
     frames: Vec<Keyframes>,
+    /// What the classes say about each of [`css::PARTS`], or nothing if that is nothing.
+    parts: Vec<Look>,
     /// Fonts of `@font-face`: names, and the family of the system behind them. A row has their place here plus `fonts::GENERIC`, until `name_fonts`.
     pub families: Vec<(Vec<String>, i64)>,
     /// What somebody should know, and where in the CSS.
@@ -164,7 +166,8 @@ fn wrong(message: String, spot: Spot) -> Wrong {
 /// All rows that a program needs, for `table_text` in `std/ui/style.kr`. Number 0 is what has
 /// no classes, and the first row of each kind is empty.
 pub struct Table {
-    looks: Vec<(u32, Vec<i64>, Vec<[usize; 3]>)>,
+    /// The last three are the numbers of the looks of the parts, or 0.
+    looks: Vec<(u32, Vec<i64>, Vec<[usize; 3]>, [i64; 3])>,
     /// What decides about places, what goes on to the texts inside, and what is only drawn.
     rows: [Vec<Vec<Entry>>; 3],
     /// For each step of an animation: when, its rows for drawing and for texts, and its easing.
@@ -173,7 +176,7 @@ pub struct Table {
 
 impl Table {
     pub fn new() -> Table {
-        Table { looks: vec![(0, Vec::new(), vec![[0; 3]])], rows: std::array::from_fn(|_| vec![Vec::new()]), frames: Vec::new() }
+        Table { looks: vec![(0, Vec::new(), vec![[0; 3]], [0; 3])], rows: std::array::from_fn(|_| vec![Vec::new()]), frames: Vec::new() }
     }
 
     /// The number of the row with those of `entries` that are of a kind.
@@ -205,6 +208,10 @@ impl Table {
 
     /// Returns the number of the look.
     pub fn add(&mut self, look: Look) -> i64 {
+        let mut parts = [0; 3];
+        for (part, l) in parts.iter_mut().zip(look.parts) {
+            *part = self.add(l);
+        }
         let frames: Vec<i64> = look.frames.into_iter().map(|k| self.keyframes(k)).collect();
         let rows = look.rows.into_iter().map(|mut row| {
             let mut list = 0;
@@ -217,7 +224,7 @@ impl Table {
             }
             std::array::from_fn(|kind| self.row(kind, &row))
         }).collect();
-        let new = (look.states, look.widths, rows);
+        let new = (look.states, look.widths, rows, parts);
         let at = self.looks.iter().position(|l| *l == new).unwrap_or_else(|| {
             self.looks.push(new);
             self.looks.len() - 1
@@ -228,7 +235,7 @@ impl Table {
     /// Numbers with a space between them.
     pub fn text(&self) -> String {
         let mut out: Vec<i64> = vec![self.looks.len() as i64];
-        for (states, widths, rows) in &self.looks {
+        for (states, widths, rows, _) in &self.looks {
             out.extend([i64::from(*states), widths.len() as i64]);
             out.extend(widths);
             out.extend(rows.iter().flatten().map(|r| *r as i64));
@@ -245,6 +252,12 @@ impl Table {
             out.push(steps.len() as i64);
             out.extend(steps.iter().flatten());
         }
+        let parts: Vec<(usize, &[i64; 3])> = self.looks.iter().map(|l| &l.3).enumerate().filter(|(_, p)| **p != [0; 3]).collect();
+        out.push(parts.len() as i64);
+        for (i, p) in parts {
+            out.push(i as i64);
+            out.extend(p);
+        }
         out.iter().map(i64::to_string).collect::<Vec<_>>().join(" ")
     }
 }
@@ -259,12 +272,12 @@ fn group(id: i64) -> usize {
 
 /// The rows for properties that an element has itself: `width = "50%"`.
 pub fn own(sheet: &Sheet, properties: &[(String, String)]) -> Result<Look, (usize, String)> {
-    let mut rule = Rule { class: Some(String::new()), when: Condition::ALWAYS, declarations: Vec::new(), layer: Vec::new(), specificity: 0, order: 0, problem: None };
+    let mut rule = Rule { class: Some(String::new()), part: 0, when: Condition::ALWAYS, declarations: Vec::new(), layer: Vec::new(), specificity: 0, order: 0, problem: None };
     for (i, (name, value)) in properties.iter().enumerate() {
         let value = css::value(value).map_err(|msg| (i, msg))?;
         rule.declarations.push(Declaration { name: name.clone(), value, is_important: false, spot: Spot { file: 0, line: i } });
     }
-    rows(sheet, vec![&rule], "").map_err(|e| (e.spot.map_or(0, |s| s.line), e.message))
+    rows(sheet, vec![&rule], 0, "").map_err(|e| (e.spot.map_or(0, |s| s.line), e.message))
 }
 
 /// The numbers of a property that a program can compute, and what it computes.
@@ -406,10 +419,10 @@ fn by_weight<'s>(rules: Vec<&'s Rule>) -> Vec<(&'s Rule, &'s Declaration)> {
     all
 }
 
-/// The same for the classes in `text`, which `look` has found to be right, or for what is about no class.
-pub fn declarations<'s>(sheet: &'s Sheet, text: Option<&str>) -> Vec<(&'s Condition, &'s Declaration)> {
+/// The same for the classes in `text`, which `look` has found to be right, or for what is about no class. `part` is that of [`Rule`].
+pub fn declarations<'s>(sheet: &'s Sheet, text: Option<&str>, part: usize) -> Vec<(&'s Condition, &'s Declaration)> {
     let is_meant = |r: &&Rule| match (&r.class, text) {
-        (Some(c), Some(text)) => text.split(' ').any(|w| w == c) && r.when.is_possible(),
+        (Some(c), Some(text)) => r.part == part && text.split(' ').any(|w| w == c) && r.when.is_possible(),
         (None, None) => r.problem.is_none() && r.when.is_possible(),
         _ => false,
     };
@@ -435,10 +448,31 @@ pub fn look(sheet: &Sheet, text: &str) -> Result<Look, Wrong> {
             }
         }
     }
-    rows(sheet, rules, text)
+    let own = |part: usize| -> Vec<&Rule> { rules.iter().filter(|r| r.part == part || r.part == 0 && r.declarations.iter().any(|d| d.name.starts_with("--"))).copied().collect() };
+    let mut out = rows(sheet, own(0), 0, text)?;
+    if rules.iter().any(|r| r.part > 0) {
+        for r in rules.iter().filter(|r| r.part > 0) {
+            if let Some(d) = r.declarations.iter().find(|d| !is_for_a_part(&d.name)) {
+                let class = r.class.as_deref().unwrap_or_default();
+                return Err(wrong(format!("the class `{}` cannot be used: `{}`: this property is not supported for `::{}`; there are its size, background, border, shadow, outline and `opacity`", class, d.name, css::PARTS[r.part - 1]), d.spot));
+            }
+        }
+        for part in 1..=css::PARTS.len() {
+            let is_said = rules.iter().any(|r| r.part == part);
+            out.parts.push(rows(sheet, if is_said { own(part) } else { Vec::new() }, part, text)?);
+        }
+    }
+    Ok(out)
 }
 
-fn rows(sheet: &Sheet, rules: Vec<&Rule>, text: &str) -> Result<Look, Wrong> {
+/// Whether a part of a `slider` or `progress` can have it: it is only a box, whose place goes by the value.
+fn is_for_a_part(name: &str) -> bool {
+    let (base, sides) = side_of(name);
+    name.starts_with("--") || matches!(name, "width" | "height" | "display" | "color" | "opacity" | "box-shadow" | "background" | "background-color" | "background-image" | "border-style")
+        || name.starts_with("outline") || name.starts_with("border-") && name.ends_with("radius") || !sides.is_empty() && base.starts_with("border") || matches!(base.as_str(), "border" | "border-width" | "border-color")
+}
+
+fn rows(sheet: &Sheet, rules: Vec<&Rule>, part: usize, text: &str) -> Result<Look, Wrong> {
     let shared: Vec<&Rule> = sheet.rules.iter().filter(|r| r.class.is_none() && r.problem.is_none()).collect();
     let used = |f: &mut dyn FnMut(&Condition)| {
         rules.iter().for_each(|r| f(&r.when));
@@ -470,12 +504,12 @@ fn rows(sheet: &Sheet, rules: Vec<&Rule>, text: &str) -> Result<Look, Wrong> {
             let now = bits.iter().enumerate().filter(|(i, _)| combination >> i & 1 == 1).fold(0, |a, (_, b)| a | b);
             let holds = |r: &&&Rule| r.when.holds(now, width);
             let mut out = Row { sheet, custom: HashMap::new(), values: HashMap::new(), font: None, names: None, frames: std::mem::take(&mut frames), families: std::mem::take(&mut families), note: None, notes: std::mem::take(&mut notes) };
-            out.cascade(shared.iter().filter(holds).copied().collect(), rules.iter().filter(holds).copied().collect())?;
+            out.cascade(shared.iter().filter(holds).copied().collect(), rules.iter().filter(holds).copied().collect(), part)?;
             rows.push(out.entries());
             (frames, families, notes) = (out.frames, out.families, out.notes);
         }
     }
-    Ok(Look { states, widths, rows, frames, families, notes })
+    Ok(Look { states, widths, rows, frames, parts: Vec::new(), families, notes })
 }
 
 /// A length or number: the sum of its parts.
@@ -542,14 +576,16 @@ struct Row<'s> {
 type Value<T> = Result<T, String>;
 
 impl<'s> Row<'s> {
-    fn cascade(&mut self, shared: Vec<&'s Rule>, own: Vec<&'s Rule>) -> Result<(), Wrong> {
-        let all = [by_weight(shared), by_weight(own)].concat();
+    /// Of rules about another part than `part` only the custom properties count, which it inherits.
+    fn cascade(&mut self, shared: Vec<&'s Rule>, own: Vec<&'s Rule>, part: usize) -> Result<(), Wrong> {
+        let (mine, around): (Vec<_>, Vec<_>) = own.into_iter().partition(|r| r.part == part);
+        let all = [by_weight(shared), by_weight(around), by_weight(mine)].concat();
         for (_, d) in all.iter().filter(|(_, d)| d.name.starts_with("--")) {
             self.custom.insert(d.name.clone(), d);
         }
         // The font first: `em` is about it.
         let is_font = |d: &Declaration| d.name == "font-size";
-        let own = all.iter().filter(|(r, d)| r.class.is_some() && !d.name.starts_with("--"));
+        let own = all.iter().filter(|(r, d)| r.class.is_some() && r.part == part && !d.name.starts_with("--"));
         let (fonts, rest): (Vec<_>, Vec<_>) = own.partition(|(_, d)| is_font(d));
         let mut named = None;
         for (r, d) in fonts.into_iter().chain(rest) {
@@ -2787,7 +2823,25 @@ mod tests {
         let ids: Vec<i64> = ["a", "b", "c"].iter().map(|c| t.add(look(&s, c).unwrap())).collect();
         assert_eq!(ids, [1, 2, 1]);
         assert_eq!(t.rows.each_ref().map(Vec::len), [2, 3, 1]);
-        assert!(t.text().ends_with(" 1 0 0"));
+        assert!(t.text().ends_with(" 1 0 0 0"));
+    }
+
+    #[test]
+    fn parts_of_a_slider_are_looks_of_their_own() {
+        let s = sheet(".a { --c: #ff0000; opacity: 0.5 } .a::slider-thumb { background: var(--c); width: 20px } .a:hover::slider-thumb { opacity: 0 } .b { opacity: 0.5 } .c { &::slider-fill { background: blue } }");
+        let mut t = Table::new();
+        let ids: Vec<i64> = ["a", "b", "c"].iter().map(|c| t.add(look(&s, c).unwrap())).collect();
+        // What `.a` and `.b` say about the element itself is the same, but not what they are.
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(t.looks[ids[0] as usize].2, t.looks[ids[1] as usize].2);
+        let thumb = look(&s, "a").unwrap().parts.remove(2);
+        assert_eq!((thumb.states, thumb.rows.len()), (css::HOVER, 2));
+        assert!(thumb.rows[0].contains(&[p::BACKGROUND, 0, 0xff0000ff, 0]) && !thumb.rows[0].iter().any(|e| e[0] == p::OPACITY));
+        assert_eq!(t.looks[ids[2] as usize].3.map(|p| p > 0), [false, true, false]);
+        assert!(t.text().ends_with(&format!(" 2 {} 0 0 {} {} 0 {} 0", ids[0], t.looks[ids[0] as usize].3[2], ids[2], t.looks[ids[2] as usize].3[1])));
+        for (css, words) in [(".x::slider-thumb { margin: 1px }", "`margin`: this property is not supported for `::slider-thumb`"), (".x::slider-thumb:hover { opacity: 1 }", "write a state before it, as in `:hover::slider-thumb`")] {
+            assert!(look(&sheet(css), "x").err().unwrap().message.contains(words), "{}", css);
+        }
     }
 
     #[test]

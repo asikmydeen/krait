@@ -361,6 +361,17 @@ the file of a font by the rules of CSS. `tests/ui/window/canvas.kr` and `tests/u
 - Measured: 512 bars that all change took 0.2 to 0.4 ms of the program and as much of the system for each frame, with `update` and `view` (M5 Pro, 120 Hz, the machine busy). A window differs from Chrome in 0.21% of the pixels of a `canvas` and 0.8% of those of texts,
   the page in 0.30%. The page of `examples/ui/tasks`, which has neither, grew by 0.4 kB with gzip, and `krait check` of it takes 1 to 3% longer, which is within what the measure varies.
 
+**Built.** `slider`, `progress`, `tip`, `tabs` and `tab`, in `std/ui/{gauge,tabs,tip}.kr`, and in a page `runtime/web_controls.{js,css}`. `tests/ui/window/controls` prints the same on macOS, on Linux without a screen, under sway and openbox,
+in Chrome, and in `std::ui::test` in both backends, and `controls.py` looks at the pictures of all of them. `reader.txt` has the slider with its value, on both systems. Tests have `w.slide` and `w.tip`.
+
+- More than the plan: the numbers are an `i64` or an `f64`. A slider that is higher than wide goes up. `step = 0` allows any number. A `progress` has the parts `::slider-track` and `::slider-fill` too. In a `tabs` with
+  `flex_direction = "column"` the arrows go up and down.
+- A page has no visible `<input type="range">`: that lies over the three parts and cannot be seen, since no two browsers name its parts alike and none lets a program say how large the fill is. The user and a screen reader have the real one.
+- **A finger on Linux** is the pointer now for an element that takes its `Down`, and moves a slider along its way. The window asks the program when a finger goes down, and waits with what it does until the answer is there. In a page the
+  `touchstart` is stopped when the program took the `Down`; before, no element with `on_pointer` could be scrolled with a finger. A finger was only played, not tried on a real screen.
+- A finger that scrolls across a slider moves nothing in a window. In a page the browser puts the slider where the finger came down first.
+- Programs without one of them pay little, since `lower` in `src/ui.rs` leaves out of `std::ui` what is behind a switch that is off: `check` of `examples/ui/tasks` 1.85 to 1.89 s of CPU (middle of 5, on a busy machine), its page 77.6 to 78.6 kB with gzip.
+
 ### P7. The app and its system
 
 | Module | Functions |

@@ -136,12 +136,24 @@ class Node:
         for n, usual in (("gap", 0), ("columns", 1), ("padding", 0)):
             if p.get(n, usual) != usual:
                 line += " %s=%d" % (n, p[n])
-        for n in ("checked", "disabled", "hidden"):
+        if self.kind == "slider":
+            line += " value=%d min=%d max=%d step=%d" % (self.nearest(p["value"]), p["min"], p["max"], p["step"])
+        if self.kind == "progress":
+            line += " value=%d max=%d" % (min(max(p["value"], 0), p["max"]), p["max"]) if "value" in p else " busy"
+        if p.get("tip"):
+            line += " tip=" + quote(p["tip"])
+        for n in ("checked", "selected", "disabled", "hidden"):
             if p.get(n):
                 line += " " + n
         out.append(line)
         for c in self.children:
             c.lines(depth + 1, out)
+
+    def nearest(self, x):
+        """Which number a slider can have for `x`: by whole steps from the least on, and up from the middle between two."""
+        least, most, step = (self.props[n] for n in ("min", "max", "step"))
+        x = min(max(x, least), most)
+        return least + min((2 * (x - least) + step) // (2 * step), (most - least) // step) * step
 
     def name(self):
         if self.props.get("label"):
@@ -262,9 +274,9 @@ class Gen:
         text = 'format("e%d%s", [%s])' % (u, " {}" * len(ids), ", ".join("int_to_str(%s)" % (v if t == "at" else v + ".id") for v, t in ids))
         return text, lambda e: "e%d" % u + "".join(" %d" % (e[v] if t == "at" else e[v]["id"]) for v, t in ids)
 
-    def element(self, scope, depth, outer=False):
+    def element(self, scope, depth, outer=False, kind=None):
         r = self.rng
-        kind = "window" if outer and r.random() < 0.3 else r.choice(["text", "text", "button", "button", "input", "checkbox"] + ["column", "row", "column", "row", "grid", "stack", "scroll"] * bool(depth))
+        kind = kind or ("window" if outer and r.random() < 0.3 else r.choice(["text", "text", "button", "button", "input", "checkbox", "slider", "progress"] + ["column", "row", "column", "row", "grid", "stack", "scroll", "tabs"] * bool(depth)))
         props, events, args, children = {}, {}, [], None
 
         def prop(name, value):
@@ -297,21 +309,39 @@ class Gen:
                 if r.random() < 0.3:
                     prop(n, self.int(scope, 1))
             children = self.block(scope, depth - 1)
+        elif kind == "tabs":
+            parts = [self.element(scope, 0, kind="tab") for _ in range(r.randrange(4))]
+            children = [x for lines, _ in parts for x in lines], lambda e: [n for _, build in parts for n in build(e)]
+        elif kind == "progress":
+            prop("label", self.label(scope))
+            if r.random() < 0.8:
+                prop("value", self.int(scope))
+            most = r.randrange(1, 9)
+            prop("max", (str(most), lambda e: most))
         else:
-            if kind == "button" and r.random() < 0.3:
+            if kind in ("button", "tab") and r.random() < 0.3:
                 parts = [(self.str(scope), self.bool(scope, 1) if r.random() < 0.3 else None) for _ in range(r.randrange(1, 3))]
                 lines = ["text(%s%s)" % (t[0], ", hidden = " + h[0] if h else "") for t, h in parts]
                 children = lines, lambda e: [Node("text", {"text": t[1](e), "hidden": h and h[1](e)}, {}, []) for t, h in parts]
-            elif kind == "button" and r.random() < 0.3:
+            elif kind in ("button", "tab") and r.random() < 0.3:
                 prop("label", ('"go"', lambda e: "go"))
             else:
                 prop("label", self.label(scope))
             if r.random() < 0.15:
                 prop("disabled", self.bool(scope))
-            if kind == "button":
+            if kind in ("button", "tab"):
                 m = self.message(scope)
                 args.append("on_click = " + m[0])
                 events["click"] = m[1]
+                if kind == "tab":
+                    prop("selected", self.bool(scope))
+            elif kind == "slider":
+                prop("value", self.int(scope))
+                for n, k in (("min", r.randrange(-2, 2)), ("max", r.randrange(3, 9)), ("step", r.randrange(1, 4))):
+                    prop(n, (str(k), (lambda k: lambda e: k)(k)))
+                a = self.int(scope)
+                args.append("%s = |x: i64| -> Msg { Msg::Num(x, %s) }" % (r.choice(["on_input", "on_change"]), a[0]))
+                events["slide"] = lambda e: (lambda at: lambda x: ("Num", x, at))(a[1](e))
             elif kind == "checkbox":
                 prop("checked", self.bool(scope))
                 if r.random() < 0.5:
@@ -352,6 +382,8 @@ class Gen:
                 args.append(text % self.int(scope, 1)[0] if "%s" in text else text)
         if r.random() < 0.12 and kind != "window":
             prop("hidden", self.bool(scope))
+        if r.random() < 0.1 and kind != "window":
+            prop("tip", self.str(scope))
         if kind != "text" and r.random() < 0.3:
             m, k = self.message(scope), r.randrange(3)
             args.append("on_key = |k: Key| -> Maybe<Msg> { if k.code == KeyCode::Function(%d) { Maybe::Yes(%s) } else { Maybe::No } }" % (k, m[0]))
@@ -532,8 +564,8 @@ def attempt(rng, steps):
         lines.append("let first = w.places();")
     for _ in range(steps):
         before = copy.deepcopy(m)
-        there = [(n, path) for n, path in reachable(nodes) if n.kind in ("button", "checkbox", "input")]
-        clickable = [n for n, _ in there if n.kind != "input"]
+        there = [(n, path) for n, path in reachable(nodes) if n.kind in ("button", "checkbox", "input", "slider", "tab")]
+        clickable = [n for n, _ in there if n.kind not in ("input", "slider")]
         names = [n.name() for n, _ in there]
         usable = [(n, path) for n, path in there if not n.props.get("disabled")]
         pick = rng.randrange(10)
@@ -583,7 +615,7 @@ def attempt(rng, steps):
                 if "key" in n.events and n.events["key"][0] == k:
                     msg = n.events["key"][1]
         else:
-            n, _ = rng.choice(usable)
+            n, around = rng.choice(usable)
             name = quote(n.name())
             if n.kind == "input":
                 if "submit" in n.events and rng.random() < 0.4:
@@ -593,10 +625,23 @@ def attempt(rng, steps):
                     s = rng.choice(WORDS)
                     lines.append("w.type_into(%s, %s);" % (name, quote(s)))
                     msg = n.events["input"](s)
+            elif n.kind == "slider":
+                now, step = n.nearest(n.props["value"]), n.props["step"]
+                key, to = rng.choice([("", rng.randrange(-4, 12)), ("Right", now + step), ("Down", now - step), ("Home", n.props["min"]), ("End", n.props["max"])])
+                lines.append("w.press(%s, std::ui::key(KeyCode::%s));" % (name, key) if key else "w.slide(%s, %d);" % (name, to))
+                msg = n.events["slide"](n.nearest(to)) if n.nearest(to) != now else None
+            elif n.kind == "tab" and names.count(n.name()) == 1 and rng.random() < 0.5:
+                # The arrows go to the next one that can be used, and choose it.
+                tabs = next(x for x in reversed(around[:-1]) if x.kind == "tabs")
+                all = [x for x in tabs.children if not x.props.get("hidden") and not x.props.get("disabled")]
+                by = rng.choice([1, -1])
+                to = all[(all.index(n) + by) % len(all)]
+                lines.append("w.press(%s, std::ui::key(KeyCode::%s));" % (name, "Right" if by > 0 else "Left"))
+                msg = to.events["click"] if to is not n else None
             else:
                 same = [x for x in clickable if x.name() == n.name()]
                 lines.append("w.click_nth(%s, %d);" % (name, [x is n for x in same].index(True)))
-                msg = n.events["click"] if n.kind == "button" else n.events["change"](not n.props.get("checked"))
+                msg = n.events["click"] if n.kind != "checkbox" else n.events["change"](not n.props.get("checked"))
         if msg:
             update(m, msg)
         nodes = look(m == before)

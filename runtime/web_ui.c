@@ -44,6 +44,13 @@ static inline void krait_page_put(int64_t x) {
     if (krait_page_count == krait_page_room) krait_page_grow();
     krait_page_words[krait_page_count++] = (int32_t)x;
 }
+/* As the two halves of its bits. */
+static void krait_page_put_real(double x) {
+    int32_t halves[2];
+    memcpy(halves, &x, sizeof x);
+    krait_page_put(halves[0]);
+    krait_page_put(halves[1]);
+}
 static void krait_page_put_text(krait_str t) {
     krait_page_put((int64_t)(uintptr_t)t.ptr);
     krait_page_put(t.len);

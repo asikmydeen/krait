@@ -125,7 +125,7 @@ fn is_name<M>(f: &Frame<M>, all: &Vec<i64>, i: i64) -> bool {
     for j in [i - 1, i + 1] {
         if j < 0 || j >= all.len() { continue; }
         let kind = f.kind[all[j]];
-        if (kind == std::ui::CHECKBOX || kind == std::ui::SELECT || std::ui::is_typed_in(kind)) && f.label[all[j]] == f.text[all[i]] { return true; }
+        if (kind == std::ui::CHECKBOX || kind == std::ui::SELECT || std::ui::is_typed_in(kind) || std::ui::gauge::is_gauge(kind)) && f.label[all[j]] == f.text[all[i]] { return true; }
     }
     false
 }

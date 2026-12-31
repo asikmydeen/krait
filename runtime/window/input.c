@@ -127,6 +127,8 @@ static void in_left(void) {
     in_at.down = in_at.swallowed = 0;
     kw_on = was;
 }
+/* How often the finger that is a click now came down there. It was counted then. */
+static int in_finger_clicks;
 /* A button of the mouse, or a finger that stands for it: 0 left, 1 right, 2 middle. */
 static void in_press(int button, bool is_down) {
     int bit = 1 << button;
@@ -134,7 +136,7 @@ static void in_press(int button, bool is_down) {
     in_alt_alone = false;
     if (is_down) { in_at.down |= bit; ds_glide_stop(); } else in_at.down &= ~bit;
     pthread_mutex_lock(&ds_lock);
-    int clicks = is_down ? ds_clicks(in_at.on, in_at.x, in_at.y, button) : 0;
+    int clicks = !is_down ? 0 : in_finger_clicks ? in_finger_clicks : ds_clicks(in_at.on, in_at.x, in_at.y, button);
     bool has_menu = ds_level_count > 0, was_on_window = in_at.on == ON_WINDOW;
     if (in_at.on >= 0) ds_pointer(in_at.on, is_down ? PT_DOWN : PT_UP, in_at.x, in_at.y, button, clicks);
     else if (is_down && has_menu) { ds_close_menu(); in_at.swallowed |= bit; }
@@ -163,11 +165,25 @@ static void in_scroll(double dx, double dy, bool is_wheel) {
 static void in_scroll_ends(void) { if (in_at.on == ON_WINDOW) ds_glide_from(in_at.x, in_at.y); }
 
 /* ---- A finger is a pointer that is there only while it is down. If it moves over what the program draws, it scrolls;
-   if it stays, it is the right button. */
-static struct { kw_win* of; int32_t id; bool is_down, scrolls, is_held; double x, y; int on; } in_finger = { .of = &kw_first };
+   if it stays, it is the right button. But first the program is asked with EV_FINGER, since only the view knows whether an element takes the pointer there: then
+   the finger is the left button at once, wherever it moves. A slider takes it only when it moves in its direction. What the finger does until the answer is there
+   has to wait for that, and all that waits is where it is, and whether it is still down. */
+enum { FINGER_FREE, FINGER_TAKEN, FINGER_ASIDE, FINGER_UPRIGHT, FINGER_ASKED };     /* what the program says, and that it has not said it yet */
+static struct {
+    kw_win* of;
+    int32_t id;
+    bool is_down, scrolls, is_held;
+    int means;                                  /* one of the above. After it has moved a slider's way it is FINGER_TAKEN too */
+    bool is_up;                                 /* it went up again before the answer came */
+    double x, y;                                /* where it went down, or was the last time that it scrolled */
+    double now_x, now_y;
+    int on, clicks;
+    int64_t asked;                              /* how many were asked about: an answer is for one of them */
+} in_finger = { .of = &kw_first };
 static void in_finger_stays(void* of) {
     (void)of;
     in_finger.is_held = true;
+    in_finger.means = FINGER_FREE;
     in_at.of = kw_on;
     in_at.on = in_finger.on;
     in_at.x = in_finger.x;
@@ -176,16 +192,29 @@ static void in_finger_stays(void* of) {
     in_press(1, false);
 }
 static void in_finger_down(int32_t id, int on, double x, double y) {
-    if (in_finger.is_down) return;
+    /* One whose answer is still on its way is over for the user. */
+    if (in_finger.is_down && !in_finger.is_up) return;
     in_finger.of = kw_on;
     in_finger.on = on;
     in_finger.id = id;
     in_finger.is_down = true;
-    in_finger.scrolls = in_finger.is_held = false;
-    in_finger.x = x;
-    in_finger.y = y;
+    in_finger.scrolls = in_finger.is_held = in_finger.is_up = false;
+    in_finger.x = in_finger.now_x = x;
+    in_finger.y = in_finger.now_y = y;
+    in_finger.means = FINGER_FREE;
     ds_glide_stop();
-    if (on == ON_WINDOW) { ds_after(0.5, in_finger_stays, NULL); return; }
+    if (on == ON_WINDOW) {
+        pthread_mutex_lock(&ds_lock);
+        bool has_menu = ds_level_count > 0;
+        in_finger.clicks = has_menu ? 0 : ds_clicks(on, x, y, 0);
+        pthread_mutex_unlock(&ds_lock);
+        ds_after(0.5, in_finger_stays, NULL);
+        /* A menu that is open goes first. */
+        if (has_menu) return;
+        in_finger.means = FINGER_ASKED;
+        ds_push((kw_event){ .kind = EV_FINGER, .x = x, .y = y, .key = ++in_finger.asked, .mods = in_mods(), .clicks = in_finger.clicks });
+        return;
+    }
     in_at.of = kw_on;
     in_at.on = on;
     in_at.x = x;
@@ -195,9 +224,15 @@ static void in_finger_down(int32_t id, int on, double x, double y) {
 }
 static void in_finger_up(int32_t id) {
     if (!in_finger.is_down || id != in_finger.id) return;
-    in_finger.is_down = false;
     kw_on = in_finger.of;
+    if (in_finger.means == FINGER_ASKED) { in_finger.is_up = true; return; }
+    in_finger.is_down = false;
     ds_stop(in_finger_stays);
+    if (in_finger.means == FINGER_TAKEN) {
+        ds_push((kw_event){ .kind = EV_UP, .x = in_finger.now_x, .y = in_finger.now_y, .mods = in_mods() });
+        ds_push((kw_event){ .kind = EV_LEAVE });
+        return;
+    }
     if (in_finger.scrolls) { ds_glide_from(in_finger.x, in_finger.y); return; }
     if (in_finger.is_held) return;
     in_at.of = kw_on;
@@ -206,19 +241,31 @@ static void in_finger_up(int32_t id) {
         in_at.x = in_finger.x;
         in_at.y = in_finger.y;
         in_pointed();
+        in_finger_clicks = in_finger.clicks;
         in_press(0, true);
+        in_finger_clicks = 0;
     }
     in_press(0, false);
     in_left();
 }
 /* `x` and `y` are in what it went down on. */
 static void in_finger_moves(int32_t id, double x, double y) {
-    if (!in_finger.is_down || id != in_finger.id || in_finger.is_held) return;
+    if (!in_finger.is_down || id != in_finger.id || in_finger.is_held || in_finger.is_up) return;
     kw_on = in_finger.of;
+    in_finger.now_x = x;
+    in_finger.now_y = y;
     double dx = in_finger.x - x, dy = in_finger.y - y;
+    if (in_finger.means == FINGER_TAKEN) { ds_push((kw_event){ .kind = EV_MOVE, .x = x, .y = y, .mods = in_mods() }); return; }
+    if (in_finger.means == FINGER_ASKED) { if (hypot(dx, dy) >= 8) ds_stop(in_finger_stays); return; }
     if (in_finger.on != ON_WINDOW) { in_at.x = x; in_at.y = y; in_pointed(); return; }
     if (!in_finger.scrolls && hypot(dx, dy) < 8) return;
     if (!in_finger.scrolls) ds_stop(in_finger_stays);
+    if (!in_finger.scrolls && in_finger.means == (fabs(dx) > fabs(dy) ? FINGER_ASIDE : FINGER_UPRIGHT)) {
+        in_finger.means = FINGER_TAKEN;
+        ds_push((kw_event){ .kind = EV_DOWN, .x = in_finger.x, .y = in_finger.y, .mods = in_mods(), .clicks = 1 });
+        ds_push((kw_event){ .kind = EV_MOVE, .x = x, .y = y, .mods = in_mods() });
+        return;
+    }
     in_finger.scrolls = true;
     in_finger.x = x;
     in_finger.y = y;
@@ -229,7 +276,38 @@ static void in_finger_moves(int32_t id, double x, double y) {
 static void in_finger_gone(void) {
     ds_stop_all(in_finger_stays);
     if (in_finger.is_down && in_finger.on != ON_WINDOW) in_left();
+    /* -1 says so to the element that has it, or will have it once the answer is there. */
+    if (in_finger.is_down && (in_finger.means == FINGER_TAKEN || in_finger.means == FINGER_ASKED)) {
+        kw_on = in_finger.of;
+        ds_push((kw_event){ .kind = EV_UP, .x = -1, .y = -1, .clicks = -1 });
+        ds_push((kw_event){ .kind = EV_LEAVE });
+    }
     in_finger.is_down = false;
+    in_finger.means = FINGER_FREE;
+}
+/* The answer is there. Now the finger does what it did meanwhile. */
+typedef struct { int64_t asked; int means; } in_answer;
+static void in_finger_means(void* of) {
+    in_answer a = *(in_answer*)of;
+    free(of);
+    if (!in_finger.is_down || in_finger.means != FINGER_ASKED || in_finger.asked != a.asked) {
+        /* It is something else by now, so nobody else says that this one has gone. */
+        if (a.means == FINGER_TAKEN) ds_push((kw_event){ .kind = EV_UP, .x = -1, .y = -1, .clicks = -1 });
+        return;
+    }
+    in_finger.means = a.means;
+    bool is_up = in_finger.is_up;
+    in_finger.is_up = false;
+    if (a.means == FINGER_TAKEN) ds_stop(in_finger_stays);
+    double x = in_finger.now_x, y = in_finger.now_y;
+    if (fabs(x - in_finger.x) + fabs(y - in_finger.y) > 0) in_finger_moves(in_finger.id, x, y);
+    if (is_up) in_finger_up(in_finger.id);
+}
+void kw_finger(int64_t what) {
+    in_answer* a = malloc(sizeof *a);
+    if (!a) abort();
+    *a = (in_answer){ kw_e.key, (int)what };
+    ds_do(in_finger_means, a);
 }
 
 /* ---- Keys. */
@@ -321,6 +399,6 @@ static void in_writes(char* text) {
 static void in_forget_window(void) {
     in_alt_alone = false;
     if (in_at.of == kw_on) { in_at.of = &kw_first; in_at.on = ON_NOTHING; in_at.down = in_at.swallowed = 0; }
-    if (in_finger.of == kw_on) { in_finger.of = &kw_first; in_finger.is_down = false; }
+    if (in_finger.of == kw_on) { in_finger.of = &kw_first; in_finger.is_down = false; in_finger.means = FINGER_FREE; }
     if (in_mark_of == kw_on) in_has_mark = false;
 }

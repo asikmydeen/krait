@@ -1,0 +1,50 @@
+//! `tabs` and `tab`: which of them the Tab key stops at, and where the arrows go. How they look is up to the program, and which one is selected up to its model.
+
+use std::ui::Frame;
+use std::vec::Vec;
+
+/// `src/ui.rs` puts `false` here for a program that has none.
+fn is_used() -> bool { true }
+
+/// The `tabs` around `n`, or -1.
+fn around<M>(f: &Frame<M>, n: i64) -> i64 {
+    let mut at = n;
+    while at >= 0 && f.kind[at] != std::ui::TABS { at = f.around(at); }
+    at
+}
+
+/// Those that can be used in `n`, in the order of the program, but not those of other `tabs` in there.
+fn all_in<M>(f: &Frame<M>, n: i64, out: &mut Vec<i64>) {
+    for c in f.inside(n) {
+        let kind = f.kind[c];
+        if !f.is_shown(c) || kind == std::ui::TABS || kind == std::ui::DIALOG { continue; }
+        if kind == std::ui::TAB { if !f.is_disabled[c] { out.push(c); } } else if !std::ui::is_control(kind) { all_in(f, c, out); }
+    }
+}
+
+/// Whether the Tab key stops at `n`: at the one with the focus, else at the selected one, and else at the first.
+fn is_stop<M>(f: &Frame<M>, n: i64) -> bool {
+    let mut all: Vec<i64> = Vec::new();
+    let list = around(f, n);
+    if list < 0 { return true; }
+    all_in(f, list, &mut all);
+    if all.contains(f.focused) { return n == f.focused; }
+    for t in &all { if f.is_checked[t] { return n == t; } }
+    all.len() == 0 || all[0] == n
+}
+
+/// The one that a key takes the focus to from `n`, or -1 if it means nothing here. After the last one comes the first. Tabs below each other have the arrows up
+/// and down. The keys have the numbers of `KeyCode`, from 1 on.
+fn by_key<M>(f: &Frame<M>, n: i64, code: i64) -> i64 {
+    let mut all: Vec<i64> = Vec::new();
+    let list = around(f, n);
+    if list < 0 || code < 6 || code > 11 { return -1; }
+    all_in(f, list, &mut all);
+    let at = all.index_of(n);
+    if at < 0 { return -1; }
+    if code == 10 { return all[0]; }
+    if code == 11 { return all[all.len() - 1]; }
+    let is_column = f.has_boxes && f.boxes.styles[f.boxes.style[list + 1]].flow == std::ui::layout::COLUMN;
+    if (code < 8) != is_column { return -1; }
+    all[(at + (if code == 6 || code == 8 { all.len() - 1 } else { 1 })) % all.len()]
+}
