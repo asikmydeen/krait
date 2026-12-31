@@ -473,6 +473,8 @@ fn parse_with(text: str, unique_names: bool) -> Result<Value, String> {
 /// Where the reading is, and what is kept on the way.
 struct Place {
     at: i64,
+    /// Where the last name began that a `Reader` has read.
+    named: i64,
     unique_names: bool,
     end: i64,                       // of the text, or of what is UTF-8 in it
     names: Vec<String>,             // see `name_at`
@@ -484,7 +486,7 @@ struct Place {
 }
 
 fn start(text: str) -> Place {
-    Place { at: 0, unique_names: false, end: text.valid_up_to(), names: Vec::new(), after: Vec::new(), last: 0, file: str_new(), start: 0, more: false }
+    Place { at: 0, named: 0, unique_names: false, end: text.valid_up_to(), names: Vec::new(), after: Vec::new(), last: 0, file: str_new(), start: 0, more: false }
 }
 
 /// The byte at `at`, or 0 at the end. No JSON has a 0 in it.
@@ -624,7 +626,10 @@ fn object_at(text: str, p: &mut Place, depth: i64) -> Result<Value, String> {
     enter_at(text, p, depth)?;
     let mut members = Vec::new();
     let mut more = peek(text, p) != b'}';
+    // Where each name is, if one that comes twice is an error.
+    let mut places: Vec<i64> = Vec::new();
     while more {
+        if p.unique_names { places.push(p.at); }
         let slot = slot_at(text, p);
         let name = if slot >= 0 { p.names[slot] } else { name_at(text, p)? };
         members.push(Member { name: name, value: value_at(text, p, depth + 1)? });
@@ -632,7 +637,10 @@ fn object_at(text: str, p: &mut Place, depth: i64) -> Result<Value, String> {
     }
     p.at += 1;
     if !has_doubles(&members) { return Result::Ok(Value::Object(members)); }
-    if p.unique_names { return Result::Err(failed(text, p, "duplicate member name")); }
+    if p.unique_names {
+        p.at = places[second(&members)];
+        return Result::Err(failed(text, p, "duplicate member name"));
+    }
     Result::Ok(Value::Object(without_doubles(&members)))
 }
 
@@ -864,6 +872,16 @@ fn has_doubles(members: &Vec<Member>) -> bool {
     false
 }
 
+/// The first member whose name another one before it has.
+fn second(members: &Vec<Member>) -> i64 {
+    let mut names = std::set::new();
+    for i in 0..members.len() {
+        if names.contains(members[i].name) { return i; }
+        names.insert(members[i].name);
+    }
+    0
+}
+
 /// Of those with one name, the last value stays, at the place of the first.
 fn without_doubles(members: &Vec<Member>) -> Vec<Member> {
     let mut last = Map::new();
@@ -1025,6 +1043,7 @@ impl Reader {
         if self.place.unique_names && self.close == b'}' {
             let object = self.seen.len() - 1;
             if self.seen[object].contains(name) {
+                self.place.at = self.place.named;
                 return Result::Err(failure_at(self.text, &self.place, "duplicate member name"));
             }
             self.seen[object].insert(name);
@@ -1034,6 +1053,7 @@ impl Reader {
 
     fn read_name(&mut self) -> Result<String, String> {
         space(self.text, &mut self.place);
+        self.place.named = self.place.at;
         let slot = slot_at(self.text, &mut self.place);
         if slot >= 0 { return Result::Ok(self.place.names[slot]); }
         self.seldom_name()

@@ -385,11 +385,28 @@ fn test_take() {
     same(w.take(), "7");
 }
 
+fn why<T>(r: Result<T, String>) -> String { match r { Result::Ok(_) => str_from("no error"), Result::Err(e) => e } }
+
 fn test_repeated_member_policy() {
     let duplicate = "{\"x\":1,\"\\u0078\":2}";
     assert(json::parse(duplicate).unwrap().get_int("x").unwrap() == 2, "last decoded value");
     assert(json::parse_strict(duplicate).is_err(), "duplicate decoded name");
     assert(json::parse_strict("[{\"x\":1},{\"x\":2}]").is_ok(), "distinct objects");
+    // The error is at the name that comes again, not where the object ends.
+    let lines = "[{\"y\": 1},\n {\"a\": 1,\n  \"b\": {\"a\": 2},\n  \"a\": 3,\n  \"b\": 4\n }\n]";
+    same(why(json::parse_strict(lines)), "line 4, column 3: duplicate member name");
+    let mut whole = json::reader_strict(str_from(lines));
+    whole.list().unwrap();
+    while whole.more().unwrap() {
+        match whole.value() { Result::Ok(_) => {}, Result::Err(e) => { same(e, "line 4, column 3: duplicate member name"); break; } }
+    }
+    let mut names = json::reader_strict(str_from("{\"a\": 1,\n\n  \"a\": 2}"));
+    names.object().unwrap();
+    names.more().unwrap();
+    names.name().unwrap();
+    names.skip().unwrap();
+    names.more().unwrap();
+    same(why(names.name()), "line 3, column 3: duplicate member name");
     assert(json::parse_strict("{} trailing").is_err(), "trailing bytes");
     let mut reader = json::reader_strict(format("[{},{}]", [str_from(duplicate), str_from(duplicate)]));
     reader.list().unwrap();

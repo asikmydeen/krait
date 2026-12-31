@@ -580,7 +580,7 @@ fn give_bodies(program: &mut Program, file: &str, id: u32, place: &Path, errors:
             guests.len() - 1
         });
         let source = &mut guests[i].source;
-        let next = source.matches('\n').count() + 1;
+        let next = crate::lexer::source_lines(source).count();
         source.push_str(&"\n".repeat(line.saturating_sub(next)));
         source.push_str(&code);
         source.push('\n');

@@ -1,0 +1,31 @@
+// Several early `return`s with something to give back, before a variable that gets a value: `tasks.py` compiles this as C++.
+mod std;
+fn join(a: String, b: String, c: i64) -> String { str_concat(str_concat(a, b), int_to_str(c)) }
+
+fn value_exit(n: i64, a: String, b: String) -> String {
+    let one = str_concat(a, str_from("1"));
+    let two = str_concat(b, str_from("2"));
+    let ret = join(str_concat(one.clone(), str_from("in")), str_concat(two.clone(), str_from("tmp")), if n == 0 { return str_from("zero") } else if n == 1 { return str_from("one") } else { n });
+    let a = str_concat(ret.clone(), str_from("_"));
+    if n == 2 { return a; }
+    if n == 3 { return str_concat(two.clone(), str_from("_")); }
+    str_concat(one.clone(), ret)
+}
+
+fn later(n: i64, p: String, q: String) -> String {
+    let outer = str_concat(p.clone(), str_from("!"));
+    let second = str_concat(q, str_from("+"));
+    let k = str_len(p);
+    if n == 0 { return outer; }
+    if n == 1 { return outer; }
+    let late = str_concat(second.clone(), int_to_str(k));
+    if n == 2 { return late; }
+    if n == 3 { return second; }
+    str_concat(outer, late)
+}
+
+fn main() {
+    for i in 0..6 {
+        println(value_exit(i, str_from("a"), str_from("b")), later(i, str_from("a"), str_from("b")));
+    }
+}

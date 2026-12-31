@@ -8737,7 +8737,8 @@ impl<'a> CGen<'a> {
         let body = out.split_off(start);
         let mut parts = body.split('\x1f');
         let mut uses = vec![0usize; tails.len()];
-        if !hides_param {
+        // C for the web may be compiled as C++, where nothing jumps past a variable that gets a value.
+        if !hides_param && !self.opts.wasm {
             for id in parts.clone().skip(1).step_by(2) {
                 uses[id.parse::<usize>().unwrap()] += 1;
             }

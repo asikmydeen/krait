@@ -1,0 +1,1 @@
+// Lines that end with a CR alone count in JavaScript as they do in Krait: the second function is at its own line.extern js fn first() -> i64 {    return 1;}extern js fn line() -> i64 {    return +new Error("x").stack.match(/:(\d+):\d+\)?\n/)[1];}fn main() { println(first(), line()); }

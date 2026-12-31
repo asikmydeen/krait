@@ -34,6 +34,16 @@ def one(krait, source, tmp):
     return "FAIL", f"native:\n{shown(want)}\nweb:\n{shown(got)}"
 
 
+def as_cpp(krait, tmp):
+    """What is generated for the web is valid C++ too, since a program with an `attempt` is compiled as that."""
+    bad = []
+    for source in [ROOT / "tests/pass/return_cleanup.kr", ROOT / "tests/web/returns.kr"]:
+        p = subprocess.run([krait, "build", source, "--target", "web", "-o", Path(tmp) / ("cpp_" + source.stem), "--cc-flags",
+                            "-x c++ -std=gnu++20 -nostdinc++ -fno-rtti -w -Wno-address-of-temporary -Wno-c++11-narrowing"], capture_output=True, text=True)
+        if p.returncode: bad.append(f"{source.name} as C++: {p.stderr[:1500]}")
+    return bad
+
+
 def main():
     krait = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/release/krait").resolve()
     if node.missing():
@@ -52,6 +62,9 @@ def main():
         status, out, err = (1, "", why) if why else node.run(module, script=ROOT / "tests/web/host.mjs")
         if status:
             print(f"FAIL: tests/web/host.mjs: {out}{err}")
+            seen["FAIL"] = seen.get("FAIL", 0) + 1
+        for text in as_cpp(krait, tmp):
+            print(f"FAIL: {text}")
             seen["FAIL"] = seen.get("FAIL", 0) + 1
     print(f"tasks on the web: {len(cases)} programs; {seen}")
     return 1 if seen.get("FAIL") or not seen.get("same") else 0
