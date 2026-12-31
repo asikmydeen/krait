@@ -13,7 +13,7 @@ use super::*;
 use crate::ast::{Parts, TASK_HANDLE, TASK_START};
 use crate::check::port::PORT_END;
 use crate::range::LocalTypes;
-use input::{piece, Shared, Source};
+use input::{piece, Place, Shared, Source};
 use port::Port;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -460,8 +460,8 @@ pub enum Work<'a> {
     Closure(Value, Span),
 }
 
-/// What a thread has read for the input with this number, and whether it was late.
-type Piece = (usize, std::io::Result<Vec<u8>>, bool);
+/// What a thread has read at this place, and whether it was late.
+type Piece = (Place, std::io::Result<Vec<u8>>, bool);
 
 /// To read what is there already takes less, and what takes longer was late.
 const AT_ONCE: Duration = Duration::from_micros(100);
@@ -474,45 +474,46 @@ const NAPS: (Duration, Duration) = (Duration::from_micros(5), Duration::from_mil
 /// for a task, when it is asked for the next piece, and the others go on. Nothing can end that
 /// before something comes, so this is only for an input that nobody can ask what is there
 /// (`Input::looks`), such as stdin. That one is never closed, natively as here.
+///
+/// Natively a task that has to stop has read nothing, and who reads next gets all of it, also with
+/// another reader of the same pipe. So a piece is for whoever takes it first, and while a thread reads
+/// at a place, nobody else does: that would be what comes behind.
 pub struct Doors {
     tell: Sender<Piece>,
     heard: Receiver<Piece>,
-    count: Cell<usize>,
-    /// The inputs for which one reads now.
-    asked: RefCell<Vec<(usize, Shared)>>,
+    /// Where a thread reads now, and what they have read that nobody has taken.
+    asked: RefCell<Vec<Place>>,
+    came: RefCell<Vec<Piece>>,
 }
 
 impl Default for Doors {
     fn default() -> Doors {
         let (tell, heard) = channel();
-        Doors { tell, heard, count: Cell::default(), asked: RefCell::default() }
+        Doors { tell, heard, asked: RefCell::default(), came: RefCell::default() }
     }
 }
 
 impl Doors {
-    /// Has the next piece of `of` read, unless somebody is at it.
+    /// Has the next piece of `of` read, where no thread is at it.
     fn ask(&self, of: &Shared) {
-        if self.reads(of) {
-            return;
-        }
+        let place = of.borrow().place;
         let source = of.borrow_mut().source.take();
-        let (id, ask, begins) = match source {
+        let (ask, begins) = match source {
             Some(Source::Here(mut from)) => {
-                let id = self.count.replace(self.count.get() + 1);
                 let ((ask, asked), (begin, begins)) = (channel(), channel());
                 let tell = self.tell.clone();
                 std::thread::spawn(move || {
                     while asked.recv().is_ok() && begin.send(()).is_ok() {
                         let since = Instant::now();
                         let piece = piece(&mut from);
-                        if tell.send((id, piece, since.elapsed() > AT_ONCE)).is_err() {
+                        if tell.send((place, piece, since.elapsed() > AT_ONCE)).is_err() {
                             break;
                         }
                     }
                 });
-                (id, ask, begins)
+                (ask, begins)
             }
-            Some(Source::Away(id, ask, begins)) => (id, ask, begins),
+            Some(Source::Away(ask, begins)) => (ask, begins),
             source => return of.borrow_mut().source = source,
         };
         // It ends after an error or the end, and with its input. It may take a while to begin, which
@@ -520,30 +521,38 @@ impl Doors {
         if ask.send(()).is_ok() {
             let _ = begins.recv();
         }
-        of.borrow_mut().source = Some(Source::Away(id, ask, begins));
-        self.asked.borrow_mut().push((id, of.clone()));
+        of.borrow_mut().source = Some(Source::Away(ask, begins));
+        self.asked.borrow_mut().push(place);
     }
 
-    fn reads(&self, of: &Shared) -> bool {
-        self.asked.borrow().iter().any(|(_, i)| Rc::ptr_eq(i, of))
+    fn reads(&self, place: Place) -> bool {
+        self.asked.borrow().contains(&place)
     }
 
-    /// Hands out the pieces that come, the first one within `wait`, or whenever that is. False if
-    /// there was none.
+    /// Whether there is a piece for `place` that was late.
+    fn late(&self, place: Place) -> bool {
+        self.came.borrow().iter().any(|(p, _, late)| *p == place && *late)
+    }
+
+    /// Gives `of` the piece that has come for its place, and says whether there is more after that:
+    /// `None` if there is none.
+    fn take(&self, of: &Shared) -> Option<bool> {
+        let mut of = of.borrow_mut();
+        let at = self.came.borrow().iter().position(|(p, ..)| *p == of.place)?;
+        let (_, piece, _) = self.came.borrow_mut().remove(at);
+        Some(of.arrived(piece))
+    }
+
+    /// Waits for pieces, for the first one at most `wait`. False if there was none.
     fn listen(&self, wait: Option<Duration>) -> bool {
         let first = match wait {
             Some(wait) => self.heard.recv_timeout(wait).ok(),
             None => self.heard.recv().ok(),
         };
         let came = first.is_some();
-        for (id, piece, late) in first.into_iter().chain(self.heard.try_iter()) {
-            let at = self.asked.borrow().iter().position(|(n, _)| *n == id);
-            if let Some(at) = at {
-                let (_, of) = self.asked.borrow_mut().remove(at);
-                let mut of = of.borrow_mut();
-                of.late = late;
-                of.arrived(piece);
-            }
+        for piece in first.into_iter().chain(self.heard.try_iter()) {
+            self.asked.borrow_mut().retain(|p| *p != piece.0);
+            self.came.borrow_mut().push(piece);
         }
         came
     }
@@ -554,7 +563,7 @@ struct Turns<'a> {
     clock: Rc<Clock>,
     doors: Rc<Doors>,
     /// Those that wait for input.
-    outside: RefCell<Vec<(Shared, Rc<Task>)>>,
+    outside: RefCell<Vec<(Place, Rc<Task>)>>,
     /// Those that can go on.
     ready: Queue,
     timers: RefCell<BTreeMap<Alarm, Rc<Task>>>,
@@ -681,8 +690,10 @@ impl<'a> Turns<'a> {
 
     /// `Doors::listen`, and wakes those whose input has come.
     fn listen(&self, wait: Option<Duration>) -> bool {
-        let came = self.doors.listen(wait);
-        let (wait, come): (Vec<_>, Vec<_>) = self.outside.take().into_iter().partition(|(of, _)| self.doors.reads(of));
+        // What a thread of the program has waited for in between can be there already.
+        let there = self.outside.borrow().iter().any(|(place, _)| !self.doors.reads(*place));
+        let came = self.doors.listen(if there { Some(Duration::ZERO) } else { wait }) || there;
+        let (wait, come): (Vec<_>, Vec<_>) = self.outside.take().into_iter().partition(|(place, _)| self.doors.reads(*place));
         self.outside.replace(wait);
         come.iter().for_each(|(_, t)| self.wake(t));
         came
@@ -1015,48 +1026,48 @@ impl<'a> Walk<'_, '_, 'a> {
         if !from.borrow().slow {
             return Ok(from.borrow_mut().more());
         }
-        if from.borrow_mut().looks() {
-            return self.look(from).await;
-        }
-        self.turns.doors.ask(from);
-        if self.turns.doors.reads(from) {
-            self.with(|it| it.flush());
-            // What is there already comes at once. Then nobody else has a turn, as natively.
-            let until = Instant::now() + MOMENT;
-            while self.turns.doors.reads(from) && self.turns.listen(Some(until.saturating_duration_since(Instant::now()))) {}
-            // This one has waited, if not for long. Without a turn for the others now, input that
-            // always comes a little later would keep them out for good.
-            if !self.turns.doors.reads(from) && from.borrow().late {
-                self.turns.ring();
-                self.sleep(0).await?;
+        let place = from.borrow().place;
+        let (mut begins, mut nap) = (true, NAPS.0);
+        while !self.me.input_cancelled.get() && from.borrow().source.is_some() {
+            if let Some(more) = self.turns.doors.take(from) {
+                return Ok(more);
             }
-        }
-        while self.turns.doors.reads(from) && !self.me.input_cancelled.get() {
-            self.turns.outside.borrow_mut().push((from.clone(), self.me.clone()));
+            if !self.turns.doors.reads(place) {
+                if from.borrow_mut().looks() {
+                    // This file says at once when there is nothing yet. Then this task looks again a little later.
+                    // So only the readers have the file, and it is closed with the last of them.
+                    let there = from.borrow_mut().there();
+                    if let Some(more) = there {
+                        return Ok(more);
+                    }
+                    self.with(|it| it.flush());
+                    self.turns.set_timer(&self.me, self.turns.clock.now() + nap.as_nanos() as i64);
+                    self.park().await;
+                    self.mind()?;
+                    nap = (2 * nap).min(NAPS.1);
+                    continue;
+                }
+                self.turns.doors.ask(from);
+            }
+            if std::mem::take(&mut begins) {
+                self.with(|it| it.flush());
+                // What is there already comes at once. Then nobody else has a turn, as natively.
+                let until = Instant::now() + MOMENT;
+                while self.turns.doors.reads(place) && self.turns.listen(Some(until.saturating_duration_since(Instant::now()))) {}
+                // This one has waited, if not for long. Without a turn for the others now, input that
+                // always comes a little later would keep them out for good.
+                if self.turns.doors.late(place) {
+                    self.turns.ring();
+                    self.sleep(0).await?;
+                }
+                continue;
+            }
+            self.turns.outside.borrow_mut().push((place, self.me.clone()));
             self.park().await;
             self.turns.outside.borrow_mut().retain(|(_, t)| !Rc::ptr_eq(t, &self.me));
             self.mind()?;
         }
-        let more = !self.me.input_cancelled.get() && from.borrow().source.is_some();
-        Ok(more)
-    }
-
-    /// The same for a file that says at once when there is nothing yet. Then this task looks again a
-    /// little later. So only the readers have the file, and it is closed with the last of them.
-    async fn look(&self, from: &Shared) -> Result<bool, RuntimeError> {
-        let mut nap = NAPS.0;
-        loop {
-            if self.me.input_cancelled.get() { return Ok(false); }
-            let there = from.borrow_mut().there();
-            if let Some(more) = there {
-                return Ok(more);
-            }
-            self.with(|it| it.flush());
-            self.turns.set_timer(&self.me, self.turns.clock.now() + nap.as_nanos() as i64);
-            self.park().await;
-            self.mind()?;
-            nap = (2 * nap).min(NAPS.1);
-        }
+        Ok(false)
     }
 
     /// Waits for the tasks whose last handle this one has given up.

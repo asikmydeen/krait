@@ -508,7 +508,9 @@ arguments as `str` at the `str` parameter positions.
   closed with the last of them, whatever a task waits for.
 - Nobody may change how stdin behaves, because other programs have it too. The same goes for `/dev/fd/3` on a
   Mac, and Windows has no way to ask. There another thread reads (`Doors` in `tasks.rs`), which nothing can stop
-  before something comes: a pipe stays open until then, and what comes first is lost to other programs. That
+  before something comes: a pipe stays open until then, and what comes first is lost to other programs. In this
+  program it is not: a piece belongs to its `Place`, and not to the input that asked for it. So who reads there next gets
+  what a cancelled read has brought, and nobody else reads at a place while a thread does. That
   thread gets a millisecond. What came later than it was asked for gives the other tasks a turn, or input that
   is always a little late would keep them out.
 - `krait_input_gave` says how the last call went. Nothing may come between the two.

@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Result};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 
 /// How much comes at once.
@@ -27,10 +28,14 @@ pub enum Source {
     /// A file that no other program shares, and whether a `read` of it says that nothing is there yet
     /// instead of waiting for it.
     Own(File, bool),
-    /// The thread with this number has it. It reads the next piece when it is told to, and says
-    /// that it begins: see `Doors` in `tasks.rs`.
-    Away(usize, Sender<()>, Receiver<()>),
+    /// A thread has it. It reads the next piece when it is told to, and says that it begins: see
+    /// `Doors` in `tasks.rs`.
+    Away(Sender<()>, Receiver<()>),
 }
+
+/// Which pipe, terminal or other file it is. Several inputs can have the same one: what comes there is for
+/// whoever reads next, and not for the input that it was read for.
+pub type Place = (u64, u64);
 
 /// All copies of a reader have the same one.
 pub type Shared = Rc<RefCell<Input>>;
@@ -41,8 +46,7 @@ pub struct Input {
     pub source: Option<Source>,
     /// It is no file on a disk, and may have to wait for more.
     pub slow: bool,
-    /// The last piece from a thread was not there yet when that began to read.
-    pub late: bool,
+    pub place: Place,
     why: Option<String>,
     /// Those from `at` on were read and not given yet.
     bytes: Vec<u8>,
@@ -69,31 +73,31 @@ impl std::fmt::Debug for Input {
 }
 
 impl Input {
-    fn new(name: &[u8], source: Option<Source>, slow: bool, bytes: Vec<u8>) -> Input {
-        Input { name: name.to_vec(), source, slow, late: false, why: None, bytes, at: 0, begun: Vec::new(), whole: false, busy: false, turns: Queue::default() }
+    fn new(name: &[u8], source: Option<Source>, place: Option<Place>, bytes: Vec<u8>) -> Input {
+        Input { name: name.to_vec(), source, slow: place.is_some(), place: place.unwrap_or_default(), why: None, bytes, at: 0, begun: Vec::new(), whole: false, busy: false, turns: Queue::default() }
     }
 
     pub fn open(path: &[u8]) -> Input {
         let opened = File::open(os_text(path)).and_then(|f| {
             let of = f.metadata()?;
             // Unix opens a folder, and refuses to read it.
-            if of.is_dir() { Err(std::io::Error::from_raw_os_error(21)) } else { Ok((f, !of.is_file())) }
+            if of.is_dir() { Err(std::io::Error::from_raw_os_error(21)) } else { Ok((f, (!of.is_file()).then(|| place(&of, path)))) }
         });
         match opened {
-            Ok((f, slow)) => {
-                let source = if slow && !is_shared(path) { Source::Own(f, false) } else { Source::Here(Box::new(f)) };
-                Input::new(path, Some(source), slow, Vec::new())
+            Ok((f, place)) => {
+                let source = if place.is_some() && !is_shared(path) { Source::Own(f, false) } else { Source::Here(Box::new(f)) };
+                Input::new(path, Some(source), place, Vec::new())
             }
-            Err(e) => Input { why: Some(e.to_string()), ..Input::new(path, None, false, Vec::new()) },
+            Err(e) => Input { why: Some(e.to_string()), ..Input::new(path, None, None, Vec::new()) },
         }
     }
 
     pub fn stdin() -> Input {
-        Input::new(b"stdin", Some(Source::Here(Box::new(std::io::stdin()))), !stdin_is_file(), Vec::new())
+        Input::new(b"stdin", Some(Source::Here(Box::new(std::io::stdin()))), stdin_place(), Vec::new())
     }
 
     pub fn text(text: &[u8]) -> Input {
-        Input::new(b"text", None, false, text.to_vec())
+        Input::new(b"text", None, None, text.to_vec())
     }
 
     /// What went wrong.
@@ -200,7 +204,7 @@ impl Input {
             self.source = None;
             return false;
         }
-        // There is something left only if it was given back while a thread was reading.
+        // There is something left only if it was given back.
         piece.splice(..0, self.bytes.drain(self.at..));
         self.bytes = piece;
         self.at = 0;
@@ -208,17 +212,58 @@ impl Input {
     }
 }
 
-/// Whether stdin is a file on a disk, of which the next piece is always there.
+/// Where stdin comes from, or `None` for a file on a disk, of which the next piece is always there.
 #[cfg(unix)]
-fn stdin_is_file() -> bool {
+fn stdin_place() -> Option<Place> {
     use std::os::fd::AsFd;
     let copy = std::io::stdin().as_fd().try_clone_to_owned();
-    copy.and_then(|fd| std::fs::File::from(fd).metadata()).is_ok_and(|of| of.is_file())
+    match copy.and_then(|fd| std::fs::File::from(fd).metadata()) {
+        Ok(of) if of.is_file() => None,
+        Ok(of) => Some(place(&of, b"")),
+        Err(_) => Some(STDIN),
+    }
 }
 
 #[cfg(not(unix))]
-fn stdin_is_file() -> bool {
-    false
+fn stdin_place() -> Option<Place> {
+    Some(STDIN)
+}
+
+/// The place of a stdin of which the system tells nothing.
+const STDIN: Place = (u64::MAX, 0);
+
+/// One that no other input has.
+fn new_place() -> Place {
+    static COUNT: AtomicU64 = AtomicU64::new(1);
+    (u64::MAX, COUNT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// The place of what is open, and was opened as `path`. Stdin has no path.
+#[cfg(unix)]
+fn place(of: &std::fs::Metadata, path: &[u8]) -> Place {
+    use std::io::IsTerminal;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    // The system calls a terminal by one more name, and tells of some sockets nothing at all.
+    let is_stdin = match path {
+        b"/dev/tty" => std::io::stdin().is_terminal(),
+        _ => !path.is_empty() && std::fs::canonicalize(os_text(path)).is_ok_and(|p| p.as_os_str() == "/dev/fd/0"),
+    };
+    if is_stdin {
+        stdin_place().unwrap_or(STDIN)
+    } else if of.file_type().is_char_device() {
+        (u64::MAX - 1, of.rdev())
+    } else if of.ino() != 0 {
+        (of.dev(), of.ino())
+    } else if path.is_empty() {
+        STDIN
+    } else {
+        new_place()
+    }
+}
+
+#[cfg(not(unix))]
+fn place(_: &std::fs::Metadata, _: &[u8]) -> Place {
+    new_place()
 }
 
 /// Whether a file with this name is one that somebody has open already. On a Mac `/dev/stdin` and

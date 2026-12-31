@@ -385,6 +385,46 @@ fn main() -> Result<(), String> {
 }
 """
 
+# A scope gives up reading stdin while nothing is there. What comes then is for who reads next, also with
+# another reader of the same pipe or terminal: one that begins later, or that waits already (`both`).
+HANDOFF = r"""mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+use std::task::{CancelToken, Exit, Scope, Task, cancel_token};
+
+async fn work(token: CancelToken, how: String) -> Result<(), String> {
+    let chunk = how == "chunk";
+    let read = || -> String {
+        match if chunk { Reader::stdin().chunk(4096) } else { Reader::stdin().line() } {
+            Result::Ok(_) => str_from("it has read"),
+            Result::Err(e) => e,
+        }
+    };
+    println(read(), token.is_cancelled());
+    Result::Ok(())
+}
+
+fn say(line: Maybe<String>) { println(match line { Maybe::Yes(x) => x, Maybe::No => str_from("the end") }); }
+
+fn main() -> Result<(), String> {
+    let how = str_from(arg(1));
+    let path = str_from(arg(2));
+    let both = arg(3) == "both";
+    let mut scope = Scope::real();
+    scope.add_task(|t: CancelToken| -> Task<Result<(), String>> { work(t, how.clone()) }, || {}, |why: &Exit| {});
+    let next = Reader::open(path)?;
+    let other = next.clone();
+    let early = async { if both { sleep_ms(50); say(other.line().unwrap()); } };
+    scope.run_for(&cancel_token(), 150);
+    println("joined");
+    early.await;
+    if !both { say(next.line()?); }
+    // And the first reader still has what comes after that.
+    say(Reader::stdin().line()?);
+    Result::Ok(())
+}
+"""
+
 # On a Mac the file with this name is the one that other programs have as their stdin.
 NAMED = r"""mod std;
 use std::io::Reader;
@@ -926,6 +966,70 @@ def cancel_read(name, command):
                     p.wait()
 
 
+def handoff(name, command, tmp):
+    """The writer is still there when the scope gives up."""
+    def pipe():
+        return os.pipe()
+
+    def fifo():
+        path = os.path.join(tmp, f"{name}.stdin")
+        if not os.path.exists(path):
+            os.mkfifo(path)
+        home = os.open(path, os.O_RDWR)
+        return os.open(path, os.O_RDONLY), home
+
+    def terminal():
+        import pty
+        import termios
+        home, away = pty.openpty()
+        mode = termios.tcgetattr(away)
+        mode[3] &= ~termios.ECHO
+        mode[1] &= ~termios.OPOST
+        termios.tcsetattr(away, termios.TCSANOW, mode)
+        return away, home
+
+    def own_terminal():
+        import fcntl
+        import termios
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    ways = [("a pipe", pipe, "/dev/stdin"), ("a FIFO", fifo, "/dev/stdin"), ("a FIFO by its name", fifo, os.path.join(tmp, f"{name}.stdin")),
+            ("a terminal", terminal, "/dev/stdin"), ("a terminal by its name", terminal, "/dev/tty")]
+    for what, make, path in ways:
+        for how, when in ("line", "later"), ("chunk", "later"), ("line", "both"), ("line", "end"):
+            # Whoever writes to a FIFO here reads it too, so it does not end.
+            if when == "end" and "FIFO" in what:
+                continue
+            away, home = make()
+            setup = {"start_new_session": True, "preexec_fn": own_terminal} if "terminal" in what else {}
+            p = subprocess.Popen([*command, how, path, when], stdin=away, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **setup)
+            late = threading.Timer(20, p.kill)
+            late.start()
+            got = [p.stdout.readline(), p.stdout.readline()]
+            time.sleep(0.05)
+            sent, want = [b"one\n", b"two\n"], [b"one\n", b"two\n"]
+            if when == "end":
+                sent, want = ([b"\x04", b"two\n"], [b"the end\n", b"two\n"]) if "terminal" in what else ([None], [b"the end\n", b"the end\n"])
+            for x in sent:
+                try:
+                    if x is None:
+                        os.close(home)
+                    else:
+                        os.write(home, x)
+                except OSError:
+                    # The program is gone, and with it the terminal.
+                    pass
+                if x is sent[0]:
+                    got.append(p.stdout.readline())
+            got += [p.stdout.read(), p.stderr.read()]
+            p.wait()
+            late.cancel()
+            os.close(away)
+            if when != "end" or "terminal" in what:
+                os.close(home)
+            check(f"what comes after a cancelled read, {what}, {how}, {when}, {name}", got == [b"input cancelled true\n", b"joined\n", *want, b""], got)
+
+
 def names(name, command, tmp):
     folder = Path(tmp) / f"{name}, names"
     folder.mkdir()
@@ -1074,7 +1178,7 @@ def main():
     krait = os.path.abspath(args.krait)
     with tempfile.TemporaryDirectory() as tmp:
         backends = {}
-        programs = {"calls": CALLS, "waits": WAITS, "steady": STEADY, "there": THERE, "shared": SHARED, "inputs": INPUTS, "named": NAMED, "gives": GIVES, "stops": STOPS, "threads": THREADS, "task_threads": TASK_THREADS, "asks": ASKS, "task_asks": TASK_ASKS, "file": FILE, "all": ALL, "one": ONE, "names": NAMES, "cancel_read": CANCEL_READ}
+        programs = {"calls": CALLS, "waits": WAITS, "steady": STEADY, "there": THERE, "shared": SHARED, "inputs": INPUTS, "named": NAMED, "gives": GIVES, "stops": STOPS, "threads": THREADS, "task_threads": TASK_THREADS, "asks": ASKS, "task_asks": TASK_ASKS, "file": FILE, "all": ALL, "one": ONE, "names": NAMES, "cancel_read": CANCEL_READ, "handoff": HANDOFF}
         for name, source in programs.items():
             file = Path(tmp) / f"{name}.kr"
             file.write_text(source)
@@ -1113,6 +1217,8 @@ def main():
             names(name, command, tmp)
         for name, command in backends["cancel_read"]:
             cancel_read(name, command)
+        for name, command in backends["handoff"]:
+            handoff(name, command, tmp)
         without_input(backends)
         if not args.cc_flags:
             logs(krait, args.large, tmp)
