@@ -89,7 +89,7 @@ typedef struct {
 } kw_win;
 static kw_win kw_first;                         /* the main one */
 /* The one that this thread is about. In the thread of the program `kw_window` says so; others may use it as they like. */
-static _Thread_local kw_win* kw_on;
+static _Thread_local kw_win* kw_on = &kw_first;
 /* With the lock: all that are open, the main one first, and the one with a number, or NULL. */
 static kw_win** kw_all;
 static size_t kw_all_count;

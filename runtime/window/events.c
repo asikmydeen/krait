@@ -8,7 +8,6 @@
 static pthread_mutex_t kw_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t kw_drawn = PTHREAD_COND_INITIALIZER;
 static kw_win kw_first = { .how = { 200, 120, 0, true, true, true }, .scale = 2, .change_at = INFINITY };
-static _Thread_local kw_win* kw_on = &kw_first;
 static kw_win* kw_only[1] = { &kw_first };
 static kw_win** kw_all = kw_only;
 static size_t kw_all_count = 1;
