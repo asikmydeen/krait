@@ -1,0 +1,1 @@
+Package { name: "widest", entry: "widest.main" }
