@@ -361,6 +361,7 @@ fn put(out: &mut Look, a: &Look, b: &Look, what: i64, t: f64) {
         125 => { out.backdrop = mix_filters(&a.backdrop, &b.backdrop, t); }
         129 => { out.refraction = max(mix_whole(a.refraction, b.refraction, t), 0); }
         170 => {
+            if !std::ui::clip::is_used() { return; }
             if std::ui::clip::is_alike(&a.clip, &b.clip) {
                 let mut lengths: Vec<Size> = Vec::new();
                 for i in 0..a.clip.lengths.len() { lengths.push(mix_size(&a.clip.lengths[i], &b.clip.lengths[i], t)); }

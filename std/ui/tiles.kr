@@ -80,6 +80,7 @@ fn size_text(s: &Size) -> String { if s.kind == std::ui::layout::AUTO { str_from
 
 /// In the words of CSS.
 fn describe(l: &Look, out: &mut Vec<String>) {
+    if !is_used() { return; }
     let text = std::ui::style::place_text;
     if l.background_size.len() > 0 {
         let mut all: Vec<String> = Vec::new();
