@@ -6,7 +6,7 @@ for, in Krait alone: no C of their own, no framework.
 | Program | Lines | What it does |
 |---|---:|---|
 | [server.kr](../benchmarks/real/server.kr) and [http.kr](../benchmarks/real/http.kr) | 762 | a JSON API over HTTP with SQLite behind it |
-| [gunzip.kr](../benchmarks/real/gunzip.kr) | 437 | unpacks gzip files |
+| [gunzip.kr](../benchmarks/real/gunzip.kr) | 440 | unpacks gzip files |
 | [stations.kr](../benchmarks/real/stations.kr) | 197 | the lowest, mean and highest value of each name in 50 million lines, on any number of cores |
 
 The last two are measured against implementations in C and safe Rust, and the first against
@@ -95,7 +95,7 @@ to a file. Each run's output digest was checked after the timer stopped.
 | Implementation | Median wall time | Median CPU time | Median peak RSS |
 |---|---:|---:|---:|
 | Krait before (`d8f5caa`) | 133.1 ms | 126.9 ms | 16.17 MB |
-| Krait with checked chunk copies | 113.3 ms | 104.8 ms | 16.17 MB |
+| First checked chunk-copy implementation | 113.3 ms | 104.8 ms | 16.17 MB |
 | C (`cc -O2`) | 126.7 ms | 119.1 ms | 15.94 MB |
 | Rust (`rustc -O -C overflow-checks=on`) | 136.5 ms | 127.2 ms | 16.24 MB |
 
@@ -111,8 +111,10 @@ In five shared-host runs, system gzip took 60 ms and checked Krait took 127 ms.
 [Harness results](../benchmarks/real/gunzip-48mb-macos-arm64.json)
 
 The match helper has 15 proof obligations, covering its arithmetic, bounds and loop invariant.
-Its entry contract still checks the history and destination when called. These commands
-replay the source evidence and check the lowered operations in generated C.
+The decoder rejects nonpositive lengths and distances, unavailable history and insufficient
+destination space before the call. Those guards prove the helper's entry contract without
+starting an external solver. These commands replay the source evidence and check the
+lowered operations in generated C.
 
 ```sh
 krait proofs benchmarks/real/gunzip.kr -o /tmp/gunzip-proofs.json

@@ -265,10 +265,13 @@ fn packed_block(input: &mut Input, output: &mut Output, literals: &Code, distanc
             let distance = buffer_get(t.distance, entry >> 4) + (input.bits & ((1 << far) - 1));
             input.bits = input.bits >> far;
             input.count -= (entry & 15) + far;
-            if entry == 0 || length == 0 || distance == 0 || distance > at || input.is_past_end() {
+            if entry == 0 || length <= 0 || distance <= 0 || distance > at || input.is_past_end() {
                 return Result::Err(str_from("bad or missing data"));
             }
             let end = at + length;
+            if end > buffer_len(out) - (COPY_BYTES - 1) {
+                return Result::Err(str_from("bad or missing data"));
+            }
             copy_match(&out, at, end, distance);
             at = end;
         }
