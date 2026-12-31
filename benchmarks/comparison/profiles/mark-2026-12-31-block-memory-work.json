@@ -1,0 +1,48 @@
+{
+  "host": "macOS-27.3-arm64-arm-64bit",
+  "input_sha256": "cd9c1113e1139b0654316a456bd0189c9e9e0923bdbcc96bda3d73dd4262747a",
+  "input_bytes": 3280430,
+  "output_sha256": "ebe2ba436364d76f350ceb0047126542e91923657730d5f9931cb525189a17c1",
+  "output_bytes": 3655136,
+  "compiler": "released Krait v0.5.0",
+  "compiler_sha256": "1d2723c028d5e2912e22fe173333d20a382d588dbb5ffca2dfcb0b1a78404d76",
+  "cc": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "probe_flags": [
+    "-std=c11",
+    "-O2",
+    "-w",
+    "-DCOUNT_WORK"
+  ],
+  "variants": {
+    "d8f5caa": {
+      "unmodified_executable_sha256": "3ed3cd8740d725990ddfd5f6fed85d94662e8fe7ca05499d385d8c9ec5f2cc74",
+      "emitted_c_sha256": "3d3c76b74f128cb82f5e430cc15a56476da0aaa2b8b9cd7a3be9a610364bdca8",
+      "trace": [
+        "counts lines 156126 nodes 26785 cap 32768 node_size 128 ref_entries 0 content_bytes 2433904 info_bytes 78336 unique_content_cap 3617408 unique_info_cap 90240",
+        "counts inline_calls 13024 inline_input_bytes 1653184 piece_calls 104448 output_bytes 3655136",
+        "work read_and_args 0 0 0 2",
+        "work validate 0 0 0 0",
+        "work normalize 0 0 0 0",
+        "work parse_blocks 91200 2500400 45488 14336",
+        "work list_tightness 0 0 0 0",
+        "work render_and_write 650240 5595984 101508 136896",
+        "work doc_drop 0 0 0 0"
+      ]
+    },
+    "source spans": {
+      "unmodified_executable_sha256": "87ca456ddf4fa444cf87a5e09e520e02605ca74e5e5ff9eb85f4efdf698705a7",
+      "emitted_c_sha256": "bd194aa3a8f07d2a35988fe685c023be313c51fc6ad06cd91f9874e08c2ae15c",
+      "trace": [
+        "counts lines 156126 nodes 26785 cap 32768 node_size 136 ref_entries 0 content_bytes 326048 info_bytes 78336 unique_content_cap 468352 unique_info_cap 90240",
+        "counts inline_calls 13024 inline_input_bytes 1653184 piece_calls 104448 output_bytes 3655136",
+        "work read_and_args 0 0 0 2",
+        "work validate 0 0 0 0",
+        "work normalize 0 0 0 0",
+        "work parse_blocks 22640 315088 14064 14208",
+        "work list_tightness 0 0 0 0",
+        "work render_and_write 650240 5595984 101508 136896",
+        "work doc_drop 0 0 0 0"
+      ]
+    }
+  }
+}

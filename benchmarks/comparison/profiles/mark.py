@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import tempfile
 
@@ -34,8 +35,10 @@ def instrument(source):
     after(" krait_f_main() {", 'snapshot("entry");')
     before("        if (((int64_t)(krait_f_String_3a__3a_valid_5f_up_5f_to((&v_input)))",
            'snapshot("read_and_args");')
-    before("            krait_string __t_6 = krait_f_text_3a__3a_normalize_5f_input",
-           'snapshot("validate");')
+    normalize = re.findall(r"^ +krait_string \w+ = krait_f_text_3a__3a_normalize_5f_input", source, re.MULTILINE)
+    if len(normalize) != 1:
+        raise ValueError("expected one input normalization")
+    before(normalize[0], 'snapshot("validate");')
     batched = "krait_f_blocks_3a__3a_write(" in source
     parse = ("        krait_s_blocks_3a__3a_Document v_doc = krait_f_blocks_3a__3a_parse"
              if batched else "            krait_string __t_7 = krait_f_blocks_3a__3a_render")

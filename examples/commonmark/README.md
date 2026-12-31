@@ -27,11 +27,12 @@ The first pass matches container prefixes, builds the block tree and collects
 reference definitions, including definitions appearing after their use. The
 second pass resolves inline delimiters, links, code spans and images. The tree
 and delimiter stacks use Krait vectors. Rendering walks the tree iteratively.
-The parser reuses already normalized input. Once parsing finishes, it releases the
-source bytes. Rendering writes resolved inline spans into the output batch, releases
-each visited node’s text, and flushes at a completed line after 64 KiB. A single
-large block can exceed that threshold. The entire input is validated as UTF-8
-before any HTML reaches stdout.
+The tree holds byte offsets into the normalized input for contiguous paragraphs
+and unindented top-level fenced code. Paragraphs that start with a possible
+reference definition or have a gap from stripping indentation use owned text.
+Rendering writes into an output batch, releases each visited node’s owned text,
+and flushes after a completed line at 64 KiB. A single large block can exceed that
+threshold. The entire input is validated as UTF-8 before any HTML reaches stdout.
 [Block parser](blocks.kr) · [Inline parser](inlines.kr) · [Link syntax](syntax.kr)
 
 The character tables are compiled into the executable. To regenerate them from
@@ -74,7 +75,9 @@ The three inputs are the repository README, the CommonMark specification and
 16 copies of that specification separated by blank lines. The last is a synthetic
 large document. Each run starts a process, reads the file and writes its HTML
 to a temporary file. The driver checks every byte after the timer stops. It
-uses three warmups per tool and cycles through all six orders. Peak RSS comes
+uses three warmups per tool and cycles through all tool orders. To include a
+previous renderer, add `--baseline /path/to/old/krait-mark` and use 24 rounds
+to exercise all four-tool orders. Peak RSS comes
 from the operating system's per-child resource counters, which also report CPU time. The report includes
 the input and executable hashes, all raw samples and their medians.
 
@@ -112,6 +115,26 @@ In a separate 24-round comparison on the same Mac, all six orders ran four
 times on the 3,280,430-byte file using the options above. Krait took 23.40 ms
 and 13.63 MiB peak RSS, Blood 0.0.28's bmd took 14.49 ms and 3.25 MiB, and
 cmark 0.31.2 took 31.40 ms and 26.34 MiB. All 72 outputs matched. [Commands, hashes and samples](../../benchmarks/commonmark/2026-12-31-fences-comparison-macos-arm64.json)
+
+The source-offset change was measured against `d8f5caa` using the released
+Krait 0.5.0 compiler and the same Blood 0.0.28 and cmark 0.31.2 executables.
+The shared M5 Pro ran all 24 tool orders once per input. All 288 timed outputs
+matched cmark. The table gives medians for the 3,280,430-byte file.
+
+| Renderer | Elapsed | Process CPU | Peak RSS |
+|---|---:|---:|---:|
+| Krait at `d8f5caa` | 23.21 ms | 16.10 ms | 13.63 MiB |
+| Krait with source offsets | 22.92 ms | 15.18 ms | 11.66 MiB |
+| Blood bmd | 14.32 ms | 8.46 ms | 3.25 MiB |
+| cmark | 30.24 ms | 24.64 ms | 26.29 MiB |
+
+At the end of block parsing the tree held 326,048 bytes of owned block text,
+down from 2,433,904. Its allocated text capacity fell from 3,617,408 to
+468,352 bytes. Both trees had 26,785 nodes. Each node grew from 128 to 136 bytes,
+and the renderer now retains the input while writing. Peak RSS fell 14.4%.
+On the 10,598-byte README, baseline and candidate elapsed medians were 6.31
+and 6.20 ms. Paired elapsed-time differences on both the README and the large
+file varied in sign. [Timings, executable hashes and samples](../../benchmarks/commonmark/2026-12-31-block-memory-macos-arm64.json) · [Block and allocation counts](../../benchmarks/comparison/profiles/mark-2026-12-31-block-memory-work.json)
 
 ## Inspect the checks
 

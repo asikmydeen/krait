@@ -48,6 +48,7 @@ def host():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--krait", required=True, type=Path, help="path to the built krait-mark")
+    parser.add_argument("--baseline", type=Path, help="also measure a previous krait-mark build")
     parser.add_argument("--cmark", required=True, type=Path)
     parser.add_argument("--bmd", required=True, type=Path)
     parser.add_argument("--spec-text", required=True, type=Path, help="cmark 0.31.2 test/spec.txt")
@@ -62,6 +63,8 @@ def main():
     commands = {"C": [str(args.cmark.resolve()), "--unsafe"],
                 "Blood": [str(args.bmd.resolve()), "--commonmark", "--unsafe-html"],
                 "Krait": [str(args.krait.resolve()), "--commonmark", "--unsafe-html"]}
+    if args.baseline:
+        commands["Krait baseline"] = [str(args.baseline.resolve()), "--commonmark", "--unsafe-html"]
     orders = list(itertools.permutations(commands))
     executables = {}
     for name, cmd in commands.items():
