@@ -223,7 +223,7 @@ def caches(krait, tmp, args):
     chrome = Chrome(args.browser)
     try:
         p = chrome.open(url)
-        shows = "document.querySelector('#app p')?.textContent + getComputedStyle(document.querySelector('#app p') ?? document.body).fontSize"
+        shows = "(e => e && e.textContent + getComputedStyle(e).fontSize)(document.querySelector('#app p'))"
         p.wait(shows + " == 'first11px'")
         Plain.asked.clear()
         p.js("location.href = location.pathname")
@@ -265,7 +265,7 @@ def example(krait, tmp, args):
     page(krait, folder / "src/page.kr", folder / "dist")
     kept = lambda: [json.loads(line)["text"] for line in (folder / "notes.jsonl").read_text().splitlines()]
     chrome = Chrome(args.browser)
-    has = lambda text: f"document.body.innerText.includes({json.dumps(text)})"
+    has = lambda text: f"!!document.body?.innerText.includes({json.dumps(text)})"
     try:
         with App(server, folder=folder, env={"PORT": "0"}) as app:
             port = app.url.rsplit(":")[-1]
