@@ -322,7 +322,7 @@ static int64_t krait_net_write_turn(krait_net* s, krait_str a, krait_str b) {
         left -= n;
         for (int i = 0; i < 2; i++) {
             size_t part = (size_t)n < parts[i].iov_len ? (size_t)n : parts[i].iov_len;
-            parts[i].iov_base = (char*)parts[i].iov_base + part;
+            if (part) parts[i].iov_base = (char*)parts[i].iov_base + part;
             parts[i].iov_len -= part;
             n -= (int64_t)part;
         }
@@ -736,6 +736,7 @@ static krait_string krait_net_encoded(krait_str s) {
 
 /* Whether bytes are UTF-8. */
 static bool krait_net_is_utf8(void* bytes, int64_t from, int64_t to) {
+    if (from >= to) return true;
     const unsigned char* p = (const unsigned char*)bytes + from;
     const unsigned char* end = (const unsigned char*)bytes + to;
     while (p < end) {

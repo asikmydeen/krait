@@ -29,6 +29,14 @@ typedef int sig_atomic_t;
 #if defined(KRAIT_NO_STACK_GUARD) && !defined(__wasi__)
 #define KRAIT_FIBERS 1              /* a sanitizer has to be told of each stack */
 #include <sanitizer/asan_interface.h>
+#ifdef __linux__
+/* What a task holds that still waits at the end is not lost. */
+void __lsan_register_root_region(const void*, size_t) __attribute__((weak));
+void __lsan_unregister_root_region(const void*, size_t) __attribute__((weak));
+#define KRAIT_STACK_SEEN(is, t) do { if (__lsan_##is##_root_region) __lsan_##is##_root_region((t)->stack + KRAIT_TASK_GUARD, (t)->size); } while (0)
+#else
+#define KRAIT_STACK_SEEN(is, t)
+#endif
 #endif
 #if defined(KRAIT_UNWINDS) && !defined(__wasi__)
 #define KRAIT_WALKS 1               /* the system leaves one function after the other */
@@ -566,6 +574,7 @@ static void krait_task_tidy(krait_loop* l) {
 #ifdef KRAIT_FIBERS
     /* The last functions on it have not returned, so their marks are still there. */
     __asan_unpoison_memory_region(t->stack + KRAIT_TASK_GUARD, t->size);
+    KRAIT_STACK_SEEN(unregister, t);
 #endif
     if (t->size == KRAIT_TASK_STACK && l->spare_count < KRAIT_TASK_SPARE) {
         *(char**)(t->stack + KRAIT_TASK_GUARD + KRAIT_TASK_STACK - sizeof(char*)) = l->spare;
@@ -998,6 +1007,7 @@ static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void
 #endif
 #ifdef KRAIT_FIBERS
     t->bottom = stack + KRAIT_TASK_GUARD;
+    KRAIT_STACK_SEEN(register, t);
 #endif
     if (lends) krait_task_lent(t, l->now);
     if (guard) {
