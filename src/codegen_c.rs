@@ -4210,7 +4210,8 @@ impl<'a> CGen<'a> {
         // The looks before this step come now.
         let named = matches!(root.kind, ExprKind::Var(_));
         let now = if settled { steps.len() } else { steps.iter().rposition(|s| s.apart || !named && s.shows).unwrap_or(0) };
-        if !steps[..now].iter().any(|s| s.open) {
+        // Of a settled place, also an index that can stop by itself where the look at it is proved.
+        if !steps[..now].iter().any(|s| s.open || settled && s.shows) {
             return Ok(Vec::new());
         }
         let mut known = Vec::new();

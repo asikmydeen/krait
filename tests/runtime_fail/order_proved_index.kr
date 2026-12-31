@@ -1,0 +1,15 @@
+// The index of `rows` can stop by itself, and the look at it is proved. Its error comes first, before that of `last`.
+mod std;
+use std::vec::Vec;
+
+fn row(n: i64) -> [i64; 3] { [n, n, n] }
+
+fn show(n: i64) {
+    let rows = [row(n + 1), row(n + 4)];
+    let at = buffer_filled(n + 4, 5);
+    let mut last = Vec::new();
+    last.push(n);
+    println(rows[buffer_get(at, n + 101)], last[n - 102]);
+}
+
+fn main() { show(arg_count() - 1); }
