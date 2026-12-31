@@ -1,12 +1,13 @@
 /* Included by connect_candidates.py after the generated Krait runtime. The public
-   connect function runs normally, with a simulated address list, clock and transport. */
+   connect function runs normally, with a simulated address list, clock and transport. An address
+   refuses at once if `after` is -1, or so many ns after each start if it is lower, and else it answers then. */
 #include <assert.h>
 enum { ANSWERS = 100 };
 static struct addrinfo answers[ANSWERS];
 static struct sockaddr_in addresses[ANSWERS];
 static krait_net fake[ANSWERS];
 static int64_t now, after[ANSWERS], ready_at[ANSWERS], cancel_at;
-static int tried, open_count, peak, answer_count;
+static int tried, starts, open_count, peak, answer_count;
 
 static int index_of(krait_watch* w) {
     return w->fd - 100;
@@ -23,7 +24,9 @@ static void sim_freeaddrinfo(struct addrinfo* addresses) {
 static krait_net* sim_start(const struct sockaddr* to, socklen_t size, int* error) {
     (void)size;
     int i = ((const struct sockaddr_in*)to)->sin_port;
-    assert(i == tried++);
+    assert(i <= tried && i < answer_count && fake[i].watch.fd < 0);
+    if (i == tried) tried++;
+    starts++;
     if (after[i] == -1) { *error = ECONNREFUSED; return NULL; }
     ++open_count;
     if (open_count > peak) peak = open_count;
@@ -74,7 +77,7 @@ static void sim_mind(void) {
 
 static void reset(int count) {
     answer_count = count;
-    tried = peak = 0;
+    tried = starts = peak = 0;
     cancelled = false;
     cancel_at = 0;
     now = 1000000;
@@ -96,6 +99,38 @@ static void try(int winner, int attempts, int64_t elapsed, int64_t ms) {
     assert(open_count == (winner >= 0));
     if (s) { assert(winner >= 0 && s == &fake[winner]); sim_free(s); }
     else assert(winner == -1);
+}
+/* Whatever the addresses do: one that answers is found if there is time for it. */
+static void random_case(unsigned seed) {
+    srand(seed);
+    int count = 1 + rand() % (seed % 3 ? 9 : 40);
+    int64_t ms = seed % 5 == 0 ? -1 : 20 + rand() % (rand() % 2 ? 1000 : 120000);
+    reset(count);
+    int64_t soonest = INT64_MAX;
+    bool silent = false;
+    for (int i = 0; i < count; i++) {
+        int64_t t = (int64_t)(1 + rand() % (rand() % 2 ? 300 : 20000)) * 1000000;
+        switch (rand() % 6) {
+        case 0: case 1: after[i] = -1; break;
+        case 2: after[i] = -t; break;
+        case 3: after[i] = t; if (t < soonest) soonest = t; break;
+        default: after[i] = INT64_C(4000000000000000000); silent = true;
+        }
+    }
+    if (silent && soonest == INT64_MAX) ms = krait_max_i(ms, 20);     /* or it would never end */
+    krait_net* s = krait_net_connect((krait_str){"example:1",9}, ms);
+    int64_t took = now - 1000000, most = ms * 1000000;
+    assert(peak <= 4 && open_count == (s != NULL) && (ms < 0 || took <= most));
+    if (s) { assert(after[s - fake] >= 0 && fake[s - fake].watch.fd >= 0 && ready_at[s - fake] == now); sim_free(s); }
+    /* The first round, and then others of which each is twice as long as the one before. */
+    int64_t enough = count * INT64_C(250000000) + 2 * ((count + 2) / 3 + 1) * krait_max_i(soonest == INT64_MAX ? 0 : soonest, 750000000);
+    if (soonest != INT64_MAX && (ms < 0 || most >= enough)) {
+        if (!s) printf("seed %u: %d addresses, one answers after %lld ms, %lld ms are not enough\n", seed, count, (long long)(soonest / 1000000), (long long)ms);
+        assert(s);
+    }
+    if (soonest == INT64_MAX) assert(!s && (!silent || took == most));
+    /* It tries again, and not all the time. */
+    assert(starts <= count * 12);
 }
 int main(void) {
     reset(20);
@@ -121,5 +156,21 @@ int main(void) {
     cancel_at = now + 81000000;
     try(-1, 2, 81000000, 1000);
     assert(cancelled);
+    /* The second one gives way to the fifth, which refuses, and gets another chance. */
+    reset(5);
+    after[0] = -1100000000;
+    after[1] = 800000000;
+    after[2] = -620000000;
+    after[3] = -400000000;
+    after[4] = -1;
+    try(1, 5, 1800000000, 30000);
+    assert(starts == 6);
+    /* So does one that needs longer than any has in the first round, among others that say nothing. */
+    reset(9);
+    after[6] = INT64_C(3000000000);
+    krait_net* s = krait_net_connect((krait_str){"example:1",9}, 60000);
+    assert(s == &fake[6] && now < 1000000 + INT64_C(20000000000) && peak == 4);
+    sim_free(s);
+    for (unsigned seed = 0; seed < 200000; seed++) random_case(seed);
     return 0;
 }

@@ -558,25 +558,40 @@ static int krait_net_connected(krait_net* s) {
     return getsockopt(s->watch.fd, SOL_SOCKET, SO_ERROR, &error, &room) < 0 ? errno : error;
 }
 
-/* The first candidate keeps its full deadline. Later candidates launch at intervals up to
-   250 ms, sooner for short budgets or many addresses. At capacity rotate the oldest fallback.
-   An immediate refusal releases a slot at once. No additional task or thread is needed. */
-static krait_net* krait_net_race(struct addrinfo* next, int64_t end, int* error) {
-    enum { MOST = 4 };
-    krait_net* pending[MOST];
+/* Tries the addresses in their order, at most four at the same time. The next one begins when one was refused, or after
+   250 ms, and sooner if there are many addresses or there is little time. When all four are in use, the oldest one but
+   the first gives way: only the first has all of the time. Who gave way is behind all others in the line, and is
+   tried again, as the answer may only be slow. It has to get more time than before, or that would be
+   for nothing: twice as much, or what there is for each when no other round fits before `end`.
+   An address that refuses is out for good. This needs no other task and no thread. */
+typedef struct { struct addrinfo* to; int64_t had; } krait_net_turn; /* and for how long it was tried */
+typedef struct { krait_net* s; krait_net_turn turn; int64_t since, until; } krait_net_try;
+
+/* So long one that was tried before can be tried again, if `waiting` others wait as well. */
+static int64_t krait_net_turn_time(int64_t had, int64_t waiting, int64_t left) {
+    int64_t twice = had < INT64_MAX / 4 ? 2 * had : had, rounds = (waiting + 2) / 3 + 1;
+    return left && twice > left / rounds / 3 ? left / rounds : twice;
+}
+
+static krait_net* krait_net_race(struct addrinfo* all, int64_t end, int* error) {
+    enum { MOST = 4, FEW = 16 };
+    krait_net_try pending[MOST];
+    krait_net_turn few[FEW], *line = few;
+    int64_t room = 0, first = 0, waiting = 0, fresh, launch = 0;
     int count = 0;
-    int64_t left = 0, launch = 0;
-    for (struct addrinfo* a = next; a; a = a->ai_next) left++;
+    for (struct addrinfo* a = all; a; a = a->ai_next) room++;
+    if (room > FEW && !(line = (krait_net_turn*)malloc((size_t)room * sizeof *line))) krait_no_memory();
+    for (struct addrinfo* a = all; a; a = a->ai_next) line[waiting++] = (krait_net_turn){ a, 0 };
+    fresh = waiting;
     krait_loop* l = krait_loop_get();
     krait_task* me = l->now;
     krait_net* winner = NULL;
-    bool attempted = false;
-    while (next || count) {
+    while (waiting || count) {
         if (me->doomed && !me->ending) { *error = ECANCELED; break; }
         int64_t now = krait_task_now();
-        if (attempted && end && now >= end) { *error = ETIMEDOUT; break; }
+        if (fresh < room && end && now >= end) { *error = ETIMEDOUT; break; }
         for (int i = 0; i < count;) {
-            krait_net* s = pending[i];
+            krait_net* s = pending[i].s;
             if (!(s->watch.ready & 2)) { i++; continue; }
             if (!(*error = krait_net_connected(s))) { winner = s; break; }
             krait_net_free(s);
@@ -584,38 +599,50 @@ static krait_net* krait_net_race(struct addrinfo* next, int64_t end, int* error)
             launch = 0;
         }
         if (winner) break;
-        if (next && (!count || now >= launch)) {
+        /* When to go on with the line: 0 is when something else happens. */
+        int64_t next = 0, share = INT64_C(1000000000);
+        if (waiting && fresh) next = count ? launch : now;
+        else if (waiting) {
+            share = krait_net_turn_time(line[first].had, waiting - (count < MOST), end ? end - now : 0);
+            if (count < MOST) next = now;
+            else if (share > line[first].had) next = pending[1].until;
+        }
+        if (waiting && (next || fresh) && now >= next) {
+            krait_net_turn turn = line[first];
+            first = (first + 1) % room;
+            waiting--;
             if (count == MOST) {
-                krait_net_free(pending[1]);
+                krait_net_free(pending[1].s);
+                pending[1].turn.had = krait_max_i(now - pending[1].since, 1);
+                line[(first + waiting++) % room] = pending[1].turn;
                 memmove(pending + 1, pending + 2, (MOST - 2) * sizeof *pending);
                 count--;
             }
-            krait_net* s = krait_net_start(next->ai_addr, next->ai_addrlen, error);
-            attempted = true;
-            next = next->ai_next;
-            left--;
+            krait_net* s = krait_net_start(turn.to->ai_addr, turn.to->ai_addrlen, error);
+            if (fresh) fresh--;
             if (!s) { launch = 0; continue; }
             if (!*error) { winner = s; break; }
             krait_watch_register(l, &s->watch, true);
-            pending[count++] = s;
+            pending[count++] = (krait_net_try){ s, turn, now, now + share };
             int64_t delay = INT64_C(250000000);
-            if (end) delay = krait_min_i(delay, (end - now) / (left + 1));
+            if (end) delay = krait_min_i(delay, (end - now) / (fresh + 1));
             launch = now + delay;
             continue;
         }
         if (!count) break;
         /* Register the common wake target only while parked. The scheduler can poll while
            registering other descriptors, when a wake would incorrectly queue a running task. */
-        for (int i = 0; i < count; i++) pending[i]->watch.connecting = me;
-        int64_t until = next ? launch : end;
+        for (int i = 0; i < count; i++) pending[i].s->watch.connecting = me;
+        int64_t until = next && (!end || next < end) ? next : end;
         me->late = false;
         if (until) krait_timer_add(l, me, until);
         l->watching++;
         krait_task_park(l);
         l->watching--;
-        for (int i = 0; i < count; i++) pending[i]->watch.connecting = NULL;
+        for (int i = 0; i < count; i++) pending[i].s->watch.connecting = NULL;
     }
-    for (int i = 0; i < count; i++) if (pending[i] != winner) krait_net_free(pending[i]);
+    for (int i = 0; i < count; i++) if (pending[i].s != winner) krait_net_free(pending[i].s);
+    if (line != few) free(line);
     return winner;
 }
 
