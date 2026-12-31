@@ -1,0 +1,51 @@
+// What the system tells a program and the other way round, in a window. `events.txt` plays it, and with `-- NAME` it does what
+// `tests/ui/window/told.py` looks at from outside.
+mod std;
+use std::result::Maybe;
+use std::ui::app;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+enum Msg { Opened(Vec<String>), Again, Play, Show, Hide, Tell, Quit }
+
+struct Player { songs: Vec<String>, is_playing: bool, has_tray: bool }
+
+fn update(p: &mut Player, m: Msg, inbox: &Inbox<Msg>) {
+    match m {
+        Msg::Opened(what) => { for x in &what { println("opened", std::json::quote(x)); } p.songs.extend(&what); }
+        Msg::Again => { app::notify(inbox, "", ""); println("started again"); }
+        Msg::Play => { p.is_playing = !p.is_playing; println("playing", p.is_playing); }
+        Msg::Show => { println("pressed"); app::to_front(inbox); }
+        Msg::Hide => { p.has_tray = false; println("no tray"); }
+        Msg::Tell => { println("told", app::notify(inbox, "Next <1>", "a & \"b\""), app::badge(inbox, p.songs.len()), app::badge(inbox, 0)); }
+        Msg::Quit => { println("quit"); app::quit(inbox); }
+    }
+}
+
+fn view(p: &Player) -> Ui<Msg> {
+    ui {
+        column(gap = 8, padding = 8) {
+            button(on_click = Msg::Tell) { text("Tell") }
+            for s in &p.songs { text(s) }
+        }
+        if p.has_tray {
+            tray("My_Player", icon = if p.is_playing { "pause" } else { "play" }, on_click = Msg::Show) {
+                item("Play_it", checked = p.is_playing, on_click = Msg::Play)
+                menu("More") { item("Tell", icon = "bell", on_click = Msg::Tell) }
+                separator()
+                item("Never", disabled = true, on_click = Msg::Quit)
+                item("Hide", on_click = Msg::Hide)
+                item("Quit", on_click = Msg::Quit)
+            }
+        }
+    }
+}
+
+fn main() {
+    let inbox = Inbox::new<Msg>();
+    app::on_open(&inbox, |what: Vec<String>| -> Msg { Msg::Opened(what) });
+    app::on_reopen(&inbox, || -> Msg { Msg::Again });
+    println("id", app::id());
+    std::ui::run_with("Told", Player { songs: Vec::new(), is_playing: false, has_tray: true }, inbox, update, view);
+    println("end");
+}

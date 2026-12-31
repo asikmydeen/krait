@@ -190,7 +190,9 @@ pub fn effect_of(name: &str) -> Option<&'static str> {
         "krait_input_open" | "krait_list_dir" | "krait_dir_entries" => "files",
         n if n.starts_with("krait_input_") => return None,
         // Where the program itself is, which stays the same.
-        "krait_app_folder" => return None,
+        "krait_app_folder" | "krait_app_is_told" | "krait_app_is_bundled" => return None,
+        // Only a window asks it, whether what the program was started with is there.
+        "krait_app_place" => "window",
         "krait_disk_is_mac" => return None,
         "krait_follow_why" | "krait_follow_rest" | "krait_follow_end" => return None,
         n if n.starts_with("krait_disk_") || n.starts_with("krait_follow_") || n.starts_with("krait_store_") => "files",

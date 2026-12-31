@@ -1,0 +1,36 @@
+id com.example.krait-told
+opened "http://x.y/?a%20b"
+opened "/a b.mp3"
+opened "player://x?y=%20"
+notify: : 
+started again
+tray My_Player (icon 1)
+  Play_it
+  More
+    Tell (icon 2)
+  ---
+  Never (disabled)
+  Hide
+  Quit
+playing true
+tray My_Player (icon 0)
+  Play_it (checked)
+  More
+    Tell (icon 2)
+  ---
+  Never (disabled)
+  Hide
+  Quit
+tray: disabled
+tray: no Nothing
+pressed
+to front
+notify: Next <1>: a & "b"
+told true false false
+notify: Next <1>: a & "b"
+told true false false
+no tray
+tray: there is none
+tray: there is none
+opened "/c"
+end

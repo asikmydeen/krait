@@ -329,6 +329,9 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
 - `slider`, `progress`, `tabs` and `tip`: what they do is in `std/ui/{gauge,tabs,tip}.kr`, for a window, a page and a test, and how they look in a page in `runtime/web_controls.css` with the same numbers. `lower` puts `false` into
   `is_used` of each file whose element the program does not have, so that `prune` leaves the rest out. Their parts in CSS (`PARTS` in `ui/css.rs`) are looks of their own in the table, behind that of the element. The numbers of an
   element are a `Gauge` of the `Frame`, which is gone with it: who has told `update` something asks `gauge::is_there` before it goes on.
+- What the system and the program say to each other outside of the windows is in `std/ui/app.kr`. The `Inbox` has it as `ties`: who wants to hear something, and functions that tell the system something. A window, a
+  page and a test each put their own there, so a test sees it all. `runtime/window/told.c` has what is the same on both systems, `system.m` the side of macOS, and `session.c` all of it on Linux, which is D-Bus: notifications,
+  `StatusNotifierItem` with `com.canonical.dbusmenu`, and `org.freedesktop.Application` for a second start. A `tray` is a node like a `menu` (`std/ui/menu.kr`), and a choice in it is the event of a menu.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
   `is_pure_builtin` knows it.

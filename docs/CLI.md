@@ -282,6 +282,8 @@ entitlements = "macos/entitlements.plist"
   and `video`.
 - **Its files**: `std::ui::app::resource("covers/a.png")` is the path of a file in `assets/covers`, in the bundle and with
   `krait run`. See [STDLIB](STDLIB.md#the-program-as-users-have-it).
+- **What it opens**: `opens` and `schemes` only tell the system. The program hears of the files and links with
+  [`std::ui::app::on_open`](STDLIB.md#what-the-system-and-the-program-say-to-each-other), and on Linux a second start hands them to the program that runs.
 - **Libraries that are not of macOS** go into `Contents/Frameworks`, with those that they need, and are found there. A framework that is not
   of the system is refused. On Linux, users install the libraries that the program is linked with.
 - **`--universal`** builds for Apple silicon and for Intel, and joins both. Each library has to be for both, too.

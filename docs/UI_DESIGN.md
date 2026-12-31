@@ -178,6 +178,7 @@ fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
 | `slider` | | `label`, `value`, `min`, `max`, `step`, `disabled`, `on_input`, `on_change` |
 | `progress` | | `label`, `value`, `max` |
 | `tabs`, `tab` | | of a `tab` `selected`, `disabled`, `on_click` |
+| `tray` | the name | `icon`, `on_click` |
 | `scroll` | | `horizontal` |
 | `list` | | `row_height`; its block is one `for`, of which only the visible rows exist |
 

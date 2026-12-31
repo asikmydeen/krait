@@ -105,6 +105,7 @@ fn instead(symbol: &str) -> Option<&'static str> {
         "krait_net_listen" | "krait_net_accept" | "krait_net_folder" => "it is no server; put that into a program of its own, and ask it from here with `std::http`",
         n if n.starts_with("krait_net_crowd_") => "it is no server; put that into a program of its own, and ask it from here with `std::http`",
         "krait_disk_is_mac" => "it has no folders of the user; `std::settings` keeps values in the browser",
+        "krait_app_is_told" => "nobody opens files or links with it, or starts it again; `on_drop` takes files, and the address of the page can say what to show",
         "krait_follow_start" => "its files are only its own, and nobody else changes them",
         n if n.starts_with("krait_tls_") => "the browser encrypts by itself and decides whom to trust; use an address that starts with `https://` or `wss://`",
         _ => return None,

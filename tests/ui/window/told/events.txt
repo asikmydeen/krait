@@ -1,0 +1,16 @@
+open /a b.mp3|player://x?y=%20
+reopen
+tray
+tray Play_it
+tray
+tray Never
+tray Nothing
+press tray
+click 30 20
+tray Tell
+tray Hide
+tray
+press tray
+open /c
+shot SHOT.png
+quit

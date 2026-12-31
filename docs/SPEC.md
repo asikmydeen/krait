@@ -626,7 +626,7 @@ open one in a [test](STDLIB.md#stdui).
 
 - `ui { }` is the result of a function or closure that returns a `std::ui::Ui<M>`, where `M` is the type of its messages.
   In the header of an `if`, `while`, `for` or `match`, `ui` is a variable.
-- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `window`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item`, `separator`, `canvas`, `slider`, `progress`, `tabs` and `tab`. A function of the program with such a name
+- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `window`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item`, `separator`, `canvas`, `slider`, `progress`, `tabs`, `tab` and `tray`. A function of the program with such a name
   comes first. Properties are `name = value`, behind what has no name. There is no `;` between elements.
 - A function that returns a `Ui<M>` is a component. It can stand between elements and take a block, which goes to its last
   parameter of the type `Ui<M>`. Its arguments can have names, and one of the type `Maybe<T>` can be left out.
@@ -634,7 +634,7 @@ open one in a [test](STDLIB.md#stdui).
   does, so it is not moved. `key` says which row is which when their order changes; without it, that is the place.
 - `icon` takes the name of an icon: a text, or an `if` or `match` that gives such texts. It is a file `NAME.svg` in the folder that
   [`krait.toml`](PACKAGES.md#what-kraittoml-can-say) names, or else one of those that [the compiler has](STDLIB.md#icons-and-images). A name that
-  neither has is an error. Only the icons that a program uses are in it. An `item` takes one as `icon`, where `""` is none.
+  neither has is an error. Only the icons that a program uses are in it. An `item` and a `tray` take one as `icon`, where `""` is none.
 - What the user selects of the texts belongs to the window: `view` does not run for it, and no message says it. `user_select` says what can be selected, see
   [STDLIB](STDLIB.md#selecting-texts).
 - `image` takes the path of a file, relative to the folder where the program runs, or a `&std::ui::Picture`. It needs a `label`, which is `""`
@@ -659,15 +659,17 @@ open one in a [test](STDLIB.md#stdui).
   `select`, `slider` or `tab` that is not disabled keeps what goes down on it from the elements around it, and so does a `dialog`. A bar at the side comes before all of them.
 - `on_hover` and `on_focus` take a `bool`: whether the pointer or the focus is in the element now, or in something in it. First come the messages of the elements that are left, the inner ones first, and
   then those of the elements that are entered, the outer ones first. An element that is gone sends none. `on_scroll` takes a `Scroll`, at most once for each frame, and `on_frame` the milliseconds
-  since the last frame, as long as some of the element can be seen. Each takes a message, a variant with one value, or a function, as `on_input` does. A `menu`, `item` and `separator` have none of these.
+  since the last frame, as long as some of the element can be seen. Each takes a message, a variant with one value, or a function, as `on_input` does. A `menu`, `item`, `separator` and `tray` have none of these.
 - `show` of a `list` is the place of a row, and of a `scroll` the `label` of an element in it. When that is another one than before, the `list` or `scroll` moves as far as it needs until one can see it. A row
   that is not there, or `""`, shows nothing.
 - `std::ui::is_dark()` and `std::ui::less_motion()` say what the system wants. Only a function or closure that gives a `Ui` can ask, also in the closures in it. It runs again when the answer changes.
 - `on_drop` takes files that the user drops on the element or on what is in it, unless something in there takes them itself. A variant with one value
   or a function gets their paths, a `Vec<String>`. An element that is disabled takes none.
-- In a `menu` and a `select` are only `item`, `menu` and `separator`, also from `if`, `match`, `for` and components, and `item` and `separator` are
+- In a `menu`, a `select` and a `tray` are only `item`, `menu` and `separator`, also from `if`, `match`, `for` and components, and `item` and `separator` are
   nowhere else. Where a component hides that from the compiler, the running program stops. They have no box and take no room. An
   `item` whose `shortcut` is pressed is chosen, and the key does not go to `on_key`.
+- A `tray` is the icon of the program beside the clock, whose menu has what is in it. It can only stand at the outermost level of what `view` gives for the main window, as a
+  `window` can, and a second one at the same time stops the program. With `on_click` a press of the icon sends that message, and without it opens the menu. A page has none.
 - A `window` is another window of the program, and there as long as the view has it. It can only stand at the outermost level of what `view` gives, also in an `if`,
   `match` or `for` there, or in a component that is used there. Elsewhere it is an error, and where a component hides that from the compiler, the running program
   stops. Its first argument is its title. `width`, `height`, `min_width` and `min_height` are whole numbers of pixels, and count, with `glass`, `has_title_bar` and `resizable`, only

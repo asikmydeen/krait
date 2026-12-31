@@ -13,6 +13,7 @@
 #include "window/metal.m"
 #include "window/remake.c"
 #include "window/drop.c"
+#include "window/told.c"
 
 static bool kw_opened;                          /* with the lock */
 /* Only for the main thread. */
@@ -1041,6 +1042,7 @@ static void kw_play_seen(NSWindow* window, double x, double y) {
    order in which they were opened, for the steps after it, and `window 0` that again. `windows` says which there are, and `close` presses the button that
    closes the one that is chosen. */
 static void kw_play_files(KWView* view, NSString* step);     /* system.m */
+static void sys_begin(void);
 static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     if (i >= steps.count) return;
     NSArray<NSString*>* w = [[steps[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] componentsSeparatedByString:@" "];
@@ -1053,6 +1055,10 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     static int kw_last_button;
     if ([@[ @"click", @"clicks", @"down", @"right", @"middle" ] containsObject:what]) kw_last_button = [what isEqualToString:@"right"] ? 1 : [what isEqualToString:@"middle"] ? 2 : 0;
     double wait = 0.03;
+    if (kw_play_app([steps[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].UTF8String)) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ kw_play(steps, i + 1); });
+        return;
+    }
     NSPoint p = w.count > 2 ? [view convertPoint:NSMakePoint(w[1].doubleValue, w[2].doubleValue) toView:nil] : NSZeroPoint;
     /* `clicks 20 40 2`: the second click of a double one. */
     NSInteger clicks = [what isEqualToString:@"clicks"] && w.count > 3 ? w[3].integerValue : 1;
@@ -2211,6 +2217,7 @@ int kw_main(int (*run)(void), size_t stack) {
         return (int)(intptr_t)code;
     }
     @autoreleasepool {
+        sys_begin();
         [NSApplication sharedApplication];
         /* A test stays behind the program that the user works with. */
         NSApp.activationPolicy = getenv("KRAIT_UI_PLAY") ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular;

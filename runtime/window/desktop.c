@@ -70,6 +70,7 @@ typedef struct {
     char* (*paste)(bool is_primary);            /* from malloc, or NULL; from any thread and without `ds_lock` */
     bool (*has_text)(void);
     void (*takes)(void);                        /* `kw_takes` was called, so whoever has files over the window hears it; on the main thread */
+    void (*front)(const char* token);           /* the window comes to the front, for the reason that the desktop knows by this, or NULL */
     bool (*place)(double* x, double* y);        /* where what the program draws begins on the screen, in its pixels; NULL if no window can know that */
 } ds_system;
 static const ds_system ds_nothing;
@@ -82,6 +83,9 @@ static bool ds_is_open;                         /* the main window was shown */
 
 /* For screen readers (atspi.c): from any thread, also with `ds_lock`. */
 static void at_items_are_new(void), at_panels_are_new(void);
+static const char* ds_app_id(void);             /* session.c, as the next two */
+static void se_claim(void);
+static bool se_wants_name(void);
 static void at_watch(void);                     /* on the thread for D-Bus, once there is a bus */
 static void ds_play_files(const char* what, double x, double y, const char* paths);     /* carry.c */
 static void at_play(const char* step);          /* `read` in a test, on the main thread; calls `ds_play` when it is done */
@@ -512,6 +516,7 @@ static void* ds_talk(void* of) {
     if (ds_bus) {
         /* It would end the program with the session. */
         ds_g.g_dbus_connection_set_exit_on_close(ds_bus, 0);
+        se_claim();
         ds_g.g_dbus_connection_signal_subscribe(ds_bus, PORTAL, "org.freedesktop.portal.Settings", "SettingChanged", PORTAL_PATH, NULL, 0, ds_setting_changed, NULL, NULL);
     }
     if (!ds_bus || !ds_read_settings()) ds_read_own_settings();
@@ -528,9 +533,9 @@ static void ds_ask_desktop(void) {
     if (pthread_create(&t, NULL, ds_talk, NULL)) return;
     pthread_detach(t);
 }
-/* The window waits for what it looks like, but not for long. */
+/* The window waits for what it looks like, but not for long, unless there may be no window: see `se_claim`. */
 static void ds_wait_for_desktop(void) {
-    struct timespec until = kw_until(0.25);
+    struct timespec until = kw_until(se_wants_name() ? 12 : 0.25);
     while (sem_timedwait(&ds_is_asked, &until) && errno == EINTR) {}
 }
 
@@ -2050,6 +2055,7 @@ static void ds_play(void* of) {
     const char* what = w[0], *rest = strchr(step, ' ');
     rest = rest ? rest + 1 : "";
     double wait = 0.03, x = n > 1 ? atof(w[1]) : 0, y = n > 2 ? atof(w[2]) : 0;
+    if (kw_play_app(step)) what = "";
 #define IS(name) !strcmp(what, name)
     if (IS("click") || IS("clicks") || IS("down") || IS("right") || IS("middle") || IS("type") || IS("mark") || IS("key") || IS("stroke")) ds_play_focus(kw_on);
     if (IS("click") || IS("clicks") || IS("down") || IS("drag") || IS("up") || IS("move")) {

@@ -124,6 +124,7 @@ Program + Checked
 | Function of the C library | Its header and types in `libc.rs`, where a `long` and a size have letters of their own for WebAssembly; `tests/libc_check.py` compares them with the headers, on macOS and on Linux |
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
 | Property of CSS | `set`, `computed` and the numbers in `mod p` of `src/ui/style.rs`, with the same numbers in `std/ui/style.kr`; `PROPERTIES` in `runtime/web_ui.js` if it can be computed, and `pairs` in `src/ui/page.rs` if browsers have it in another way; what `class_compare.py` reads; UI_DESIGN "Which CSS" |
+| What a program tells the system, or hears of it, outside of the windows | `Ties` in `std/ui/app.kr`, and where `window.kr`, `web.kr` and `test.kr` fill it; `runtime/window/told.c`, `system.m` and `session.c`, or `krait_app_is_told` for what a page does not have; STDLIB |
 | Element or property of `ui { }` | `ELEMENTS` in `ui.rs`, `set_NAME` in `std/ui/mod.kr` with a `NEW_...` for pages, `tell` in `std/ui/web.kr` and `node` in `runtime/web_ui.js`, `shown` in `std/ui/test.kr`; SPEC "Elements of a window", STDLIB |
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
@@ -369,6 +370,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `libc.rs`, `extern fn` | `tests/libc_check.py`, with `CC=gcc` and `CC=clang` on Linux |
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
 | `bundle.rs`, `std/ui/app.kr`, `runtime/app.c` | `tests/bundle_test.py $K` on macOS and Linux, and with `--window` |
+| `std/ui/app.kr`, `tray`, `runtime/window/{told,session}.c`, `system.m` | `tests/pass/ui_app.kr`, `tests/fail/ui_tray.kr`; `tests/ui/window/told/` on macOS and Linux; `tests/ui/window/told.py $K` on both, which is the desktop on Linux; `tests/web/ui.py $K --only told`. A play shows no notification and no icon: look at those by hand, and at the question of macOS before the first notification |
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `link.rs`, `objects.rs`, `inputs.rs` | the same, on macOS and on Linux with `CC=gcc` and `CC=clang`; `tests/link_fuzz.py $K --runs 500`; `tests/registry_test.py $K`; `tests/locks/check.py $K` |
 | `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |

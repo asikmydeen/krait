@@ -395,12 +395,20 @@ Done when: a test for each through `KRAIT_UI_PLAY` on both systems, and once by 
 
 Afterglow leaves out `getenv` and `mkdir` (`src/desktop.kr`), its SHA-256 and `coverJPEG` in Objective-C, and can keep volume and queue.
 
-**Built.** The first half: `std::dirs`, `std::settings`, the additions to `std::fs`, `on_drop` with `:drop-target`, and `Picture::resized`, `to_jpeg`, `to_png` and `size`. Not yet: `std::fs::watch` and `std::ui::app`. What differs from
+**Built.** The first half: `std::dirs`, `std::settings`, the additions to `std::fs`, `on_drop` with `:drop-target`, and `Picture::resized`, `to_jpeg`, `to_png` and `size`. What differs from
 the table, and why. The functions of `std::dirs` and `std::fs` give a `Result` with the reason of the system, but for `modified`, which gives -1 as `file_size` does. `std::settings` has a pair of functions for each kind of value (`get_int`, `set_int`),
 because a trait cannot be for an `i64`. `std::fs` also has `read`, `replace_private` and `create_private_dirs`, which settings need. The plan puts new Objective-C into `runtime/window/system.m`, and the parts that are the same
 on both systems are in `remake.c` and `drop.c`. In a page `on_drop` gives names, and `file_read` of them what was in the files; `std::dirs` is an error of the compiler there; the three functions for pictures work there too. The interpreter refuses those, as it
 does all of a window. Measured on an M5 Pro that was busy with other work: a `save` takes 9 ms, nearly all of it until the disk has it (`F_FULLFSYNC`), and a cover of 300 x 300 from a JPEG of 3,000 x 3,000 takes 30 ms. Real drags with a pointer were
 tried under openbox and sway with a program of GTK 3, also 20,000 files at once. On macOS the methods for drags were only called by the test, not by the Finder.
+
+The second half: `std::fs::watch`, and `std::ui::app` with `on_open`, `on_reopen`, `notify`, `badge` and `tray`. What differs, and why. A `Change` is `Created`, `Modified`, `Removed`, `Reread` for a folder that has to be read again, or
+`Ended` with the reason, since the folder itself can go. `watch` is in `std/fs.kr`, not in a module of its own, and gives a `Result`. The functions of `std::ui::app` take the `Inbox`, so that a test sees what they do. `tray` is an element
+of `ui { }`, so that its menu says what the model does. `to_front` and `quit` are not in the table, but an icon beside the clock is of little use without them. `badge` is `false` on Linux. A second start of a program from a bundle that has
+`on_open` or `on_reopen` hands its files to the first one on Linux too, as `org.freedesktop.Application`, and ends. In a page `notify` and `badge` work where the browser has them, and the rest is an error of the compiler. 10,000 files made in
+a watched folder gave about 20,800 changes on both systems and none was missed; with the program stopped meanwhile, the system or the port said to read again. `tests/ui/window/told.py` is the desktop on Linux, under X11 and Wayland, and
+on macOS it opens files with a bundle through the system. Not seen by anybody: a notification and its question on macOS, which would have asked the user of that Mac, the icon beside the clock as KDE or GNOME show it, and a press of the
+icon on macOS. That the icon has its picture, its name and its menu there was looked up in the debugger.
 
 ### P8. `krait bundle`
 

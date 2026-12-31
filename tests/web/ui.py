@@ -537,6 +537,59 @@ def written(chrome, args, tmp):
     played(chrome, "fonts", os.path.join(folder, "main.kr"), (900, 640), args, tmp, os.path.join(folder, "play"))
 
 
+TOLD = """mod std;
+use std::ui::app;
+use std::ui::{Inbox, Ui};
+
+struct Model { count: i64 }
+enum Msg { Tell }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    m.count += 1;
+    println(app::notify(inbox, "Next", format("song {} é", [int_to_str(m.count)])), app::badge(inbox, m.count), app::badge(inbox, 0));
+}
+
+fn view(m: &Model) -> Ui<Msg> { ui { button(on_click = Msg::Tell) { text("Tell") } } }
+
+fn main() {
+    let inbox = Inbox::new<Msg>();
+    println(app::notify(&inbox, "a", "b"), app::badge(&inbox, 1));
+    std::ui::run_with("Told", Model { count: 0 }, inbox, update, view);
+}
+"""
+# A browser that writes down what it is told, and a user who says yes, no, or has said it before.
+TELLS = """window.log=[]; window.Notification=class { constructor(t,o){ log.push(t+": "+o.body); this.close=()=>log.push("closed"); window.last=this } static permission="%s"
+  static async requestPermission(){ log.push("asks"); return Notification.permission="%s" } }
+navigator.setAppBadge=async n=>{ log.push("badge "+n); throw new Error("no") }; navigator.clearAppBadge=async()=>{ log.push("no badge") }"""
+
+
+def told(chrome, args, tmp):
+    """Notifications and the number on the icon, with a user who allows them or does not, and in a browser that has none."""
+    path, folder = os.path.join(tmp, "told.kr"), os.path.join(tmp, "told")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(TOLD)
+    built = subprocess.run([args.krait, "build", path, "--target", "web", "-o", folder], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if built.returncode:
+        sys.exit(built.stdout.decode()[:4000])
+    url, server = serve(folder)
+    badges = "badge 1,no badge"
+    for before, says, log in [
+        (TELLS % ("default", "granted"), ["true true true"] * 2, "asks," + badges + ",Next: song 1 é,Next: song 2 é,badge 2,no badge,closed"),
+        (TELLS % ("default", "denied"), ["true true true", "false true true"], "asks," + badges + ",badge 2,no badge"),
+        (TELLS % ("denied", ""), ["false true true"] * 2, badges + ",badge 2,no badge"),
+        ("window.log=[]; delete window.Notification; delete Navigator.prototype.setAppBadge", ["false false false"] * 2, ""),
+    ]:
+        p = open_page(chrome, url, (500, 500), before=before, has_font=False)
+        for _ in says:
+            p.js("named('Tell').click()")
+            time.sleep(0.2)
+        p.js("window.last&&last.onclick()")
+        got = (p.said().split("\n"), p.js("log.join()"))
+        want = (["false false"] + says, log)
+        check("what a browser is told", got != want and f"{got}\nand should be\n{want}")
+        p.close()
+
+
 def refused(args, tmp):
     """What no page can do is an error with its place."""
     path = os.path.join(tmp, "refused.kr")
@@ -547,6 +600,15 @@ def refused(args, tmp):
         for line, words in [(12, "a page cannot open a folder"), (20, "a page has no menu bar"), (25, "a page cannot open a `window`")]:
             check("refused in line %d with %s" % (line, start), not re.search(r"error\[E_UI\]: %s; [^\n]*\n  --> \S*refused.kr:%d:" % (re.escape(words), line), said) and said)
         check("refused with %s" % start, said.count("error[") != 3 and said)
+    # What a page is never told, and the icon beside the clock. Not in the project, whose `std` is no library.
+    calls = ["on_open(&inbox, |what: Vec<String>| -> Msg { Msg::A })", "on_reopen(&inbox, || -> Msg { Msg::A })", "to_front(&inbox)", "quit(&inbox)"]
+    for call in calls + ["id()"]:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("mod std;\nuse std::ui::{Inbox, Ui};\nuse std::vec::Vec;\nenum Msg { A }\nfn view(n: &i64) -> Ui<Msg> { ui { text(\"a\") %s } }\nfn main() {\n    let inbox = Inbox::new<Msg>();\n    std::ui::app::%s;\n    std::ui::run_with(\"a\", 1, inbox, |n: &mut i64, m: Msg, i: &Inbox<Msg>| {}, view);\n}\n" % ("tray(\"a\") { }" if call == "id()" else "", call))
+        said = subprocess.run([args.krait, "build", path, "--target", "web", "-o", os.path.join(tmp, "refused")], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
+        name = call.split("(")[0]
+        want = r"error\[E_UI\]: a page has no `tray`[^\n]*\n  --> \S*refused.kr:5:" if name == "id" else r"a page of a browser cannot do what `std::ui::app::%s` does: [^\n]*\n  --> \S*refused.kr:8:" % name
+        check("refused: %s" % call, (not re.search(want, said) or said.count("error[") != 1) and said)
 
 
 REFUSED = """mod std;
@@ -672,7 +734,7 @@ def main():
             if args.measure:
                 return measure(chrome, args, tmp)
             refused(args, tmp)
-            for name, of in [("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched)]:
+            for name, of in [("told", told), ("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched)]:
                 if not args.only or args.only == name:
                     of(chrome, args, tmp)
             for name, folder, steps, size in [("tasks", "examples/ui/tasks", TASKS, (900, 640)), ("covers", "examples/ui/covers", COVERS, (860, 560)), ("all", "tests/web/ui", ALL, (800, 600))]:

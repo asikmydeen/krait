@@ -842,6 +842,22 @@ export function page(tables) {
       ui_remake: remake,
       ui_made_size: () => made.length,
       ui_made(to) { new Uint8Array(host.memory().buffer).set(made, to) },
+      ui_notify(title, n, text, m) {
+        const all = window.Notification
+        if (!all || !window.isSecureContext || all.permission == "denied") return 0
+        const name = host.text(title, n), body = host.text(text, m)
+        // A phone has them only for what runs without a page.
+        const show = () => { try { const one = new all(name, { body }); one.onclick = () => { window.focus(); one.close() }; return 1 } catch { return 0 } }
+        if (all.permission == "granted") return show()
+        Promise.resolve(all.requestPermission()).then(is => { if (is == "granted") show() }, () => {})
+        return 1
+      },
+      ui_badge(n) {
+        if (!navigator.setAppBadge) return 0
+        const done = n ? navigator.setAppBadge(n) : navigator.clearAppBadge()
+        done.catch(() => {})
+        return 1
+      },
       ui_ask(number, kind, ...parts) { const s = i => host.text(parts[2 * i], parts[2 * i + 1]); const all = [s(0), s(1), s(2), s(3)]; queueMicrotask(() => ask(number, kind, ...all)) },
     }
   }

@@ -10,6 +10,7 @@
 //! A difference is a bug in Krait.
 
 use std::result::Maybe;
+use std::task::Shared;
 use std::ui::Frame;
 use std::ui::Inbox;
 use std::ui::Key;
@@ -34,6 +35,11 @@ struct Window<S, M> {
     picked: Selection,
     /// What `cmd+v` would paste.
     clipboard: String,
+    /// What the program has told the system: notifications, and the number on its icon.
+    notes: Shared<Vec<(String, String)>>,
+    count: Shared<i64>,
+    /// `std::ui::app::quit` was called.
+    is_over: Shared<bool>,
 }
 
 const EVERYWHERE: i64 = -1;
@@ -47,7 +53,18 @@ fn open<S, M>(model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) -> Window<
 
 /// The same for `std::ui::run_with`.
 fn open_with<S, M>(model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) -> Window<S, M> {
-    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, inside: EVERYWHERE, allow_equal_keys: false, width: 800, height: 600, picked: std::ui::select::selection(), clipboard: str_from("") };
+    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, inside: EVERYWHERE, allow_equal_keys: false, width: 800, height: 600, picked: std::ui::select::selection(), clipboard: str_from(""), notes: Shared::new(std::vec::empty<(String, String)>()), count: Shared::new(0), is_over: Shared::new(false) };
+    let notes = w.notes.clone();
+    let count = w.count.clone();
+    w.inbox.ties.notify.set(|title: String, text: String| -> bool {
+        let mut all = notes.get();
+        all.push((title, text));
+        notes.set(all);
+        true
+    });
+    let is_over = w.is_over.clone();
+    w.inbox.ties.act.set(|what: i64| { if what == std::ui::app::QUIT { is_over.set(true); } });
+    w.inbox.ties.badge.set(|n: i64| -> bool { count.set(n); true });
     if w.inbox.test_time.get() < 0 { w.inbox.test_time.set(0); }
     w.receive();
     w.refresh();
@@ -203,6 +220,49 @@ impl<S, M> Window<S, M> {
         assert(n >= 0, format("neither `{}` nor anything around it has a `menu`", [str_from(name)]));
         self.pick(&std::ui::menu::context(&self.frame, n), path, format("the menu of `{}`", [str_from(name)]));
     }
+
+    /// Chooses something in the menu of the `tray`: `w.choose_tray("Quit")`.
+    fn choose_tray(&mut self, path: str) {
+        let n = std::ui::menu::tray(&self.frame);
+        assert(n >= 0, "the program has no `tray` now");
+        self.pick(&std::ui::menu::choices(&self.frame, n), path, str_from("the `tray`"));
+    }
+
+    /// Presses the icon of the `tray`.
+    fn press_tray(&mut self) {
+        let n = std::ui::menu::tray(&self.frame);
+        assert(n >= 0 && self.frame.is_checked[n], "the program has no `tray` with an `on_click` now");
+        self.send(n, std::ui::CLICK, "", false);
+    }
+
+    /// The user opens these files and links with the program.
+    fn open_files(&mut self, what: &Vec<String>) {
+        if let Maybe::No = self.inbox.ties.opens.get() { assert(false, "the program does not want files or links: it needs `std::ui::app::on_open`"); }
+        std::ui::app::opened(&self.inbox, what.clone());
+        self.take_told();
+    }
+
+    /// The user starts the program again, which runs already.
+    fn reopen(&mut self) {
+        std::ui::app::reopened(&self.inbox);
+        self.take_told();
+    }
+
+    fn take_told(&mut self) {
+        self.frame.changed.clear();
+        self.receive();
+        self.refresh();
+        self.hear();
+    }
+
+    /// The title and the text of each notification so far.
+    fn notifications(&self) -> Vec<(String, String)> { self.notes.get() }
+
+    /// Whether the program wants to end, by `std::ui::app::quit`.
+    fn wants_to_quit(&self) -> bool { self.is_over.get() }
+
+    /// The number on the icon of the program, or 0.
+    fn badge(&self) -> i64 { self.count.get() }
 
     fn pick(&mut self, all: &Vec<std::ui::menu::Entry>, path: str, place: String) {
         let mut found: Vec<i64> = Vec::new();
@@ -1104,6 +1164,7 @@ fn kind_name(kind: i64) -> str {
         26 => "tabs",
         27 => "tab",
         30 => "canvas",
+        22 => "tray",
         _ => "?",
     }
 }

@@ -12,6 +12,8 @@ KRAIT_PAGE("ui_text_size") int32_t krait_page_js_text_size(void);
 KRAIT_PAGE("ui_text") void krait_page_js_text(char* to);
 KRAIT_PAGE("ui_taken") void krait_page_js_taken(void);
 KRAIT_PAGE("ui_step") void krait_page_js_step(const int32_t* commands, int32_t n);
+KRAIT_PAGE("ui_notify") bool krait_page_js_notify(const char* title, int32_t n, const char* text, int32_t text_n);
+KRAIT_PAGE("ui_badge") bool krait_page_js_badge(double n);
 KRAIT_PAGE("ui_ask") void krait_page_js_ask(int32_t number, int32_t kind, const char* title, int32_t n, const char* text, int32_t text_n, const char* yes, int32_t yes_n, const char* no, int32_t no_n);
 
 static int32_t* krait_page_words;
@@ -68,6 +70,8 @@ static void krait_page_step(void) {
     krait_page_js_step(krait_page_words, (int32_t)krait_page_count);
     krait_page_count = 0;
 }
+static bool krait_page_notify(krait_str title, krait_str text) { return krait_page_js_notify(title.ptr, (int32_t)title.len, text.ptr, (int32_t)text.len); }
+static bool krait_page_badge(int64_t n) { return krait_page_js_badge((double)n); }
 static void krait_page_ask(int64_t number, int64_t kind, krait_str title, krait_str text, krait_str yes, krait_str no) {
     krait_page_js_ask((int32_t)number, (int32_t)kind, title.ptr, (int32_t)title.len, text.ptr, (int32_t)text.len, yes.ptr, (int32_t)yes.len, no.ptr, (int32_t)no.len);
 }

@@ -1,0 +1,53 @@
+before a window: false false
+notify: true badge: true
+column
+  text "/early.mp3"
+  text "0 starts"
+  button
+    text "Tray"
+menu "File"
+  item "Open"
+tray "Player" icon="play"
+  item "Play"
+  menu "More"
+    item "/early.mp3"
+  separator
+  item "Next" disabled
+  item "Quit"
+ false
+notify: true badge: true
+column
+  text "/early.mp3"
+  text "/a, 100%\n.mp3"
+  text "player://b?x=%20"
+  text "1 starts"
+  button
+    text "Tray"
+menu "File"
+  item "Open"
+tray "Player" icon="pause"
+  item "Pause"
+  menu "More"
+    item "/early.mp3" checked
+    item "/a, 100%\n.mp3" checked
+    item "player://b?x=%20" checked
+  separator
+  item "Next"
+  item "Quit"
+
+3 true
+0
+"1 new" "/early.mp3"
+"2 new" "/a, 100%\n.mp3, player://b?x=%20"
+column
+  text "/early.mp3"
+  text "/a, 100%\n.mp3"
+  text "player://b?x=%20"
+  text "1 starts"
+  button
+    text "Tray"
+menu "File"
+  item "Open"
+
+true false false false false true
+true false

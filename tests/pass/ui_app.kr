@@ -1,0 +1,75 @@
+// What the system and a program say to each other: files and links, a second start, notifications, the
+// number on the icon, and the `tray` with its menu.
+mod std;
+use std::ui::app;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+enum Msg { Opened(Vec<String>), Again, Play, Show, Quit, Off }
+
+struct Player { songs: Vec<String>, is_playing: bool, starts: i64, is_there: bool }
+
+fn update(p: &mut Player, m: Msg, inbox: &Inbox<Msg>) {
+    match m {
+        Msg::Opened(what) => {
+            p.songs.extend(&what);
+            println("notify:", app::notify(inbox, format("{} new", [int_to_str(what.len())]), what.join(", ")), "badge:", app::badge(inbox, p.songs.len()));
+        }
+        Msg::Again => { p.starts += 1; }
+        Msg::Play => { p.is_playing = !p.is_playing; }
+        Msg::Show => { app::to_front(inbox); app::badge(inbox, 0); }
+        Msg::Quit => { app::quit(inbox); }
+        Msg::Off => { p.is_there = !p.is_there; }
+    }
+}
+
+fn view(p: &Player) -> Ui<Msg> {
+    ui {
+        column {
+            for s in &p.songs { text(s) }
+            text(format("{} starts", [int_to_str(p.starts)]))
+            button(on_click = Msg::Off) { text("Tray") }
+        }
+        menu("File") { item("Open", on_click = Msg::Play) }
+        if p.is_there {
+            tray("Player", icon = if p.is_playing { "pause" } else { "play" }, on_click = Msg::Show) {
+                item(if p.is_playing { "Pause" } else { "Play" }, on_click = Msg::Play)
+                menu("More") { for s in &p.songs { item(s, checked = p.is_playing, on_click = Msg::Play) } }
+                separator()
+                item("Next", disabled = p.songs.len() < 2, on_click = Msg::Play)
+                item("Quit", on_click = Msg::Quit)
+            }
+        }
+    }
+}
+
+fn main() {
+    let inbox = Inbox::new<Msg>();
+    println("before a window:", app::notify(&inbox, "a", "b"), app::badge(&inbox, 1));
+    // What comes before somebody wants it is kept.
+    let mut early: Vec<String> = Vec::new();
+    early.push(str_from("/early.mp3"));
+    app::opened(&inbox, early);
+    app::on_open(&inbox, |what: Vec<String>| -> Msg { Msg::Opened(what) });
+    app::on_reopen(&inbox, || -> Msg { Msg::Again });
+    let mut w = std::ui::test::open_with(Player { songs: Vec::new(), is_playing: false, starts: 0, is_there: true }, inbox, update, view);
+    println(w.show(), w.wants_to_quit());
+    let mut files: Vec<String> = Vec::new();
+    files.push(str_from("/a, 100%\n.mp3"));
+    files.push(str_from("player://b?x=%20"));
+    w.open_files(&files);
+    w.reopen();
+    w.choose_tray("Play");
+    w.choose_tray("More/player://b?x=%20");
+    w.choose_tray("Play");
+    w.choose_tray("Quit");
+    println(w.show());
+    println(w.badge(), w.wants_to_quit());
+    w.press_tray();
+    println(w.badge());
+    for n in w.notifications() { println(std::json::quote(n.0), std::json::quote(n.1)); }
+    w.click("Tray");
+    println(w.show());
+    println(app::is_link("mailto:me"), app::is_link("C:/a"), app::is_link("a/b:c"), app::is_link("9p:x"), app::is_link(""), app::is_link("a+b-1.c:"));
+    println(app::id() == "", app::is_bundled());
+}

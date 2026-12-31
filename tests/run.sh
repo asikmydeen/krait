@@ -1538,6 +1538,10 @@ if [ "$windows" != no ]; then
         window "files dropped on a window" drop/main drop/events
         seen "pictures of that" python3 -B "$W/drop/drop.py" "$TMP/shot"
     fi
+    # Files that the user opens with it, a second start, notifications, and the icon beside the clock. Then a desktop that does all that over
+    # D-Bus, and on a Mac the system itself for the files.
+    window "what the system tells a program" told/main told/events "http://x.y/?a%20b"
+    SLOW=1 seen "the same from the desktop" on_screen python3 -B "$W/told.py" "$BIN"
     # Pictures that a program makes from others, for which it needs no window.
     if SLOW=1 on "pictures from others" "what is in them"; then
         mkdir -p "$TMP/remade"

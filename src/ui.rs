@@ -74,6 +74,7 @@ const ELEMENTS: &[Element] = &[
     Element { name: "progress", kind: "PROGRESS", first: None, properties: &["value", "max"], events: &[], has_children: false },
     Element { name: "tabs", kind: "TABS", first: None, properties: &["gap", "padding"], events: &[], has_children: true },
     Element { name: "tab", kind: "TAB", first: None, properties: &["selected", "disabled"], events: &[("on_click", "CLICK")], has_children: true },
+    Element { name: "tray", kind: "TRAY", first: Some("label"), properties: &["label", "icon"], events: &[("on_click", "CLICK")], has_children: true },
 ];
 /// The properties of a `slider` and a `progress` that are numbers, and the constant for each in `std/ui/gauge.kr`.
 const AMOUNTS: [(&str, &str); 4] = [("value", "VALUE"), ("min", "MIN"), ("max", "MAX"), ("step", "STEP")];
@@ -1559,6 +1560,7 @@ impl Lower {
     #[allow(clippy::too_many_arguments)]
     fn element(&mut self, el: &'static Element, args: Vec<Expr>, span: Span, parent: i64, site: &mut Site, out: &mut Vec<Stmt>, place: &Place) {
         let is_entry = matches!(el.name, "menu" | "item" | "separator");
+        let is_tray = el.name == "tray";
         let is_window = el.name == "window";
         if place.within == Within::Menu && !is_entry {
             self.error(span, format!("`{}` cannot stand in a menu, which the system shows; there are `item`, `menu` and `separator`, also in an `if`, `match` or `for`", el.name));
@@ -1568,6 +1570,10 @@ impl Lower {
             self.error(span, "a page cannot open a `window`; show what is in it as a `dialog`, or in a part of the page with an `if`".to_string());
         } else if place.within == Within::Top && el.name == "menu" {
             self.error(span, "a page has no menu bar; put the `menu` in an element, whose context menu it is then, or use buttons".to_string());
+        } else if crate::web::is_on() && is_tray {
+            self.error(span, "a page has no `tray`; show what is in it in the page itself".to_string());
+        } else if place.within != Within::Any && place.within != Within::Top && is_tray {
+            self.error(span, "a `tray` can only stand at the outermost level of the `ui { }` of the main window, also in an `if`, `match` or `for` there; write `ui { column { ... } tray(\"Name\") { ... } }`".to_string());
         } else if place.within != Within::Any && place.within != Within::Top && is_window {
             self.error(span, "a `window` can only stand at the outermost level of a `ui { }`, also in an `if`, `match` or `for` there; write `ui { column { ... } window(\"Title\") { ... } }`".to_string());
         }
@@ -1576,7 +1582,7 @@ impl Lower {
         }
         self.has_gauges |= matches!(el.name, "slider" | "progress");
         self.has_tabs |= matches!(el.name, "tab" | "tabs");
-        let within = &Place { within: if matches!(el.name, "menu" | "select") { Within::Menu } else { Within::Element }, ..place.clone() };
+        let within = &Place { within: if matches!(el.name, "menu" | "select" | "tray") { Within::Menu } else { Within::Element }, ..place.clone() };
         let own = site.nodes;
         site.nodes += 1;
         site.make.push(run(ask("node", vec![plus("__n", own, span), above(parent, span), var(&format!("std::ui::{}", el.kind), span)], span)));
@@ -1597,7 +1603,7 @@ impl Lower {
                 self.error(here, format!("`{}` takes {} argument(s) without a name; its properties are written `name = value`", el.name, usize::from(el.first.is_some())));
                 continue;
             };
-            if is_entry && !el.properties.contains(&property.as_str()) && !el.events.iter().any(|(p, _)| *p == property) {
+            if (is_entry || is_tray) && !el.properties.contains(&property.as_str()) && !el.events.iter().any(|(p, _)| *p == property) {
                 let has = el.properties.iter().copied().chain(el.events.iter().map(|(p, _)| *p));
                 self.error(here, format!("`{}` has no property `{}`; the system shows it, and it has {}", el.name, property, listed(has)));
             } else if is_window && matches!(property.as_str(), "label" | "hidden" | "tip" | "max_width" | "max_height") {
@@ -1674,6 +1680,8 @@ impl Lower {
                 } else if is_window {
                     // Only then it has a button for it.
                     site.make.push(run(ask("can_close", vec![plus("__n", own, here)], here)));
+                } else if is_tray {
+                    site.make.push(run(ask("can_press", vec![plus("__n", own, here)], here)));
                 }
                 let node = plus("__n", own, here);
                 let value_of = match *event {
@@ -1693,9 +1701,9 @@ impl Lower {
             } else if el.name == "icon" && property == "name" {
                 self.leaves(&mut value, &mut |l, text, span| l.icons.find(text, span), "`icon` takes its name as a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `icon(if m.done { \"check\" } else { \"x\" })`");
                 self.set("set_icon", own, value, here, site, out, place);
-            } else if el.name == "item" && property == "icon" {
+            } else if (el.name == "item" || is_tray) && property == "icon" {
                 // One more than its number: an item can have none, which is 0.
-                self.leaves(&mut value, &mut |l, text, span| if text.is_empty() { Ok(0) } else { l.icons.find(text, span).map(|i| i + 1) }, "`icon` of an `item` takes a name as a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `icon = \"trash\"`, or `icon = if m.done { \"check\" } else { \"\" }`");
+                self.leaves(&mut value, &mut |l, text, span| if text.is_empty() { Ok(0) } else { l.icons.find(text, span).map(|i| i + 1) }, "`icon` of an `item` or a `tray` takes a name as a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `icon = \"trash\"`, or `icon = if m.done { \"check\" } else { \"\" }`");
                 self.set("set_item_icon", own, value, here, site, out, place);
             } else if el.name == "image" && property == "src" {
                 // It is only looked at, whether it is a text or a picture.

@@ -28,6 +28,8 @@ extern fn krait_page_put_drawing(calls: Ptr, count: i64, texts: i64);
 extern fn krait_page_begin();
 extern fn krait_page_end();
 extern fn krait_page_step();
+extern fn krait_page_notify(title: str, text: str) -> bool;
+extern fn krait_page_badge(n: i64) -> bool;
 extern fn krait_page_ask(number: i64, kind: i64, title: str, text: str, yes: str, no: str);
 
 // What `krait_page_next` gives. Its numbers are the element and its `id`, and then what is said here.
@@ -119,6 +121,8 @@ fn run_guarded<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mu
 fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) {
     krait_page_open(options.title);
     inbox.call.set(|| { krait_page_call(); });
+    inbox.ties.notify.set(|title: String, text: String| -> bool { krait_page_notify(title, text) });
+    inbox.ties.badge.set(|n: i64| -> bool { krait_page_badge(n) });
     let mut a = App<S, M> {
         model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, asked: Vec::new(), numbers: Vec::new(), count: 0, had_dialogs: false,
         level: Vec::new(), entries: Vec::new(), shortcuts: Vec::new(),

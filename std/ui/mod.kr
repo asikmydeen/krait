@@ -96,6 +96,8 @@ const PROGRESS: i64 = 25;
 const TABS: i64 = 26;
 /// A button of which one is selected.
 const TAB: i64 = 27;
+/// The icon of the program beside the clock, with a menu. Only the main window has one.
+const TRAY: i64 = 22;
 
 /// Rows of a `list` come and go this many at a time, so that not each step of scrolling needs
 /// a run of the view.
@@ -327,14 +329,16 @@ struct Inbox<M> {
     clocks: Shared<Vec<Clock<M>>>,
     /// In a test, the time in milliseconds, which passes only with `w.advance`. Else -1.
     test_time: Shared<i64>,
+    /// What the system and the program say to each other: see `std/ui/app.kr`.
+    ties: std::ui::app::Ties<M>,
 }
 
 impl<M> Inbox<M> {
     fn new() -> Inbox<M> {
-        Inbox<M> { messages: Shared::new(std::vec::empty<M>()), bell: Channel::new(1), call: Shared::new(|| {}), questions: Shared::new(std::vec::empty<Question<M>>()), clips: Shared::new(std::vec::empty<Clip<M>>()), clocks: Shared::new(std::vec::empty<Clock<M>>()), test_time: Shared::new(-1) }
+        Inbox<M> { messages: Shared::new(std::vec::empty<M>()), bell: Channel::new(1), call: Shared::new(|| {}), questions: Shared::new(std::vec::empty<Question<M>>()), clips: Shared::new(std::vec::empty<Clip<M>>()), clocks: Shared::new(std::vec::empty<Clock<M>>()), test_time: Shared::new(-1), ties: std::ui::app::ties() }
     }
 
-    fn clone(&self) -> Inbox<M> { Inbox<M> { messages: self.messages.clone(), bell: self.bell.clone(), call: self.call.clone(), questions: self.questions.clone(), clips: self.clips.clone(), clocks: self.clocks.clone(), test_time: self.test_time.clone() } }
+    fn clone(&self) -> Inbox<M> { Inbox<M> { messages: self.messages.clone(), bell: self.bell.clone(), call: self.call.clone(), questions: self.questions.clone(), clips: self.clips.clone(), clocks: self.clocks.clone(), test_time: self.test_time.clone(), ties: self.ties.clone() } }
 
     /// `update` gets this message, after those that are here already.
     fn send(&self, message: M) {

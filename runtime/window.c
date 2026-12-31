@@ -208,3 +208,15 @@ static krait_string krait_win_remade(krait_str p, int64_t w, int64_t h, int64_t 
 static krait_string krait_win_remade_why(void) { return krait_win_text_of(krait_win_remade_no ? krait_win_remade_no : ""); }
 extern void kw_takes(bool on);
 static void krait_win_takes(bool on) { kw_takes(on); }
+extern void kw_known_as(const char* id, int64_t n, bool is_bundled, bool opens, bool reopens, const char* given, int64_t m), kw_to_front(void), kw_quit(void);
+extern bool kw_notify(const char* title, int64_t n, const char* text, int64_t m), kw_badge(int64_t n);
+extern void kw_tray(int64_t node, int64_t id, const char* name, int64_t n, int64_t icon, bool is_pressed), kw_no_tray(void);
+/* An empty text may have no address. */
+static krait_str krait_win_some(krait_str s) { if (!s.ptr) s.ptr = ""; return s; }
+static void krait_win_known_as(krait_str id, bool is_bundled, bool opens, bool reopens, krait_str given) { kw_known_as(krait_win_some(id).ptr, id.len, is_bundled, opens, reopens, krait_win_some(given).ptr, given.len); }
+static bool krait_win_notify(krait_str title, krait_str text) { return kw_notify(krait_win_some(title).ptr, title.len, krait_win_some(text).ptr, text.len); }
+static bool krait_win_badge(int64_t n) { return kw_badge(n); }
+static void krait_win_to_front(void) { kw_to_front(); }
+static void krait_win_quit(void) { kw_quit(); }
+static void krait_win_tray(int64_t node, int64_t id, krait_str name, int64_t icon, bool is_pressed) { kw_tray(node, id, krait_win_some(name).ptr, name.len, icon, is_pressed); }
+static void krait_win_no_tray(void) { kw_no_tray(); }

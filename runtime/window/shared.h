@@ -33,7 +33,7 @@ typedef struct { kw_m4 matrix; kw_v4 box, uv, view, clip, clip_radius, more, rad
 enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL, SH_LINE, SH_CONIC, SH_DRAWN, SH_PHOTO = 20 };
 
 /* ---- The queue of events (events.c). */
-enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_PICTURE, EV_BLINK = 17, EV_TICK, EV_MENU, EV_ANSWER, EV_AGAIN, EV_WHERE, EV_QUIT, EV_CARRY, EV_DROP, EV_FINGER = 40 };   /* EV_AGAIN: draw again, nothing else is new. EV_CARRY, EV_DROP: see drop.c. EV_FINGER: see input.c */
+enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_PICTURE, EV_BLINK = 17, EV_TICK, EV_MENU, EV_ANSWER, EV_AGAIN, EV_WHERE, EV_QUIT, EV_CARRY, EV_DROP, EV_OPEN, EV_REOPEN, EV_FINGER = 40 };   /* EV_AGAIN: draw again, nothing else is new. EV_CARRY, EV_DROP: see drop.c. EV_OPEN, EV_REOPEN: see told.c. EV_FINGER: see input.c */
 typedef struct {
     int kind;
     int64_t window;                     /* where it comes from, by its number: 0 is the main one */

@@ -1182,9 +1182,14 @@ static void way_ask_focus(void) {
     void* t = way_own()->token = MAKE(way_has.activation, ACTIVATION_GET_TOKEN, &xdg_activation_token_v1, NONE);
     LISTEN(t, way_token_calls, kw_on);
     SEND(t, TOKEN_SET_SERIAL, way_in.last_serial, way_has.seat);
-    SEND(t, TOKEN_SET_APP_ID, program_invocation_short_name);
+    SEND(t, TOKEN_SET_APP_ID, ds_app_id());
     if (way_keys.of->sys->way->surface) SEND(t, TOKEN_SET_SURFACE, way_keys.of->sys->way->surface);
     SEND(t, TOKEN_COMMIT);
+}
+static void way_front(const char* token) {
+    if (!way_has.activation) return;
+    if (token) SEND(way_has.activation, ACTIVATION_ACTIVATE, token, way_own()->surface); else way_ask_focus();
+    way_out();
 }
 static void way_open(double w, double h) {
     if (!way_has.registry) way_open_all();
@@ -1229,7 +1234,7 @@ static void way_open(double w, double h) {
     way_own()->top = MAKE(way_own()->xdg, XDG_GET_TOPLEVEL, &xdg_toplevel, NONE);
     LISTEN(way_own()->top, way_top_calls, kw_on);
     SEND(way_own()->top, TOP_SET_TITLE, ds_own()->title);
-    SEND(way_own()->top, TOP_SET_APP_ID, program_invocation_short_name);
+    SEND(way_own()->top, TOP_SET_APP_ID, ds_app_id());
     way_own()->next.mode = 1;
     if (way_has.decorations) {
         way_own()->decoration = MAKE(way_has.decorations, DECORATIONS_GET, &zxdg_toplevel_decoration_v1, NONE, way_own()->top);
@@ -1305,5 +1310,5 @@ static const ds_system way_system = {
     .open = way_open, .close = way_close, .title = way_title, .open_gpu = way_open_gpu, .file = way_file, .before_poll = way_before_poll, .after_poll = way_after_poll,
     .frame = way_frame, .shows = way_shows, .shown = way_shown, .layout = way_layout, .resize = way_resize,
     .pixels = way_pixels, .put = way_put, .pop = way_pop, .unpop = way_unpop, .act = way_act, .cursor = way_cursor,
-    .copy = way_copy, .paste = way_paste, .has_text = way_has_text, .takes = way_takes,
+    .copy = way_copy, .paste = way_paste, .has_text = way_has_text, .takes = way_takes, .front = way_front,
 };

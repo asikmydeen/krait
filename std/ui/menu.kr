@@ -39,11 +39,16 @@ const ALT: i64 = 4;
 const COMMAND: i64 = 8;
 
 /// Whether it is only in a menu, and has no place in the window.
-fn is_part(kind: i64) -> bool { kind == std::ui::MENU || kind == std::ui::ITEM || kind == std::ui::SEPARATOR }
+fn is_part(kind: i64) -> bool { kind == std::ui::MENU || kind == std::ui::ITEM || kind == std::ui::SEPARATOR || kind == std::ui::TRAY }
 
-fn has_items(kind: i64) -> bool { kind == std::ui::MENU || kind == std::ui::SELECT }
+fn has_items(kind: i64) -> bool { kind == std::ui::MENU || kind == std::ui::SELECT || kind == std::ui::TRAY }
 
 // --- what the frame asks -----------------------------------------------------
+
+impl<M> Frame<M> {
+    /// The view has an `on_click` for its `tray`: a press sends that, and the other button opens the menu.
+    fn can_press(&mut self, n: i64) { self.is_checked[n] = true; }
+}
 
 /// Something about `n`, which is in a menu or a `select` itself, is new.
 fn note<M>(f: &mut Frame<M>, n: i64) {
@@ -65,10 +70,11 @@ fn with_box<M>(f: &mut Frame<M>, n: i64, all: Vec<i64>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::new();
     for c in all {
         let kind = f.kind[c];
+        if kind == std::ui::TRAY { assert(n < 0, "a `tray` can only stand at the outermost level of the `ui { }` of the main window"); }
         if is_menu && !is_part(kind) {
             assert(false, format("`{}` is in a `{}`, which has only `item`, `menu` and `separator`", [str_from(std::ui::test::kind_name(kind)), str_from(std::ui::test::kind_name(f.kind[n]))]));
         }
-        if !is_menu && is_part(kind) && kind != std::ui::MENU {
+        if !is_menu && is_part(kind) && kind != std::ui::MENU && kind != std::ui::TRAY {
             assert(false, format("`{}` is in no `menu` and no `select`, and can only stand in one", [str_from(std::ui::test::kind_name(kind))]));
         }
         if !is_part(kind) { out.push(c); }
@@ -129,7 +135,18 @@ fn bar<M>(f: &Frame<M>) -> Vec<Entry> {
     out
 }
 
-/// The items of a `select`.
+/// The `tray` of the program, or -1.
+fn tray<M>(f: &Frame<M>) -> i64 {
+    let mut found = -1;
+    for n in f.main_roots() {
+        if f.kind[n] != std::ui::TRAY || f.is_hidden[n] { continue; }
+        assert(found < 0, "a program can have one `tray`, and this is a second one");
+        found = n;
+    }
+    found
+}
+
+/// The items of a `select`, or of the `tray`.
 fn choices<M>(f: &Frame<M>, n: i64) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
     add(f, &f.inside(n), -1, &mut out);
@@ -203,9 +220,10 @@ fn add<M>(f: &Frame<M>, level: &Vec<i64>, around: i64, out: &mut Vec<Entry>) {
 
 fn entry<M>(f: &Frame<M>, n: i64, around: i64) -> Entry {
     let is_item = f.kind[n] == std::ui::ITEM;
+    let has_icon = is_item || f.kind[n] == std::ui::TRAY;
     Entry {
-        node: n, id: f.id_of(n), around: around, kind: f.kind[n], title: if is_item { f.text[n].clone() } else { f.label[n].clone() }, icon: if is_item { f.drawing[n] } else { 0 },
-        shortcut: if is_item { shortcut_of(f, n) } else { 0 }, is_checked: f.is_checked[n], is_disabled: f.is_disabled[n], is_linux: f.is_linux,
+        node: n, id: f.id_of(n), around: around, kind: f.kind[n], title: if is_item { f.text[n].clone() } else { f.label[n].clone() }, icon: if has_icon { f.drawing[n] } else { 0 },
+        shortcut: if is_item { shortcut_of(f, n) } else { 0 }, is_checked: is_item && f.is_checked[n], is_disabled: f.is_disabled[n], is_linux: f.is_linux,
     }
 }
 

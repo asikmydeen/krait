@@ -793,7 +793,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push_str(DIRECTORY);
         out.push('\n');
     }
-    if mentions("krait_app_folder") {
+    if mentions("krait_app_") {
         out.push_str(include_str!("../runtime/app.c"));
         out.push('\n');
     }

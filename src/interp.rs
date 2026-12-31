@@ -628,7 +628,7 @@ fn laid_out(v: &Value, layout: Option<&[u8]>) -> Vec<u8> {
 #[cfg(unix)]
 /// Whether `call_extern` or `Interp::input` has an implementation of this C function.
 pub fn knows_extern(symbol: &str) -> bool {
-    symbol.starts_with("krait_input_") || symbol.starts_with("krait_port_") || symbol.starts_with("krait_disk_") || matches!(symbol, "krait_dir_entries" | "krait_app_folder")
+    symbol.starts_with("krait_input_") || symbol.starts_with("krait_port_") || symbol.starts_with("krait_disk_") || matches!(symbol, "krait_dir_entries" | "krait_app_folder" | "krait_app_is_told" | "krait_app_is_bundled")
         || matches!(
             symbol,
             "atan2" | "hypot" | "cbrt" | "exp" | "log" | "log10" | "ceil" | "round" | "trunc" | "fmod" | "copysign" | "fmin" | "fmax" | "atoi"
@@ -660,6 +660,7 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Value> {
     if symbol == "krait_app_folder" {
         return Some(text(Vec::new()));
     }
+    if let "krait_app_is_told" | "krait_app_is_bundled" = symbol { return Some(Value::Bool(symbol == "krait_app_is_told")); }
     if symbol.starts_with("krait_disk_") { return disk::call(symbol, args); }
     if symbol.starts_with("krait_port_") {
         return port::call(symbol, args);

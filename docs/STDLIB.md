@@ -572,6 +572,7 @@ text "saved 1 times"
 | `progress` | | `value`, `max`; needs a `label`. Without a `value` it moves and says "busy" |
 | `tabs` | | `gap`, `padding`; the `tab`s in it are next to each other, or below each other with `flex_direction = "column"` |
 | `tab` | | `selected`, `disabled`, `on_click`; needs a `text` in it or a `label` |
+| `tray` | the name | `icon`, `on_click`, and what a `menu` has in it: the icon of the program beside the clock, [see below](#what-the-system-and-the-program-say-to-each-other) |
 
 All that are in the window have [`class`, `style` and the properties of CSS](SPEC.md#classes-and-properties-of-css), such as `width` and `background`. All have `label`, which is what a screen reader says and what tests find them by, `hidden`, and `tip`, a few words that are shown when the pointer rests there. All but `text` are also
 useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` for keys that it does not take. A `Key` has a
@@ -1083,6 +1084,9 @@ model, give it to the task, and compare it with that in the message.
 | `w.click(name)`, `w.click_nth(name, i)` | clicks the button, tab or checkbox with this name, or that at place `i` of several |
 | `w.choose(name, item)` | chooses an item of the `select` with this name |
 | `w.choose_menu(path)`, `w.open_menu(name, path)` | chooses an item in the menu bar, such as `"File/Recent/a.txt"`, or in the context menu of the element or text with this name |
+| `w.choose_tray(path)`, `w.press_tray()` | the same in the menu of the `tray`; presses its icon |
+| `w.open_files(&what)`, `w.reopen()` | the user opens these paths and links with the program, or starts it again |
+| `w.notifications()`, `w.badge()`, `w.wants_to_quit()` | what the program has told the system: a `Vec<(String, String)>` with the title and the text of each notification, the number on its icon, and whether it wants to end |
 | `w.type_into(name, text)`, `w.submit(name)` | puts a text into an input; presses Enter in it |
 | `w.slide(name, to)` | moves the `slider` with this name to the number that is nearest to `to`, and lets go of it |
 | `w.tip(name) -> String` | the `tip` that is shown when the pointer rests on the element or text with this name, which can be that of one around it, or `""` |
@@ -1128,6 +1132,78 @@ itself needs of that. It works without a window, too.
 |---|---|
 | `std::ui::app::id() -> str` | the `id`, or `""` without `[app]` |
 | `std::ui::app::resource(path: str) -> String` | the path of a file or folder that comes with the program: `resource("covers/a.png")` for `resources = ["assets/covers"]`. In a bundle that is the copy in it, with `krait run`, `build` and `test` the one in the project, and in a page the one beside it. A path that no resource begins with stops the program, and so does one with `..` in it. Whether the file is there is for whoever reads it |
+
+#### What the system and the program say to each other
+
+`std::ui::app` also has what happens outside of the windows. All of it goes through the [`Inbox`](#work-that-takes-time) of the window, so a test sees it too.
+
+```krait
+mod std;
+use std::ui::app;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Player { songs: Vec<String>, is_playing: bool }
+enum Msg { Opened(Vec<String>), Again, Play, Show, Quit }
+
+fn update(p: &mut Player, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Opened(what) => {
+            p.songs.extend(&what);
+            app::badge(inbox, p.songs.len());
+            app::notify(inbox, "Ready to play", what.join(", "));
+        }
+        Msg::Again => {}
+        Msg::Play => { p.is_playing = !p.is_playing; }
+        Msg::Show => { app::to_front(inbox); }
+        Msg::Quit => { app::quit(inbox); }
+    }
+}
+
+fn view(p: &Player) -> Ui<Msg> {
+    ui {
+        for s in &p.songs { text(s) }
+        tray("Player", icon = if p.is_playing { "pause" } else { "play" }) {
+            item(if p.is_playing { "Pause" } else { "Play" }, on_click = Msg::Play)
+            item("Show", on_click = Msg::Show)
+            separator()
+            item("Quit", on_click = Msg::Quit)
+        }
+    }
+}
+
+fn main() {
+    let inbox = Inbox::new<Msg>();
+    app::on_open(&inbox, |what: Vec<String>| -> Msg { Msg::Opened(what) });
+    app::on_reopen(&inbox, || -> Msg { Msg::Again });
+    std::ui::run_with("Player", Player { songs: Vec::new(), is_playing: false }, inbox, update, view);
+}
+```
+
+| Function of `std::ui::app` | Meaning |
+|---|---|
+| `on_open(&inbox, what: fn(Vec<String>) -> M)` | `update` gets this message when the user opens files with the program, or a link with one of its `schemes`: whole paths, and links as they are. Also for those that it was started with |
+| `on_reopen(&inbox, message: fn() -> M)` | when the user starts the program again while it runs, with its icon in the Dock or in the menu of the desktop, or presses one of its notifications |
+| `notify(&inbox, title: str, text: str) -> bool` | shows a notification. `false` where there is none, and before the window is open |
+| `badge(&inbox, n: i64) -> bool` | puts a number on the icon of the program, or takes it away for 0. `false` where there is none |
+| `to_front(&inbox)` | brings the main window to the front, also out of the Dock |
+| `quit(&inbox)` | ends the program as Quit in its menu does. `run_guarded` can still say no |
+| `is_bundled() -> bool` | whether it runs from where `krait bundle` puts it |
+
+- **`on_open` and `on_reopen`** come before `run_with`. What the program is started with counts on both systems: links, and the paths of what is there. Other arguments,
+  such as `--loud` or a file that is missing, are only in [`arg`](#os-files-process).
+- **"Open with", links and notifications need a bundle on macOS**: there the system knows a program by it. Without one `notify` gives `false`. The first
+  notification asks the user, and after a no `notify` still gives `true`: what is shown is up to the system.
+- **`tray`** is an element of `view`, so its menu always says what the model does. It has a menu for each press, or with `on_click` only for the right button. One program has one.
+  On Linux it is a `StatusNotifierItem`, which KDE, XFCE, Cinnamon and Ubuntu show, and GNOME with an extension. Where nobody shows it, nothing happens.
+- **On Linux** `badge` is always `false`: no desktop says whether it shows one. `to_front` is a wish, too, and most desktops grant it only right after the user did something.
+  The windows have the `id` as their Wayland `app_id` and as `WM_CLASS`, so the desktop finds the icon.
+- **A second start on Linux**: a program from a bundle that has `on_open` or `on_reopen` runs once for each user, as on macOS. The second one gives the first one what it was started
+  with, over D-Bus (`org.freedesktop.Application`), and ends with status 0 before it opens a window. What stands before `run_with` has run then, so do nothing there
+  that a second program must not do. If the first one does not answer within 5 seconds, or there is no D-Bus, the second one opens its own window. A
+  program that is not in a bundle, as with `krait run`, always opens its own.
+- **In a page** `notify` asks the user the first time and gives `false` after a no, without `https`, and where the browser has none. `badge` works where the browser has it, for pages
+  that the user has installed. The others are an error of the compiler there.
 
 ## `std::path`
 

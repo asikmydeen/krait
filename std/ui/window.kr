@@ -76,6 +76,13 @@ extern fn krait_win_noted(i: i64) -> i64;
 extern fn krait_win_entry(node: i64, id: i64, around: i64, kind: i64, state: i64, key: i64, held: i64, title: str);
 extern fn krait_win_entry_icon(icon: i64);
 extern fn krait_win_bar();
+extern fn krait_win_tray(node: i64, id: i64, name: str, icon: i64, is_pressed: bool);
+extern fn krait_win_no_tray();
+extern fn krait_win_known_as(id: str, is_bundled: bool, opens: bool, reopens: bool, given: str);
+extern fn krait_win_notify(title: str, text: str) -> bool;
+extern fn krait_win_badge(n: i64) -> bool;
+extern fn krait_win_to_front();
+extern fn krait_win_quit();
 extern fn krait_win_pop(checked: i64, x: i64, y: i64, w: i64, size: i64, is_select: bool);
 extern fn krait_win_line(x0: i64, y0: i64, x1: i64, y1: i64, width: i64, color: i64);
 extern fn krait_win_paste() -> String;
@@ -140,6 +147,9 @@ const CARRY: i64 = 24;
 const DROP: i64 = 25;
 /// A finger went down. The system waits for `krait_win_finger` to know whether moving it scrolls.
 const FINGER: i64 = 40;
+/// Files and links that the user opens with the program, and the program itself once more.
+const OPEN: i64 = 26;
+const REOPEN: i64 = 27;
 
 /// The Insert key, which `KeyCode` does not have.
 const INSERT: i64 = 14;
@@ -270,6 +280,8 @@ struct App<S, M> {
     count: i64,
     /// What the system has in the menu bar for the program.
     menus: String,
+    /// The same for the `tray`.
+    tray: String,
     /// Whether the program has an item for `cmd+a` in there.
     has_own_all: bool,
     /// Whether a task waits until a `tip` is due, and whether it is done with that.
@@ -297,11 +309,18 @@ fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mu
     let glass = std::ui::glass_number(&options.glass);
     krait_win_options(options.least_width, options.least_height, glass, options.has_title_bar);
     krait_win_fonts(std::ui::fonts::table());
+    let what = if let Maybe::Yes(_) = inbox.ties.opens.get() { std::ui::app::given() } else { Vec::new() };
+    let id = std::ui::app::id();
+    krait_win_known_as(id, std::ui::app::is_bundled(), is_there(&inbox.ties.opens.get()), is_there(&inbox.ties.reopens.get()), std::ui::drop::listed(&what));
     krait_win_open(options.title, max(options.width, 1), max(options.height, 1));
     inbox.call.set(|| { krait_win_call(); });
+    inbox.ties.notify.set(|title: String, text: String| -> bool { krait_win_notify(title, text) });
+    inbox.ties.badge.set(|n: i64| -> bool { krait_win_badge(n) });
+    inbox.ties.act.set(|what: i64| { if what == std::ui::app::QUIT { krait_win_quit(); } else { krait_win_to_front(); } });
+    if what.len() > 0 { std::ui::app::opened(&inbox, what); }
     let mut a = App<S, M> {
         model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, before_quit: before_quit, pane: new_pane(0, options.title, glass > 0, options.has_title_bar), others: Vec::new(), front: 0,
-        asked: Vec::new(), numbers: Vec::new(), count: 0, menus: str_from(""), has_own_all: false, waits_for_tip: false, tip_bell: std::task::Shared::new(false),
+        asked: Vec::new(), numbers: Vec::new(), count: 0, menus: str_from(""), tray: str_from(""), has_own_all: false, waits_for_tip: false, tip_bell: std::task::Shared::new(false),
     };
     a.frame.boxes.is_measured = true;
     a.frame.is_timed = true;
@@ -327,6 +346,8 @@ fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mu
     }
 }
 
+fn is_there<T>(x: &Maybe<T>) -> bool { if let Maybe::Yes(_) = x { true } else { false } }
+
 fn system() -> i64 { (if krait_win_dark() { std::ui::style::DARK } else { 0 }) + (if krait_win_calm() { std::ui::style::LESS_MOTION } else { 0 }) }
 
 impl<S, M> App<S, M> {
@@ -334,6 +355,8 @@ impl<S, M> App<S, M> {
 
     /// Handles an event of any window, and returns false when it ends the program.
     fn come(&mut self, kind: i64) -> bool {
+        if kind == OPEN { std::ui::app::opened(&self.inbox, std::ui::drop::paths(krait_win_event_text())); return true; }
+        if kind == REOPEN { std::ui::app::reopened(&self.inbox); return true; }
         let number = krait_win_event_window();
         // Its window can be gone. Whoever waits for an answer gets one all the same.
         if !self.turn_to(number) {
@@ -1344,13 +1367,32 @@ impl<S, M> App<S, M> {
         if !self.frame.has_menus { return; }
         let all = std::ui::menu::bar(&self.frame);
         self.has_own_all = std::ui::menu::among(&all, SELECT_ALL) >= 0;
-        let mut said = std::ui::menu::written(&all);
-        for e in &all { str_push(said, format(" {}", [int_to_str(e.id)])); }
-        if said == self.menus { return; }
+        let said = numbered(&all);
+        if said == self.menus { self.hand_tray(); return; }
         self.menus = said;
         hand_entries(&all);
         krait_win_window(0);
         krait_win_bar();
+        krait_win_window(self.pane.number);
+        self.hand_tray();
+    }
+
+    /// The same for the `tray`, which can also be gone.
+    fn hand_tray(&mut self) {
+        let n = std::ui::menu::tray(&self.frame);
+        if n < 0 {
+            if self.tray != "" { self.tray = str_from(""); krait_win_no_tray(); }
+            return;
+        }
+        let all = std::ui::menu::choices(&self.frame, n);
+        let own = std::ui::menu::entry(&self.frame, n, -1);
+        let mut said = format("{} {} {}\n", [std::ui::menu::line(&own), int_to_str(own.id), str_from(if self.frame.is_checked[n] { "pressed" } else { "" })]);
+        str_push(said, numbered(&all));
+        if said == self.tray { return; }
+        self.tray = said;
+        krait_win_window(0);
+        hand_entries(&all);
+        krait_win_tray(n, own.id, own.title, own.icon - 1, self.frame.is_checked[n]);
         krait_win_window(self.pane.number);
     }
 
@@ -2430,6 +2472,13 @@ impl<S, M> App<S, M> {
             krait_win_fill(t[0], t[1], t[2], t[3], if is_used { 0x64748bcc } else { 0x94a3b899 }, 0.0);
         }
     }
+}
+
+/// All that the system knows of a menu.
+fn numbered(all: &Vec<std::ui::menu::Entry>) -> String {
+    let mut said = std::ui::menu::written(all);
+    for e in all { str_push(said, format(" {}", [int_to_str(e.id)])); }
+    said
 }
 
 /// Hands the lines of a menu to the system, for what is called next.

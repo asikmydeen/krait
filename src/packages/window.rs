@@ -6,7 +6,7 @@ use crate::ui::files::File;
 use std::path::Path;
 
 /// The first one includes the others, by these names.
-const MAC: [(&str, &str); 12] = [
+const MAC: [(&str, &str); 13] = [
     ("window.m", include_str!("../../runtime/window.m")),
     ("window/shared.h", include_str!("../../runtime/window/shared.h")),
     ("window/events.c", include_str!("../../runtime/window/events.c")),
@@ -19,9 +19,10 @@ const MAC: [(&str, &str); 12] = [
     ("window/remake.c", include_str!("../../runtime/window/remake.c")),
     ("window/system.m", include_str!("../../runtime/window/system.m")),
     ("window/drop.c", include_str!("../../runtime/window/drop.c")),
+    ("window/told.c", include_str!("../../runtime/window/told.c")),
 ];
 /// The same for Linux.
-const LINUX: [(&str, &str); 20] = [
+const LINUX: [(&str, &str); 22] = [
     ("window/linux.c", include_str!("../../runtime/window/linux.c")),
     ("window/shared.h", include_str!("../../runtime/window/shared.h")),
     ("window/events.c", include_str!("../../runtime/window/events.c")),
@@ -34,6 +35,8 @@ const LINUX: [(&str, &str); 20] = [
     ("window/vulkan.c", include_str!("../../runtime/window/vulkan.c")),
     ("window/remake.c", include_str!("../../runtime/window/remake.c")),
     ("window/drop.c", include_str!("../../runtime/window/drop.c")),
+    ("window/told.c", include_str!("../../runtime/window/told.c")),
+    ("window/session.c", include_str!("../../runtime/window/session.c")),
     ("window/carry.c", include_str!("../../runtime/window/carry.c")),
     ("window/pango.c", include_str!("../../runtime/window/pango.c")),
     ("window/desktop.c", include_str!("../../runtime/window/desktop.c")),

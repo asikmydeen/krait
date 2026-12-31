@@ -1,0 +1,18 @@
+// Where a `tray` cannot stand, and what it does not have.
+mod std;
+use std::ui::Ui;
+
+enum Msg { A }
+
+fn view(on: bool) -> Ui<Msg> {
+    ui {
+        column { tray("a") { item("a") } }
+        menu("b") { tray("b") { item("b") } }
+        window("c") { if on { tray("c") { item("c") } } }
+        tray("d") { text("d") }
+        tray("e", shortcut = "cmd+e", tip = "e") { item("e") }
+        tray("f", icon = "no such icon") { item("f") }
+    }
+}
+
+fn main() {}

@@ -208,7 +208,7 @@ X_OPEN("libxcb-present.so.0", X_PRESENT)
 
 #define X_NAMES(X) \
     X(WM_PROTOCOLS) X(WM_DELETE_WINDOW) X(WM_CLASS) X(WM_NAME) X(WM_HINTS) X(WM_NORMAL_HINTS) X(WM_CLIENT_MACHINE) X(WM_CLIENT_LEADER) X(_NET_WM_USER_TIME) X(WM_TRANSIENT_FOR) X(UTF8_STRING) X(MANAGER) X(RESOURCE_MANAGER) \
-    X(_NET_WM_NAME) X(_NET_WM_ICON_NAME) X(_NET_WM_PID) X(_NET_WM_PING) X(_NET_WM_SYNC_REQUEST) X(_NET_WM_SYNC_REQUEST_COUNTER) X(_NET_WM_MOVERESIZE) X(_NET_SUPPORTED) X(_NET_WORKAREA) X(_NET_WM_OPAQUE_REGION) \
+    X(_NET_WM_NAME) X(_NET_WM_ICON_NAME) X(_NET_WM_PID) X(_NET_WM_PING) X(_NET_WM_SYNC_REQUEST) X(_NET_WM_SYNC_REQUEST_COUNTER) X(_NET_WM_MOVERESIZE) X(_NET_SUPPORTED) X(_NET_WORKAREA) X(_NET_ACTIVE_WINDOW) X(_NET_WM_OPAQUE_REGION) \
     X(_NET_WM_STATE) X(_NET_WM_STATE_MAXIMIZED_VERT) X(_NET_WM_STATE_MAXIMIZED_HORZ) X(_NET_WM_STATE_FULLSCREEN) X(_NET_WM_STATE_HIDDEN) \
     X(_NET_WM_WINDOW_TYPE) X(_NET_WM_WINDOW_TYPE_NORMAL) X(_NET_WM_WINDOW_TYPE_DROPDOWN_MENU) X(_NET_WM_WINDOW_TYPE_POPUP_MENU) X(_NET_WM_WINDOW_TYPE_COMBO) \
     X(_NET_STARTUP_ID) X(_NET_STARTUP_INFO) X(_NET_STARTUP_INFO_BEGIN) X(_GTK_FRAME_EXTENTS) X(_GTK_SHOW_WINDOW_MENU) X(_GTK_EDGE_CONSTRAINTS) X(_MOTIF_WM_HINTS) X(_KDE_NET_WM_BLUR_BEHIND_REGION) \
@@ -1793,6 +1793,15 @@ static void x_title(void) {
     const x_id names[] = { ATOM(WM_NAME), ATOM(_NET_WM_NAME), ATOM(_NET_WM_ICON_NAME) };
     for (int i = 0; i < 3; i++) x_put_text(x_own()->window, names[i], ATOM(UTF8_STRING), ds_own()->title);
 }
+/* 2: the user wants it. A desktop looks closer at what a program wants by itself. */
+static void x_front(const char* token) {
+    const char* time = token ? strstr(token, "_TIME") : NULL;
+    x_event m = { .message = { .type = X_MESSAGE, .window = x_own()->window, .kind = ATOM(_NET_ACTIVE_WINDOW), .format = 32 } };
+    m.message.data.l[0] = 2;
+    m.message.data.l[1] = time ? (long)strtoul(time + 5, NULL, 10) : (long)x.time;
+    xl.XSendEvent(x.display, x.root, 0, ON_CHILDREN, &m);
+    xl.XFlush(x.display);
+}
 static void x_open_window(void) {
     int w = (int)lround(x_own()->free_w * x.scale), h = (int)lround((x_own()->free_h + ds_above()) * x.scale);
     bool blends = x_own()->can_blend;
@@ -1809,7 +1818,7 @@ static void x_open_window(void) {
 
     char host[256] = "", class[600];
     gethostname(host, sizeof host - 1);
-    const char* name = program_invocation_short_name;
+    const char* name = ds_app_id();
     int n = snprintf(class, sizeof class, "%.250s%c%.250s", name, 0, name);
     xl.XChangeProperty(d, x_own()->window, ATOM(WM_CLASS), X_STRING, 8, 0, class, n + 1);
     x_title();
@@ -1950,5 +1959,5 @@ static const ds_system x_system = {
     .open = x_open, .close = x_close, .title = x_title, .open_gpu = x_open_gpu, .file = x_file, .before_poll = x_before_poll,
     .frame = x_frame, .shows = x_shows, .shown = x_shown, .is_in_frame = x_is_in_frame, .resize = x_resize, .place = x_is_at,
     .pixels = x_pixels, .put = x_put, .pop = x_pop, .unpop = x_unpop, .act = x_act, .cursor = x_cursor,
-    .copy = x_copy, .paste = x_paste, .has_text = x_has_text, .takes = x_takes,
+    .copy = x_copy, .paste = x_paste, .has_text = x_has_text, .takes = x_takes, .front = x_front,
 };
