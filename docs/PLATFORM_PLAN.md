@@ -434,7 +434,7 @@ Done when: a file made by the test plays into a file, not the speaker, and its f
 
 Afterglow leaves out most of `macos/playback.m` (630 lines).
 
-**Built.** Steps 1, 2, 3 and 5: the package [`audio`](../registry/audio/0.1.0/README.md), for macOS and Linux, and `dsp`. `media` of step 4 is a package of its own. What differs:
+**Built.** Steps 1, 2, 3 and 5: the package [`audio`](../registry/audio/0.1.0/README.md), for macOS and Linux, and `dsp`. Step 4 is the package [`media`](../registry/media/0.1.0/README.md): title, artist, album, length, cover, position and rate, and the commands play, pause, toggle, stop, next, previous and seek through a `Port`; Now Playing on macOS, and MPRIS through libdbus on Linux, tested with a private bus and `playerctl`. Nobody has pressed a real media key yet. What differs:
 
 - The queue, the change of rate and speed, fading and the ring are one C file for both systems, not nodes of `AVAudioEngine`. So files with different rates follow each other without a gap
   too, and both systems give the same samples. The engine only plays what the ring has.
