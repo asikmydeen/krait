@@ -8,6 +8,7 @@
 #include "vulkan.c"
 #include "remake.c"
 #include "drop.c"
+#include "fonts.c"
 #include "pango.c"
 #include "canvas.c"
 #include "desktop.c"

@@ -59,6 +59,7 @@ fn moving(m: &i64) -> Ui<i64> {
         text("ping", class = "animate-ping duration-300", style = style("transition-opacity"), transition_delay = "0.1s")
         text("near", class = "appears")
         text("far", class = "appears far", scale = 0.5)
+        text("named", class = "in-inter")
     }
 }
 

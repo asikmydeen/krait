@@ -1,3 +1,4 @@
+note: own.css:36: no `@font-face` has the font `Inter Display`, so this is another one; name its file: `@font-face { font-family: "Inter Display"; src: url("fonts/InterDisplay.ttf") }`
 column 0 0 800 170
   row 32 32 736 74
     input "New task" 32 52 654 34
@@ -49,6 +50,7 @@ text "glass" background-color: #0000001a; backdrop-filter: blur(12px) saturate(1
 text "ping" transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1) 0.1s; animation: 1s cubic-bezier(0, 0, 0.2, 1) 0s infinite normal none running @0
 text "near" animation: 0.4s cubic-bezier(0, 0, 0.58, 1) 0s 1 normal both running @1
 text "far" scale: 0.5 0.5; animation: 0.4s cubic-bezier(0, 0, 0.58, 1) 0s 1 normal both running @2
+text "named" font-weight: 600; font-family: serif
 border-radius: 4px; box-shadow: 0px 2px 4px 0px #ff0000; translate: 0px -2px; transition: translate 0.2s cubic-bezier(0, 0, 0.58, 1) 0s, box-shadow 0.2s cubic-bezier(0.25, 0.1, 0.25, 1) 0s
 #000000 border-color: #0f172a; opacity: 0.315; transform: scale(1.685094, 1.685094); transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1) 0.1s; animation: 1s cubic-bezier(0, 0, 0.2, 1) 0s infinite normal none running @0
 #af0000 border-color: #0f172a; opacity: 0.685; translate: 0px 6.21875px; animation: 0.4s cubic-bezier(0, 0, 0.58, 1) 0s 1 normal both running @1

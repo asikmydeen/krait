@@ -1,0 +1,18 @@
+/* `make.py` makes the files. Those that no element uses are not looked for. */
+@font-face { font-family: Plain; src: url(files/Plain.ttf) format("truetype"); font-display: swap }
+@font-face { font-family: "Pair"; src: url("files/none.woff2") format("woff2"), url("files/Pair-Regular.ttf") }
+@font-face { font-family: "Pair"; src: url("files/Pair-Bold.ttf"); font-weight: bold }
+@font-face { font-family: "Pair"; src: url("files/Pair-Italic.ttf"); font-style: italic }
+@font-face { font-family: 'Vary'; src: url('files/Vary.ttf'); font-weight: 100 900; font-style: normal }
+@font-face { font-family: Unused; src: url("files/not-there.ttf") }
+
+:root { --font-plain: plain, sans-serif }
+.plain { font-family: var(--font-plain) }
+.pair { font-family: Pair, serif }
+.vary { font-family: "Vary", monospace }
+.both { font-family: Vary, Plain }
+.thin { font-weight: 100 }
+.medium { font-weight: 550 }
+.bold { font-weight: 700 }
+.black { font-weight: 900 }
+.italic { font-style: italic }

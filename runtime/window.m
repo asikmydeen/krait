@@ -1140,6 +1140,14 @@ static CGContextRef kw_context(void* pixels, int w, int h, bool has_color) {
     return c;
 }
 
+/* A font that is made bolder than its file has a matrix that is so much larger, which nobody sees. So it is another font than the one it comes from. */
+static const double KW_BOLDER = 1.00001;
+/* How thick the line around its letters is for that, as Skia has it. */
+static double kw_bolder(CTFontRef font) {
+    if (CTFontGetMatrix(font).a < (1 + KW_BOLDER) / 2) return 0;
+    double size = CTFontGetSize(font), part = (fmin(fmax(size, 9), 36) - 9) / 27;
+    return size * (1 / 24.0 + part * (1 / 32.0 - 1 / 24.0));
+}
 /* A font is the address of a CTFont, which `kw_draw_line` keeps alive. */
 static sys_bitmap sys_glyph(uint64_t font_number, uint32_t glyph, double scale, int quarter) {
     CTFontRef font = (CTFontRef)(uintptr_t)font_number;
@@ -1147,7 +1155,8 @@ static sys_bitmap sys_glyph(uint64_t font_number, uint32_t glyph, double scale, 
     sys_bitmap b = { .has_color = CTFontGetSymbolicTraits(font) & kCTFontTraitColorGlyphs };
     CGRect r = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, &g, NULL, 1);
     if (!(r.size.width > 0 && r.size.height > 0)) return b;
-    double off = quarter / 4.0;
+    double off = quarter / 4.0, bolder = kw_bolder(font);
+    if (bolder > 0) r = CGRectInset(r, -bolder, -bolder);
     int left = (int)floor(r.origin.x * scale + off) - 1, right = (int)ceil(CGRectGetMaxX(r) * scale + off) + 1;
     int low = (int)floor(r.origin.y * scale) - 1, high = (int)ceil(CGRectGetMaxY(r) * scale) + 1;
     b.x = left; b.y = -high; b.w = right - left; b.h = high - low;
@@ -1164,6 +1173,7 @@ static sys_bitmap sys_glyph(uint64_t font_number, uint32_t glyph, double scale, 
         CGContextTranslateCTM(c, off - left, -low);
         CGContextScaleCTM(c, scale, scale);
         CGPoint zero = CGPointZero;
+        if (bolder > 0) { CGContextSetTextDrawingMode(c, kCGTextFillStroke); CGContextSetLineWidth(c, bolder); CGContextSetLineJoin(c, kCGLineJoinMiter); }
         CTFontDrawGlyphs(font, &g, &zero, 1, c);
         CGContextRelease(c);
     }
@@ -1189,10 +1199,52 @@ typedef struct { int64_t size, weight, italic, family, spacing, white_space; } k
 static NSMutableDictionary<NSString*, id>* kw_fonts;
 static NSMutableDictionary<NSData*, KWText*>* kw_texts;
 
+#include "window/fonts.c"
+
+static CTFontRef kw_font_of(kw_font f);
+/* What the system needs to know of a face, with its places on the axes. */
+static CTFontDescriptorRef kw_describe(fn_choice c) {
+    if (!c.face->sys) {
+        NSData* data = [NSData dataWithBytesNoCopy:(void*)c.face->bytes length:(NSUInteger)c.face->size freeWhenDone:NO];
+        c.face->sys = (void*)CTFontManagerCreateFontDescriptorFromData((__bridge CFDataRef)data);
+        if (!c.face->sys) { fprintf(stderr, "error: the window cannot use a font of the program, which this system does not know\n"); exit(2); }
+    }
+    /* As numbers: `@('wght')` would be one letter. */
+    const uint32_t weight = 'wght', optical = 'opsz', italic = 'ital';
+    NSMutableDictionary* at = [NSMutableDictionary new];
+    if (c.weight >= 0) at[@(weight)] = @(c.weight);
+    if (c.size >= 0) at[@(optical)] = @(c.size);
+    if (c.italic >= 0) at[@(italic)] = @(c.italic);
+    if (!at.count) return (CTFontDescriptorRef)CFRetain(c.face->sys);
+    return CTFontDescriptorCreateCopyWithAttributes(c.face->sys, (__bridge CFDictionaryRef)@{ (id)kCTFontVariationAttribute : at });
+}
+/* A font of the program. For signs that it does not have the next ones of the stack are asked, and then that of the system. */
+static CTFontRef kw_own_font(const fn_part* stack, kw_font f) {
+    double size = (double)f.size / 64;
+    fn_choice c = fn_choose(fn_members[stack->first], f.weight, f.italic, size);
+    NSMutableArray* others = [NSMutableArray new];
+    for (size_t i = 1; i < stack->count; i++) [others addObject:(__bridge_transfer id)kw_describe(fn_choose(fn_members[stack->first + i], f.weight, f.italic, size))];
+    kw_font system = f;
+    system.family = stack->generic;
+    [others addObject:(__bridge_transfer id)CTFontCopyFontDescriptor(kw_font_of(system))];
+    CTFontDescriptorRef plain = kw_describe(c), whole = CTFontDescriptorCreateCopyWithAttributes(plain, (__bridge CFDictionaryRef)@{ (id)kCTFontCascadeListAttribute : others });
+    CGAffineTransform how = CGAffineTransformMake(c.is_bold ? KW_BOLDER : 1, 0, c.leans ? 0.25 : 0, 1, 0, 0);
+    CTFontRef font = CTFontCreateWithFontDescriptor(whole, size, c.is_bold || c.leans ? &how : NULL);
+    CFRelease(plain);
+    CFRelease(whole);
+    return font;
+}
+
 static CTFontRef kw_font_of(kw_font f) {
     NSString* key = [NSString stringWithFormat:@"%lld %lld %lld %lld", f.size, f.weight, f.italic, f.family];
     id known = kw_fonts[key];
     if (known) return (__bridge CTFontRef)known;
+    const fn_part* stack = fn_stack_of(f.family);
+    if (stack) {
+        id own = (__bridge_transfer id)kw_own_font(stack, f);
+        kw_fonts[key] = own;
+        return (__bridge CTFontRef)own;
+    }
     static const double weights[] = { -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62 };
     int64_t w = f.weight < 100 ? 100 : f.weight > 900 ? 900 : f.weight;
     double weight = weights[(w + 50) / 100 - 1], size = (double)f.size / 64;

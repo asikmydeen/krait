@@ -33,3 +33,33 @@ error[E_UI_STYLE]: no CSS has a class `nothing-like-it`
    |
 12 |         text("e", class = "p-4 nothing-like-it")
    |                           ^
+error[E_UI_STYLE]: the font `Web` cannot be used: `web.woff2` is a WOFF file, which only browsers read; take the font as TTF or OTF, or make that of it: `pip install fonttools brotli`, `python3 -c "from fontTools.ttLib import TTFont; f = TTFont('web.woff2'); f.flavor = None; f.save('web.ttf')"` (own.css:25)
+  --> wrong.kr:13:27
+   |
+13 |         text("g", class = "in-web")
+   |                           ^
+error[E_UI_STYLE]: the font `Gone` cannot be used: there is no file `fonts/gone.ttf`, as seen from the CSS (own.css:26)
+  --> wrong.kr:14:27
+   |
+14 |         text("g", class = "in-gone")
+   |                           ^
+error[E_UI_STYLE]: the font `Odd` cannot be used: `own.css` is no font; it has to be a TTF or OTF file (own.css:27)
+  --> wrong.kr:15:27
+   |
+15 |         text("g", class = "in-odd")
+   |                           ^
+error[E_UI_STYLE]: the font `Some` cannot be used: `unicode-range`: this is not supported; take the font in one file with all its signs (own.css:28)
+  --> wrong.kr:16:27
+   |
+16 |         text("g", class = "in-some")
+   |                           ^
+error[E_UI_STYLE]: the font `Local` cannot be used: its `src` names no file; write `src: url("fonts/Inter.ttf")`, with the path as seen from the CSS (own.css:29)
+  --> wrong.kr:17:27
+   |
+17 |         text("g", class = "in-local")
+   |                           ^
+error[E_UI_STYLE]: the class `in-none` cannot be used: `font-family`: it needs `sans-serif`, `serif` or `monospace` in it, or a font that an `@font-face` names (own.css:35)
+  --> wrong.kr:18:27
+   |
+18 |         text("g", class = "in-none")
+   |                           ^

@@ -324,6 +324,7 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
   `web_ui.js` decides that itself, by a bit of the state of each element.
 - A `canvas`: `ui.rs` turns the colors in calls on a `Canvas` into numbers (`PAINTS` says which arguments they are). A new call is a number in `canvas.kr` with its place in `COUNTS`, `name_of` and `written`, the same in `runtime/window/canvas.c` and in
   `runtime/web_canvas.js`, and a line in the scenes of `tests/ui/picture_compare.py`.
+- Fonts: `css.rs` reads `@font-face`, `style.rs` finds the names of a `font-family`, `fonts.rs` gives them numbers, and `files.rs` has the bytes. `runtime/window/fonts.c` reads the table that `fonts.rs` writes.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
   `is_pure_builtin` knows it.

@@ -23,6 +23,8 @@ pub struct Looks {
     pub images: Vec<String>,
     /// Whether anything in it wants to know about keys.
     pub has_keys: bool,
+    /// The fonts that it needs first: where they are, and whether each is an OpenType font.
+    pub fonts: Vec<(String, bool)>,
     /// Whether it draws in a `canvas`, which needs `runtime/web_canvas.js`.
     pub has_canvas: bool,
 }
@@ -79,7 +81,7 @@ pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Resu
     put(&folder.join("app.js"), script.as_bytes())?;
     put(&folder.join("app.css"), css.as_bytes())?;
     // The last one, because it names the others.
-    put(&folder.join("index.html"), page(title, &mark(css.as_bytes()), &wasm, &mark(script.as_bytes())).as_bytes())
+    put(&folder.join("index.html"), page(title, &mark(css.as_bytes()), &wasm, &mark(script.as_bytes()), &looks.fonts).as_bytes())
 }
 
 /// Files are asked for with a mark of what is in them, `app.js?v=...`. So no cache gives a file of another build,
@@ -113,11 +115,13 @@ fn put(to: &Path, data: &[u8]) -> Result<(), String> {
     }).map_err(|e| format!("cannot write {}: {}", to.display(), e))
 }
 
-fn page(title: &str, css: &str, wasm: &str, script: &str) -> String {
+fn page(title: &str, css: &str, wasm: &str, script: &str, fonts: &[(String, bool)]) -> String {
+    // The browser asks for a font once there is a text in it, which is after all the rest.
+    let fonts: String = fonts.iter().map(|(at, is_open)| format!("<link rel=\"preload\" href=\"{}\" as=\"font\" type=\"font/{}\" crossorigin>\n", at, if *is_open { "otf" } else { "ttf" })).collect();
     let title = title.replace('&', "&amp;").replace('<', "&lt;");
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width\">\n<title>{title}</title>\n<link rel=\"stylesheet\" href=\"app.css?v={css}\">\n\
-         <link rel=\"preload\" href=\"app.wasm?v={wasm}\" as=\"fetch\" type=\"application/wasm\" crossorigin>\n<script type=\"module\" src=\"app.js?v={script}\"></script>\n<div id=\"app\"></div>\n"
+         <link rel=\"preload\" href=\"app.wasm?v={wasm}\" as=\"fetch\" type=\"application/wasm\" crossorigin>\n{fonts}<script type=\"module\" src=\"app.js?v={script}\"></script>\n<div id=\"app\"></div>\n"
     )
 }
 

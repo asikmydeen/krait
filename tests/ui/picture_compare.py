@@ -4,7 +4,8 @@
 Both get the same CSS and the same boxes, which are all `absolute`. For each scene it says how many pixels differ,
 and with `--keep FOLDER` it leaves the two pictures there, and one with both and what differs, which
 is brighter. It needs Pillow, numpy and a screen. `canvas` is what programs draw by themselves, against plain JavaScript that
-draws the same, and with WASI_SDK_PATH `canvas-page` is the page of that program.
+draws the same, and with WASI_SDK_PATH `canvas-page` is the page of that program. `fonts` and `canvas-text` are texts in fonts that
+the program has with it, which a script makes.
 
 usage: python3 tests/ui/picture_compare.py [SCENE...] [--keep FOLDER] [--krait FILE] [--browser FILE] [--std FOLDER]
 """
@@ -29,7 +30,7 @@ WIDE, HIGH = 900, 640
 def grid(all, size=(140, 100), gap=10):
     """One box for each of these, line by line."""
     n = (WIDE - gap) // (size[0] + gap)
-    return [("left: %dpx; top: %dpx; width: %dpx; height: %dpx; %s" % (gap + i % n * (size[0] + gap), gap + i // n * (size[1] + gap), size[0], size[1], css), []) for i, css in enumerate(CANVASES)]
+    return [("left: %dpx; top: %dpx; width: %dpx; height: %dpx; %s" % (gap + i % n * (size[0] + gap), gap + i // n * (size[1] + gap), size[0], size[1], css), []) for i, css in enumerate(all)]
 
 
 def grid_of(all, size=(140, 100)):
@@ -132,16 +133,48 @@ CANVASES = [
         g.save(); C(20,20,60,50,0); o(50,45,40,"#0ea5e9"); g.save(); C(40,30,100,20,0); R(0,0,200,150,"#facc15"); g.restore(); o(20,20,15,"red"); g.restore(); o(100,20,10,"red"); g.save(); C(110,40,70,60,20); R(100,30,100,100,"#16a34a"); R(100,60,100,10,"white"); g.restore(); g.save(); g.translate(55,110); g.rotate(25*Math.PI/180); C(-30,-15,60,30,0); R(-100,-100,200,200,"#6d28d9"); o(-30,-15,14,"white"); g.restore(); R(100,130,80,8,"black")
         g.save(); C(150,100,45,30,15); C(160,90,45,30,12); R(0,0,200,150,"#be185d"); g.restore()"""),
 ]
+CANVAS_TEXT = ("""c.text("Hamburg 0123", 10, 30, "#0f172a"); c.align(std::ui::Align::Center); c.text("in the middle", 100, 55, "#be123c"); c.align(std::ui::Align::Right); c.font(12, 700); c.text("to the right", 190, 75, "#1d4ed8"); c.align(std::ui::Align::Left);
+        c.save(); c.translate(20, 130); c.rotate(-20); c.font(20, 400); c.text("turned", 0, 0, "#15803d"); c.restore(); c.save(); c.translate(120, 130); c.scale(2, 1); c.font(14, 400); c.text("wide", 0, 0, "#000000"); c.restore(); c.save(); c.scale(2, 2); c.font(8, 400); c.text("twice", 60, 50, "#7c2d12"); c.restore();""",
+    """const T=(s,w,t,x,y,c)=>{g.font=`${w} ${s}px T`;g.fillStyle=c;g.fillText(t,x,y)}; T(16,400,"Hamburg 0123",10,30,"#0f172a"); g.textAlign="center"; T(16,400,"in the middle",100,55,"#be123c"); g.textAlign="right"; T(12,700,"to the right",190,75,"#1d4ed8"); g.textAlign="left"
+        g.save(); g.translate(20,130); g.rotate(-20*Math.PI/180); T(20,400,"turned",0,0,"#15803d"); g.restore(); g.save(); g.translate(120,130); g.scale(2,1); T(14,400,"wide",0,0,"#000000"); g.restore(); g.save(); g.scale(2,2); T(8,400,"twice",60,50,"#7c2d12"); g.restore()""")
 
 
-def canvases_in_browser(to, tmp, args):
+# Lines of text in the fonts of `window/fonts/make.py`: CSS, and what is in them.
+LINES = [(css, text) for css in (
+    "font-family: Plain, sans-serif", "font-family: Pair, serif", "font-family: Pair, serif; font-weight: 550", "font-family: Pair, serif; font-weight: 700", "font-family: Pair, serif; font-style: italic",
+    "font-family: Vary, serif; font-weight: 100", "font-family: Vary, serif", "font-family: Vary, serif; font-weight: 640", "font-family: Vary, serif; font-weight: 900", "font-family: Vary, serif; letter-spacing: 1.5px")
+    for text in ("The quick brown fox 0123", "jumps over (the) lazy dog!")]
+
+
+def with_fonts(tmp, *names):
+    """Makes the fonts in a folder of the scene. The CSS of three families, or of one that is `T`."""
+    subprocess.run([sys.executable, "-B", os.path.join(HERE, "window", "fonts", "make.py"), "make", os.path.join(tmp, "files")], check=True)
+    face = '@font-face { font-family: %s; src: url("files/%s.ttf"); font-weight: %s; font-style: %s }\n'
+    if names:
+        return face % ("T", "Pair-Regular", 400, "normal") + face % ("T", "Pair-Bold", 700, "normal")
+    return "".join(face % f for f in (("Plain", "Plain", 400, "normal"), ("Pair", "Pair-Regular", 400, "normal"), ("Pair", "Pair-Bold", 700, "normal"), ("Pair", "Pair-Italic", 400, "italic"), ("Vary", "Vary", "100 900", "normal")))
+
+
+def font_scene(name, ours, theirs, tmp, args):
+    css = with_fonts(tmp) + "".join(".l%d { position: absolute; left: %dpx; top: %dpx; font-size: %dpx; line-height: 30px; color: #0f172a; white-space: nowrap; %s }\n" % (i, 10 + i % 2 * 440, 10 + i // 2 * 40, 18 + i % 3, how) for i, (how, _) in enumerate(LINES))
+    with open(os.path.join(tmp, "app.css"), "w") as f:
+        f.write(css)
+    build("".join('            text("%s", class = "l%d")\n' % (text, i) for i, (_, text) in enumerate(LINES)), tmp, args)
+    play(ours, tmp)
     page = os.path.join(tmp, "plain.html")
     with open(page, "w") as f:
-        f.write("<!doctype html><style>*{margin:0} body{background:white;width:%dpx;height:%dpx;overflow:hidden;position:relative} canvas{position:absolute;width:200px;height:150px}</style>" % (WIDE, HIGH))
-        for i in range(len(CANVASES)):
+        f.write("<!doctype html><style>*{margin:0} body{background:white;width:%dpx;height:%dpx;overflow:hidden;position:relative}\n%s</style>" % (WIDE, HIGH, css) + "".join('<p class="l%d">%s</p>' % (i, text) for i, (_, text) in enumerate(LINES)))
+    screenshot("file://" + page, theirs, tmp, args)
+
+
+def canvases_in_browser(all, face, to, tmp, args):
+    page = os.path.join(tmp, "plain.html")
+    with open(page, "w") as f:
+        f.write("<!doctype html><style>%s *{margin:0} body{background:white;width:%dpx;height:%dpx;overflow:hidden;position:relative} canvas{position:absolute;width:200px;height:150px}</style>" % (face, WIDE, HIGH))
+        for i in range(len(all)):
             f.write('<canvas width=400 height=300 style="left:%dpx;top:%dpx"></canvas>' % place_of(i))
-        draw = "".join("draw(%d,g=>{%s})\n" % (i, js) for i, (_, js) in enumerate(CANVASES))
-        f.write("<script>const all=document.querySelectorAll('canvas'), draw=(i,f)=>{const g=all[i].getContext('2d');g.scale(2,2);f(g)}, go=()=>{\n%s}; go()</script>" % draw)
+        draw = "".join("draw(%d,g=>{%s})\n" % (i, js) for i, (_, js) in enumerate(all))
+        f.write("<script>const all=document.querySelectorAll('canvas'), draw=(i,f)=>{const g=all[i].getContext('2d');g.scale(2,2);f(g)}, go=()=>{\n%s}; %s</script>" % (draw, "Promise.all([400,700].map(w=>document.fonts.load(w+' 16px T'))).then(go)" if face else "go()"))
     screenshot("file://" + page, to, tmp, args)
 
 
@@ -149,17 +182,17 @@ def place_of(i):
     return 10 + i % 4 * 220, 10 + i // 4 * 170
 
 
-def canvases_in_krait(tmp, args):
+def canvases_in_krait(all, css, tmp, args):
     """Builds the program, and returns what runs it."""
     with open(os.path.join(tmp, "app.css"), "w") as f:
-        f.write("")
-    boxes = "".join('            canvas(position = "absolute", left = %d, top = %d, width = 200, height = 150, draw = |c: &mut std::ui::Canvas| {\n        %s\n            })\n' % (*place_of(i), krait) for i, (krait, _) in enumerate(CANVASES))
+        f.write(css)
+    boxes = "".join('            canvas(position = "absolute", left = %d, top = %d, width = 200, height = 150, %sdraw = |c: &mut std::ui::Canvas| {\n        %s\n            })\n' % (*place_of(i), 'font_family = "T, serif", ' if css else "", krait) for i, (krait, _) in enumerate(all))
     build(boxes, tmp, args)
 
 
-def canvas_scene(name, ours, theirs, tmp, args):
-    canvases_in_krait(tmp, args)
-    canvases_in_browser(theirs, tmp, args)
+def canvas_scene(name, ours, theirs, tmp, args, all=CANVASES, css="", face=""):
+    canvases_in_krait(all, css, tmp, args)
+    canvases_in_browser(all, face, theirs, tmp, args)
     if name.endswith("-page"):
         subprocess.run([args.krait, "build", "main.kr", "--target", "web", "-o", "web"], cwd=tmp, stdout=subprocess.DEVNULL, check=True)
         sys.path.insert(0, os.path.join(ROOT, "tests", "web"))
@@ -265,12 +298,18 @@ def main():
     if not args.browser:
         sys.exit("no Chrome or Chromium; name one with --browser")
     bad = 0
-    canvases = ["canvas"] + ["canvas-page"] * bool(os.environ.get("WASI_SDK_PATH"))
+    canvases = ["canvas", "canvas-text", "fonts"] + ["canvas-page", "canvas-text-page"] * bool(os.environ.get("WASI_SDK_PATH"))
     for name in args.scenes or [*SCENES, *canvases]:
         with tempfile.TemporaryDirectory() as tmp:
             ours, theirs = os.path.join(tmp, "krait.png"), os.path.join(tmp, "browser.png")
             if name not in SCENES:
-                canvas_scene(name, ours, theirs, tmp, args)
+                if name == "fonts":
+                    font_scene(name, ours, theirs, tmp, args)
+                elif name.startswith("canvas-text"):
+                    face = with_fonts(tmp, "T")
+                    canvas_scene(name, ours, theirs, tmp, args, [CANVAS_TEXT], face, face)
+                else:
+                    canvas_scene(name, ours, theirs, tmp, args)
                 bad += compare(name, ours, theirs, args)
                 continue
             rules = []

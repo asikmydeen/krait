@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::css::{self, closing, split, trim, Condition, Declaration, Rule, Sheet, Spot, Token};
+use super::fonts;
 
 /// One property of a row: which it is, the kind of its value, and two numbers.
 pub type Entry = [i64; 4];
@@ -127,9 +128,20 @@ pub struct Look {
     pub rows: Vec<Vec<Entry>>,
     /// Those that the rows name by number.
     frames: Vec<Keyframes>,
+    /// Fonts of `@font-face`: names, and the family of the system behind them. A row has their place here plus `fonts::GENERIC`, until `name_fonts`.
+    pub families: Vec<(Vec<String>, i64)>,
+    /// What somebody should know, and where in the CSS.
+    pub notes: Vec<(Spot, String)>,
 }
 
 impl Look {
+    /// Puts the numbers that the program has for `families` into the rows.
+    pub fn name_fonts(&mut self, numbers: &[i64]) {
+        for e in self.rows.iter_mut().flatten().filter(|e| e[0] == p::FAMILY && e[2] >= fonts::GENERIC) {
+            e[2] = numbers[(e[2] - fonts::GENERIC) as usize];
+        }
+    }
+
     /// The color of the background, if it is the same in all states and not that of a text.
     pub fn color(&self) -> Option<i64> {
         let of = |row: &Vec<Entry>| row.iter().find(|e| e[0] == p::BACKGROUND).filter(|e| e[1] == 0).map(|e| e[2]);
@@ -451,18 +463,19 @@ fn rows(sheet: &Sheet, rules: Vec<&Rule>, text: &str) -> Result<Look, Wrong> {
     let widths: Vec<i64> = widths.into_iter().collect();
     let mut rows = Vec::new();
     let mut frames = Vec::new();
+    let (mut families, mut notes) = (Vec::new(), Vec::new());
     for w in 0..=widths.len() {
         let width = if w == 0 { 0.0 } else { widths[w - 1] as f64 / 64.0 };
         for combination in 0..1u32 << bits.len() {
             let now = bits.iter().enumerate().filter(|(i, _)| combination >> i & 1 == 1).fold(0, |a, (_, b)| a | b);
             let holds = |r: &&&Rule| r.when.holds(now, width);
-            let mut out = Row { sheet, custom: HashMap::new(), values: HashMap::new(), font: None, names: None, frames: std::mem::take(&mut frames) };
+            let mut out = Row { sheet, custom: HashMap::new(), values: HashMap::new(), font: None, names: None, frames: std::mem::take(&mut frames), families: std::mem::take(&mut families), note: None, notes: std::mem::take(&mut notes) };
             out.cascade(shared.iter().filter(holds).copied().collect(), rules.iter().filter(holds).copied().collect())?;
             rows.push(out.entries());
-            frames = out.frames;
+            (frames, families, notes) = (out.frames, out.families, out.notes);
         }
     }
-    Ok(Look { states, widths, rows, frames })
+    Ok(Look { states, widths, rows, frames, families, notes })
 }
 
 /// A length or number: the sum of its parts.
@@ -520,6 +533,10 @@ struct Row<'s> {
     /// `animation-name`, until all that a `var()` can ask for is known.
     names: Option<Vec<Option<String>>>,
     frames: Vec<Keyframes>,
+    families: Vec<(Vec<String>, i64)>,
+    /// What there is to say about the declaration that was just set.
+    note: Option<String>,
+    notes: Vec<(Spot, String)>,
 }
 
 type Value<T> = Result<T, String>;
@@ -542,6 +559,9 @@ impl<'s> Row<'s> {
             // Without a value for a `var()` the property does nothing.
             if let Some(value) = value {
                 self.set(&d.name, trim(&value)).map_err(fail)?;
+                if let Some(note) = self.note.take().filter(|n| !self.notes.iter().any(|(s, m)| *s == d.spot && m == n)) {
+                    self.notes.push((d.spot, note));
+                }
                 if matches!(d.name.as_str(), "animation" | "animation-name") {
                     named = Some((class, d));
                 }
@@ -584,7 +604,7 @@ impl<'s> Row<'s> {
         }
         let mut steps = Vec::new();
         for (at, own) in places {
-            let mut row = Row { sheet, custom: self.custom.clone(), values: HashMap::new(), font: self.font, names: None, frames: Vec::new() };
+            let mut row = Row { sheet, custom: self.custom.clone(), values: HashMap::new(), font: self.font, names: None, frames: Vec::new(), families: Vec::new(), note: None, notes: Vec::new() };
             let mut ease = None;
             for d in own {
                 let fail = |msg: String| (format!("`{}` in `@keyframes {}`: {}", d.name, name, msg), Some(d.spot));
@@ -753,6 +773,43 @@ impl<'s> Row<'s> {
         let (Some(a), Some(b)) = (v.first(), v.get(1).or(v.first())) else { return Err("it has no value".to_string()) };
         set(self, ids[0], a)?;
         set(self, ids[1], b)
+    }
+
+    /// Fonts of the program up to the first name that says what kind it is, for which the system has a font.
+    fn font_family(&mut self, t: &[Token]) -> Value<()> {
+        let sheet = self.sheet;
+        let mut names = Vec::new();
+        let mut generic = None;
+        for (i, part) in split(t, ',').iter().enumerate() {
+            let name = css::font_name(part).ok_or("it takes names with a `,` between them")?;
+            generic = match name.to_ascii_lowercase().as_str() {
+                "sans-serif" | "system-ui" | "ui-sans-serif" | "-apple-system" | "blinkmacsystemfont" => Some(0),
+                "serif" | "ui-serif" => Some(1),
+                "monospace" | "ui-monospace" => Some(2),
+                _ => None,
+            };
+            if generic.is_some() {
+                break;
+            }
+            if let Some(face) = sheet.faces.iter().find(|f| f.is_called(&name)) {
+                if !names.contains(&face.family) {
+                    names.push(face.family.clone());
+                }
+            } else if i == 0 && !matches!(name.to_ascii_lowercase().as_str(), "cursive" | "fantasy" | "math" | "emoji" | "fangsong" | "ui-rounded") {
+                self.note = Some(format!("no `@font-face` has the font `{}`, so this is another one; name its file: `@font-face {{ font-family: \"{}\"; src: url(\"fonts/{}.ttf\") }}`", name, name, name.replace(' ', "")));
+            }
+        }
+        if names.is_empty() {
+            self.number(p::FAMILY, generic.ok_or("it needs `sans-serif`, `serif` or `monospace` in it, or a font that an `@font-face` names")?);
+            return Ok(());
+        }
+        let new = (names, generic.unwrap_or(0));
+        let at = self.families.iter().position(|f| *f == new).unwrap_or_else(|| {
+            self.families.push(new);
+            self.families.len() - 1
+        });
+        self.number(p::FAMILY, fonts::GENERIC + at as i64);
+        Ok(())
     }
 
     fn set_color(&mut self, id: i64, t: &[Token]) -> Value<()> {
@@ -1621,17 +1678,7 @@ impl<'s> Row<'s> {
             }
             "text-overflow" => self.number(p::ELLIPSIS, match word.as_str() { "ellipsis" => 1, "clip" => 0, _ => return not("`ellipsis` and `clip`") }),
             "-webkit-line-clamp" | "line-clamp" => self.number(p::CLAMP, if word == "none" { 0 } else { sum(t)?.number as i64 }),
-            "font-family" => {
-                // The first that says what kind it is: the system has a font for each.
-                let names = t.iter().filter_map(|t| match t { Token::Ident(n) | Token::Text(n) => Some(n.to_ascii_lowercase()), _ => None });
-                let kind = names.filter_map(|n| match n.as_str() {
-                    "sans-serif" | "system-ui" | "ui-sans-serif" | "-apple-system" => Some(0),
-                    "serif" | "ui-serif" => Some(1),
-                    "monospace" | "ui-monospace" => Some(2),
-                    _ => None,
-                }).next();
-                self.number(p::FAMILY, kind.ok_or("it needs `sans-serif`, `serif` or `monospace` in it; other fonts are not supported yet")?);
-            }
+            "font-family" => self.font_family(t)?,
             "background-color" => self.set_color(p::BACKGROUND, t)?,
             "background-image" => self.gradients(t)?,
             "background" => self.background(t)?,
@@ -2514,6 +2561,28 @@ mod tests {
         let css = "@layer theme { :root { --spacing: 0.25rem } } .p { padding: calc(var(--spacing) * 4) } .w { width: calc(100% - 2px) } .m { margin-top: var(--no, 3px) }";
         assert_eq!(first(css, "p"), [[17, 1, 1024, 0], [18, 1, 1024, 0], [19, 1, 1024, 0], [20, 1, 1024, 0]]);
         assert_eq!(first(css, "w m"), [[10, 5, -128, 100000000], [22, 1, 192, 0]]);
+    }
+
+    #[test]
+    fn fonts_of_the_program() {
+        let css = sheet("@font-face { font-family: 'My Font'; src: url(a.ttf); font-weight: 900 100 } @font-face { font-family: Other; src: local('x'), url(b.woff2) format('woff2'), url(b.otf); font-style: italic; font-weight: bold } \
+            .a { font-family: my font, OTHER, Nobody, serif, monospace } .b { font-family: 'Other' } .c { font-family: Inter, monospace, Other } .d { font-family: cursive, serif } .e { font-family: Inter } .f { font-family: 3px }");
+        assert_eq!(css.faces.iter().map(|f| (f.family.as_str(), f.files.join(" "), f.weights, f.is_italic)).collect::<Vec<_>>(), [("My Font", "a.ttf".to_string(), (100, 900), false), ("Other", "b.woff2 b.otf".to_string(), (700, 700), true)]);
+        let of = |class| look(&css, class).map(|l| (l.families, l.notes.len(), l.rows[0][0])).map_err(|e| e.message);
+        let row = |family| [p::FAMILY, 0, family, 0];
+        assert_eq!(of("a").unwrap(), (vec![(vec!["My Font".to_string(), "Other".to_string()], 1)], 0, row(fonts::GENERIC)));
+        assert_eq!(of("b").unwrap(), (vec![(vec!["Other".to_string()], 0)], 0, row(fonts::GENERIC)));
+        assert_eq!(of("c").unwrap(), (Vec::new(), 1, row(2)));
+        assert_eq!(of("d").unwrap(), (Vec::new(), 0, row(1)));
+        assert!(of("e").unwrap_err().contains("or a font that an `@font-face` names"));
+        assert!(of("f").unwrap_err().contains("it takes names"));
+        let mut l = look(&css, "a").map_err(|e| e.message).unwrap();
+        l.name_fonts(&[7]);
+        assert_eq!(l.rows[0][0], row(7));
+        for (text, says) in [("font-weight: 100 200 300", "from which one to which"), ("font-style: oblique 10deg", "`normal` or `italic`"), ("unicode-range: U+26", "not supported"), ("size-adjust: 90%", "not supported")] {
+            assert!(sheet(&format!("@font-face {{ font-family: A; src: url(a.ttf); {} }}", text)).faces[0].problem.as_ref().is_some_and(|e| e.contains(says)), "{}", text);
+        }
+        assert!(sheet("@media print { @font-face { font-family: A; src: url(a.ttf) } }").faces[0].problem.is_some());
     }
 
     /// The entries of one property on an element.

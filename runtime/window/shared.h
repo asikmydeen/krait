@@ -4,6 +4,7 @@
      events.c   the queue of events, the time, what the window can do: every system
      draw.c     shapes, layers, letters on their sheets, pictures in memory, frames: every system
      film.c     pictures that move, for draw.c: every system
+     fonts.c    the fonts that a program has with it: every system
      canvas.c   what a program draws in a `canvas`: every system
      a GPU      `gpu_*` below: metal.m or vulkan.c
      letters    `kw_measure` and the like, and `sys_*` below: window.m or pango.c

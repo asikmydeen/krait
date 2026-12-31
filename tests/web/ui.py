@@ -431,9 +431,9 @@ window.frames=n=>new Promise(r=>{ const next=()=>n--?real(next):r(); next() })
 KEYS = {"2": "Escape", "102": "F2", "103": "F3", "104": "F4", "106": "F6"}
 
 
-def played(chrome, name, program, size, args, tmp):
+def played(chrome, name, program, size, args, tmp, play=None):
     """A program of `tests/ui/window`, which is played as its window is, and has to print the same. Returns its pictures."""
-    play = os.path.splitext(program)[0]
+    play = play or os.path.splitext(program)[0]
     folder = os.path.join(tmp, name)
     built = subprocess.run([args.krait, "build", program, "--target", "web", "-o", folder], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if built.returncode:
@@ -441,6 +441,7 @@ def played(chrome, name, program, size, args, tmp):
     url, server = serve(folder)
     chrome.call("Browser.grantPermissions", origin=url.rstrip("/"), permissions=["clipboardReadWrite", "clipboardSanitizedWrite"])
     p = open_page(chrome, url, size, before=CLOCK, has_font=False)
+    p.js("document.fonts.ready.then(() => frames(4))")
     shots = []
     look = {"prefers-color-scheme": "light", "prefers-reduced-motion": "no-preference"}
     held = [None]
@@ -503,6 +504,14 @@ def drawn(chrome, args, tmp):
     shots = played(chrome, "canvas", os.path.join(ROOT, "tests/ui/window/canvas.kr"), (900, 640), args, tmp)
     looked = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tests/ui/window/canvas.py"), *shots], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     check("pictures of a canvas", looked.returncode and looked.stdout.decode())
+
+
+def written(chrome, args, tmp):
+    """Fonts that the program has with it: a text is as wide in Chrome as in a window."""
+    folder = os.path.join(tmp, "font-project")
+    shutil.copytree(os.path.join(ROOT, "tests/ui/window/fonts"), folder)
+    subprocess.run([sys.executable, "-B", os.path.join(folder, "make.py"), "make", os.path.join(folder, "files")], check=True)
+    played(chrome, "fonts", os.path.join(folder, "main.kr"), (900, 640), args, tmp, os.path.join(folder, "play"))
 
 
 def refused(args, tmp):
@@ -640,7 +649,7 @@ def main():
             if args.measure:
                 return measure(chrome, args, tmp)
             refused(args, tmp)
-            for name, of in [("pointer", heard), ("canvas", drawn)]:
+            for name, of in [("pointer", heard), ("canvas", drawn), ("fonts", written)]:
                 if not args.only or args.only == name:
                     of(chrome, args, tmp)
             for name, folder, steps, size in [("tasks", "examples/ui/tasks", TASKS, (900, 640)), ("covers", "examples/ui/covers", COVERS, (860, 560)), ("all", "tests/web/ui", ALL, (800, 600))]:

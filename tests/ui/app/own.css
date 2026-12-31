@@ -22,3 +22,15 @@
 @keyframes wider { to { width: 100% } }
 .grows { animation: wider 1s }
 .half { height: 50vh; width: 25vw }
+@font-face { font-family: Web; src: url("web.woff2") format("woff2") }
+@font-face { font-family: Gone; src: url(fonts/gone.ttf) }
+@font-face { font-family: Odd; src: url("own.css") }
+@font-face { font-family: Some; src: url("some.ttf"); unicode-range: U+0-7F }
+@font-face { font-family: Local; src: local("Arial") }
+.in-web { font-family: Web, sans-serif }
+.in-gone { font-family: gone, sans-serif }
+.in-odd { font-family: Odd, sans-serif }
+.in-some { font-family: Some, sans-serif }
+.in-local { font-family: Local, sans-serif }
+.in-none { font-family: Papyrus }
+.in-inter { font-family: "Inter Display", "Inter", serif; font-weight: 600 }

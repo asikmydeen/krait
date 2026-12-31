@@ -1,0 +1,17 @@
+//! The fonts that a program has with it: those of `@font-face` in its CSS. The number of a family is 0 for `sans-serif`, 1 for `serif` and 2 for `monospace`
+//! of the system, and from 3 on one of these. The bytes are in the program, and only a window looks at them: a test has a font of its own.
+
+/// The compiler puts here what is in which file, as `src/ui/fonts.rs` writes it.
+fn table() -> str { "0 0" }
+
+/// And the names of the families, one line for each number from 3 on.
+fn names() -> str { "" }
+
+fn name(family: i64) -> String {
+    match family {
+        0 => str_from("sans-serif"),
+        1 => str_from("serif"),
+        2 => str_from("monospace"),
+        _ => names().split("\n")[family - 3].clone(),
+    }
+}

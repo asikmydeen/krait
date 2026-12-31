@@ -10,6 +10,12 @@ fn view() -> Ui<i64> {
         text("d", class = "spins")
         text("f", class = "grows")
         text("e", class = "p-4 nothing-like-it")
+        text("g", class = "in-web")
+        text("g", class = "in-gone")
+        text("g", class = "in-odd")
+        text("g", class = "in-some")
+        text("g", class = "in-local")
+        text("g", class = "in-none")
     }
 }
 

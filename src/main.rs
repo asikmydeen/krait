@@ -1620,7 +1620,10 @@ fn lowered<T>(file: &str, mut program: ast::Program, graph: &registry::graph::Gr
     let has_ui = program.ui;
     bundle::fill(&mut program, file);
     let said = match ui::lower(&mut program, graph) {
-        Ok(said) => said,
+        Ok(said) => {
+            said.notes.iter().for_each(|n| eprintln!("note: {}", n));
+            said
+        }
         Err(errors) => {
             return Err(errors.into_iter().map(|e| {
                 let (file, line, col) = match e.at {

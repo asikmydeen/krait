@@ -15,6 +15,7 @@ use std::vec::Vec;
 /// Whether the elements are shown by a page, as in `web.kr`. `mod.kr` asks this.
 const IS_PAGE: bool = false;
 
+extern fn krait_win_fonts(table: str);
 extern fn krait_win_open(title: str, w: i64, h: i64);
 extern fn krait_win_show();
 extern fn krait_win_window(number: i64);
@@ -275,6 +276,7 @@ fn run_guarded<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mu
 fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>, before_quit: Maybe<fn(&mut S) -> bool>) {
     let glass = std::ui::glass_number(&options.glass);
     krait_win_options(options.least_width, options.least_height, glass, options.has_title_bar);
+    krait_win_fonts(std::ui::fonts::table());
     krait_win_open(options.title, max(options.width, 1), max(options.height, 1));
     inbox.call.set(|| { krait_win_call(); });
     let mut a = App<S, M> {

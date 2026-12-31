@@ -99,7 +99,8 @@ icons = "src/icons"
 ```
 
 `styles` names the CSS files with the classes of a [`ui { }`](SPEC.md#classes-and-properties-of-css), in this order. They count
-for the modules of this package only. Put them into `src`, or `krait publish` leaves them out.
+for the modules of this package only. Put them into `src`, or `krait publish` leaves them out, and so with the fonts that an
+[`@font-face`](STDLIB.md#icons-and-images) in them names. Those that the program uses are in `krait.lock`.
 
 `tailwind` is the CSS file that Tailwind reads. [`krait ui css`](CLI.md#krait-ui-css---watch) writes `src/app.tailwind.css` from it,
 which comes before those in `styles`. Commit both.

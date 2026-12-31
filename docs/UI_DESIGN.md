@@ -422,6 +422,14 @@ every system.
 In a window the text of the system is behind the same question (`runtime/ui.c`). Its answers are kept by text, style and width, because
 that is where the time goes. Tests keep the test font.
 
+**Fonts of the program.** The family of a look is a number: 0 to 2 are the three of the system, and from 3 on it is a stack, which is some families of `@font-face` and one of the system behind them. `src/ui/fonts.rs` puts the
+files of those that the program uses into it, and a table of what is in which file. `runtime/window/fonts.c` chooses the file by the rules of CSS Fonts 4 (section 5.2), and says where a font that can vary is on its axes `wght`, `opsz` and `ital`, and
+whether something has to be made up. So all systems choose the same. Core Text gets the bytes as a descriptor (`CTFontManagerCreateFontDescriptorFromData`). Fontconfig wants a path, and gets that of a file in memory (`memfd_create`), under a name
+of ours, so no font of the system with the same name comes in between. A page gets the files next to it and an `@font-face` for each. How wide texts in three such fonts are, at five weights, is the same on macOS, on Linux and in Chrome to 0.1 of a pixel
+(`tests/ui/window/fonts`, whose fonts a script makes).
+
+A `font-family` whose first name is in no `@font-face` is a note of the compiler and no error, since the CSS of others often names fonts that only some systems have.
+
 ## Styles
 
 There are two ways, and both are gone when the program runs.
@@ -469,7 +477,7 @@ A row is three: what layout needs, what texts inherit, and what is only drawn. S
 |---|---|---|
 | Selectors | `.name`, with the states `:hover`, `:focus`, `:focus-visible`, `:focus-within`, `:active`, `:disabled`, `:enabled`, `:checked`, `:placeholder-shown`, and `:drop-target`, which is no CSS of browsers; `:not` with one of these, `:is` and `:where` around them | descendants, siblings, `:nth-child`, `:has`, attributes, `::before` |
 | Conditions | `width` of the window, `prefers-color-scheme`, `prefers-reduced-motion`, `hover`; `@supports` is decided by the compiler | `@container`, others |
-| Structure | nesting, `@layer`, `@property`, custom properties on `:root` and in a class | `@import` of an address, `@font-face` |
+| Structure | nesting, `@layer`, `@property`, custom properties on `:root` and in a class, `@font-face` with `src: url()`, `font-weight` and `font-style` | `@import` of an address, `unicode-range` and the rest of `@font-face`, WOFF |
 | Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |
 | Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative` and `absolute`, `inset`, `z-index` (among the elements in one), `overflow` | `float`, `inline-*`, `table`, `sticky`, `fixed` |
 | Text | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration-line`, `text-overflow`, `white-space` (`normal`, `nowrap`, `pre-wrap`), `line-clamp` | `columns`, `writing-mode` |
@@ -651,7 +659,7 @@ Of all blend modes on all colors 0.2% differ by more than 8, where a dark color 
 edges, which are smoother here.
 
 What a `canvas` draws is compared with plain JavaScript that draws the same on a `<canvas>`: shapes, lines, paths, gradients, transforms and clips. In a window 0.21% of the pixels differ by more than 8 of 255, and in the page 0.30%, all at edges. Of
-its texts it is 0.10%, and none in the page.
+its texts it is 0.10%, and none in the page. Of texts in the fonts of a program 0.8% do, since Chrome puts letters at other parts of a pixel.
 
 `tests/ui/film_compare.py` makes random GIF, APNG and WebP files, and compares each cut with what the decoder of Chrome gives: 3,600 of 3,600 are the same, with their times and how often they run.
 

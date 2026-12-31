@@ -1,0 +1,15 @@
+column background-color: #ffffff; font-size: 20px
+  text "The quick brown fox" font-size: 20px; font-family: Plain, sans-serif
+  text "jumps over 13 dogs" font-size: 20px; font-family: Plain, sans-serif
+  text "jumps over 13 dogs" font-size: 20px; font-weight: 700; font-family: Plain, sans-serif
+  text "jumps over 13 dogs" font-size: 20px; font-style: italic; font-family: Plain, sans-serif
+  text "jumps over 13 dogs" font-size: 20px; font-family: Pair, serif
+  text "jumps over 13 dogs" font-size: 20px; font-weight: 550; font-family: Pair, serif
+  text "jumps over 13 dogs" font-size: 20px; font-weight: 700; font-family: Pair, serif
+  text "jumps over 13 dogs" font-size: 20px; font-style: italic; font-family: Pair, serif
+  text "jumps over 13 dogs" font-size: 20px; font-weight: 700; font-style: italic; font-family: Pair, serif
+  text "jumps over 13 dogs" font-size: 20px; font-weight: 100; font-family: Vary, monospace
+  text "jumps over 13 dogs" font-size: 20px; font-family: Vary, monospace
+  text "jumps over 13 dogs" font-size: 20px; font-weight: 550; font-family: Vary, monospace
+  text "jumps over 13 dogs" font-size: 20px; font-weight: 900; font-family: Vary, Plain, sans-serif
+  canvas font-size: 20px; font-weight: 900; font-family: Vary, monospace

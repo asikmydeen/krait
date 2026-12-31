@@ -59,11 +59,15 @@ static void krait_win_window_close(int64_t number) { kw_window_close(number); }
 static void krait_win_window_title(krait_str title) { kw_window_title(title.ptr, title.len); }
 static int64_t krait_win_event_window(void) { return kw_event_window(); }
 static bool krait_win_is_free(void) { return kw_is_free(); }
+/* What is in the fonts of the program, before the window opens. */
+extern void kw_fonts_are(const char* table, int64_t n, const char* (*file)(int64_t i, int64_t* size));
 /* A file that is in the program, by the number that `src/ui/files.rs` gave it. */
 #ifdef KRAIT_WINDOW_FILES
 extern const char* kw_file(int64_t i, int64_t* n);
+static void krait_win_fonts(krait_str table) { kw_fonts_are(table.ptr, table.len, kw_file); }
 static krait_string krait_win_file(int64_t i) { int64_t n; const char* s = kw_file(i, &n); return krait_string_from(s, n); }
 #else
+static void krait_win_fonts(krait_str table) {}
 static krait_string krait_win_file(int64_t i) { return krait_string_from("", 0); }
 #endif
 static krait_string krait_win_text_of(const char* s) { return krait_string_from(s, (int64_t)strlen(s)); }

@@ -1552,6 +1552,13 @@ if [ "$windows" != no ]; then
         seen "pictures of a canvas" python3 -B "$W/canvas.py" "$TMP/shot1.png" "$TMP/shot2.png"
     fi
     seen "canvas in a window for tests" sh -c "'$FULL' run $W/canvas.kr -- test 2>&1 | cmp - $W/canvas_test.txt && '$FULL' run --interp $W/canvas.kr -- test 2>&1 | cmp - $W/canvas_test.txt"
+    # Fonts that the program has with it, which the script makes. How wide the texts are is what Chrome says too.
+    if LANE=screen on "window with fonts of its own" "fonts in a window for tests" && windows_open; then
+        cp -R "$W/fonts" "$TMP/fonts"
+        python3 -B "$TMP/fonts/make.py" make "$TMP/fonts/files"
+        W=$TMP window "window with fonts of its own" fonts/main fonts/play
+        seen "fonts in a window for tests" sh -c "'$FULL' run $TMP/fonts/main.kr -- test 2>&1 | cmp - $W/fonts/expected.txt && '$FULL' run --interp $TMP/fonts/main.kr -- test 2>&1 | cmp - $W/fonts/expected.txt"
+    fi
     # What a screen reader finds in a window, asked for as another program would. On Linux that needs no
     # bus: the program has one of its own for this.
     if LANE=screen on "window for a screen reader"; then

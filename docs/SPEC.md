@@ -702,6 +702,8 @@ fn card<M>(title: str, look: std::ui::Style, inside: Ui<M>) -> Ui<M> {
 - `:hover` and other states, the width of the window and whether it is dark choose another look without a run of the function.
 - Texts inherit the color, the font and what belongs to it from the elements around them.
 - `button`, `input`, `checkbox` and `select` have a look of their own as long as they have neither `class` nor `style`.
+- `font-family` takes the first of its names that an `@font-face` in the same CSS files has, those after it for signs that this font does not have, and the font of the system for `sans-serif`, `serif` or `monospace`. The
+  file of an `@font-face` is as seen from its CSS file, and goes into the program if something uses that font. When no `@font-face` has the first name, the compiler says so in a note, and goes on.
 - `absolute` goes by the edges of the element around it, whether that is `relative` or not. `display: flex` does not make a `column` a row;
   `flex-direction` does.
 

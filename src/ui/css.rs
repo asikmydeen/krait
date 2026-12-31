@@ -298,6 +298,8 @@ pub struct Sheet {
     pub initial: HashMap<String, Vec<Token>>,
     /// The `@keyframes` that count for each name.
     pub keyframes: HashMap<String, Keyframes>,
+    /// Each `@font-face`, in order.
+    pub faces: Vec<Face>,
     /// Names of layers in the order in which they came up, each with the path to it.
     layers: Vec<Vec<String>>,
 }
@@ -307,6 +309,33 @@ pub struct Keyframes {
     pub steps: Vec<(Vec<f64>, Vec<Declaration>)>,
     layer: Vec<usize>,
     pub problem: Option<(Spot, String)>,
+}
+
+/// What an `@font-face` says. What is wrong with it is an error where a program uses the font.
+#[derive(Clone, Debug)]
+pub struct Face {
+    pub family: String,
+    /// What each `url()` of its `src` names.
+    pub files: Vec<String>,
+    pub weights: (i64, i64),
+    pub is_italic: bool,
+    pub spot: Spot,
+    pub problem: Option<String>,
+}
+
+impl Face {
+    pub fn is_called(&self, name: &str) -> bool {
+        self.family.eq_ignore_ascii_case(name)
+    }
+}
+
+/// The name of a font: a text, or words that need no quotes.
+pub fn font_name(t: &[Token]) -> Option<String> {
+    if let [Token::Text(n)] = trim(t) {
+        return Some(n.clone());
+    }
+    let words: Option<Vec<&str>> = trim(t).iter().filter(|t| **t != Token::Space).map(|t| if let Token::Ident(w) = t { Some(w.as_str()) } else { None }).collect();
+    words.filter(|w| !w.is_empty()).map(|w| w.join(" "))
 }
 
 /// One of the selectors of a rule.
@@ -524,13 +553,62 @@ impl Reader<'_> {
                 Ok(())
             }
             "keyframes" if has_block => self.keyframes(&head, around, spot),
-            "-webkit-keyframes" | "-moz-keyframes" | "font-face" | "page" | "counter-style" if has_block => self.skip(spot),
+            "font-face" if has_block => self.font_face(around, spot),
+            "-webkit-keyframes" | "-moz-keyframes" | "page" | "counter-style" if has_block => self.skip(spot),
             _ if has_block => {
                 let problem = around.problem.clone().or(Some((spot, format!("`@{}` is not supported", name))));
                 self.block(&Around { problem, ..around.clone() }, true)
             }
             _ => Ok(()),
         }
+    }
+
+    fn font_face(&mut self, around: &Around, spot: Spot) -> Result<(), (usize, String)> {
+        let before = self.sheet.rules.len();
+        let selectors = vec![Selector { class: None, when: Condition::ALWAYS, specificity: 0, problem: None }];
+        self.block(&Around { selectors, when: Condition::ALWAYS, layer: Vec::new(), problem: None }, true)?;
+        let mut face = Face { family: String::new(), files: Vec::new(), weights: (400, 400), is_italic: false, spot, problem: None };
+        if around.when != Condition::ALWAYS || around.problem.is_some() {
+            face.problem = Some("`@font-face` cannot be in a condition; put it at the outermost level".to_string());
+        }
+        for d in self.sheet.rules.split_off(before).into_iter().flat_map(|r| r.declarations) {
+            let t = trim(&d.value);
+            let mut wrong = |msg: String| {
+                face.problem.get_or_insert(format!("`{}`: {}", d.name, msg));
+            };
+            match d.name.as_str() {
+                "font-family" => match font_name(t) {
+                    Some(n) => face.family = n,
+                    None => wrong("it needs one name".to_string()),
+                },
+                // Of a font that the system may have nobody knows how it looks.
+                "src" => face.files = t.windows(2).filter_map(|w| if let [Token::Function(f), Token::Text(path)] = w { (f == "url").then(|| path.clone()) } else { None }).collect(),
+                "font-weight" => {
+                    let all: Option<Vec<i64>> = t.iter().filter(|t| **t != Token::Space).map(|t| match t {
+                        Token::Number(n) if (1.0..=1000.0).contains(n) => Some(*n as i64),
+                        Token::Ident(w) if w == "normal" => Some(400),
+                        Token::Ident(w) if w == "bold" => Some(700),
+                        _ => None,
+                    }).collect();
+                    match all.as_deref() {
+                        Some([one]) => face.weights = (*one, *one),
+                        Some([a, b]) => face.weights = (*a.min(b), *a.max(b)),
+                        _ => wrong("it is a number, or from which one to which, such as `100 900`".to_string()),
+                    }
+                }
+                "font-style" => match t {
+                    [Token::Ident(w)] if w == "normal" => face.is_italic = false,
+                    [Token::Ident(w)] if w == "italic" => face.is_italic = true,
+                    _ => wrong("it is `normal` or `italic`".to_string()),
+                },
+                // It is there from the start.
+                "font-display" => {}
+                "unicode-range" => wrong("this is not supported; take the font in one file with all its signs".to_string()),
+                _ => wrong("this is not supported in an `@font-face`".to_string()),
+            }
+        }
+        self.sheet.faces.push(face);
+        Ok(())
     }
 
     /// What is wrong in there is an error where an element has this animation.

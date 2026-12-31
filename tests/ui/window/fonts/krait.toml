@@ -1,0 +1,5 @@
+[package]
+name = "fonts"
+
+[ui]
+styles = ["fonts.css"]

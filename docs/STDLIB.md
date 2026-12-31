@@ -853,6 +853,18 @@ The `Inbox`, which the next part is about, also asks the user in the words of th
 `inbox.open_file(title, "png, jpg", |p: Maybe<String>| -> Msg { Msg::Opened(p) })`, `inbox.open_folder(title, ..)`,
 `inbox.save_file(title, name, ..)` and `inbox.confirm(title, text, "Delete", "Cancel", |yes: bool| -> Msg { .. })`.
 
+A font of the program is a file next to its CSS, which `@font-face` names, and goes into the program:
+
+```css
+@font-face { font-family: "Inter"; src: url("fonts/Inter.ttf"); font-weight: 100 900 }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-Italic.ttf"); font-weight: 100 900; font-style: italic }
+.title { font-family: "Inter", sans-serif; font-weight: 650 }
+```
+
+It is a TTF or OTF file, also one that can have many weights. Each file says which weights it has, and whether it is italic. What no file has is made of the nearest one: bolder from weight 600 on, or slanted, as browsers do it.
+With Tailwind, `@theme { --font-sans: "Inter", sans-serif }` makes it the font of all, and `font-[Inter,sans-serif]` that of one element. For signs that no font of the program has the system finds one. WOFF and WOFF2 are for
+browsers only, and an error that says how to make a TTF of them. Look at the license of a font before you give it away in a program. `std::ui::test` measures texts with the font of the tests, so its places stay the same.
+
 #### The pointer, the screen and time
 
 Every element but those of a menu can hear of these:

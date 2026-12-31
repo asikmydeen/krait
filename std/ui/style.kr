@@ -160,7 +160,7 @@ struct Font {
     align: i64,
     /// 1 under it, 2 through it, 4 over it.
     lines: i64,
-    /// 0 without serifs, 1 with them, 2 with letters of one width.
+    /// 0 without serifs, 1 with them, 2 with letters of one width, and from 3 on one of the program: see `std/ui/fonts.kr`.
     family: i64,
     cursor: i64,
     is_invisible: bool,
@@ -807,7 +807,7 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
     if f.lines % 2 == 1 { out.push(str_from("text-decoration: underline")); }
     if f.lines / 2 % 2 == 1 { out.push(str_from("text-decoration: line-through")); }
     if f.lines / 4 % 2 == 1 { out.push(str_from("text-decoration: overline")); }
-    if f.family != 0 { out.push(format("font-family: {}", [str_from(if f.family == 1 { "serif" } else { "monospace" })])); }
+    if f.family != 0 { out.push(format("font-family: {}", [std::ui::fonts::name(f.family)])); }
     if f.cursor != 0 { out.push(format("cursor: {}", [str_from(cursor_name(f.cursor))])); }
     if f.is_invisible { out.push(str_from("visibility: hidden")); }
     if f.takes_no_pointer { out.push(str_from("pointer-events: none")); }

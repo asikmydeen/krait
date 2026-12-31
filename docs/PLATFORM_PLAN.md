@@ -350,6 +350,17 @@ Afterglow leaves out three polling loops (8, 40 and 80 ms).
 Done when: each has a case in `tests/ui/window`, a picture compared with Chrome (`tests/ui/picture_compare.py`), and the same events in `tests/web/ui.py`; a canvas with 512 bars at 120 Hz takes under
 1 ms of CPU for each frame on the M5 Pro; the text of three shipped fonts has the widths that Chrome gives; `reader.txt` shows the slider with its value.
 
+**Built.** `canvas` and `@font-face`. `std/ui/canvas.kr` keeps the calls as numbers, `runtime/window/canvas.c` draws them on macOS and Linux, and `runtime/web_canvas.js` in a page. `src/ui/fonts.rs` and `runtime/window/fonts.c` choose
+the file of a font by the rules of CSS. `tests/ui/window/canvas.kr` and `tests/ui/window/fonts` are played in a window on both systems and in Chrome, and print the same.
+
+- More than the plan: `save` and `restore` with `translate`, `rotate` and `scale`, `clip` and `clip_round`, `round_ends`, `align`, `font`, colors between those of a gradient, and `width()` and `height()`, for which `draw` runs again when the element gets another size.
+- A color is a text as in CSS, which the compiler reads, or a `std::ui::Color`. The plan left that open. A color that depends on the window, such as `light-dark()`, is an error there.
+- The window has no use for `krait_win_fill` and the like here: they put boxes on whole pixels, and a drawing has to be where it is said. So it has a kind of shape of its own (`SH_DRAWN`), in the same draw call. Paths are drawn by the system, as icons are.
+- macOS: descriptors from data, not `CTFontManagerRegisterGraphicsFont`, so two packages can have fonts with the same name. The note about a font that no `@font-face` has is no error.
+- Not there: a text along a path or with a gradient, and pictures in a `canvas`. A font with a table `trak`, which only those of Apple have, is as narrow as Core Text makes it on a Mac, and wider in Chrome.
+- Measured: 512 bars that all change took 0.2 to 0.4 ms of the program and as much of the system for each frame, with `update` and `view` (M5 Pro, 120 Hz, the machine busy). A window differs from Chrome in 0.21% of the pixels of a `canvas` and 0.8% of those of texts,
+  the page in 0.30%. The page of `examples/ui/tasks`, which has neither, grew by 0.4 kB with gzip, and `krait check` of it takes 1 to 3% longer, which is within what the measure varies.
+
 ### P7. The app and its system
 
 | Module | Functions |

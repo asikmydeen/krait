@@ -1,0 +1,52 @@
+// Fonts that the program has with it: files of a family for several weights, one that can vary, and what is made up where there is no file. `make.py`
+// makes them. Pressing the button on a text says how wide it is, which has to be the same on all systems and in a page.
+mod std;
+use std::result::Maybe;
+use std::ui::{Canvas, Phase, Pointer, Ui};
+
+struct Model { count: i64 }
+enum Msg { Wide(i64, f64) }
+
+const LINES: i64 = 13;
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg { Msg::Wide(i, width) => { println(i, float_to_str(width, 1)); m.count += 1; } }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(align_items = "flex-start", background = "white", color = "#0f172a", font_size = 20, line_height = "30px", width = "100%", height = "100%") {
+            for i in 0..LINES {
+                text(if i == 0 { "The quick brown fox" } else { "jumps over 13 dogs" }, class = match i {
+                    0 => "plain",
+                    1 => "plain",
+                    2 => "plain bold",
+                    3 => "plain italic",
+                    4 => "pair",
+                    5 => "pair medium",
+                    6 => "pair bold",
+                    7 => "pair italic",
+                    8 => "pair bold italic",
+                    9 => "vary thin",
+                    10 => "vary",
+                    11 => "vary medium",
+                    _ => "both black",
+                }, on_pointer = |p: Pointer| -> Maybe<Msg> { if p.phase == Phase::Down { Maybe::Yes(Msg::Wide(i, p.width)) } else { Maybe::No } })
+            }
+            canvas(class = "vary black", width = 400, height = 60, draw = |c: &mut Canvas| {
+                c.text("In a drawing", 0, 30, "#1d4ed8");
+                c.font(30, 100);
+                c.text("and thin", 230, 30, "#1d4ed8");
+            })
+        }
+    }
+}
+
+fn main() {
+    if arg_count() > 1 {
+        let mut w = std::ui::test::open(Model { count: 0 }, update, view);
+        print(w.looks());
+        return;
+    }
+    std::ui::run("Fonts", Model { count: 0 }, update, view);
+}

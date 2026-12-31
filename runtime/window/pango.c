@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -48,7 +49,7 @@ enum {
     F(void, pango_get_log_attrs, (const char*, int, int, void*, pg_attr*, int))
 #define PG_PANGOCAIRO(F) F(void*, pango_cairo_font_map_new, (void)) F(void, pango_cairo_context_set_font_options, (void*, const void*)) F(void*, pango_cairo_font_get_scaled_font, (void*))
 #define PG_CAIRO(F) \
-    F(int, cairo_version, (void)) F(void*, cairo_font_options_create, (void)) F(void, cairo_font_options_set_antialias, (void*, int)) F(void, cairo_font_options_set_hint_style, (void*, int)) F(void, cairo_font_options_set_hint_metrics, (void*, int)) \
+    F(int, cairo_version, (void)) F(void*, cairo_font_options_create, (void)) F(void, cairo_font_options_destroy, (void*)) F(void, cairo_font_options_set_antialias, (void*, int)) F(void, cairo_font_options_set_hint_style, (void*, int)) F(void, cairo_font_options_set_hint_metrics, (void*, int)) \
     F(void*, cairo_scaled_font_get_font_face, (void*)) F(void, cairo_scaled_font_get_font_matrix, (void*, pg_matrix*)) F(void, cairo_scaled_font_get_font_options, (void*, void*)) \
     F(void*, cairo_scaled_font_create, (void*, const pg_matrix*, const pg_matrix*, const void*)) F(void, cairo_scaled_font_destroy, (void*)) F(int, cairo_scaled_font_status, (void*)) \
     F(void, cairo_scaled_font_glyph_extents, (void*, const pg_cairo_glyph*, int, pg_cairo_box*)) F(void*, cairo_ft_scaled_font_lock_face, (void*)) F(void, cairo_ft_scaled_font_unlock_face, (void*)) \
@@ -122,14 +123,84 @@ static int64_t pg_spaces;
 static void *pg_map, *pg_options, *pg_language;
 static char* pg_families[3];
 
+/* ---- Fonts of the program (fonts.c). Fontconfig gets each file under a name of ours, so that no font of the system can be taken for it, and as one that is
+   neither bold nor italic: which file it is was decided already, and what is asked for beyond that is what has to be made up. */
+#define PG_FONTCONFIG(F) \
+    F(int, FcConfigAppFontAddFile, (void*, const unsigned char*)) F(pg_font_set*, FcConfigGetFonts, (void*, int)) F(int, FcPatternDel, (void*, const char*)) \
+    F(int, FcPatternAddString, (void*, const char*, const unsigned char*)) F(int, FcPatternAddInteger, (void*, const char*, int)) F(int, FcPatternGetBool, (void*, const char*, int, int*))
+typedef struct { int count, room; void** fonts; } pg_font_set;
+static struct { PG_FONTCONFIG(PG_FIELD) } fc;
+static void (*pg_set_variations)(void* description, const char* variations);
+
+static void pg_name_of(const fn_face* f, char* name) { sprintf(name, "krait-font-%d", (int)(f - fn_faces)); }
+static void pg_add_fonts(void) {
+    if (!fn_face_count) return;
+    void* lib = pg_library("libfontconfig.so.1", "Fontconfig", "libfontconfig1");
+#define PG_LOAD_FC(ret, name, args) *(void**)(void*)&fc.name = pg_symbol(lib, #name, "Fontconfig", "libfontconfig1");
+    PG_FONTCONFIG(PG_LOAD_FC)
+#undef PG_LOAD_FC
+    /* Pango has it from version 1.42 on. Without it a font that can vary is as its file has it. */
+    *(void**)(void*)&pg_set_variations = dlsym(dlopen("libpango-1.0.so.0", RTLD_NOW | RTLD_LOCAL), "pango_font_description_set_variations");
+    enum { APPLICATION = 1, REGULAR = 80, ROMAN = 0 };
+    for (size_t i = 0; i < fn_face_count; i++) {
+        /* It wants a path. This is one of a file that is only in memory, and goes with the program. */
+        int file = memfd_create("krait-font", MFD_CLOEXEC);
+        char path[64], name[32];
+        size_t done = 0;
+        ssize_t n = 0;
+        while (file >= 0 && done < (size_t)fn_faces[i].size && (n = write(file, fn_faces[i].bytes + done, (size_t)fn_faces[i].size - done)) > 0) done += (size_t)n;
+        snprintf(path, sizeof path, "/proc/self/fd/%d", file);
+        pg_font_set* set = fc.FcConfigGetFonts(NULL, APPLICATION);
+        int before = set ? set->count : 0;
+        bool is_there = file >= 0 && done == (size_t)fn_faces[i].size && fc.FcConfigAppFontAddFile(NULL, (const unsigned char*)path);
+        set = fc.FcConfigGetFonts(NULL, APPLICATION);
+        if (!is_there || !set || set->count == before) { fprintf(stderr, "error: the window cannot use a font of the program, which this system does not know\n"); exit(2); }
+        pg_name_of(&fn_faces[i], name);
+        /* One that can vary is there once for each style that it names, and once as itself. */
+        int varies = 0, one = 0;
+        for (int k = before; k < set->count; k++) varies |= !fc.FcPatternGetBool(set->fonts[k], "variable", 0, &one) && one;
+        for (int k = before; k < set->count; k++) {
+            void* p = set->fonts[k];
+            bool is_it = !varies || (!fc.FcPatternGetBool(p, "variable", 0, &one) && one);
+            static const char* const said[] = { "family", "familylang", "weight", "slant" };
+            for (int j = 0; j < 4; j++) fc.FcPatternDel(p, said[j]);
+            fc.FcPatternAddString(p, "family", (const unsigned char*)(is_it ? name : "krait-font-none"));
+            fc.FcPatternAddInteger(p, "weight", REGULAR);
+            fc.FcPatternAddInteger(p, "slant", ROMAN);
+        }
+    }
+}
+/* Says which font of the program it is, and which others are asked for signs that it does not have. */
+static void pg_describe_own(void* d, const fn_part* stack, int64_t size, int64_t weight, bool is_italic) {
+    char names[1024] = "", axes[96] = "", name[32];
+    double high = (double)size / 64;
+    fn_choice c = fn_choose(fn_members[stack->first], weight, is_italic, high);
+    for (size_t i = 0; i < stack->count && strlen(names) + 64 < sizeof names; i++) {
+        pg_name_of(fn_choose(fn_members[stack->first + i], weight, is_italic, high).face, name);
+        strcat(strcat(names, name), ",");
+    }
+    strncat(names, pg_families[stack->generic], sizeof names - strlen(names) - 1);
+    pg.pango_font_description_set_family(d, names);
+    pg.pango_font_description_set_weight(d, c.is_bold ? 700 : 400);
+    pg.pango_font_description_set_style(d, c.leans ? PG_ITALIC : 0);
+    const char* const tags[] = { "wght", "opsz", "ital" };
+    const double at[] = { c.weight, c.size, c.italic };
+    for (int i = 0; i < 3; i++) if (at[i] >= 0) sprintf(axes + strlen(axes), "%s%s=%d.%03d", *axes ? "," : "", tags[i], (int)at[i], (int)(at[i] * 1000) % 1000);
+    if (*axes && pg_set_variations) pg_set_variations(d, axes);
+}
+
 static pg_face* pg_new_face(int64_t size, int64_t weight, int64_t italic, int64_t family, int64_t spacing) {
     pg_face* f = calloc(1, sizeof *f);
     if (!f) abort();
     f->size = size; f->weight = weight; f->italic = italic; f->family = family; f->spacing = spacing;
     void* d = pg.pango_font_description_new();
-    pg.pango_font_description_set_family(d, pg_families[family == 1 || family == 2 ? family : 0]);
-    pg.pango_font_description_set_weight(d, weight < 100 ? 100 : weight > 900 ? 900 : (int)weight);
-    pg.pango_font_description_set_style(d, italic ? PG_ITALIC : 0);
+    const fn_part* stack = fn_stack_of(family);
+    if (stack) pg_describe_own(d, stack, size, weight, italic);
+    else {
+        pg.pango_font_description_set_family(d, pg_families[family == 1 || family == 2 ? family : 0]);
+        pg.pango_font_description_set_weight(d, weight < 100 ? 100 : weight > 900 ? 900 : (int)weight);
+        pg.pango_font_description_set_style(d, italic ? PG_ITALIC : 0);
+    }
     pg.pango_font_description_set_absolute_size(d, (double)(size < 1 ? 1 : size) * 16);
     f->context = pg.pango_font_map_create_context(pg_map);
     pg.pango_cairo_context_set_font_options(f->context, pg_options);
@@ -1087,7 +1158,11 @@ static sys_bitmap sys_glyph(uint64_t font, uint32_t glyph, double scale, int qua
         f->by = is_exact || size > 256 ? 1 : 4;
         double by = scale * f->by;
         m.xx *= by; m.yx *= by; m.xy *= by; m.yy *= by;
-        f->scaled = pg.cairo_scaled_font_create(pg.cairo_scaled_font_get_font_face(plain), &m, &same, pg_options);
+        /* Its own options say where it is on its axes. */
+        void* how = pg.cairo_font_options_create();
+        pg.cairo_scaled_font_get_font_options(plain, how);
+        f->scaled = pg.cairo_scaled_font_create(pg.cairo_scaled_font_get_font_face(plain), &m, &same, how);
+        pg.cairo_font_options_destroy(how);
         f->scale = scale;
     }
     if (pg.cairo_scaled_font_status(f->scaled)) return out;
@@ -1522,6 +1597,7 @@ static void pg_open(void) {
     pg.cairo_font_options_set_antialias(pg_options, PG_GRAY);
     pg.cairo_font_options_set_hint_style(pg_options, PG_HINT_NONE);
     pg.cairo_font_options_set_hint_metrics(pg_options, PG_METRICS_OFF);
+    pg_add_fonts();
     pg_map = pg.pango_cairo_font_map_new();
     pg_shaped = pg.pango_glyph_string_new();
     kw_with_font(16 * 64, 400, 0, 0, 0, 0);

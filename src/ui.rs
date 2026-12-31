@@ -19,6 +19,7 @@
 
 mod css;
 pub mod files;
+mod fonts;
 mod icons;
 mod page;
 mod style;
@@ -206,6 +207,8 @@ pub struct Said {
     /// The files with the icons that the program uses, and those that its CSS names with `url()`.
     pub icons: Vec<PathBuf>,
     pub files: Vec<PathBuf>,
+    /// What somebody should know, though nothing is wrong.
+    pub notes: Vec<String>,
 }
 
 /// Where something is wrong.
@@ -231,9 +234,13 @@ struct Looks {
     sheets: HashMap<usize, css::Sheet>,
     /// The names of the files that were read. `css::Spot` counts them.
     files: Vec<String>,
+    /// And the folder of each.
+    folders: Vec<PathBuf>,
     known: HashMap<(usize, String), i64>,
     /// What `url()` names in the CSS that the program uses.
     named: files::Files,
+    fonts: fonts::Fonts,
+    notes: Vec<String>,
     table: style::Table,
     /// The same as CSS, for `--target web`.
     page: Option<page::Page>,
@@ -264,6 +271,7 @@ impl Looks {
             // As `krait.toml` has it.
             let folder = std::path::Path::new(&manifest).parent().unwrap_or(std::path::Path::new(""));
             self.files.push(f.strip_prefix(folder).map_or(name.clone(), |p| p.display().to_string()));
+            self.folders.push(f.parent().unwrap_or(std::path::Path::new("")).to_path_buf());
             sheet.read(&text, self.files.len() - 1).map_err(|(line, msg)| Problem { at: At::File(name, line), msg, is_style: true })?;
         }
         self.sheets.insert(package, sheet);
@@ -281,7 +289,7 @@ impl Looks {
             self.to_page(package, layer, id, &words);
             return Ok(id);
         }
-        let look = style::look(&self.sheets[&package], &words).map_err(|e| {
+        let mut look = style::look(&self.sheets[&package], &words).map_err(|e| {
             let mut msg = e.message;
             if let Some(s) = e.spot {
                 msg = format!("{} ({}:{})", msg, self.files[s.file], s.line);
@@ -293,10 +301,31 @@ impl Looks {
             }
             Problem { at: At::Program(span), msg, is_style: true }
         })?;
+        self.name_fonts(package, &mut look, span)?;
+        for (s, msg) in &look.notes {
+            self.note(format!("{}:{}: {}", self.files[s.file], s.line, msg));
+        }
         let id = self.table.add(look);
         self.to_page(package, layer, id, &words);
         self.known.insert((package, words), id);
         Ok(id)
+    }
+
+    fn note(&mut self, text: String) {
+        if !self.notes.contains(&text) {
+            self.notes.push(text);
+        }
+    }
+
+    /// Gives the fonts of `look` that are in the program their numbers, and reads their files.
+    fn name_fonts(&mut self, package: usize, look: &mut style::Look, span: Span) -> Result<(), Problem> {
+        let mut numbers = Vec::new();
+        for (names, generic) in &look.families {
+            let number = self.fonts.stack(package, names, *generic, &self.sheets[&package].faces, &self.folders, &mut self.named);
+            numbers.push(number.map_err(|(name, msg, spot)| Problem { at: At::Program(span), msg: format!("the font `{}` cannot be used: {} ({}:{})", name, msg, self.files[spot.file], spot.line), is_style: true })?);
+        }
+        look.name_fonts(&numbers);
+        Ok(())
     }
 
     /// The color that CSS means with `text`, as `0xRRGGBBAA`.
@@ -322,10 +351,16 @@ impl Looks {
     fn own(&mut self, properties: &[(String, String, Span)], is_choice: bool) -> Result<i64, Problem> {
         let package = self.open(properties[0].2)?;
         let pairs: Vec<(String, String)> = properties.iter().map(|(n, v, _)| (n.clone(), v.clone())).collect();
-        let look = style::own(&self.sheets[&package], &pairs).map_err(|(i, msg)| {
+        let mut look = style::own(&self.sheets[&package], &pairs).map_err(|(i, msg)| {
             let (name, _, span) = &properties[i];
             Problem { at: At::Program(*span), msg: format!("`{}`: {}", name.replace('-', "_"), msg), is_style: true }
         })?;
+        self.name_fonts(package, &mut look, properties[0].2)?;
+        for (s, msg) in &look.notes {
+            let span = properties[s.line].2;
+            let file = crate::ast::module_files().get(span.file as usize).cloned().unwrap_or_default();
+            self.note(format!("{}:{}: {}", file, span.line, msg));
+        }
         let id = self.table.add(look);
         if let Some(page) = &mut self.page {
             let sheet = &self.sheets[&package];
@@ -462,6 +497,9 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         files: Vec::new(),
         known: HashMap::new(),
         named: files::Files::default(),
+        folders: Vec::new(),
+        fonts: fonts::Fonts::default(),
+        notes: Vec::new(),
         table: style::Table::new(),
         page: crate::web::is_on().then(page::Page::default),
     };
@@ -526,7 +564,8 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
     // A page has all that as CSS and SVG, which the program does not see.
     if let Some(page) = l.looks.page.take() {
         crate::web::keep(crate::web::Looks {
-            css: page.css(&l.looks.sheets),
+            css: l.looks.fonts.css(&l.looks.named) + &page.css(&l.looks.sheets),
+            fonts: l.looks.fonts.first(&l.looks.named),
             absolute: page.absolute(),
             placed: page.placed(),
             choices: page.choices().map(|(id, pairs)| (id, pairs.to_vec())).collect(),
@@ -541,6 +580,8 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         ("std::ui::style::table_text", l.looks.table.text()),
         ("std::ui::pictures::icon_names", l.icons.names.join(" ")),
         ("std::ui::pictures::icon_shapes", svg::text(&l.icons.shapes)),
+        ("std::ui::fonts::table", l.looks.fonts.text()),
+        ("std::ui::fonts::names", l.looks.fonts.names()),
     ];
     for item in &mut program.items {
         if let Item::Fn(f) = item {
@@ -557,6 +598,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
     }
     l.said.icons = l.icons.files;
     l.said.files = l.looks.named.paths();
+    l.said.notes = std::mem::take(&mut l.looks.notes);
     l.looks.named.keep();
     // What is in an element is longer, and comes first.
     l.said.elements.sort_by_key(|(long, _)| std::cmp::Reverse(long.len()));

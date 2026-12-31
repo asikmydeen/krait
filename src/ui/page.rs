@@ -153,6 +153,9 @@ impl Page {
             if matches!(d.name.as_str(), "animation" | "animation-name") {
                 self.animations(&mut values, package, &mut value);
             }
+            if d.name == "font-family" && package > 0 {
+                value = own_fonts(sheet, package, &value);
+            }
             // What always counts from here on is what was said before for nothing.
             if when.is_always() {
                 out.retain(|(_, name, _)| *name != d.name);
@@ -287,6 +290,15 @@ impl Page {
     }
 }
 
+/// The fonts of a package have the names that its `@font-face` gets in the page.
+fn own_fonts(sheet: &Sheet, package: usize, value: &[Token]) -> Vec<Token> {
+    let parts = css::split(value, ',').into_iter().map(|part| match css::font_name(&part).filter(|n| sheet.faces.iter().any(|f| f.is_called(n))) {
+        Some(n) => vec![Token::Text(super::fonts::name_in_page(package, &n))],
+        None => part,
+    });
+    parts.collect::<Vec<_>>().join(&Token::Delim(','))
+}
+
 /// How far something is from the edges around it.
 fn is_edge(name: &str) -> bool {
     matches!(name, "left" | "top" | "right" | "bottom") || name.starts_with("inset")
@@ -418,5 +430,16 @@ mod tests {
         assert_eq!(css(".x { animation: spin 1s linear infinite } @keyframes spin { to { rotate: 360deg } }", "x"), ".c1{animation:a0 1s linear infinite}@keyframes a0{100%{rotate:360deg}}");
         assert!(css(".x { position: absolute; left: 0 }", "x").starts_with(":where(.c1){grid-area:auto}"));
         assert_eq!(css(".x { left: 0; color: red }", "x"), ".c1{color:red}.c1:where(.f){left:0}");
+    }
+
+    #[test]
+    fn fonts_of_a_package_have_their_own_names() {
+        for (package, wanted) in [(0, ".c1{font-family:inter,Arial,serif}"), (2, ".c1{font-family:\"p2-inter\",Arial,serif}")] {
+            let mut sheet = Sheet::default();
+            sheet.read("@font-face { font-family: Inter; src: url(a.ttf) } .x { font-family: inter, Arial, serif }", 0).unwrap();
+            let mut page = Page::default();
+            page.classes(&sheet, package, Place::Class, 1, "x");
+            assert_eq!(page.css(&HashMap::from([(package, sheet)])), wanted);
+        }
     }
 }

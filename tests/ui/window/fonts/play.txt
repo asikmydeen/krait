@@ -1,0 +1,31 @@
+light
+wait 200
+down 5 15
+up 5 15
+down 5 45
+up 5 45
+down 5 75
+up 5 75
+down 5 105
+up 5 105
+down 5 135
+up 5 135
+down 5 165
+up 5 165
+down 5 195
+up 5 195
+down 5 225
+up 5 225
+down 5 255
+up 5 255
+down 5 285
+up 5 285
+down 5 315
+up 5 315
+down 5 345
+up 5 345
+down 5 375
+up 5 375
+settle
+shot SHOT.png
+quit

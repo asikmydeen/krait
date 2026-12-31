@@ -13,6 +13,7 @@ use std::vec::Vec;
 mod app;
 mod canvas;
 mod edit;
+mod fonts;
 mod layout;
 mod matrix;
 mod menu;
