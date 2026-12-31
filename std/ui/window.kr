@@ -1933,7 +1933,11 @@ impl<S, M> App<S, M> {
                 let i = self.frame.paper_of(self.frame.focused);
                 let p = self.frame.papers[i].at(at);
                 if is_end { self.frame.papers[i].end(p) } else { self.frame.papers[i].starts[p] }
-            } else if is_end { all.len() } else { 0 };
+            } else if is_end {
+                all.len()
+            } else {
+                0
+            };
             self.pane.edit.go(to, has_shift);
             self.move_caret();
             return true;
