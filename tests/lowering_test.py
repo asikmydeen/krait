@@ -131,6 +131,38 @@ with tempfile.TemporaryDirectory() as work:
         run(krait, "build", src, "--emit-c", c, "-o", app)
         run(krait, "proofs", src, "-o", evidence)
         assert verify(c, evidence) > 0, src
+
+    # Connect the scalar rule in formal/i64_add.py to the actual C for two i64 parameters.
+    src = repo / "formal/i64_add.kr"
+    run(krait, "build", src, "--emit-c", c, "-o", app)
+    run(krait, "proofs", src, "-o", evidence)
+    assert verify(c, evidence) == 1
+    claims = {fn["function"]: fn["obligations"][0] for fn in json.loads(evidence.read_text())["functions"]
+              if fn["function"] in ("bounded", "open")}
+    assert [(claims[f]["operation"], claims[f]["status"]) for f in ("bounded", "open")] == [
+        ("add", "proved"), ("add", "unproved")]
+    generated = c.read_text()
+    bounded = generated.split("static inline int64_t krait_f_bounded(", 1)[1].split("\n}", 1)[0]
+    marker, = MARK.finditer(bounded)
+    assert marker[1] == claims["bounded"]["id"]
+    assert f"return ({marker[0]} (int64_t)(v_left) + (int64_t)(v_right));" in bounded
+    ordinary = generated.split("static inline int64_t krait_f_open(", 1)[1].split("\n}", 1)[0]
+    assert re.search(r'return krait_add_i\(v_left, v_right, "open", \d+\);', ordinary)
+    low, high = -(2**63), 2**63 - 1
+    for left, right, mode in [(low + 1, -1, []), (high - 1, 1, []), (0, 0, []),
+                              (low, high, ["open"]), (high, 1, ["open"]), (low, -1, ["open"])]:
+        args = [str(left), str(right), *mode]
+        native = subprocess.run([app, *args], capture_output=True, timeout=10)
+        interp = subprocess.run([krait, "run", "--interp", src, "--", *args], capture_output=True, timeout=10)
+        assert (native.returncode, native.stdout) == (interp.returncode, interp.stdout)
+        if low <= left + right <= high:
+            assert native.returncode == 0 and native.stdout == f"{left + right}\n".encode()
+            assert not native.stderr and not interp.stderr
+        else:
+            # The interpreter also prints source text and a caret below the location.
+            diagnostic = native.stderr.splitlines()
+            assert len(diagnostic) == 2 and diagnostic == interp.stderr.splitlines()[:2]
+            assert native.returncode == 2 and b"E_RUNTIME_OVERFLOW" in diagnostic[0]
     for fixture in ("checked_arith", "buffer_room", "u64_full", "text_positions"):
         src = repo / "tests/pass" / (fixture + ".kr")
         run(krait, "build", src, "--emit-c", c, "-o", app)
