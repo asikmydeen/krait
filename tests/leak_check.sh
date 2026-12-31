@@ -39,11 +39,13 @@ done
 if [ "$PYTHON_OK" -eq 1 ]; then
     total=$((total + 1))
     dir=$(mktemp -d)
-    res=$("$BIN" build tests/library/guest.kr --lib --emit-c "$dir/guest.c" -o "$dir/guest.lib" >/dev/null 2>&1 &&
-        cc -w -I "$(dirname "$(find "$dir" -name guest.h | head -1)")" "$dir/guest.c" tests/library/guest_host.c -o "$dir/host" -lpthread -lm &&
-        leaks --atExit -- "$dir/host" 2>&1 | grep -aoE "[0-9]+ leaks? for [0-9]+ total leaked bytes" | head -1)
+    "$BIN" build tests/library/guest.kr --lib --emit-c "$dir/guest.c" -o "$dir/guest.lib" >"$dir/log" 2>&1 &&
+        cc -w -I "$(dirname "$(find "$dir" -name guest.h | head -1)")" "$dir/guest.c" tests/library/guest_host.c -o "$dir/host" -lpthread -lm >"$dir/log" 2>&1 &&
+        leaks --atExit -- "$dir/host" >"$dir/log" 2>&1
+    res=$(grep -aoE "[0-9]+ leaks? for [0-9]+ total leaked bytes" "$dir/log" | head -1)
     if [ "$res" != "0 leaks for 0 total leaked bytes" ]; then
         echo "FAIL (leak): tests/library/guest.kr => ${res:-no summary}"
+        tail -5 "$dir/log" | sed 's/^/    | /'
         fail=$((fail + 1))
     fi
     rm -rf "$dir"

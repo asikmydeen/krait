@@ -630,8 +630,8 @@ def attempt(rng, steps):
                 key, to = rng.choice([("", rng.randrange(-4, 12)), ("Right", now + step), ("Down", now - step), ("Home", n.props["min"]), ("End", n.props["max"])])
                 lines.append("w.press(%s, std::ui::key(KeyCode::%s));" % (name, key) if key else "w.slide(%s, %d);" % (name, to))
                 msg = n.events["slide"](n.nearest(to)) if n.nearest(to) != now else None
-            elif n.kind == "tab" and names.count(n.name()) == 1 and rng.random() < 0.5:
-                # The arrows go to the next one that can be used, and choose it.
+            elif n.kind == "tab" and n.name() and names.count(n.name()) == 1 and rng.random() < 0.5:
+                # The arrows go to the next one that can be used, and choose it. A key for `""` would be for the window.
                 tabs = next(x for x in reversed(around[:-1]) if x.kind == "tabs")
                 all = [x for x in tabs.children if not x.props.get("hidden") and not x.props.get("disabled")]
                 by = rng.choice([1, -1])
