@@ -451,6 +451,28 @@ fn enter(doc: &Document, n: &Node, raw: bool, out: &mut String) {
     }
 }
 
+/// At the root an unindented fence preserves its content verbatim. Leave any possible
+/// closing fence to consume_line, which also handles indented and nested fences.
+fn fenced_lines(n: &mut Node, s: str, from: i64, line: &mut i64) -> i64 {
+    let mut at = from;
+    while at < s.len() {
+        let mut first = at;
+        while first - at < 3 && byte_at(s, first) == 32 { first += 1; }
+        if byte_at(s, first) == n.mark { break; }
+        line += 1;
+        let end = s.find("\n", at);
+        if end < 0 { at = s.len(); break; }
+        at = end + 1;
+    }
+    if at > from {
+        str_push(n.content, s.slice(from, at));
+        if byte_at(s, at - 1) != 10 { str_push(n.content, "\n"); }
+        n.finish = line;
+        n.keep = n.content.len();
+    }
+    at
+}
+
 fn parse(s: str) -> Document {
     let mut doc = Document { nodes: Vec::new(), open: Vec::new(), refs: Map::new() };
     doc.nodes.push(node(ROOT, -1, 0));
@@ -463,6 +485,12 @@ fn parse(s: str) -> Document {
         line += 1;
         consume_line(&mut doc, s.slice(at, end), line);
         at = end + 1;
+        if doc.open.len() == 2 {
+            let id = doc.open[1];
+            if doc.nodes[id].kind == CODE && doc.nodes[id].mark != 0 && doc.nodes[id].indent == 0 {
+                at = fenced_lines(&mut doc.nodes[id], s, at, &mut line);
+            }
+        }
     }
     close_to(&mut doc, 1);
     for i in 0..doc.nodes.len() {

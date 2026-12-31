@@ -99,6 +99,20 @@ cmark used Apple Clang 21.0.0, CMake Release and static libcmark. bmd 0.1.0 used
 Blood 0.0.25's release build. The C and Blood sources were the tagged versions
 linked above. The Krait executable was 220,264 bytes.
 
+On December 31 the released Krait 0.5.0 compiler built two renderers, before and
+after the change to copy unindented fenced code in runs. On the repeated spec,
+76,976 of 156,126 lines were inside such fences. Both renderers wrote the same
+3,655,136 bytes as cmark. On a shared M5 Pro running macOS 27.3, 40 balanced
+pairs with piped input took 26.74 and 24.55 ms at the median. With file input,
+process CPU time fell from 18.76 to 18.21 ms. The interval for the change in
+file elapsed time included zero. The 10,598-byte README showed no consistent
+elapsed-time change. [Paired samples](../../benchmarks/commonmark/2026-12-31-fences-paired-macos-arm64.jsonl)
+
+In a separate 24-round comparison on the same Mac, all six orders ran four
+times on the 3,280,430-byte file using the options above. Krait took 23.40 ms
+and 13.63 MiB peak RSS, Blood 0.0.28's bmd took 14.49 ms and 3.25 MiB, and
+cmark 0.31.2 took 31.40 ms and 26.34 MiB. All 72 outputs matched. [Commands, hashes and samples](../../benchmarks/commonmark/2026-12-31-fences-comparison-macos-arm64.json)
+
 ## Inspect the checks
 
 ```sh
