@@ -357,6 +357,12 @@ fn execute(args: &[String]) -> Result<String> {
         ));
     }
     let body = edit.body.trim();
+    if !body.starts_with('{') {
+        let declaration = lexer::lex(body).ok().and_then(|t| Parser::new(t).parse_program().ok());
+        if declaration.is_some_and(|p| matches!(&p.items[..], [Item::Fn(f)] if !f.is_extern)) {
+            return Err(("body", "expected a braced function body; pass only `{ ... }` and omit the function signature".into()));
+        }
+    }
     let mut candidate = src.clone();
     candidate.replace_range(range.clone(), body);
     // Reparse in context. A valid program alone wouldn't rule out closing the

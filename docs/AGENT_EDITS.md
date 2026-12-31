@@ -88,7 +88,10 @@ upgrade a baseline before enabling the gate.
 
 `edit FILE NAME --revision REV (--body BLOCK | --body-file PATH) [--dry-run | --apply]`
 
-Supply exactly one braced Krait block. Outer whitespace is trimmed.
+Supply exactly one braced Krait block. For `fn twice(x: i64) -> i64`,
+pass `--body '{ x + x }'`. If a complete function declaration is submitted,
+the command returns code `body` with a hint to omit the signature.
+Outer whitespace is trimmed.
 The parser locates the original block and verifies the replacement occupies
 exactly that block in the candidate. Signatures, contracts, and neighboring
 declarations stay byte-for-byte intact. Only regular, non-symlink `.kr`
