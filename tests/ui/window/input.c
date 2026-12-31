@@ -85,6 +85,21 @@ static void whole_ways(const char* text) {
     }
 }
 
+/* The ends of each line of a text, also without a text of the system: one is where the line before ends, and leans to that. */
+static void ends(const char* text) {
+    int64_t n = (int64_t)strlen(text), far = 1000000000;
+    bool is_back = kw_goes_back(text, n);
+    for (int64_t room = 64; room < 300 * 64; room += 7 * 64) {
+        int64_t lines = kw_measure(text, n, room), before = 0;
+        for (int64_t i = 0; i < lines; i++) {
+            assert(kw_byte_in(text, n, i, is_back ? far : -far, room) == before && !kw_leans());
+            before = kw_byte_in(text, n, i, is_back ? -far : far, room);
+            assert(kw_leans() == (i + 1 < lines));
+        }
+        assert(before == n);
+    }
+}
+
 /* The same for any order of signs that there can be, without a system: directions are given at random, and turned around by the rule of Unicode. */
 static void random_ways(void) {
     unsigned seed = 7;
@@ -164,6 +179,19 @@ static void as_appkit(const char* text, double room) {
             if (by < 0) [v moveLeft:nil]; else [v moveRight:nil];
         }
     }
+    /* The ends of the line around each place: as it is read, and on the left and the right. */
+    bool is_back = kw_goes_back(text, n);
+    int64_t width = (int64_t)(room * 64), far = 1000000000;
+    for (NSUInteger a = 0; a <= s.length; a++) for (int k = 0; k < 4; k++) {
+        if (a < s.length && [s rangeOfComposedCharacterSequenceAtIndex:a].location != a) continue;
+        int64_t from = (int64_t)[[s substringToIndex:a] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        [v setSelectedRange:NSMakeRange(a, 0) affinity:NSSelectionAffinityDownstream stillSelecting:NO];
+        if (k == 0) [v moveToBeginningOfLine:nil]; else if (k == 1) [v moveToEndOfLine:nil]; else if (k == 2) [v moveToLeftEndOfLine:nil]; else [v moveToRightEndOfLine:nil];
+        kw_place_in(text, n, from, width, false);
+        int64_t ours = kw_byte_in(text, n, kw_place_line(), k == 3 || (k < 2 && (k == 1) != is_back) ? far : -far, width);
+        int64_t at = (int64_t)[[s substringToIndex:v.selectedRange.location] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        if (at != ours) { printf("%s, %g wide, the %s of the line around %lld: %lld here, and %lld in AppKit\n", text, room, (const char*[]){ "start", "end", "left", "right" }[k], from, ours, at); abort(); }
+    }
     /* The side of a selection to which an arrow goes, in one line. With numbers between two parts of Hebrew AppKit goes into the middle of it. */
     if (!strstr(text, "א12-") && kw_measure(text, n, (int64_t)(room * 64)) == 1) for (NSUInteger a = 0; a < s.length; a++) for (NSUInteger b = a + 1; b <= s.length; b++) for (int by = -1; by <= 1; by += 2) {
         /* Nobody selects half of a sign. */
@@ -240,7 +268,7 @@ int main(void) {
     random_ways();
     selected();
     const char* const texts[] = { "latin", "אבגד", "aאבגדb", "aא", "אa", "אב12 גד", "aעִבְרִית!z", "A👩‍🚀éZ", "abcd efgh ijkl", "abcdefghijkl", "אבגד הוזח טיכל", "אבגדהוזחטיכל", "abc אבגדהוזח def", "אבג abcdefgh דהו", "abc אבג דהו def", "abc אב12 def", "abc אב 12 34", "aעִבְרִית 12!z" };
-    for (size_t i = 0; i < sizeof texts / sizeof *texts; i++) { whole_ways(texts[i]); carets(texts[i]); }
+    for (size_t i = 0; i < sizeof texts / sizeof *texts; i++) { whole_ways(texts[i]); ends(texts[i]); carets(texts[i]); }
 #ifdef __APPLE__
     @autoreleasepool {
         [NSApplication sharedApplication];

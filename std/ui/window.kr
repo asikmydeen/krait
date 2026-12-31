@@ -1865,7 +1865,7 @@ impl<S, M> App<S, M> {
             4 | 5 => {
                 if !self.pane.edit.has_selection() {
                     let is_open = self.pane.edit.is_open;
-                    self.pane.edit.anchor = if has_command { self.edge_of_line(code == 5) } else { self.step(all, if code == 4 { -1 } else { 1 }, is_word) };
+                    self.pane.edit.anchor = if has_command { self.edge_of_line(code == 5, self.pane.edit.caret, self.pane.edit.leans) } else { self.step(all, if code == 4 { -1 } else { 1 }, is_word) };
                     self.pane.edit.is_open = is_open && !is_word && !has_command;
                 }
                 if self.pane.edit.has_selection() { self.replace(str_from("")); }
@@ -1876,17 +1876,16 @@ impl<S, M> App<S, M> {
             8 | 9 => {
                 let is_back = code == 8;
                 if has_command {
-                    let to = self.edge_of_line(!is_back);
-                    let leans = !is_back && self.pane.edit.leans;
-                    self.pane.edit.go(to, has_shift);
-                    self.pane.edit.leans = leans;
+                    // To the left or the right end, whichever way the text is read.
+                    let at = if has_shift { self.pane.edit.caret } else { self.pane.edit.from() };
+                    self.go_to_edge(is_back == self.reads_back(at), has_shift);
                 } else if !is_word {
                     self.go_sideways(all, if is_back { -1 } else { 1 }, has_shift);
                 } else {
                     self.pane.edit.go(if self.pane.edit.has_selection() && !has_shift { if is_back { self.pane.edit.from() } else { self.pane.edit.to() } } else { self.step(all, if is_back { -1 } else { 1 }, is_word) }, has_shift);
                 }
             }
-            10 | 11 => { let to = self.edge_of_line(code == 11); let leans = code == 11 && self.pane.edit.leans; self.pane.edit.go(to, has_shift); self.pane.edit.leans = leans; }
+            10 | 11 => self.go_to_edge(code == 11, has_shift),
             12 | 13 => {
                 if !is_area { return false; }
                 let (x, y, w, h) = self.content(n);
@@ -1926,7 +1925,20 @@ impl<S, M> App<S, M> {
             self.move_caret();
             return true;
         }
-        let code = match low { "a" => 10, "e" => 11, "p" => 6, "n" => 7, "h" => 4, "d" => 5, _ => 0 };
+        // Those of the paragraph, not of the line as Home and End.
+        if low == "a" || low == "e" {
+            let is_end = low == "e";
+            let at = if has_shift { self.pane.edit.caret } else if is_end { self.pane.edit.to() } else { self.pane.edit.from() };
+            let to = if self.is_area() {
+                let i = self.frame.paper_of(self.frame.focused);
+                let p = self.frame.papers[i].at(at);
+                if is_end { self.frame.papers[i].end(p) } else { self.frame.papers[i].starts[p] }
+            } else if is_end { all.len() } else { 0 };
+            self.pane.edit.go(to, has_shift);
+            self.move_caret();
+            return true;
+        }
+        let code = match low { "p" => 6, "n" => 7, "h" => 4, "d" => 5, _ => 0 };
         if code > 0 { return self.edits(code, if has_shift { 1 } else { 0 }, str_from("")); }
         if text != "k" { return false; }
         // To the end of the paragraph, or that end itself.
@@ -1977,11 +1989,10 @@ impl<S, M> App<S, M> {
     fn beside_selection(&self, all: str, by: i64) -> i64 {
         let from = self.pane.edit.from();
         let to = self.pane.edit.to();
-        if !self.is_area() { return krait_win_beside(all, from, to, by > 0 != krait_win_goes_back(all), -1); }
+        let is_last = by > 0 != self.reads_back(from);
+        if !self.is_area() { return krait_win_beside(all, from, to, is_last, -1); }
         let i = self.frame.paper_of(self.frame.focused);
-        let a = self.frame.papers[i].at(from);
-        let is_last = by > 0 != krait_win_goes_back(all.slice(self.frame.papers[i].starts[a], self.frame.papers[i].end(a)));
-        let p = if is_last { self.frame.papers[i].at(to) } else { a };
+        let p = self.frame.papers[i].at(if is_last { to } else { from });
         let base = self.frame.papers[i].starts[p];
         let end = self.frame.papers[i].end(p);
         base + krait_win_beside(all.slice(base, end), max(from, base) - base, min(to, end) - base, is_last, self.frame.papers[i].room)
@@ -2033,10 +2044,31 @@ impl<S, M> App<S, M> {
         self.pane.edit.goal = goal;
     }
 
-    fn edge_of_line(&mut self, is_end: bool) -> i64 {
+    /// Whether the paragraph around a place is read from right to left.
+    fn reads_back(&self, byte: i64) -> bool {
+        self.set_font(self.frame.focused);
+        if !self.is_area() { return krait_win_goes_back(self.frame.text[self.frame.focused]); }
+        let i = self.frame.paper_of(self.frame.focused);
+        let p = self.frame.papers[i].at(byte);
+        krait_win_goes_back(self.frame.papers[i].text.slice(self.frame.papers[i].starts[p], self.frame.papers[i].end(p)))
+    }
+
+    /// Where the line with a place in it starts or ends as it is read. `leans` is right for it then.
+    fn edge_of_line(&mut self, is_end: bool, byte: i64, leans: bool) -> i64 {
         if !self.is_area() { return if is_end { self.length() } else { 0 }; }
-        let (x, row) = self.place();
-        self.byte_in(row, if is_end { 1000000000 } else { -1 })
+        let (_, row) = self.place_of_byte(byte, leans);
+        let far = 1000000000;
+        self.byte_in(row, if is_end != self.reads_back(byte) { far } else { -far })
+    }
+
+    /// What is selected is left at its start or its end, and the line goes on from there.
+    fn go_to_edge(&mut self, is_end: bool, has_shift: bool) {
+        let caret = self.pane.edit.caret;
+        let at = if has_shift { caret } else if is_end { self.pane.edit.to() } else { self.pane.edit.from() };
+        let to = self.edge_of_line(is_end, at, at == caret && self.pane.edit.leans);
+        let leans = is_end && self.pane.edit.leans;
+        self.pane.edit.go(to, has_shift);
+        self.pane.edit.leans = leans;
     }
 
     /// The start or the end of the paragraph, or of the next one when the caret is there.

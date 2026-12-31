@@ -1,4 +1,4 @@
-// The keys to the left and to the right, and Control with B and F, in texts that go both ways and in several lines. After each step the play
+// The keys to the left and to the right, to both ends of a line, and Control with B, F, A and E, in texts that go both ways and in several lines. After each step the play
 // types a `!` and takes it back, and this says before which byte that was. `input.c` compares longer ways with a text of the system.
 mod std;
 use std::ui::Ui;

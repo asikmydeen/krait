@@ -277,4 +277,214 @@ key 4
 key 9
 type !
 key 4
+click 100 20
+key 6
+key 11
+type !
+key 4
+key 10
+type !
+key 4
+key 9 8
+type !
+key 4
+key 8 8
+type !
+key 4
+key 0 2 e
+type !
+key 4
+key 0 2 a
+type !
+key 4
+click 100 160
+key 6
+key 8 8
+type !
+key 4
+key 9 8
+type !
+key 4
+key 11
+type !
+key 4
+key 10
+type !
+key 4
+key 0 2 e
+type !
+key 4
+key 0 2 a
+type !
+key 4
+key 11 1
+key 0 8 c
+copied
+key 9 8
+type !
+key 4
+click 20 50
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 10
+type !
+key 4
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 11
+type !
+key 4
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8 8
+type !
+key 4
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 9 8
+type !
+key 4
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 0 2 a
+type !
+key 4
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 0 2 e
+type !
+key 4
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 10 1
+key 0 8 c
+copied
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 11 1
+key 0 8 c
+copied
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8 9
+key 0 8 c
+copied
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 9 9
+key 0 8 c
+copied
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 11
+key 11
+key 10
+type !
+key 4
+key 7 8
+key 8
+key 10
+type !
+key 4
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8 1
+key 8 1
+key 8 1
+key 8 1
+key 10
+type !
+key 4
+key 6 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8
+key 8 1
+key 8 1
+key 8 1
+key 8 1
+key 11
+type !
+key 4
+click 200 190
+key 7 8
+key 10
+type !
+key 4
+key 8 8
+type !
+key 4
+key 9 8
+type !
+key 4
+key 6 8
+key 11
+type !
+key 4
+key 10
+type !
+key 4
 quit
