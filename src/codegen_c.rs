@@ -3829,7 +3829,12 @@ impl<'a> CGen<'a> {
                 // A discarded owning result (e.g. calling a function that
                 // returns a String without binding it) must still be dropped.
                 let code = self.borrowed_expr(e, Some(&t))?;
-                let _ = writeln!(out, "        (void)({});", code);
+                if matches!(&e.kind, ExprKind::Call(n, _) if n == "spawn") {
+                    // Nobody can join it.
+                    let _ = writeln!(out, "        krait_thread_leave({});", code);
+                } else {
+                    let _ = writeln!(out, "        (void)({});", code);
+                }
             }
             StmtKind::Give(e) => {
                 let (slot, ty) = self.value_slots.last().cloned().ok_or("internal: a value outside an expression")?;
@@ -6495,6 +6500,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
 }}
 "#
             );
+            // The system takes back its stack when it ends. What a library has started is counted elsewhere.
+            code.push_str("__attribute__((unused)) static void krait_thread_leave(krait_thread t) {\n#ifdef KRAIT_LIBRARY\n    if (t & 1) return;\n#endif\n    pthread_detach((pthread_t)t);\n}\n");
             code.push_str("static void krait_thread_join(krait_thread t) {\n");
             code.push_str("#ifdef KRAIT_LIBRARY\n    if (t & 1) { krait_spawned_join((krait_spawned*)(t - 1)); return; }\n#endif\n");
             code.push_str("    pthread_t th = (pthread_t)t;\n");

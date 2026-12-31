@@ -1848,6 +1848,13 @@ if command -v python3 >/dev/null 2>&1; then
         "$BIN" test tests/proofs_must_trap.kr $how >"$TMP/note" 2>&1
         check "programs that must stop do ($how)" "0 same" "$(grep -cE 'wrong proof|\.\.\. ok' "$TMP/note") $(sed -n 's/^\([0-9]*\) test(s), \([0-9]*\) failed$/\1 \2/p' "$TMP/note" | awk '{ print ($1 == $2 && $1 > 20) ? "same" : "different" }')"
     done
+    # Each would keep 16 KB and more.
+    printf 'mod std;\nfn main() { for i in 0..8000 { spawn(|| { assert(i >= 0, "i"); }); } }\n' >"$TMP/left.kr"
+    SLOW=1 on "threads that nobody joins leave nothing" && check "0 small" "$("$BIN" build "$TMP/left.kr" -o "$TMP/left" >"$TMP/note" 2>&1
+        python3 -c 'import resource, subprocess, sys
+status = subprocess.run(sys.argv[1:]).returncode
+most = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+print(status, "small" if most < 50e6 else most)' "$TMP/left" 2>>"$TMP/note")"
     SLOW=1 on "threads and shared storage" && check 0 "$(python3 tests/race_fuzz.py --plain --runs 80 >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "tasks take the same turns in both backends" && check 0 "$(python3 tests/task_fuzz.py --runs 80 >"$TMP/note" 2>&1; echo $?)"
     for name in values serial family; do

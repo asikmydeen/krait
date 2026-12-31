@@ -1511,8 +1511,9 @@ there is no deadlock. The functions are in [STDLIB.md](STDLIB.md#ports).
 
 What C code does with its own memory, or through a `Ptr`, is up to that code. Lines
 that threads print at the same time may mix.
-The `Thread` handle cannot be copied, and a thread that is never joined simply
-runs to completion (its runtime bookkeeping is freed by the thread itself).
+The `Thread` handle cannot be copied. A thread that is never joined runs to its end, unless the program ends first. As a
+statement, `spawn(|| { ... });` leaves nothing behind then; a handle that is kept but never joined holds
+the stack of its thread until the program ends.
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
 | `file_read(path, from[, size[, end]])` | `String` - from byte `from` on, at least `size` bytes and then up to the next `end`, which is `"\n"` unless given; with `""`, up to the end of the character. Empty at the end of the file. Reading on where a piece ended reads the same file, even if its name belongs to another one by then |
 | `file_append(path, contents)` `remove_file(path)` `create_dir(path)` | `bool` |
