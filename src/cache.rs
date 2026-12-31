@@ -227,7 +227,8 @@ pub fn executable(b: &Build) -> Result<Program, String> {
         }
         return Err(why);
     }
-    prune(&root, KEEP, "program.c", Duration::ZERO);
+    // Nobody has started yet what was built a moment ago.
+    prune(&root, KEEP, "program.c", Duration::from_secs(600));
     let files: &[&str] = if plain { &["program", "program.c"] } else { &["program", "inputs", "program.c"] };
     if lasting.is_some() && settle(&work, &entry, files) {
         let _ = std::fs::remove_dir_all(&work);
@@ -249,7 +250,9 @@ pub fn prune(root: &Path, keep: usize, marker: &str, rest: Duration) {
                 let _ = std::fs::remove_dir_all(&path);
             }
         } else if [16, 64].contains(&name.len()) && name.bytes().all(|c| c.is_ascii_hexdigit()) {
-            entries.push((modified(&path.join(marker)), path));
+            // One that somebody builds now has no marker yet.
+            let used = Some(path.join(marker)).filter(|p| p.exists());
+            entries.push((modified(used.as_ref().unwrap_or(&path)), path));
         }
     }
     if entries.len() > keep {
@@ -274,4 +277,30 @@ pub fn exec(program: &Program, args: &[OsString], keeps_results: bool) -> std::i
         cmd.env("KRAIT_TEST_LINKED", with);
     }
     cmd.exec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_in_use_stay_in_the_cache() {
+        let root = std::env::temp_dir().join(format!("krait-prune-{}", unique()));
+        let ago = |file: &Path, seconds: u64| std::fs::File::options().write(true).open(file).unwrap().set_modified(SystemTime::now() - Duration::from_secs(seconds)).unwrap();
+        for (i, seconds) in [9000, 8000, 7000, 30].into_iter().enumerate() {
+            let entry = root.join(format!("{i:016x}"));
+            std::fs::create_dir_all(&entry).unwrap();
+            std::fs::write(entry.join("program.c"), "").unwrap();
+            ago(&entry.join("program.c"), seconds);
+        }
+        // Being built: there is only its lock.
+        let new = root.join(format!("{:016x}", 9));
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("lock"), "").unwrap();
+        prune(&root, 1, "program.c", Duration::from_secs(600));
+        let mut left: Vec<String> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(left, [3, 9].map(|i| format!("{i:016x}")));
+    }
 }

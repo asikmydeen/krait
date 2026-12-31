@@ -218,7 +218,7 @@ The cache is `~/Library/Caches/krait` on macOS and `~/.cache/krait` elsewhere
 directory. Native cache keys include the selected executable, its filesystem identity, tool
 search paths, SDK settings and Nix wrapper variables (including target-specific settings).
 A wrapper that consults other build inputs can set `KRAIT_CC_ID` to an identity covering
-those inputs, or to `off` to rebuild on every run. The cache keeps the 200 most recently used programs, and deleting it is
+those inputs, or to `off` to rebuild on every run. The cache keeps the 200 most recently used programs and all of the last ten minutes, and deleting it is
 always safe.
 
 For a program that is linked with more than its own C, Krait asks the linker which files it reads (`-Wl,-t`) and the compiler

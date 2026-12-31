@@ -67,6 +67,7 @@ fn of(kind: io::ErrorKind) -> String {
 fn create_dirs(path: &[u8], is_own: bool) -> Done {
     is_name(path)?;
     if path.is_empty() { return Err(of(io::ErrorKind::NotFound)); }
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut how = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut how, if is_own { 0o700 } else { 0o777 });
