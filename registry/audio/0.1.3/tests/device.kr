@@ -1,0 +1,47 @@
+// Plays three seconds of silence, all samples 0, on the device of this computer: `krait run device.kr`. Nothing can be
+// heard, and neither the device nor its volume is changed. It says what the player tells and whether time is right.
+mod std;
+mod audio;
+use audio::Event;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+fn main() -> Result<(), String> {
+    let path = format("/tmp/krait_audio_silence_{}.wav", [int_to_str(process_id())]);
+    let mut b: Vec<u8> = Vec::new();
+    let n = 48000 * 3 * 2;
+    for x in [1179011410, 36 + n, 1163280727, 544501094, 16, 65537, 48000, 96000, 1048578, 1635017060, n] { for i in 0..4 { b.push(((x >> (i * 8)) & 255) as u8); } }
+    for i in 0..n { b.push(0); }
+    file_write(path, audio::raw(&b));
+
+    let p = audio::Player::new()?;
+    println("rate", p.sample_rate());
+    // The devices that can play, and the one of the system chosen by name: the sound goes there as before.
+    for d in p.outputs() { println("device", d.kind, d.is_default, d.chosen, d.name, d.id); }
+    let first = p.outputs()[0].clone();
+    match p.set_output(first.id.clone()) { Result::Ok(()) => println("chosen by name", first.name.clone()), Result::Err(why) => println("not chosen", why) }
+    for d in p.outputs() { if d.chosen { println("now chosen", d.name); } }
+    p.open(path);
+    p.play();
+    let from = monotonic_ms();
+    let events = p.events();
+    {
+        let r = &p;
+        let watch = async { for i in 0..5 { sleep_ms(500); let at = r.position(); println(monotonic_ms() - from, "ms: at", at, "of", r.length()); } };
+        // A second of pause, in which the device is given back.
+        let hand = async { sleep_ms(1200); r.pause(); sleep_ms(1000); r.play(); };
+        let mut lasts = true;
+        while lasts {
+            let e = events.receive().unwrap_or(Event::Ended(0));
+            print(monotonic_ms() - from);
+            match e {
+                Event::Started(n) => println(" ms: started", n),
+                Event::Ended(n) => { println(" ms: ended", n, "(about 4000, and the time to open the device twice)"); lasts = false; }
+                Event::Device(name) => println(" ms: device", name),
+                Event::Failed(n, why) => { println(" ms: failed", why); lasts = false; }
+            }
+        }
+    }
+    remove_file(path);
+    Result::Ok(())
+}

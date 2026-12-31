@@ -1,0 +1,56 @@
+// Plays the files on its command line, and shows what is heard: `krait run play.kr song.mp3 next.flac`.
+// With `KRAIT_AUDIO=out.wav` in front it is silent, and writes what would be heard.
+mod std;
+mod audio;
+mod dsp;
+use audio::Event;
+use std::result::{Maybe, Result};
+use std::task::{on_thread, Port};
+use std::vec::Vec;
+
+/// A line with a bar for each band of what was heard just now.
+fn bars(player: &audio::Player, spectrum: &dsp::Spectrum) -> String {
+    let signs = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+    let loud = spectrum.of(&player.heard(2048));
+    let mut line = str_new();
+    for x in dsp::bands(&loud, player.sample_rate(), 32, 40.0, 16000.0) {
+        str_push(line, signs[((dsp::decibels(x, -60.0) + 60.0) / 7.5) as i64]);
+    }
+    line
+}
+
+fn time(ms: i64) -> String { format("{}:{}", [int_to_str(ms / 60000), int_to_str(ms / 1000 % 60).pad_left(2, "0")]) }
+
+/// In place of the line with the bars.
+fn say(text: str) { println("\r", text, " ".repeat(40)); }
+
+fn main() -> Result<(), String> {
+    let player = audio::Player::new()?;
+    let mut names: Vec<String> = Vec::new();
+    for i in 1..arg_count() {
+        player.add(arg(i));
+        let path = str_from(arg(i));
+        // Reading the tags can take long, so it is not done where the bars are drawn.
+        let task = on_thread(|| -> Result<audio::Tags, String> { audio::tags(path) });
+        let mut name = str_from(arg(i));
+        if let Result::Ok(t) = task.await { if t.title != "" { name = format("{} - {}", [t.artist, t.title]); } }
+        names.push(name);
+    }
+    player.play();
+    let spectrum = dsp::Spectrum::new(2048);
+    let events = player.events();
+    while player.is_playing() || events.len() > 0 {
+        while let Maybe::Yes(e) = events.try_receive() {
+            match e {
+                Event::Started(n) => say(names[n - 1]),
+                Event::Failed(n, why) => say(format("{}: {}", [names[n - 1].clone(), why])),
+                Event::Device(name) => say(format("now on {}", [name])),
+                Event::Ended(_) => {}
+            }
+        }
+        print("\r", time(player.position()), "/", time(player.length()), bars(&player, &spectrum));
+        sleep_ms(33);
+    }
+    println("");
+    Result::Ok(())
+}

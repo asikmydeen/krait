@@ -1,0 +1,40 @@
+// Plays four seconds of silence on the AirPlay device by name, while the system plays on its speakers.
+mod std;
+mod audio;
+use audio::Event;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+fn main() -> Result<(), String> {
+    let path = "/tmp/krait_audio_airplay.wav";
+    let n = 48000 * 4;
+    let mut b: Vec<u8> = Vec::new();
+    for x in [1179011410, 36 + n, 1163280727, 544501094, 16, 65537, 48000, 96000, 1048578, 1635017060, n] { for i in 0..4 { b.push(((x >> (i * 8)) & 255) as u8); } }
+    for i in 0..n { b.push(0); }
+    file_write(path, audio::raw(&b));
+    let p = audio::Player::new()?;
+    let mut uid = str_new();
+    for d in p.outputs() {
+        println("device", d.kind, d.is_default, d.chosen, d.name.clone(), d.id.clone());
+        if d.kind == audio::AIRPLAY { uid = d.id.clone(); }
+    }
+    if uid == "" { println("no airplay device listed"); return Result::Ok(()); }
+    match p.set_output(uid.clone()) { Result::Ok(()) => println("chosen the airplay device"), Result::Err(why) => println("not chosen", why) }
+    let events = p.events();
+    {
+        let r = &p;
+        let watch = async {
+            while let Maybe::Yes(e) = events.receive() {
+                match e { Event::Device(name) => println("event: device", name.clone(), "at", r.position()), Event::Failed(_, why) => println("event: failed", why), other => println("event", other) }
+            }
+        };
+        p.open(path);
+        p.play();
+        for i in 0..4 { sleep_ms(1000); println("at", p.position(), "after", (i + 1) * 1000, "ms"); }
+        p.pause();
+        sleep_ms(300);
+        println("done");
+    }
+    remove_file(path);
+    Result::Ok(())
+}

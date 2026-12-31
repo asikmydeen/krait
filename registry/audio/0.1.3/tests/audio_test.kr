@@ -1,0 +1,737 @@
+// Nothing here is heard: the sound goes into memory or into files.
+mod std;
+mod audio;
+mod dsp;
+use audio::{BUILTIN, Event, OTHER, Player};
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+const PI: f64 = 3.141592653589793;
+
+fn near(got: f64, wanted: f64, most: f64, what: str) {
+    let off = if got > wanted { got - wanted } else { wanted - got };
+    assert(off <= most, format("{}: {} instead of {}", [str_from(what), float_to_str(got, 6), float_to_str(wanted, 6)]));
+}
+
+fn same(got: str, wanted: str) { assert(got == wanted, format("got {}\nwanted {}", [str_from(got), str_from(wanted)])); }
+
+fn folder() -> String {
+    let path = format("/tmp/krait_audio_test_{}", [int_to_str(process_id())]);
+    create_dir(path);
+    path
+}
+
+fn low(out: &mut Vec<u8>, x: i64, n: i64) {
+    let mut rest = x;
+    for i in 0..n { out.push((rest & 255) as u8); rest = rest >> 8; }
+}
+fn high(out: &mut Vec<u8>, x: i64, n: i64) { for i in 0..n { out.push(((x >> ((n - 1 - i) * 8)) & 255) as u8); } }
+fn put(out: &mut Vec<u8>, s: str) { for i in 0..str_len(s) { out.push(str_byte(s, i)); } }
+
+/// A WAV file of 16 bits, with more parts behind the sound.
+fn wav(name: str, rate: i64, channels: i64, samples: &Vec<f64>, more: &Vec<u8>) -> String {
+    let mut b: Vec<u8> = Vec::new();
+    let n = samples.len() * 2;
+    put(&mut b, "RIFF");
+    low(&mut b, 36 + n + more.len(), 4);
+    put(&mut b, "WAVEfmt ");
+    low(&mut b, 16, 4); low(&mut b, 1, 2); low(&mut b, channels, 2); low(&mut b, rate, 4); low(&mut b, rate * channels * 2, 4); low(&mut b, channels * 2, 2); low(&mut b, 16, 2);
+    put(&mut b, "data");
+    low(&mut b, n, 4);
+    for x in samples { low(&mut b, floor(x * 32767.0 + 0.5) as i64, 2); }
+    for x in more { b.push(x); }
+    let path = format("{}/{}", [folder(), str_from(name)]);
+    assert(file_write(path, audio::raw(&b)), "a file for the test");
+    path
+}
+
+/// A tone from sample `from` on.
+fn tone(hertz: f64, rate: i64, from: i64, n: i64) -> Vec<f64> {
+    let mut v: Vec<f64> = Vec::new();
+    for i in from..from + n { v.push(0.5 * sin(2.0 * PI * hertz * (i as f64) / (rate as f64))); }
+    v
+}
+fn mono(name: str, hertz: f64, rate: i64, from: i64, n: i64) -> String { wav(name, rate, 1, &tone(hertz, rate, from, n), &Vec::new()) }
+
+fn left(v: &Vec<f32>) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    let mut i = 0;
+    while i < v.len() { out.push(v[i] as f64); i += 2; }
+    out
+}
+
+/// The tone in `v` from `from` to `to`, by where it goes up through zero.
+fn hertz(v: &Vec<f64>, rate: i64, from: i64, to: i64) -> f64 {
+    let mut (first, last, turns) = (0.0, 0.0, -1);
+    for i in from + 1..to {
+        if v[i - 1] < 0.0 && v[i] >= 0.0 {
+            last = (i as f64) - v[i] / (v[i] - v[i - 1]);
+            if turns < 0 { first = last; }
+            turns += 1;
+        }
+    }
+    if turns < 1 { 0.0 } else { (turns as f64) * (rate as f64) / (last - first) }
+}
+
+/// The last sample that is not silence, plus one.
+fn length(v: &Vec<f64>) -> i64 {
+    let mut n = v.len();
+    while n > 0 && v[n - 1] < 0.0001 && v[n - 1] > -0.0001 { n -= 1; }
+    n
+}
+
+/// How far `v` is from the tone that it should be, at most.
+fn off(v: &Vec<f64>, hertz: f64, rate: i64, from: i64, to: i64) -> f64 {
+    let mut most = 0.0;
+    for i in from..to {
+        let d = fabs(v[i] - 0.5 * sin(2.0 * PI * hertz * (i as f64) / (rate as f64)));
+        if d > most { most = d; }
+    }
+    most
+}
+extern fn fabs(x: f64) -> f64;
+
+/// What the player has told since the last time, such as `started 1, ended 1`.
+fn told(p: &Player) -> String {
+    let events = p.events();
+    let mut all: Vec<String> = Vec::new();
+    sleep_ms(1);
+    while events.len() > 0 {
+        if let Maybe::Yes(e) = events.receive() { all.push(said(&e)); }
+        std::task::pause();
+    }
+    all.join(", ")
+}
+fn said(e: &Event) -> String {
+    match e {
+        Event::Started(n) => format("started {}", [int_to_str(n)]),
+        Event::Ended(n) => format("ended {}", [int_to_str(n)]),
+        Event::Failed(n, why) => format("failed {}: {}", [int_to_str(n), why.clone()]),
+        Event::Device(name) => format("device {}", [name.clone()]),
+    }
+}
+
+fn memory(rate: i64) -> Player { Player::to_memory(rate).unwrap() }
+
+fn test_frequency_and_length() {
+    let p = memory(44100);
+    let a = p.open(mono("a.wav", 440.0, 44100, 0, 66150));
+    p.play();
+    assert(p.is_playing(), "at once");
+    let v = left(&p.render(44100));
+    assert(p.position() == 1000 && p.length() == 1500 && p.track() == a, "in the middle");
+    let mut all = v;
+    for x in left(&p.render(44100)) { all.push(x); }
+    near(hertz(&all, 44100, 0, 66150), 440.0, 0.01, "the frequency");
+    assert(length(&all) > 66145 && length(&all) <= 66150, format("a length of {}", [int_to_str(length(&all))]));
+    // As the file has them, not only nearly.
+    near(off(&all, 440.0, 44100, 0, 66150), 0.0, 0.00004, "the samples");
+    assert(!p.is_playing() && p.position() == 1500, "at the end");
+    same(told(&p), format("started {}, ended {}", [int_to_str(a), int_to_str(a)]));
+}
+
+fn test_files_follow_without_a_gap() {
+    let p = memory(44100);
+    // One tone in three files, and the first two do not end where it crosses zero.
+    p.open(mono("b1.wav", 443.0, 44100, 0, 30011));
+    p.add(mono("b2.wav", 443.0, 44100, 30011, 101));
+    p.add(mono("b3.wav", 443.0, 44100, 30112, 30000));
+    p.play();
+    let v = left(&p.render(61000));
+    near(off(&v, 443.0, 44100, 0, 60112), 0.0, 0.00004, "each sample");
+    assert(length(&v) >= 60110 && length(&v) <= 60112, "the length of all");
+    same(told(&p), "started 1, ended 1, started 2, ended 2, started 3, ended 3");
+}
+
+fn test_another_rate() {
+    // The frames of a file at 44,100 go to places between them.
+    let p = memory(48000);
+    p.open(mono("c1.wav", 1000.0, 44100, 0, 22051));
+    p.add(mono("c2.wav", 1000.0, 44100, 22051, 22049));
+    p.play();
+    let v = left(&p.render(48100));
+    near(off(&v, 1000.0, 48000, 100, 47900), 0.0, 0.0001, "also where the files meet");
+    assert(p.length() == 500 && length(&v) <= 48060 && length(&v) > 47990, "the length");
+    // And to fewer of them: what is too high for these is silent, and does not come back as another tone.
+    let q = memory(16000);
+    q.open(mono("c3.wav", 1000.0, 48000, 0, 48000));
+    q.add(mono("c4.wav", 11000.0, 48000, 0, 48000));
+    q.play();
+    let w = left(&q.render(32000));
+    near(off(&w, 1000.0, 16000, 100, 15900), 0.0, 0.0001, "a third of the rate");
+    for i in 16200..31800 { near(w[i], 0.0, 0.0001, "a tone that is too high"); }
+}
+
+fn test_left_and_right() {
+    let mut both: Vec<f64> = Vec::new();
+    for i in 0..1100 { both.push(0.25); both.push(-0.5); }
+    let p = memory(44100);
+    p.open(wav("d.wav", 44100, 2, &both, &Vec::new()));
+    p.play();
+    let v = p.render(1000);
+    near(v[1000] as f64, 0.25, 0.0001, "left");
+    near(v[1001] as f64, -0.5, 0.0001, "right");
+    near(p.heard(10)[5], -0.125, 0.0001, "both in one");
+    let apart = p.heard_both(10);
+    assert(apart.len() == 20, "two for each");
+    near(apart[18], 0.25, 0.0001, "the left one apart");
+    near(apart[19], -0.5, 0.0001, "and the right one");
+}
+
+fn test_seek_and_pause() {
+    let p = memory(44100);
+    // Each second is another tone.
+    let mut v: Vec<f64> = Vec::new();
+    for s in 0..5 { for x in tone(200.0 * ((s + 1) as f64), 44100, 0, 44100) { v.push(x); } }
+    p.open(wav("e.wav", 44100, 1, &v, &Vec::new()));
+    p.seek(3000);
+    assert(p.position() == 3000 && !p.is_playing(), "before it plays");
+    for x in p.render(1000) { assert(x == 0.0 as f32, "silence"); }
+    p.play();
+    near(hertz(&left(&p.render(22050)), 44100, 1000, 22050), 800.0, 0.1, "the fourth second");
+    assert(p.position() == 3500, "three and a half");
+    p.seek(1000);
+    assert(p.position() == 1000, "at once");
+    near(hertz(&left(&p.render(22050)), 44100, 1000, 22050), 400.0, 0.1, "the second one");
+    p.pause();
+    let quiet = left(&p.render(4410));
+    assert(length(&quiet) < 500, "it fades out");
+    let at = p.position();
+    assert(at >= 1500 && at <= 1512, format("paused at {}", [int_to_str(at)]));
+    p.render(4410);
+    assert(p.position() == at, "nothing goes on");
+    assert(p.heard(100)[99] == 0.0, "no samples while paused");
+    p.play();
+    near(hertz(&left(&p.render(8820)), 44100, 1000, 8820), 400.0, 0.1, "on in the same second");
+    p.seek(99999999);
+    p.render(100);
+    assert(!p.is_playing() && p.position() == 5000, "behind the end is the end");
+    p.seek(-5);
+    p.play();
+    near(hertz(&left(&p.render(22050)), 44100, 1000, 22050), 200.0, 0.1, "before the start is the start");
+    same(told(&p), "started 1, ended 1, started 1");
+}
+
+/// The place after a seek is the new one from then on, also while the worker still reads the file for it.
+fn test_place_after_a_seek() {
+    let one = mono("s1.wav", 300.0, 44100, 0, 44100);
+    let two = mono("s2.wav", 600.0, 44100, 0, 44100);
+    for round in 0..12 {
+        let p = Player::to_file("", 48000).unwrap();
+        p.open(one);
+        p.play();
+        while p.position() < 10 { sleep_ms(1); }
+        p.add(two);
+        sleep_ms(round % 4 * 8);
+        if round % 2 == 0 { p.pause(); }
+        p.seek(500);
+        p.play();
+        for k in 0..3000 { let at = p.position(); assert(at >= 500 && at < 900, format("{} at look {}", [int_to_str(at), int_to_str(k)])); usleep(10); }
+    }
+}
+extern fn usleep(us: u32) -> i32;
+
+/// The same sound in another format, by a tool that comes with macOS. Empty elsewhere.
+fn made(name: str, how: str) -> String {
+    let from = mono("m.wav", 440.0, 48000, 0, 96000);
+    let to = format("{}/{}", [folder(), str_from(name)]);
+    exec(format("command -v afconvert >/dev/null && afconvert {} {} {} 2>/dev/null; true", [str_from(how), from, to.clone()]));
+    if file_exists(to) { to } else { str_new() }
+}
+
+/// Some decoders call it an error to read at the end after a jump.
+fn test_the_end_after_a_seek() {
+    for kind in "a.caf|-f caff -d opus,b.flac|-f flac -d flac,c.m4a|-f m4af -d aac,d.caf|-f caff -d alac".split(",") {
+        let k = kind.split("|");
+        let file = made(k[0], k[1]);
+        if file == "" { continue; }
+        for ms in [1, 700, 1500, 1990] {
+            let p = memory(48000);
+            p.open(file);
+            p.play();
+            p.render(480);
+            p.seek(ms);
+            p.render(110000);
+            same(told(&p), "started 1, ended 1");
+        }
+    }
+}
+
+/// A damaged file can end early or sound wrong. It never ends the program, and what it says of itself is no danger.
+fn test_damaged_sound() {
+    for kind in "e.caf|-f caff -d opus,f.flac|-f flac -d flac,g.m4a|-f m4af -d aac,h.caf|-f caff -d alac".split(",") {
+        let k = kind.split("|");
+        let file = made(k[0], k[1]);
+        if file == "" { continue; }
+        let whole = file_read(file).bytes();
+        for round in 0..40 {
+            let mut b = whole.slice(0, whole.len());
+            let at = rand_i64(0, b.len());
+            if round % 2 == 0 { for i in at..min(at + rand_i64(1, 4000), b.len()) { b[i] = 0; } }
+            else { for i in 0..rand_i64(1, 30) { let x = rand_i64(0, b.len()); b[x] = rand_i64(0, 256) as u8; } }
+            if round % 5 == 0 { b = b.slice(0, at); }
+            assert(file_write(file, audio::raw(&b)), "a damaged file");
+            let p = memory(48000);
+            p.open(file);
+            p.play();
+            p.render(20000);
+            p.seek(rand_i64(0, 2500));
+            for x in p.render(20000) { assert(x == x && x > -100.0 as f32 && x < 100.0 as f32, "a sample"); }
+        }
+    }
+    // Floats that are no numbers, or far from any sound.
+    let mut b: Vec<u8> = Vec::new();
+    put(&mut b, "RIFF"); low(&mut b, 36 + 8000, 4); put(&mut b, "WAVEfmt "); low(&mut b, 16, 4); low(&mut b, 3, 2); low(&mut b, 1, 2);
+    low(&mut b, 44100, 4); low(&mut b, 176400, 4); low(&mut b, 4, 2); low(&mut b, 32, 2); put(&mut b, "data"); low(&mut b, 8000, 4);
+    for i in 0..2000 { low(&mut b, [0x7FC00000, 0x7F800000, 0xFF800000, 0x7F000000, 0x3E800000][i % 5], 4); }
+    file_write(format("{}/n.wav", [folder()]), audio::raw(&b));
+    let p = memory(44100);
+    p.open(format("{}/n.wav", [folder()]));
+    p.play();
+    let v = p.render(2000);
+    for x in &v { assert(x == 0.0 as f32 || x == 0.25 as f32, "only what is a sound"); }
+    // A rate that no sound has.
+    p.open(wav("o.wav", 3000000, 1, &tone(440.0, 44100, 0, 2000), &Vec::new()));
+    p.play();
+    p.render(100);
+    assert(told(&p).contains("failed 2: "), "refused");
+}
+
+fn test_no_click_at_a_seek() {
+    let p = memory(44100);
+    p.open(mono("f.wav", 300.0, 44100, 0, 441000));
+    p.play();
+    let mut before = 0.0;
+    for k in 0..30 {
+        for x in left(&p.render(997)) {
+            // From one sample of this tone to the next there are at most 0.0214.
+            near(x, before, 0.03, "a step");
+            before = x;
+        }
+        p.seek((k * 1237) % 9000);
+    }
+}
+
+fn test_rate() {
+    for speed in [0.5, 1.5, 2.0] {
+        let p = memory(44100);
+        p.open(mono("g.wav", 440.0, 44100, 0, 88200));
+        p.set_rate(speed);
+        p.play();
+        let v = left(&p.render(200000));
+        let n = floor(88200.0 / speed) as i64;
+        assert(length(&v) > n - 20 && length(&v) <= n + 2, format("{} frames at {}", [int_to_str(length(&v)), float_to_str(speed, 1)]));
+        near(hertz(&v, 44100, 100, n - 100), 440.0, 1.0, "as high as before");
+        for i in 200..n - 200 { if i % 50 == 0 { near(v[i] - v[i - 1], 0.0, 0.05, "no crackling"); } }
+        p.play();
+        p.render(22050);
+        near(p.position() as f64, 500.0 * speed, 2.0, "the place in the file");
+        // From there on at another speed.
+        p.set_rate(1.0);
+        p.render(22050);
+        near(p.position() as f64, 500.0 * speed + 500.0, 2.0, "and then");
+    }
+}
+
+fn test_volume() {
+    let p = memory(44100);
+    p.open(mono("h.wav", 440.0, 44100, 0, 88200));
+    p.set_volume(0.5);
+    p.play();
+    let v = left(&p.render(22050));
+    near(v[1025], 0.25 * sin(2.0 * PI * 440.0 * 1025.0 / 44100.0), 0.0001, "half as loud");
+    near(p.heard(1)[0], 2.0 * v[22049], 0.0001, "but not for a visualizer");
+    p.set_volume(0.0);
+    p.render(2000);
+    for x in p.render(1000) { assert(x == 0.0 as f32, "silent"); }
+    assert(p.is_playing() && p.position() > 560, "and it goes on");
+}
+
+fn test_queue() {
+    let p = memory(44100);
+    let one = mono("i1.wav", 300.0, 44100, 0, 44100);
+    let two = mono("i2.wav", 600.0, 44100, 0, 44100);
+    p.open(one);
+    p.add(two);
+    p.add(one);
+    p.play();
+    p.render(4410);
+    assert(p.skip() && p.track() == 2, "the second");
+    near(hertz(&left(&p.render(22050)), 44100, 1000, 22050), 600.0, 0.1, "is heard");
+    // The third one is in the ring already.
+    p.render(15000);
+    p.clear();
+    let v = left(&p.render(22050));
+    assert(length(&v) > 7000 && length(&v) <= 7060, "and it is the last one now");
+    assert(!p.is_playing(), "all have ended");
+    // What comes then waits for `play`.
+    p.add(one);
+    assert(length(&left(&p.render(1000))) == 0, "silence");
+    p.play();
+    near(hertz(&left(&p.render(22050)), 44100, 1000, 22050), 300.0, 0.1, "the new one");
+    assert(p.track() == 4, "with its number");
+    // One that comes while the last one is in the ring.
+    p.render(20000);
+    p.add(two);
+    let w = left(&p.render(22050));
+    near(hertz(&w, 44100, 2100, 22000), 600.0, 0.1, "goes on at once");
+    p.render(44100);
+    p.play();
+    near(hertz(&left(&p.render(22050)), 44100, 1000, 22050), 600.0, 0.1, "the last one again");
+    assert(!p.skip() && p.track() == 0 && p.position() == 0 && p.length() == 0, "none is left");
+    p.render(1000);
+    assert(!p.is_playing(), "nothing plays");
+    same(told(&p), "started 1, started 2, ended 2, started 4, ended 4, started 5, ended 5, started 5");
+    // An open while it plays goes on playing.
+    p.open(one);
+    p.play();
+    p.render(1000);
+    p.open(two);
+    near(hertz(&left(&p.render(22050)), 44100, 1000, 22050), 600.0, 0.1, "in place of the first");
+}
+
+fn test_what_cannot_play() {
+    let p = memory(44100);
+    let good = mono("j.wav", 440.0, 44100, 0, 4410);
+    p.play();
+    assert(!p.is_playing(), "nothing to play");
+    p.open("/nowhere/a.mp3");
+    p.add(folder());
+    p.add(good);
+    file_write(format("{}/k.mp3", [folder()]), "this is a text, and no sound at all");
+    p.add(format("{}/k.mp3", [folder()]));
+    p.add(good);
+    p.play();
+    let v = left(&p.render(8830));
+    near(off(&v, 440.0, 44100, 4410, 4410), 0.0, 0.0, "nothing");
+    assert(length(&v) > 8810 && length(&v) <= 8820, "the good ones follow each other");
+    let all = told(&p);
+    assert(all.starts_with("failed 1: No such file or directory, failed 2: this is no file, "), all);
+    assert(all.contains("failed 4: ") && all.contains("started 3, ended 3, started 5") && all.ends_with("ended 5"), all);
+    p.open("/nowhere/a.mp3");
+    p.play();
+    p.render(10);
+    assert(!p.is_playing() && p.track() == 0, "nothing is left");
+    // An empty sound begins and ends.
+    p.open(wav("l.wav", 44100, 1, &Vec::new(), &Vec::new()));
+    p.play();
+    p.render(10);
+    told(&p);
+    match Player::to_memory(5) { Result::Ok(_) => assert(false, "5 frames in a second"), Result::Err(e) => assert(e.contains("none that sound can have"), e) }
+    match Player::to_file("/nowhere/a.wav", 44100) { Result::Ok(_) => assert(false, "a folder that is not there"), Result::Err(e) => assert(e.contains("No such file"), e) }
+}
+
+/// As fast as it would be heard, and into a file.
+fn test_the_end_comes_in_time() {
+    let to = format("{}/out.wav", [folder()]);
+    let from = mono("m.wav", 440.0, 48000, 0, 24000);
+    let mut best = 1000000;
+    // The machine can be busy, so the best of some counts.
+    for k in 0..5 {
+        if best > 50 {
+            let p = Player::to_file(to, 48000).unwrap();
+            let events = p.events();
+            p.open(from);
+            p.play();
+            assert(said(&events.receive().unwrap_or(Event::Ended(0))) == "started 1", "it starts");
+            let since = monotonic_ms();
+            assert(said(&events.receive().unwrap_or(Event::Started(0))) == "ended 1", "it ends");
+            let late = monotonic_ms() - since - 500;
+            let off = if late < 0 { 0 - late } else { late };
+            if off < best { best = off; }
+        }
+    }
+    assert(best <= 50, format("{} ms from when it had to be", [int_to_str(best)]));
+    // What is in the file is what the file had.
+    let p = memory(48000);
+    p.open(to);
+    p.play();
+    let v = left(&p.render(48000));
+    near(p.length() as f64, 510.0, 90.0, "the length of what was written");
+    near(hertz(&v, 48000, 0, 24000), 440.0, 0.01, "its frequency");
+    near(off(&v, 440.0, 48000, 0, 24000), 0.0, 0.0001, "and its samples");
+}
+
+/// The threads of this process.
+fn threads() -> i64 {
+    let list = if is_dir("/proc/self/task") { format("ls /proc/{}/task | wc -l", [int_to_str(process_id())]) } else { format("ps -M -p {} | tail -n +2 | wc -l", [int_to_str(process_id())]) };
+    exec(list).trim().to_int()
+}
+fn kilobytes() -> i64 { exec(format("ps -o rss= -p {}", [int_to_str(process_id())])).trim().to_int() }
+
+fn test_seeks_leave_nothing() {
+    let p = memory(44100);
+    p.open(mono("n.wav", 440.0, 32000, 0, 320000));
+    p.play();
+    for k in 0..20 { p.seek(k * 311); p.render(500); }
+    let (before, had) = (threads(), kilobytes());
+    for k in 0..100 { p.seek((k * 7919) % 10000); }
+    for k in 0..100 { p.seek((k * 7919) % 10000); p.render(2000); }
+    p.seek(5000);
+    let v = left(&p.render(4410));
+    near(hertz(&v, 44100, 1000, 4410), 440.0, 0.5, "it still plays");
+    // The system may have a thread of its own more or less.
+    assert(threads() <= before + 1, format("{} threads, then {}", [int_to_str(before), int_to_str(threads())]));
+    assert(kilobytes() < had + 3000, format("{} KB, then {}", [int_to_str(had), int_to_str(kilobytes())]));
+}
+
+fn test_players_leave_nothing() {
+    let from = mono("o.wav", 440.0, 44100, 0, 44100);
+    let mut (before, had) = (0, 0);
+    for k in 0..60 {
+        if k == 20 { sleep_ms(50); before = threads(); had = kilobytes(); }
+        let p = memory(44100);
+        p.open(from);
+        p.play();
+        if k % 2 == 0 { p.render(3000); }
+    }
+    sleep_ms(50);
+    assert(threads() <= before + 1, format("{} threads, then {}", [int_to_str(before), int_to_str(threads())]));
+    // Each has a ring of 1 MB.
+    assert(kilobytes() < had + 12000, format("{} KB, then {}", [int_to_str(had), int_to_str(kilobytes())]));
+}
+
+fn test_spectrum() {
+    let p = memory(44100);
+    p.open(mono("p.wav", 1000.0, 44100, 0, 44100));
+    assert(p.heard(64)[63] == 0.0, "nothing yet");
+    p.play();
+    p.render(20000);
+    let loud = dsp::Spectrum::new(2048).of(&p.heard(2048));
+    let mut most = 0;
+    for i in 0..loud.len() { if loud[i] > loud[most] { most = i; } }
+    near((most as f64) * (p.sample_rate() as f64) / 2048.0, 1000.0, 22.0, "the loudest frequency");
+    near(loud[most], 0.5, 0.08, "and how loud");
+}
+
+// ---- Tags.
+
+fn blank(path: str) -> audio::Read {
+    let mut t = audio::Read { path: str_from(path), size: file_size(path), texts: Vec::new(), cover: Vec::new(), is_front: false };
+    for i in 0..6 { t.texts.push(str_from("")); }
+    t
+}
+/// The tags in `bytes`, which need not have sound.
+fn read(bytes: &Vec<u8>) -> String {
+    let path = format("{}/tags", [folder()]);
+    file_write(path, audio::raw(&bytes));
+    let mut t = blank(path);
+    t.file();
+    format("{} | {}", [t.texts.join(" | "), int_to_str(t.cover.len())])
+}
+
+fn frame(out: &mut Vec<u8>, version: i64, key: str, body: &Vec<u8>) {
+    put(&mut out, key);
+    let n = body.len();
+    if version == 2 { high(&mut out, n, 3); }
+    else { high(&mut out, if version == 4 { (n >> 7) * 256 + n % 128 } else { n }, 4); low(&mut out, 0, 2); }
+    for x in body { out.push(x); }
+}
+fn text_frame(out: &mut Vec<u8>, version: i64, key: str, text: str) {
+    let mut b: Vec<u8> = Vec::new();
+    // Version 3 in UTF-16, version 4 in UTF-8.
+    b.push(if version == 4 { 3 } else if version == 3 { 1 } else { 0 });
+    if version == 3 {
+        low(&mut b, 65279, 2);
+        for i in 0..str_len(text) { low(&mut b, str_byte(text, i) as i64, 2); }
+        low(&mut b, 0, 2);
+    } else { put(&mut b, text); }
+    frame(&mut out, version, key, &b);
+}
+fn id3(version: i64) -> Vec<u8> {
+    let mut body: Vec<u8> = Vec::new();
+    let is_old = version == 2;
+    text_frame(&mut body, version, if is_old { "TT2" } else { "TIT2" }, "Song");
+    text_frame(&mut body, version, if is_old { "TP1" } else { "TPE1" }, "One");
+    text_frame(&mut body, version, if is_old { "TAL" } else { "TALB" }, "Album");
+    text_frame(&mut body, version, if is_old { "TP2" } else { "TPE2" }, "Band");
+    text_frame(&mut body, version, if is_old { "TRK" } else { "TRCK" }, "7/12");
+    text_frame(&mut body, version, if is_old { "TPA" } else { "TPOS" }, "2/3");
+    let mut art: Vec<u8> = Vec::new();
+    art.push(0);
+    put(&mut art, if is_old { "JPG" } else { "image/jpeg\0" });
+    art.push(3);
+    put(&mut art, "front\0");
+    for i in 0..300 { art.push((i % 256) as u8); }
+    frame(&mut body, version, if is_old { "PIC" } else { "APIC" }, &art);
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "ID3");
+    low(&mut out, version, 1); low(&mut out, 0, 2);
+    let n = body.len() + 20;
+    low(&mut out, 0, 2); low(&mut out, n / 128, 1); low(&mut out, n % 128, 1);
+    for x in &body { out.push(x); }
+    for i in 0..20 { out.push(0); }
+    out
+}
+fn comments() -> Vec<u8> {
+    let mut b: Vec<u8> = Vec::new();
+    low(&mut b, 2, 4); put(&mut b, "me");
+    low(&mut b, 6, 4);
+    for line in ["title=Lied für Ä", "ARTIST=One", "Album=Album", "ALBUMARTIST=Band", "TRACKNUMBER=7", "discnumber=2/3"] { low(&mut b, str_len(line), 4); put(&mut b, line); }
+    b
+}
+fn append(out: &mut Vec<u8>, more: &Vec<u8>) { for x in more { out.push(x); } }
+fn mp4_box(key: str, body: &Vec<u8>) -> Vec<u8> {
+    let mut b: Vec<u8> = Vec::new();
+    high(&mut b, body.len() + 8, 4);
+    if str_len(key) == 3 { b.push(169); }
+    put(&mut b, key);
+    append(&mut b, &body);
+    b
+}
+fn mp4_item(key: str, kind: i64, value: &Vec<u8>) -> Vec<u8> {
+    let mut b: Vec<u8> = Vec::new();
+    high(&mut b, kind, 4); high(&mut b, 0, 4);
+    append(&mut b, &value);
+    mp4_box(key, &mp4_box("data", &b))
+}
+fn mp4() -> Vec<u8> {
+    let mut list: Vec<u8> = Vec::new();
+    append(&mut list, &mp4_item("nam", 1, &str_from("Song").bytes()));
+    append(&mut list, &mp4_item("ART", 1, &str_from("One").bytes()));
+    append(&mut list, &mp4_item("alb", 1, &str_from("Album").bytes()));
+    append(&mut list, &mp4_item("aART", 1, &str_from("Band").bytes()));
+    let mut n: Vec<u8> = Vec::new();
+    high(&mut n, 7, 4); high(&mut n, 12 * 65536, 4);
+    append(&mut list, &mp4_item("trkn", 0, &n));
+    let mut disc: Vec<u8> = Vec::new();
+    high(&mut disc, 2, 4); high(&mut disc, 3, 2);
+    append(&mut list, &mp4_item("disk", 0, &disc));
+    append(&mut list, &mp4_item("covr", 13, &tag_picture()));
+    let mut meta: Vec<u8> = Vec::new();
+    high(&mut meta, 0, 4);
+    append(&mut meta, &mp4_box("ilst", &list));
+    let mut out = mp4_box("ftyp", &str_from("M4A ").bytes());
+    append(&mut out, &mp4_box("moov", &mp4_box("udta", &mp4_box("meta", &meta))));
+    out
+}
+fn tag_picture() -> Vec<u8> { let mut b: Vec<u8> = Vec::new(); for i in 0..300 { b.push((i % 256) as u8); } b }
+fn flac() -> Vec<u8> {
+    let mut b: Vec<u8> = Vec::new();
+    put(&mut b, "fLaC");
+    high(&mut b, 34, 4);
+    for i in 0..34 { b.push(0); }
+    high(&mut b, 4 * 16777216 + comments().len(), 4);
+    append(&mut b, &comments());
+    let mut art: Vec<u8> = Vec::new();
+    high(&mut art, 3, 4); high(&mut art, 9, 4); put(&mut art, "image/png"); high(&mut art, 0, 4);
+    for i in 0..4 { high(&mut art, 0, 4); }
+    high(&mut art, 300, 4);
+    append(&mut art, &tag_picture());
+    high(&mut b, 134 * 16777216 + art.len(), 4);
+    append(&mut b, &art);
+    b
+}
+/// Pages of Ogg with the packets of a Vorbis file, the second one over two pages.
+fn ogg() -> Vec<u8> {
+    let mut second: Vec<u8> = Vec::new();
+    second.push(3); put(&mut second, "vorbis");
+    append(&mut second, &comments());
+    for i in 0..400 { second.push(1); }
+    let mut b: Vec<u8> = Vec::new();
+    let mut first: Vec<u8> = Vec::new();
+    for i in 0..30 { first.push(9); }
+    for part in [(0, 0, 30), (1, 0, 255), (2, 255, second.len())] {
+        let (k, from, to) = part;
+        put(&mut b, "OggS");
+        low(&mut b, 0, 10); low(&mut b, 77, 4); low(&mut b, k, 4); low(&mut b, 0, 4);
+        let n = to - from;
+        b.push((n / 255 + (if k == 1 { 0 } else { 1 })) as u8);
+        for i in 0..n / 255 { b.push(255); }
+        if k != 1 { b.push((n % 255) as u8); }
+        for i in from..to { b.push(if k == 0 { first[i] } else { second[i] }); }
+    }
+    b
+}
+/// One page of Ogg with the two packets of an Opus file.
+fn opus() -> Vec<u8> {
+    let mut second = str_from("OpusTags").bytes();
+    append(&mut second, &comments());
+    let mut b: Vec<u8> = Vec::new();
+    put(&mut b, "OggS");
+    low(&mut b, 0, 10); low(&mut b, 77, 4); low(&mut b, 0, 4); low(&mut b, 0, 4);
+    low(&mut b, 2, 1); low(&mut b, 8, 1); low(&mut b, second.len(), 1);
+    put(&mut b, "OpusHead");
+    append(&mut b, &second);
+    b
+}
+fn caf() -> Vec<u8> {
+    let info = "title\0Song\0track\07\0disc\02/3\0";
+    let mut b: Vec<u8> = Vec::new();
+    put(&mut b, "caff"); high(&mut b, 65536, 4);
+    put(&mut b, "info"); high(&mut b, 4 + str_len(info), 8); high(&mut b, 3, 4);
+    put(&mut b, info);
+    b
+}
+
+fn test_tags() {
+    for version in 2..5 { same(read(&id3(version)), "Song | One | Album | Band | 7/12 | 2/3 | 300"); }
+    same(read(&mp4()), "Song | One | Album | Band | 7 | 2 | 300");
+    same(read(&flac()), "Lied für Ä | One | Album | Band | 7 | 2/3 | 300");
+    same(read(&ogg()), "Lied für Ä | One | Album | Band | 7 | 2/3 | 0");
+    same(read(&opus()), "Lied für Ä | One | Album | Band | 7 | 2/3 | 0");
+    same(read(&caf()), "Song |  |  |  | 7 | 2/3 | 0");
+    // The oldest kind, in Latin-1 at the end.
+    let mut old: Vec<u8> = Vec::new();
+    for i in 0..500 { old.push(200); }
+    put(&mut old, "TAGf"); old.push(252); put(&mut old, "r"); for i in 0..27 { old.push(0); }
+    put(&mut old, "One"); for i in 0..27 { old.push(0); }
+    put(&mut old, "Album"); for i in 0..60 { old.push(if i == 53 + 5 { 9 } else { 0 }); }
+    assert(read(&old).starts_with("für | One | Album"), read(&old));
+}
+
+fn test_tags_of_a_file_with_sound() {
+    let mut more: Vec<u8> = Vec::new();
+    put(&mut more, "id3 ");
+    let tag = id3(3);
+    low(&mut more, tag.len(), 4);
+    append(&mut more, &tag);
+    let t = audio::tags(wav("q.wav", 44100, 1, &tone(440.0, 44100, 0, 22050), &more)).unwrap();
+    same(format("{}, {}, {}, {}, {}, {}, {}", [t.title, t.artist, t.album, t.album_artist, int_to_str(t.track), int_to_str(t.disc), int_to_str(t.length)]), "Song, One, Album, Band, 7, 2, 500");
+    let cover = t.cover.bytes();
+    assert(cover.len() == 300, "all of the picture");
+    for i in 0..300 { assert(cover[i] == (i % 256) as u8, "as it was"); }
+    let mut info: Vec<u8> = Vec::new();
+    put(&mut info, "LIST"); low(&mut info, 4 + 8 + 6 + 8 + 4, 4); put(&mut info, "INFOINAM"); low(&mut info, 5, 4); put(&mut info, "Gr"); info.push(252); put(&mut info, "n\0\0");
+    put(&mut info, "IART"); low(&mut info, 4, 4); put(&mut info, "One\0");
+    let u = audio::tags(wav("r.wav", 44100, 1, &tone(440.0, 44100, 0, 4410), &info)).unwrap();
+    assert(u.artist == "One" && u.title == "Grün" && u.length == 100 && u.track == 0 && u.disc == 0 && u.cover == "", format("{} {}", [u.title, u.artist]));
+    match audio::tags("/nowhere/x.mp3") { Result::Ok(_) => assert(false, "no file"), Result::Err(e) => assert(e.contains("No such file"), e) }
+    match audio::tags(format("{}/tags", [folder()])) { Result::Ok(_) => assert(false, "no sound"), Result::Err(e) => assert(str_len(e) > 10, e) }
+}
+
+/// Damaged tags are read as far as they go, and never stop the program.
+fn test_damaged_tags() {
+    let mut all: Vec<Vec<u8>> = Vec::new();
+    for v in 2..5 { all.push(id3(v)); }
+    all.push(mp4());
+    all.push(flac());
+    all.push(ogg());
+    all.push(opus());
+    all.push(caf());
+    for round in 0..800 {
+        let mut b = all[round % 8].clone();
+        for k in 0..rand_i64(1, 6) { let at = rand_i64(0, b.len()); b[at] = rand_i64(0, 256) as u8; }
+        if round % 3 == 0 { b = audio::slice(&b, 0, rand_i64(1, b.len())); }
+        read(&b);
+    }
+}
+
+fn test_the_devices_that_can_play() {
+    // A player that nobody hears has no device to choose, and says so. What the system has is listed all the same.
+    let quiet = Player::to_memory(48000).unwrap();
+    assert(quiet.set_output("").is_err() && quiet.set_output("not a device").is_err(), "no device for a player without one");
+    let all = quiet.outputs();
+    let mut defaults = 0;
+    let mut chosen = 0;
+    for d in &all {
+        assert(d.id != "" && d.name != "" && d.kind >= BUILTIN && d.kind <= OTHER, "a device says what it is");
+        if d.is_default { defaults += 1; }
+        if d.chosen { chosen += 1; }
+    }
+    assert(defaults <= 1 && chosen == 0, "one device of the system at most, and none chosen");
+    // The one of the system comes first.
+    if defaults == 1 { assert(all[0].is_default, "the device of the system is first"); }
+}
+
+fn test_zz_the_files_go() { exec(format("rm -rf {}", [folder()])); }
