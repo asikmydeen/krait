@@ -1,0 +1,101 @@
+{
+  "task_seed": 9274103,
+  "order_seed": 157,
+  "replicates": 2,
+  "model_selector": "haiku",
+  "conditions": [
+    "krait",
+    "krait-typed",
+    "rust",
+    "blood"
+  ],
+  "jobs": [
+    [
+      "status-streak",
+      "krait",
+      1
+    ],
+    [
+      "status-streak",
+      "rust",
+      2
+    ],
+    [
+      "tsv-widest",
+      "rust",
+      1
+    ],
+    [
+      "tsv-widest",
+      "blood",
+      2
+    ],
+    [
+      "status-streak",
+      "krait-typed",
+      2
+    ],
+    [
+      "tsv-widest",
+      "krait",
+      2
+    ],
+    [
+      "tsv-widest",
+      "blood",
+      1
+    ],
+    [
+      "status-streak",
+      "krait",
+      2
+    ],
+    [
+      "status-streak",
+      "blood",
+      1
+    ],
+    [
+      "status-streak",
+      "krait-typed",
+      1
+    ],
+    [
+      "tsv-widest",
+      "rust",
+      2
+    ],
+    [
+      "status-streak",
+      "rust",
+      1
+    ],
+    [
+      "tsv-widest",
+      "krait",
+      1
+    ],
+    [
+      "tsv-widest",
+      "krait-typed",
+      1
+    ],
+    [
+      "tsv-widest",
+      "krait-typed",
+      2
+    ],
+    [
+      "status-streak",
+      "blood",
+      2
+    ]
+  ],
+  "limit_usd_per_call": 0.2,
+  "tools": [],
+  "attempts": 1,
+  "task_content": {
+    "tsv-widest": "03c4d1ec4438808d85e005586c2d7a47f205965c25ab8e35fbb1c7c814738c30",
+    "status-streak": "eb84bfc0ab2c26ce131014e5e2a6db316dee89ad205da6e6038e6e4c658aba45"
+  }
+}
