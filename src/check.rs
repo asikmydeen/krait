@@ -1794,7 +1794,7 @@ impl<'a> FnCtx<'a> {
                                         None => self.expr(fexpr),
                                     };
                                     match &field_ty {
-                                        Some(ty) => self.unify(&ft, ty, fexpr.span, "struct field"),
+                                        Some(ty) => self.unify(&ft, ty, fexpr.span, format_args!("struct field `{}`", fname)),
                                         None => self.err(fexpr.span, format!("struct `{}` has no field `{}`", name, fname)),
                                     }
                                     self.explain(before, fexpr, fexpr);
@@ -2978,7 +2978,7 @@ impl<'a> FnCtx<'a> {
         }
     }
 
-    fn unify(&mut self, actual: &Type, expected: &Type, span: Span, what: &str) {
+    fn unify(&mut self, actual: &Type, expected: &Type, span: Span, what: impl std::fmt::Display) {
         let known = self.settle(actual, expected, span);
         let (actual, expected) = known.as_ref().map_or((actual, expected), |(a, b)| (a, b));
         if let Type::Dyn(t) = expected {

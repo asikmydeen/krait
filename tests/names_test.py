@@ -726,8 +726,29 @@ def paths():
         expect(text, [want], errors(f"fn main() {{ }}\n{text}\n").get(2))
 
 
+def repairs():
+    """The suggested change still works with other calls and fields alongside it."""
+    Path("catalog.kr").write_text("fn ascii_count(value: i64) -> i64 { value }\n")
+    miss = "println(catalog::ascii_cout(4));"
+    for other in ("", "println(catalog::ascii_count(1)); "):
+        use = "mod catalog;\nfn main() { " + other + miss + " }\n"
+        expect("qualified typo with " + repr(other),
+               {2: ["unresolved path `catalog::ascii_cout`; did you mean `catalog::ascii_count(value: i64) -> i64`?"]},
+               errors(use))
+        expect("qualified repair", {}, errors(use.replace("ascii_cout", "ascii_count")))
+    Path("catalog.kr").unlink()
+    source = ("struct Config { prefix: String, command: String }\n"
+              "fn config(text: str) -> Config {\n"
+              '    Config { prefix: str_from("x"), command: text }\n'
+              '}\nfn main() { println(config("a").command); }\n')
+    expect("name of the field to repair", {3: ["struct field `command`: expected `String`, found `str`; use `str_from(...)`"]}, errors(source))
+    expect("field diagnostic code", {3: ["E_TYPE_MISMATCH"]}, errors(source, "code"))
+    expect("field initializer position", {3: [46]}, errors(source, "col"))
+    expect("applying the field hint", {}, errors(source.replace("command: text", "command: str_from(text)")))
+
+
 def main():
-    for check in (signatures, other_languages, closest, counts, inside, places, templates, syntax, messages, paths):
+    for check in (signatures, other_languages, closest, counts, inside, places, templates, syntax, messages, paths, repairs):
         check()
 
 
