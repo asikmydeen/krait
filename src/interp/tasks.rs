@@ -34,6 +34,8 @@ pub struct Task {
     lends: bool,
     /// A run-time error ends only this task.
     guarded: bool,
+    /// The task that started it waits in an `attempt` for its end.
+    attempt: bool,
     done: Cell<bool>,
     reading: Cell<bool>,
     input_cancelled: Cell<bool>,
@@ -662,6 +664,16 @@ impl<'a> Turns<'a> {
         }
     }
 
+    /// `t` reads nothing more, and neither does what it runs in an `attempt`, which is a task of its own.
+    fn cancel_input(&self, t: &Rc<Task>) {
+        t.input_cancelled.set(true);
+        if t.reading.get() && !t.done.get() {
+            self.wake(t);
+        }
+        let kids = t.kids.borrow().clone();
+        kids.iter().filter(|k| k.attempt).for_each(|k| self.cancel_input(k));
+    }
+
     /// Calls the first one in a line.
     fn call(&self, line: &Queue) {
         if let Some(t) = first(line) {
@@ -881,7 +893,8 @@ impl<'a> Walk<'_, '_, 'a> {
 
     /// Starts a task, which goes first. With `guard` it is an attempt.
     async fn start(&self, f: Value, at: Span, lends: bool, guard: bool) -> Rc<Task> {
-        let t = Rc::new(Task { lends, guarded: guard || self.me.guarded, ..Task::default() });
+        let input_cancelled = Cell::new(guard && self.me.input_cancelled.get());
+        let t = Rc::new(Task { lends, guarded: guard || self.me.guarded, attempt: guard, input_cancelled, ..Task::default() });
         if lends {
             lend(&t, &self.me);
         }
@@ -1134,8 +1147,7 @@ impl<'a> Walk<'_, '_, 'a> {
         Ok(match (decl.c_symbol.as_deref().unwrap_or(&decl.name), args.as_slice()) {
             ("krait_task_join" | "krait_task_join_for", [Value::Task(t), Value::Int(ms)]) => Value::Bool(self.join(&t.task, *ms).await?),
             ("krait_task_cancel_input", [Value::Task(t)]) => {
-                t.task.input_cancelled.set(true);
-                if t.task.reading.get() && !t.task.done.get() { self.turns.wake(&t.task); }
+                self.turns.cancel_input(&t.task);
                 Value::Unit
             }
             ("krait_task_done", [Value::Task(t)]) => Value::Bool(t.task.done.get()),

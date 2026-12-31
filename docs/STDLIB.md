@@ -1637,7 +1637,8 @@ The starter runs under the scope's error handler on its first turn. Its worker
 can return `Err` or raise a runtime error. The first observed failure stops
 new polls. Each async worker receives a private cancellation token at startup.
 On cancellation the scope signals it and wakes a registered worker blocked in
-`Reader.line()` or `Reader.chunk()`. Its read returns `Err("input cancelled")`.
+`Reader.line()` or `Reader.chunk()`. Its read returns `Err("input cancelled")`,
+also inside of an [`attempt`](#stdtask) of that worker.
 Any partial line or chunk goes back to the input and other readers can continue. What comes after
 that is for who reads next, also with another reader of the same pipe or terminal.
 Further reads by the cancelled worker return the same error. The scope calls every pending child's `wake()`

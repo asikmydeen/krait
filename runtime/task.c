@@ -73,7 +73,8 @@ typedef struct krait_task {
     int64_t until;                  /* when it stops waiting, in ns */
     int64_t timer;                  /* its place among the timers, or -1 */
     bool done, late, lends;
-    bool reading, input_cancelled;  /* only the addressed task leaves its input wait */
+    bool reading, input_cancelled;  /* only the addressed task leaves its input wait, and its attempts */
+    bool attempt;                   /* the task that started it waits in an `attempt` for its end */
     bool held;                      /* it can go on, but its stack is in use: see `host` */
     bool guarded;                   /* a run-time error ends only this task */
     const char *kind, *fn;          /* and these say which one it was, if `error` is not NULL */
@@ -986,6 +987,8 @@ static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void
     t->drop = drop;
     t->lends = lends;
     t->guarded = guard || l->now->guarded;
+    t->attempt = guard;
+    t->input_cancelled = guard && l->now->input_cancelled;
     t->timer = -1;
     t->size = size;
 #ifdef __wasi__
@@ -1039,10 +1042,12 @@ static bool krait_task_join_for(void* task, int64_t ms) { return krait_task_join
 
 static bool krait_task_done(void* task) { return ((krait_task*)task)->done; }
 
+/* It reads nothing more, and neither does what it runs in an `attempt`, which is a task of its own. */
 static void krait_task_cancel_input(void* task) {
     krait_task* t = (krait_task*)task;
     t->input_cancelled = true;
     if (t->reading && !t->done) krait_task_wake(krait_loop_get(), t);
+    for (krait_task* k = t->kids; k; k = k->older) if (k->attempt) krait_task_cancel_input(k);
 }
 
 /* Whoever wants the value of a task that failed fails in the same way. */

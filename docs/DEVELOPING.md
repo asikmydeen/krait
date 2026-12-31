@@ -513,6 +513,8 @@ arguments as `str` at the `str` parameter positions.
   what a cancelled read has brought, and nobody else reads at a place while a thread does. That
   thread gets a millisecond. What came later than it was asked for gives the other tasks a turn, or input that
   is always a little late would keep them out.
+- `krait_task_cancel_input` stops the reads of a task. What it runs in an `attempt` is a task of its own, marked as `attempt`, and
+  gets that as well, also when it begins later.
 - `krait_input_gave` says how the last call went. Nothing may come between the two.
 
 ### `src/codegen_c.rs`

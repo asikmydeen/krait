@@ -390,17 +390,18 @@ fn main() -> Result<(), String> {
 HANDOFF = r"""mod std;
 use std::io::Reader;
 use std::result::{Maybe, Result};
-use std::task::{CancelToken, Exit, Scope, Task, cancel_token};
+use std::task::{CancelToken, Exit, Scope, Task, attempt, cancel_token};
 
 async fn work(token: CancelToken, how: String) -> Result<(), String> {
-    let chunk = how == "chunk";
+    let (chunk, apart) = (how == "chunk", how == "attempt");
     let read = || -> String {
         match if chunk { Reader::stdin().chunk(4096) } else { Reader::stdin().line() } {
             Result::Ok(_) => str_from("it has read"),
             Result::Err(e) => e,
         }
     };
-    println(read(), token.is_cancelled());
+    let said = if apart { attempt(read).unwrap() } else { read() };
+    println(said, token.is_cancelled());
     Result::Ok(())
 }
 
@@ -421,6 +422,35 @@ fn main() -> Result<(), String> {
     if !both { say(next.line()?); }
     // And the first reader still has what comes after that.
     say(Reader::stdin().line()?);
+    Result::Ok(())
+}
+"""
+
+# What a worker runs in an `attempt` has to stop as well: at once, and also when the attempt begins later.
+NESTED = r"""mod std;
+use std::io::Reader;
+use std::result::Result;
+use std::task::{CancelToken, Exit, Scope, Task, attempt, cancel_token};
+
+fn read() -> String { match Reader::stdin().line() { Result::Ok(_) => str_from("it has read"), Result::Err(e) => e } }
+
+async fn work(token: CancelToken) -> Result<(), String> {
+    println(attempt(|| -> String { attempt(|| -> String { read() }).unwrap() }).unwrap(), token.is_cancelled());
+    println(attempt(|| -> String { read() }).unwrap());
+    match attempt(|| -> String { read_line() }) {
+        Result::Ok(_) => println("it has read"),
+        Result::Err(e) => println(e.contains("input cancelled")),
+    }
+    println(attempt(|| -> i64 { 7 }).unwrap(), read());
+    Result::Ok(())
+}
+
+fn main() -> Result<(), String> {
+    let mut scope = Scope::real();
+    scope.add_task(|t: CancelToken| -> Task<Result<(), String>> { work(t) }, || {}, |why: &Exit| { println("cleanup"); });
+    scope.run_for(&cancel_token(), 100);
+    println("joined");
+    println(attempt(|| -> String { Reader::stdin().line().unwrap().unwrap() }).unwrap());
     Result::Ok(())
 }
 """
@@ -996,7 +1026,7 @@ def handoff(name, command, tmp):
     ways = [("a pipe", pipe, "/dev/stdin"), ("a FIFO", fifo, "/dev/stdin"), ("a FIFO by its name", fifo, os.path.join(tmp, f"{name}.stdin")),
             ("a terminal", terminal, "/dev/stdin"), ("a terminal by its name", terminal, "/dev/tty")]
     for what, make, path in ways:
-        for how, when in ("line", "later"), ("chunk", "later"), ("line", "both"), ("line", "end"):
+        for how, when in ("line", "later"), ("chunk", "later"), ("attempt", "later"), ("line", "both"), ("line", "end"):
             # Whoever writes to a FIFO here reads it too, so it does not end.
             if when == "end" and "FIFO" in what:
                 continue
@@ -1028,6 +1058,22 @@ def handoff(name, command, tmp):
             if when != "end" or "terminal" in what:
                 os.close(home)
             check(f"what comes after a cancelled read, {what}, {how}, {when}, {name}", got == [b"input cancelled true\n", b"joined\n", *want, b""], got)
+
+
+def nested(name, command):
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+        late = threading.Timer(20, p.kill)
+        late.start()
+        got = []
+        while not got or got[-1] not in (b"joined\n", b""):
+            got.append(p.stdout.readline())
+        p.stdin.write(b"line\n")
+        p.stdin.flush()
+        got += [p.stdout.read(), p.stderr.read()]
+        p.wait()
+        late.cancel()
+        want = [b"input cancelled true\n", b"input cancelled\n", b"true\n", b"7 input cancelled\n", b"cleanup\n", b"joined\n", b"line\n", b""]
+        check(f"a cancelled read in an attempt, {name}", got == want, got)
 
 
 def names(name, command, tmp):
@@ -1178,7 +1224,7 @@ def main():
     krait = os.path.abspath(args.krait)
     with tempfile.TemporaryDirectory() as tmp:
         backends = {}
-        programs = {"calls": CALLS, "waits": WAITS, "steady": STEADY, "there": THERE, "shared": SHARED, "inputs": INPUTS, "named": NAMED, "gives": GIVES, "stops": STOPS, "threads": THREADS, "task_threads": TASK_THREADS, "asks": ASKS, "task_asks": TASK_ASKS, "file": FILE, "all": ALL, "one": ONE, "names": NAMES, "cancel_read": CANCEL_READ, "handoff": HANDOFF}
+        programs = {"calls": CALLS, "waits": WAITS, "steady": STEADY, "there": THERE, "shared": SHARED, "inputs": INPUTS, "named": NAMED, "gives": GIVES, "stops": STOPS, "threads": THREADS, "task_threads": TASK_THREADS, "asks": ASKS, "task_asks": TASK_ASKS, "file": FILE, "all": ALL, "one": ONE, "names": NAMES, "cancel_read": CANCEL_READ, "handoff": HANDOFF, "nested": NESTED}
         for name, source in programs.items():
             file = Path(tmp) / f"{name}.kr"
             file.write_text(source)
@@ -1219,6 +1265,8 @@ def main():
             cancel_read(name, command)
         for name, command in backends["handoff"]:
             handoff(name, command, tmp)
+        for name, command in backends["nested"]:
+            nested(name, command)
         without_input(backends)
         if not args.cc_flags:
             logs(krait, args.large, tmp)
