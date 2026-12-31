@@ -1,13 +1,18 @@
 """Give the same tasks to models in Krait and in Rust, and count what comes out right.
 
     trial.py run   --work DIR --krait target/release/krait --models a b --seeds 3 --cap 40
-    trial.py grade --work DIR > results.jsonl      # nothing else running: two tasks have a time limit
+    trial.py grade --work DIR --krait target/release/krait > results.jsonl
     trial.py report results.jsonl
 
 `run` starts `claude -p` and costs money: at most --cap dollars at list price,
 plus the runs under way when it is reached. Every run has a directory of its
 own, and on macOS a sandbox that hides this repository, the other runs and the
 settings and notes of whoever starts it.
+
+Grade with the machine idle for the two tasks with time limits. Give the
+report one graded JSONL file per round. It compares the same model, task and
+seed within a round and includes the recorded cost of failed attempts. Median
+turns uses the runs for which the model reported a turn count.
 """
 import argparse
 import concurrent.futures
@@ -219,33 +224,58 @@ def grade(args):
 
 
 def report(args):
-    rows = [json.loads(l) for f in args.results for l in f.read_text().splitlines()]
+    rows, paired = [], []
+    seen_files = set()
+    for f in args.results:
+        if f.resolve() in seen_files:
+            raise SystemExit(f'repeated results file: {f}')
+        seen_files.add(f.resolve())
+        runs = defaultdict(dict)
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            r = json.loads(line)
+            key = r['model'], r['task'], r['seed']
+            if r['lang'] in runs[key]:
+                raise SystemExit(f'{f}:{n}: duplicate {r["lang"]} run for {key}')
+            runs[key][r['lang']] = r
+            rows.append(r)
+        for group in runs.values():
+            if all(lang in group for lang in LANGS):
+                paired.extend(group[lang] for lang in LANGS)
     models = sorted({r['model'] for r in rows})
 
-    def line(rs):
-        ok = sum(r['outcome'] == 'pass' for r in rs)
-        cost = sum(r['cost'] for r in rs)
-        return (f"{ok}/{len(rs)} | {cost / len(rs):.3f} | {cost / ok if ok else float('nan'):.3f} | "
-                f"{statistics.median(r['seconds'] for r in rs):.0f} | {statistics.median(r['turns'] or 0 for r in rs):.0f}")
-    print('| Model | Language | Passed | $ per run | $ per passed run | Median seconds | Median turns |\n|---|---|---:|---:|---:|---:|---:|')
-    for m in models:
-        for l in LANGS:
-            rs = [r for r in rows if r['model'] == m and r['lang'] == l]
-            if rs:
-                print(f'| {m} | {l} | {line(rs)} |')
-    both = {l for l in LANGS if any(r['lang'] == l for r in rows)} == set(LANGS)
-    print('\nDifference in passed runs, Krait minus Rust, resampling tasks:' if both else '\nOne language only: nothing to compare.')
+    def table(records):
+        print('| Model | Language | Passed | $ per run | $ per passed run | Median seconds | Median turns |\n|---|---|---:|---:|---:|---:|---:|')
+        for m in models:
+            for lang in LANGS:
+                rs = [r for r in records if (r['model'], r['lang']) == (m, lang)]
+                if not rs:
+                    continue
+                ok = sum(r['outcome'] == 'pass' for r in rs)
+                cost = sum(r['cost'] for r in rs)
+                per_pass = f'{cost / ok:.3f}' if ok else '—'
+                turns = [r['turns'] for r in rs if r['turns'] is not None]
+                median_turns = f'{statistics.median(turns):g}' if turns else '—'
+                print(f"| {m} | {lang} | {ok}/{len(rs)} | {cost / len(rs):.3f} | {per_pass} | "
+                      f"{statistics.median(r['seconds'] for r in rs):.0f} | {median_turns} |")
+
+    print(f'Matched Krait and Rust runs: {len(paired) // 2} pairs. Unmatched runs: {len(rows) - len(paired)}.\n')
+    if paired:
+        table(paired)
+        print('\nDifference in matched pass rates, Krait minus Rust, resampling tasks:')
     for m in models:
         by = defaultdict(lambda: {l: [] for l in LANGS})
-        for r in rows:
+        for r in paired:
             if r['model'] == m:
                 by[r['task']][r['lang']].append(r['outcome'] == 'pass')
-        gap = [statistics.mean(v['krait']) - statistics.mean(v['rust']) for v in by.values() if v['krait'] and v['rust']]
+        gap = [statistics.mean(v['krait']) - statistics.mean(v['rust']) for v in by.values()]
         if not gap:
             continue
         rng = random.Random(1)
         draws = sorted(statistics.mean(rng.choices(gap, k=len(gap))) for _ in range(4000))
         print(f'- {m}: {100 * statistics.mean(gap):+.0f} points (95% interval {100 * draws[100]:+.0f} to {100 * draws[3899]:+.0f}, {len(gap)} tasks)')
+    if len(paired) < len(rows):
+        print('\nAll recorded runs, including unmatched runs:\n')
+        table(rows)
     print('\n| Task | Kind | ' + ' | '.join(f'{m} {l}' for m in models for l in LANGS) + ' |\n|---|---|' + '---:|' * (len(models) * 2))
     for t, (kind, *_) in tasks.TASKS.items():
         cells = []
