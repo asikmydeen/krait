@@ -643,7 +643,7 @@ impl Boxes {
         height
     }
 
-    /// Rows one below the other, each as high as it says. What is in one fills it. The header above them is as high as what is in it.
+    /// Rows one below the other, each as high as it says. What is in one lies there as in a cell of a grid. The header above them is as high as what is in it.
     fn lay_rows(&mut self, n: i64, w: i64, whole_w: i64) -> (i64, i64) {
         let wide = max(w - self.edges(n, 0, whole_w), 0);
         let start_x = self.edge(n, 0, whole_w);
@@ -651,14 +651,15 @@ impl Boxes {
         let mut k = self.first[n];
         while k >= 0 && self.rank[k] == HEADER {
             if self.is_there(k) {
-                let high = self.height_for(k, wide, wide, -1);
-                self.settle(k, start_x, start_y, wide, high, !self.has_height(k, -1), self.has_height(k, -1), wide, -1);
+                let own = self.width_in_cell(n, k, wide, -1);
+                let high = max(self.height_for(k, own, wide, -1) + self.margins(k, 1, wide), 0);
+                self.place_cell(n, k, start_x, start_y, wide, high);
                 start_y += high;
             }
             k = self.next[k];
         }
         while k >= 0 {
-            if self.is_there(k) { let high = self.row_high[k]; self.settle(k, start_x, start_y + self.row[k], wide, high, false, true, wide, high); }
+            if self.is_there(k) { self.place_cell(n, k, start_x, start_y + self.row[k], wide, self.row_high[k]); }
             k = self.next[k];
         }
         (start_y + self.rows_high[n] + self.edges(n, 1, whole_w) - self.edge(n, 1, whole_w), NONE)
@@ -669,7 +670,7 @@ impl Boxes {
         let mut high = 0;
         let mut k = self.first[n];
         while k >= 0 && self.rank[k] == HEADER {
-            if self.is_there(k) { high += self.h[k]; }
+            if self.is_there(k) { high += self.h[k] + self.margins(k, 1, self.w[n] - self.edges(n, 0, self.w[n])); }
             k = self.next[k];
         }
         high
@@ -1589,7 +1590,8 @@ impl Boxes {
     /// How something goes in its cell: `NORMAL` fills it, unless it has a ratio.
     fn way_in_cell(&self, n: i64, c: i64, a: i64) -> i64 {
         let own = self.own_way(c, a);
-        if own != NORMAL { return own; }
+        // A row has a cell of its own, for which the `list` says nothing.
+        if own != NORMAL || self.styles[self.style[n]].flow == ROWS { return own; }
         if a == 0 { self.styles[self.style[n]].justify_items } else { self.styles[self.style[n]].align_items }
     }
 

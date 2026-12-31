@@ -30,6 +30,7 @@ dialog:not([open]), [hidden] { display: none !important }
 .v > *, .h > * { flex-shrink: 0 !important }
 .l { display: block; overflow: hidden auto; overflow-anchor: none }
 .b { position: relative }
+.b, .t { justify-self: stretch }
 .w { overflow: clip }
 .w > canvas { flex: 1 1 0; align-self: stretch; min-width: 0; min-height: 0; contain: size }
 .i { position: absolute; left: 0; right: 0; display: grid; grid-template: 100%/100%; contain: layout style }

@@ -152,10 +152,10 @@ def known(shown):
 
 
 def differs(p, want, most=1.0625):
-    """What is not as `std::ui::test` has it. A page has more rows of a list, so of these only those in both are compared."""
+    """What is not as `std::ui::test` has it. A page has other rows than a window of a list that is too long to be seen, so a view with one is not compared. `Table` has all its rows."""
     shown, places = want
     there = p.js("show()")
-    if "list " not in shown:
+    if "list " not in shown.replace('list label="Table"', ""):
         shown = known(shown)
         if there != shown:
             return "it has other elements\n%s" % "\n".join(difflib.unified_diff(shown.splitlines(), there.splitlines(), "std::ui::test", "page", lineterm=""))
@@ -671,7 +671,7 @@ ALL = [
     ("type", "Text", "Hi"), ("enter", "Text"), ("type", "Code", "ab-c"), ("type", "Note", "!"), ("click", "On"), ("click", "Stuck"), ("click", "On"), ("choose", "Size", "More/Huge"), ("choose", "Size", "Small"),
     ("click", "Clear"), ("click", "Ask"), ("type", "Name", "x"), ("click", "Done"), ("click", "Ask"), ("escape", "Sure?"), ("key", "ArrowDown"), ("sign", "?"), ("sign", "q"),
     ("click", "Rows"), ("click", "Reverse"), ("click", "Swap"), ("click", "Insert"), ("click", "Drop 3"), ("click", "Reverse"), ("click", "Insert"), ("scroll", "All", 60),
-    ("click", "Looks"), ("click", "Wide"), ("click", "Big"), ("click", "pinned"), ("size", 600, 600), ("click", "Inputs"), ("click", "Looks"), ("click", "Inputs"),
+    ("click", "Looks"), ("click", "Wide"), ("click", "Big"), ("click", "pinned"), ("size", 600, 600), ("click", "Inputs"), ("click", "Looks"), ("click", "Inputs"), ("click", "Cells"), ("size", 800, 600),
 ]
 
 

@@ -1,0 +1,25 @@
+// How large what is in a row of a `list` is: as in a cell of a grid, so it fills its place if it says nothing else. `tests/web/ui` has such rows in a page.
+mod std;
+use std::ui::Ui;
+
+fn view(m: &i64) -> Ui<i64> {
+    ui {
+        list(label = "All", row_height = 30, width = 200, height = 200, align_items = "center") {
+            row(label = "above", margin_top = 3) { text("a") }
+            for i in 0..5 {
+                match i {
+                    0 => { row(label = "plain") { text("a") } }
+                    1 => { row(label = "less wide", width = 180) { text("a") } }
+                    2 => { row(label = "margins", margin = 4, max_width = "50%") { text("a") } }
+                    3 => { row(label = "end", width = 50, height = 10, justify_self = "end", align_self = "end") { text("a") } }
+                    _ => { text("text") }
+                }
+            }
+        }
+    }
+}
+
+fn main() {
+    let w = std::ui::test::open(0, |m: &mut i64, x: i64| {}, view);
+    println(w.places());
+}

@@ -77,12 +77,14 @@ fn view(m: &Model) -> Ui<Msg> {
                 button(on_click = Msg::Tab(1)) { text("Rows") }
                 button(on_click = Msg::Tab(2)) { text("Looks") }
                 button(on_click = Msg::Tab(3)) { text("List") }
+                button(on_click = Msg::Tab(4)) { text("Cells") }
                 text(m.said, label = "said")
             }
             match m.tab {
                 0 => { inputs(m) }
                 1 => { rows(m) }
                 2 => { looks(m) }
+                4 => { cells(m) }
                 _ => {
                     text(format("{} rows", [int_to_str(m.count)]))
                     list(label = "Many", row_height = 20, class = "box", flex_grow = 1, height = 300) {
@@ -159,6 +161,26 @@ fn rows(m: &Model) -> Ui<Msg> {
             }
         }
         scroll(horizontal = true, label = "Aside", width = 100, gap = 4) { for i in 0..9 { text(int_to_str(i), width = 40) } }
+    }
+}
+
+/// A row lies in its place as in a cell of a grid, whatever the `list` says about what is in it.
+fn cells(m: &Model) -> Ui<Msg> {
+    ui {
+        list(label = "Table", row_height = 30, height = 220, width = m.wide + 40, flex_shrink = 0.0, align_items = "center", justify_items = "end") {
+            row(margin_top = 3, margin_bottom = 2, width = 60) { text("above") }
+            for i in 0..7 {
+                match i {
+                    0 => { row(width = 180) { text("less wide") } }
+                    1 => { row(max_width = "50%", margin_left = 7) { text("half") } }
+                    2 => { row(width = 50, justify_self = "end") { text("end") } }
+                    3 => { row(height = 12, margin = "0 auto", width = 40) { text("low") } }
+                    4 => { row(margin = 4) { text("margins") } }
+                    5 => { row(align_self = "end") { text("below") } }
+                    _ => { text("plain") }
+                }
+            }
+        }
     }
 }
 

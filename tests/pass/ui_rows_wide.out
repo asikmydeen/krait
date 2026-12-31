@@ -1,0 +1,13 @@
+list "All" 0 0 200 200
+  row "above" 0 3 200 24
+    text "a" 0 3 8 24
+  row "plain" 0 27 200 30
+    text "a" 0 27 8 30
+  row "less wide" 0 57 180 30
+    text "a" 0 57 8 30
+  row "margins" 4 91 100 22
+    text "a" 4 91 8 22
+  row "end" 150 137 50 10
+    text "a" 150 137 8 10
+  text "text" 0 147 200 30
+

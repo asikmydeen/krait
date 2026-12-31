@@ -755,8 +755,9 @@ Green tea
 - It takes `class`, `style` and properties of CSS for how what is in it is laid out and what is behind it, such as `padding` and `background`.
 
 Of a `list` only the rows exist that can be seen, and up to seven more on each side. It has to be limited in height, by its own
-`height` or by `flex_grow = 1.0` in something with a height, or be in a `scroll`. What is in a row fills it. Its width does not
-come from its rows. A row that is scrolled away is gone, with the focus in it; what is in the model stays.
+`height` or by `flex_grow = 1.0` in something with a height, or be in a `scroll`. What is in a row fills it, unless it says
+how large it is: it lies there as in a cell of a grid. The width of a `list` does not come from its rows. A row that is scrolled away is gone, with
+the focus in it; what is in the model stays.
 
 ```krait
 mod std;
