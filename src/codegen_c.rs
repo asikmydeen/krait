@@ -1259,6 +1259,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
          \x20   krait_cstring s = { b };\n\
          \x20   return s;\n\
          }\n\
+         static inline krait_cstring krait_cstring_of(krait_str s) { return krait_cstring_from(s.ptr, s.len); }\n\
 ",
     );
     if threads {
@@ -1629,6 +1630,11 @@ __attribute__((always_inline)) static inline void krait_string_add(krait_string*
     KRAIT_COPY_TEXT(to + len, p, (size_t)n);
 }
 static inline krait_string krait_string_push(krait_string s, const char* p, int64_t n) { krait_string_add(&s, p, n); return s; }
+/* What is generated hands a text over in one piece: an operand that is written twice would run twice, as `words[next()]`. */
+static inline krait_str krait_string_lent(krait_string s) { return (krait_str){ s.ptr, s.len }; }
+static inline krait_string krait_string_of(krait_str s) { return krait_string_from(s.ptr, s.len); }
+static inline krait_string krait_string_with(krait_string s, krait_str more) { krait_string_add(&s, more.ptr, more.len); return s; }
+__attribute__((always_inline)) static inline void krait_string_grow(krait_string* s, krait_str more) { krait_string_add(s, more.ptr, more.len); }
 static krait_string krait_string_concat(krait_string a, krait_string b) {
     a = krait_string_push(a, b.ptr, b.len);
     krait_string_drop(b);
@@ -3391,7 +3397,7 @@ impl<'a> CGen<'a> {
             return code;
         }
         if matches!(to, Type::Str) && matches!(from, Type::String) {
-            return format!("((krait_str){{ ({0}).ptr, ({0}).len }})", code);
+            return format!("krait_string_lent({})", code);
         }
         if let Type::Dyn(trait_name) = to {
             let same = matches!(from, Type::Dyn(t) if t == trait_name);
@@ -3806,7 +3812,7 @@ impl<'a> CGen<'a> {
                         part = self.hoist_named(&Type::Str, part)?;
                     }
                     let place = self.lvalue(target)?;
-                    let _ = writeln!(out, "        krait_string_add(&({}), ({1}).ptr, ({1}).len);", place, part);
+                    let _ = writeln!(out, "        krait_string_grow(&({}), {});", place, part);
                 } else if self.owns(&tt) {
                     // Take the new value first (it may read the old one), then
                     // drop the old value and store the new.
@@ -5485,12 +5491,11 @@ impl<'a> CGen<'a> {
                 Ok(format!("krait_buf_set_{}((krait_buf_{}*)&{}, {}, {}, \"{}\", {})", m, m, place, i, v, f, span.code()))
             }
             "cstr_from" => {
-                let c = self.borrowed_str_expr(&args[0])?;
-                Ok(format!("krait_cstring_from(({c}).ptr, ({c}).len)", c = c))
+                Ok(format!("krait_cstring_of({})", self.borrowed_str_expr(&args[0])?))
             }
             "cstr_from_string" => {
                 let c = self.borrowed_expr(&args[0], Some(&Type::String))?;
-                Ok(format!("krait_cstring_from(({c}).ptr, ({c}).len)", c = c))
+                Ok(format!("krait_cstring_of(krait_string_lent({}))", c))
             }
             "spawn" => {
                 let ft = Type::Fn(Vec::new(), Box::new(Type::Unit));
@@ -5609,20 +5614,19 @@ impl<'a> CGen<'a> {
                     parts.push(self.borrowed_str_expr(a)?);
                 }
                 Ok(match parts.as_slice() {
-                    [one] => format!("({{ krait_str __s = {}; krait_string_from(__s.ptr, __s.len); }})", one),
+                    [one] => format!("krait_string_of({})", one),
                     all => format!("krait_join({}, (krait_str[]){{ {} }})", all.len(), all.join(", ")),
                 })
             }
             crate::ast::SHOW => self.shown(e, args),
             "str_new" => Ok("krait_string_new()".to_string()),
             "str_from" => {
-                let c = self.borrowed_str_expr(&args[0])?;
-                Ok(format!("krait_string_from(({c}).ptr, ({c}).len)", c = c))
+                Ok(format!("krait_string_of({})", self.borrowed_str_expr(&args[0])?))
             }
             "str_push" => {
                 let a = self.owned_expr(&args[0], &Type::String)?;
                 let b = self.expr_str(&args[1])?;
-                Ok(format!("krait_string_push({}, ({1}).ptr, ({1}).len)", a, b))
+                Ok(format!("krait_string_with({}, {})", a, b))
             }
             "str_concat" => {
                 let a = self.owned_expr(&args[0], &Type::String)?;
@@ -6997,7 +7001,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         let is_view = self.views.contains(&(e as *const Expr as usize));
         Ok(match (view, laid, &t) {
             (Some(view), None, _) if is_view => view,
-            (Some(view), None, _) => format!("({{ krait_str __s = {}; krait_string_from(__s.ptr, __s.len); }})", view),
+            (Some(view), None, _) => format!("krait_string_of({})", view),
             (Some(view), Some(laid), _) => format!("krait_laid(krait_string_new(), {}, {})", view, laid),
             (None, laid, Type::F32 | Type::F64) => {
                 let decimals = layout.and_then(|l| l.most).unwrap_or(6);

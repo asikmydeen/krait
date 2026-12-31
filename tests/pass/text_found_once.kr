@@ -1,0 +1,37 @@
+// A text is lent from where it is, and C reads its bytes and its length: what finds it runs once all the same.
+mod std;
+use std::vec::Vec;
+struct P { name: String, n: i64 }
+fn next(a: &mut i64) -> i64 { a += 1; println("next", a); a % 2 }
+fn pick(a: &mut i64) -> str { a += 1; println("pick", a); "text" }
+fn whole(a: &mut i64) -> String { a += 1; println("whole", a); int_to_str(a) }
+fn show(s: str, t: str) { println(s, t); }
+
+fn main() {
+    let mut n = 0;
+    let mut out = str_from("z");
+    let words = [str_from("a"), str_from("b")];
+    let people = [P { name: str_from("x"), n: 1 }, P { name: str_from("y"), n: 2 }];
+    str_push(out, pick(&mut n));
+    str_push(out, whole(&mut n));
+    str_push(out, people[next(&mut n)].name);
+    str_push(out, str_slice(words[next(&mut n)], 0, 1));
+    println(out);
+    let a = str_from(pick(&mut n));
+    let b = str_from(people[next(&mut n)].name);
+    show(words[next(&mut n)], people[next(&mut n)].name);
+    println(a, b, words[next(&mut n)] < people[next(&mut n)].name);
+    match words[next(&mut n)] { "a" => println("is a"), "b" => println("is b"), _ => {} }
+    println(f"{words[next(&mut n)]:>4}|{people[next(&mut n)].name}");
+    let joined = "<" + words[next(&mut n)] + ">" + pick(&mut n);
+    println(joined);
+    let mut v: Vec<String> = Vec::new();
+    v.push(str_from("p"));
+    v.push(str_from("q"));
+    str_push(out, v[next(&mut n)]);
+    println(out, v[next(&mut n)], v[next(&mut n)].len(), words[next(&mut n)].starts_with("a"), people[next(&mut n)].name.contains("y"));
+    println(str_find(words[next(&mut n)], "a"), str_byte(words[next(&mut n)], 0));
+    println(str_len(words[next(&mut n)]), str_eq(words[next(&mut n)], "a"), str_contains(words[next(&mut n)], "b"), str_trim(words[next(&mut n)]), str_upper(words[next(&mut n)]), str_lower(words[next(&mut n)]), buffer_len(str_bytes(words[next(&mut n)])), str_concat(words[next(&mut n)], str_from("!")), format("{} {}", [words[next(&mut n)], people[next(&mut n)].name]));
+    let c = cstr_from(words[next(&mut n)]);
+    println(n);
+}

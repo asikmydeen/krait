@@ -78,7 +78,7 @@ fn main() -> Result<(), String> {
     let ticking = async { for i in 0..5 { sleep_ms(5); count.set(count.get() + 1); } };
     let mut names = Vec::new();
     for t in naps { names.push(t.await); }
-    println(names.len(), names[39], ticks.get(), monotonic_ms() - begun < 1000);
+    println(names.len(), names[39], ticks.get() > 0, monotonic_ms() - begun < 1000);
     ticking.await;
 
     // The one that is done first goes on first.

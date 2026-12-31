@@ -1,0 +1,43 @@
+pick 1
+whole 2
+next 3
+next 4
+ztext2ya
+pick 5
+next 6
+next 7
+next 8
+b x
+next 9
+next 10
+text x true
+next 11
+is b
+next 12
+next 13
+   a|y
+next 14
+pick 15
+<a>text
+next 16
+next 17
+next 18
+next 19
+next 20
+ztext2yap q 1 false false
+next 21
+next 22
+-1 97
+next 23
+next 24
+next 25
+next 26
+next 27
+next 28
+next 29
+next 30
+next 31
+next 32
+1 true true a B a 1 a! b x
+next 33
+33

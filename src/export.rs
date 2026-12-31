@@ -224,7 +224,7 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
             .enumerate()
             .map(|(i, (_, t))| match t {
                 Type::Str => format!("krait_take(a{})", i),
-                Type::String => format!("krait_string_from(krait_take(a{0}).ptr, krait_take(a{0}).len)", i),
+                Type::String => format!("krait_string_of(krait_take(a{}))", i),
                 _ => match param(t).unwrap() {
                     Pass::Plain => format!("a{}", i),
                     Pass::Span(_, Access::Own) => format!("s{}", i),

@@ -391,7 +391,7 @@ impl<'a> CGen<'a> {
             Some(true) => {
                 // What is written there must not show in a copy of the value.
                 let (place, own) = (self.lvalue(value)?, self.own_fn(&t)?);
-                own.map_or(place.clone(), |own| format!("({{ {own}(&{place}); {place}; }})"))
+                own.map_or(place.clone(), |own| format!("({{ __typeof__({place})* __p = &{place}; {own}(__p); *__p; }})"))
             }
             _ => self.borrowed_expr(value, Some(&t))?,
         };

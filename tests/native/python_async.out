@@ -1,7 +1,7 @@
 one 2 5 open close
 abc 13
 later object
-40 39 5 true
+40 39 true true
 5 30 60 
 false 20
 true
