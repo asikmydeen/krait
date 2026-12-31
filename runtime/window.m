@@ -1969,6 +1969,12 @@ static void kw_answer(KWOwn* o, int64_t number, bool is_yes, NSString* text) {
     kw_push((kw_event){ .kind = EV_ANSWER, .window = o->number, .key = number, .mods = is_yes, .text = strdup(text.UTF8String ?: "") });
 }
 static NSString* kw_string(const char* p, int64_t n) { return [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: @""; }
+/* In a test nothing is shown. What the program says itself comes first. */
+static void kw_play_question(int64_t number, NSString* title) {
+    if (!kw_has_done()) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ kw_play_question(number, title); }); return; }
+    printf("asks %s\n", title.UTF8String);
+    kw_open_question = number;
+}
 /* `text` is a name to start with or an explanation, and `yes` and `no` are buttons. For files `yes` has the
    endings that they may have, with commas. */
 void kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int64_t lengths[4]) {
@@ -1977,11 +1983,7 @@ void kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int6
         KWOwn* o = kw_own();
         kw_later(^{
             [o->asks addObject:@(number)];
-            if (getenv("KRAIT_UI_PLAY")) {
-                printf("asks %s\n", title.UTF8String);
-                kw_open_question = number;
-                return;
-            }
+            if (getenv("KRAIT_UI_PLAY")) { kw_play_question(number, title); return; }
             if (kind == ASK_CONFIRM) {
                 NSAlert* a = [NSAlert new];
                 a.messageText = title;

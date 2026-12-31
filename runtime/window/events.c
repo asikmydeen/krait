@@ -274,6 +274,14 @@ bool kw_await(void (*call)(void)) {
     return waits;
 }
 void kw_call(void) { pthread_mutex_lock(&kw_lock); kw_go_on(); }
+/* For tests: the program has done all that came before. What moves all the time is not waited for. */
+static bool kw_has_done(void) {
+    pthread_mutex_lock(&kw_lock);
+    bool has = kw_waits || kw_count;
+    for (size_t i = 0; i < kw_count; i++) has &= kw_queued(i)->kind == EV_TICK;
+    pthread_mutex_unlock(&kw_lock);
+    return has;
+}
 /* Takes the next event and says what it is, or 0. */
 int64_t kw_next(void) {
     do {

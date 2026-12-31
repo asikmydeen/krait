@@ -1731,6 +1731,8 @@ static int ds_ask_portal(void* of) {
 static int64_t ds_open_question = -1;           /* in a test, where nothing is shown */
 static void ds_ask_now(void* of) {
     ds_ask* a = of;
+    /* What the program says itself comes first. */
+    if (ds_is_play && !kw_has_done()) { ds_after(0.001, ds_ask_now, a); return; }
     if (ds_is_play || !ds->act) {
         if (ds_is_play) printf("asks %s\n", a->parts[0]);
         ds_open_question = a->number;
@@ -2042,12 +2044,8 @@ static void ds_play(void* of) {
     static int last_button;
     kw_on = ds_chosen;
     if (ds_step >= ds_step_count) return;
-    /* A slow computer does first what came before. What moves all the time is not waited for. */
-    pthread_mutex_lock(&kw_lock);
-    bool is_done = kw_waits || kw_count;
-    for (size_t i = 0; i < kw_count; i++) is_done &= kw_queued(i)->kind == EV_TICK;
-    pthread_mutex_unlock(&kw_lock);
-    if (!is_done && !ds_glides_left && kw_real_clock() - since < 10) { ds_play_after(0.002); return; }
+    /* A slow computer does first what came before. */
+    if (!kw_has_done() && !ds_glides_left && kw_real_clock() - since < 10) { ds_play_after(0.002); return; }
     const char* step = ds_steps[ds_step];
     char* copy = strdup(step), *w[8];
     if (!copy) abort();
