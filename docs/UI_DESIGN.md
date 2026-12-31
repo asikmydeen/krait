@@ -682,7 +682,7 @@ Missing in this step:
 `tests/ui/picture_compare.py` draws boxes in a window and in Chrome, and compares the pixels. Of 29 gradients 0.01% of the pixels differ by more than 2 of 255, under a border that one can look through
 0.06%, and of those of Tailwind none. When they are turned, 1.3% differ by more than 8: the edges between two colors, and the round corners.
 Of 30 backgrounds with pictures and gradients of all sizes, places and repetitions 1.1% differ by more than 8: lines of one pixel where one picture ends and the next begins, which Chrome mixes when they are
-larger or smaller than their file. Of 25 elements with a `clip-path` it is 0.3%, all at edges. Whether the pointer finds something in a shape was the same at 57,634 places in 1,500 random shapes
+larger or smaller than their file. Of 25 elements with a `clip-path` it is 0.3%, all at edges. Whether the pointer finds something in a shape was the same at 345,658 places in 9,000 random shapes
 (`css_compare.py --shapes`).
 Of all blend modes on all colors 0.2% differ by more than 8, where a dark color with little of it makes a hue, and of blends in groups 0.02%. Of planes that go through each other it is 0.6%, all at
 edges, which are smoother here.

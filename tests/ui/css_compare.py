@@ -597,7 +597,8 @@ document.body.textContent="PLACES"+JSON.stringify(out)+"END"</script>"""
 def compare_shapes(args, tmp):
     r = random.Random(args.seed)
     boxes = [(some_shape(r), r.randrange(10, 200), r.randrange(10, 200)) for _ in range(args.runs)]
-    boxes = [(css, w, h, [(r.randrange(w * 2) / 2, r.randrange(h * 2) / 2) for _ in range(40)]) for css, w, h in boxes]
+    # None at a border of the box: a line of the shape often runs along it.
+    boxes = [(css, w, h, [(r.randrange(w) + 0.25, r.randrange(h) + 0.25) for _ in range(40)]) for css, w, h in boxes]
     exe = os.path.join(tmp, "main")
     with open(os.path.join(tmp, "main.kr"), "w") as f:
         f.write("mod std;\nuse std::ui::Ui;\n\nfn view(m: &i64) -> Ui<i64> {\n    ui {\n%s    }\n}\n" % "".join("        column(clip_path = \"%s\", width = %d, height = %d, flex_shrink = 0.0)\n" % b[:3] for b in boxes))

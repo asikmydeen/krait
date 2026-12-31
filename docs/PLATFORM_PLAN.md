@@ -380,7 +380,7 @@ in Chrome, and in `std::ui::test` in both backends, and `controls.py` looks at t
 - `row_height` and `header` are asked for every row after each message, not only when the number of rows changes: nothing else shows that a height did. That is 1.8 ms for both and a million rows, and nothing while the list
   scrolls. A list whose rows are all alike asks nothing.
 - Not there: `background-origin`, `-clip` and `-attachment`, addresses in `url()`, `clip-path` with `path()`, `shape()` or another box than that with the border. Each is an error where a program uses it.
-- As in Chrome: 3,000 of 3,000 trees with sticky boxes, 57,634 places in 1,500 shapes, and the pictures but for 1.1% of the pixels of backgrounds and 0.3% of those of shapes, all at edges.
+- As in Chrome: 4,199 of 4,200 trees with sticky boxes, 345,658 places in 9,000 shapes, and the pictures but for 1.1% of the pixels of backgrounds and 0.3% of those of shapes, all at edges.
 - Programs without any of it: `krait check` of `examples/ui/tasks` takes 7% more instructions than before, 16.8 for 15.7 billion, and its page is 1.7 kB larger with gzip. That is what is left when `leave_out` has taken out the rest:
   where the rows of a `list` are, and more properties in the tables of styles.
 
