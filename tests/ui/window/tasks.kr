@@ -60,6 +60,8 @@ fn main() -> Result<(), String> {
     let listener = std::net::listen("127.0.0.1:0")?;
     let m = Model { ticks: 0, wanted: 0, answer: str_from(""), port: listener.port() };
     async { serve(listener) };
+    // The first connection of a new program can take long on a Mac, which asks its network filters.
+    ask(m.port, "first")?;
     let inbox: Inbox<Msg> = Inbox::new();
     inbox.send_later(async { sleep_ms(50); Msg::Began });
     std::ui::run_with("Tasks", m, inbox, update, view);
