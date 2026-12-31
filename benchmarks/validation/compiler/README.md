@@ -49,3 +49,26 @@ python3 -B project_check.py --baseline "$OLD_KRAIT" --candidate "$NEW_KRAIT" \
 On the shared Apple M5 Pro, the medians were 155.36 ms before and 149.34 ms
 after. The median paired saving was 10.00 ms. Both binaries reported 67 proved,
 nine unproved and 23 assumed contract entries. [Application samples](dispatch-check.json)
+
+## First rejection and repair in Krait
+
+Compare two Krait builds on a signature edit with fresh CLI processes. The
+default mixed fixture extends the graph above with a second caller in another
+file, a generic identity function and a statically checked precondition. A
+changed parameter must diagnose both callers. A subsequent edit breaks the
+precondition. Repairing the signature must leave exactly the contract error,
+and the last repair must restore the original contract counts. The scalar
+fixture keeps the graph used in the Blood comparison.
+
+```sh
+python3 -B signature_check.py --baseline "$OLD_KRAIT" --candidate "$NEW_KRAIT" \
+  --scenario mixed --groups 32 --leaves 64 --pairs 9
+```
+
+Both compilers visit the same files with separate stores, in alternating
+order. Each pair starts with empty stores. An untimed baseline process with
+a new store checks each state independently. The runner verifies the expected
+diagnostics and compares the complete JSON output, stderr and exit status to
+that cold result. The report omits one warmup pair, includes each sample in
+milliseconds and distinguishes the first rejection from a repeat of the same
+invalid source. For the original scalar graph, use `--scenario scalar`.
