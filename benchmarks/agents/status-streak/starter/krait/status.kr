@@ -1,0 +1,3 @@
+fn success(row: str) -> bool {
+    row.len() >= 2 && row.byte(0) == b'o' && row.byte(1) == b'k'
+}

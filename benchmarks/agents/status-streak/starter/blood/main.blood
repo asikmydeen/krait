@@ -1,0 +1,25 @@
+namespace streak
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+    let bytes: [u8] = input.view_of()
+    let at: u64 = 0
+    let row: u64 = 0
+    let streak: u64 = 0
+    let best: u64 = 0
+    let start: u64 = 0
+    while at < bytes.len() {
+        let end: u64 = at
+        while end < bytes.len() && bytes[end] != 10u8 { end += 1 }
+        row += 1
+        if success(bytes[at..end]) {
+            streak += 1
+            if streak > best { best = streak; start = row - streak + 1 }
+        } else {
+            streak = 0
+        }
+        if end == bytes.len() { break }
+        at = end + 1
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str("${start} ${best}\n"))?
+}
