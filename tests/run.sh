@@ -1925,7 +1925,7 @@ KR
 true
 4.000000 true" "$("$BIN" build "$TMP/sure.kr" --parallel -o "$TMP/sure" --emit-c "$TMP/sure.c" >"$TMP/note" 2>&1
         echo "$(grep -c '= krait_threads(true);' "$TMP/sure.c") $(grep -c '= krait_thread_count();' "$TMP/sure.c")"; KRAIT_THREADS=8 "$TMP/sure" 2>&1)"
-    on "the first error of a parallel loop" && check "$("$BIN" run --interp tests/runtime_fail/parallel_first.kr 2>&1 | head -2; echo "exit ${PIPESTATUS[0]}")" "$(
+    on "the first error of a parallel loop" && check "$("$BIN" run --interp tests/runtime_fail/parallel_first.kr 2>&1 | sed -n 1,2p; echo "exit ${PIPESTATUS[0]}")" "$(
         "$BIN" build tests/runtime_fail/parallel_first.kr --parallel -o "$TMP/first" >"$TMP/note" 2>&1
         KRAIT_THREADS=8 "$TMP/first" 2>&1; echo "exit $?")"
     # `metal` falls back to the normal version where there is no GPU.
