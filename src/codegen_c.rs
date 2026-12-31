@@ -2208,6 +2208,16 @@ static const char* krait_error_code(const char* kind) {
     for (size_t i = 0; i < sizeof codes / sizeof codes[0]; i++) if (strcmp(kind, codes[i][0]) == 0) return codes[i][1];
     return "E_RUNTIME_UNSUPPORTED";
 }
+#if defined(KRAIT_RUN_JSON) && !defined(KRAIT_TEST)
+/* The suggested fix, as `fix_in` in main.rs finds it: after the first semicolon that is not in backticks. */
+static const char* krait_fix_in(const char* msg) {
+    for (int inside = 0; *msg; msg++) {
+        if (*msg == '`') inside = !inside;
+        else if (!inside && msg[0] == ';' && msg[1] == ' ') return msg + 2;
+    }
+    return NULL;
+}
+#endif
 // `fn` is NULL when the function is not known, `at` 0 when the place is not.
 static void krait_report(const char* kind, const char* fn, const char* msg, int at) {
     krait_site site = krait_sites[at];
@@ -2230,6 +2240,8 @@ static void krait_report(const char* kind, const char* fn, const char* msg, int 
     printf("\",\"line\":%d,\"col\":%d,\"phase\":\"runtime\",\"code\":\"%s\",\"message\":\"", site.line, site.col, krait_error_code(kind));
     if (fn) { krait_json(fn); fputs(": ", stdout); }
     krait_json(msg);
+    const char* fix = krait_fix_in(msg);
+    if (fix) { fputs("\",\"hint\":\"", stdout); krait_json(fix); }
     fputs("\"}\n", stdout);
     fflush(stdout);
 #else

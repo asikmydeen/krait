@@ -1,0 +1,5 @@
+// With `--json` what follows a semicolon is a `hint`, unless it is in backticks, in both backends.
+fn main() {
+    let n = 3;
+    assert(n > 5, "`[i64; 2]` has no room for \"it\"; take a longer one; or a `Vec`");
+}
