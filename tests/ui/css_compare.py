@@ -587,6 +587,31 @@ def some_shape(r):
     return "polygon(%s%s)" % (r.choice(["", "evenodd, ", "nonzero, "]), ", ".join("%s %s" % (length(), length()) for _ in range(r.randrange(3, 9))))
 
 
+def away_from_polygon_edges(css, w, h, places):
+    """Allow one layout unit (1/64 CSS px) at an edge, using the input coordinates."""
+    def length(value, whole):
+        if value.endswith("%"):
+            return float(value[:-1]) * whole / 100
+        return float(value[:-2] if value.endswith("px") else value)
+
+    corners = css[len("polygon("):-1].split(", ")
+    if corners[0] in ("nonzero", "evenodd"):
+        corners = corners[1:]
+    vertices = [(length(x, w), length(y, h)) for x, y in (corner.split() for corner in corners)]
+    edges = list(zip(vertices, vertices[1:] + vertices[:1]))
+
+    def near(x, y):
+        for (ax, ay), (bx, by) in edges:
+            dx, dy = bx - ax, by - ay
+            span = dx * dx + dy * dy
+            t = min(1, max(0, ((x - ax) * dx + (y - ay) * dy) / span)) if span else 0
+            if (x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2 <= (1 / 64) ** 2:
+                return True
+        return False
+
+    return [at for at in places if not near(*at)]
+
+
 FOUND = """<!doctype html><meta charset=utf-8><style>body{margin:0} div{position:absolute;left:30px;top:30px;background:red}</style><body><script>
 const out=[]
 for(const [css,w,h,places] of %s){ const d=document.createElement("div"); d.style="width:"+w+"px;height:"+h+"px;clip-path:"+css; document.body.append(d)
@@ -599,10 +624,17 @@ def compare_shapes(args, tmp):
     boxes = [(some_shape(r), r.randrange(10, 200), r.randrange(10, 200)) for _ in range(args.runs)]
     # None at a border of the box: a line of the shape often runs along it.
     boxes = [(css, w, h, [(r.randrange(w) + 0.25, r.randrange(h) + 0.25) for _ in range(40)]) for css, w, h in boxes]
+    # Seed 55: the first place lies exactly on a narrow wedge that all eight surrounding probes miss.
+    wedge = [(11.25, 2.25), (11.125, 2.25), (11.375, 2.25)]
+    boxes.append(("polygon(nonzero, 0 133px, 0 73%, 90% 0, 0 84%)", 14, 25, wedge))
+    boxes = [(css, w, h, away_from_polygon_edges(css, w, h, places) if css.startswith("polygon(") else places)
+             for css, w, h, places in boxes]
+    if boxes[-1][3] != wedge[1:]:
+        sys.exit("the polygon edge check must keep the places just inside and outside the wedge")
     exe = os.path.join(tmp, "main")
     with open(os.path.join(tmp, "main.kr"), "w") as f:
         f.write("mod std;\nuse std::ui::Ui;\n\nfn view(m: &i64) -> Ui<i64> {\n    ui {\n%s    }\n}\n" % "".join("        column(clip_path = \"%s\", width = %d, height = %d, flex_shrink = 0.0)\n" % b[:3] for b in boxes))
-        # For each place whether it is in the shape, and 2 if that is another answer one pixel further.
+        # For curves, 2 means a surrounding probe finds an edge. Polygon edges were measured above.
         f.write("""
 fn main() {
     let w = std::ui::test::open(0, |m: &mut i64, x: i64| {}, view);
@@ -616,7 +648,9 @@ fn main() {
             let (x, y) = (str_parse_float(at[i * 2]) * 64.0, str_parse_float(at[i * 2 + 1]) * 64.0);
             let is = std::ui::clip::holds(&s, x, y);
             let mut near = false;
-            for by in [(64.0, 0.0), (-64.0, 0.0), (0.0, 64.0), (0.0, -64.0), (45.0, 45.0), (45.0, -45.0), (-45.0, 45.0), (-45.0, -45.0)] { if std::ui::clip::holds(&s, x + by.0, y + by.1) != is { near = true; } }
+            if s.kind != std::ui::clip::POLYGON {
+                for by in [(64.0, 0.0), (-64.0, 0.0), (0.0, 64.0), (0.0, -64.0), (45.0, 45.0), (45.0, -45.0), (-45.0, 45.0), (-45.0, -45.0)] { if std::ui::clip::holds(&s, x + by.0, y + by.1) != is { near = true; } }
+            }
             print(if near { "2" } else if is { "1" } else { "0" });
         }
         println("");
@@ -630,11 +664,17 @@ fn main() {
     built = subprocess.run([args.krait, "build", "main.kr", "-o", exe], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if built.returncode:
         sys.exit(built.stdout.decode()[:4000])
-    ours = subprocess.run([exe, os.path.join(tmp, "places")], stdout=subprocess.PIPE, check=True).stdout.decode().split()
+    ours = subprocess.run([exe, os.path.join(tmp, "places")], stdout=subprocess.PIPE, check=True).stdout.decode().splitlines()
     out = subprocess.run([args.browser, "--headless", *ALIKE, "--disable-gpu", "--no-sandbox", "--window-size=600,600", "--user-data-dir=" + os.path.join(tmp, "u"), "--virtual-time-budget=100000", "--dump-dom", "file://" + os.path.join(tmp, "p.html")], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300).stdout.decode()
     theirs = json.loads(re.search(r"PLACES(\[.*?)END", out, re.S).group(1))
+    if len(ours) != len(boxes) or len(theirs) != len(boxes):
+        sys.exit("missing clip-path results")
+    if ours[-1] != "10" or theirs[-1] != [1, 0]:
+        sys.exit("the places beside the wedge edge should be inside, then outside")
     bad, sure = 0, 0
     for (css, w, h, places), a, b in zip(boxes, ours, theirs):
+        if len(a) != len(places) or len(b) != len(places):
+            sys.exit("missing places for " + css)
         sure += sum(x != "2" for x in a)
         wrong = [at for at, x, y in zip(places, a, b) if x != "2" and int(x) != y]
         bad += bool(wrong)
