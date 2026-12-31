@@ -97,3 +97,24 @@ of the archived responses requires no provider.
 python3 -B benchmarks/agents/repair_collect.py --work /tmp/new-krait-repairs \
   --krait /path/to/krait --claude /path/to/claude --model haiku
 ```
+
+## Recovery after feedback
+
+A separate design continued replicate one of each task and edit mode on the
+published compiler. Each new call received the original task, the immediately
+preceding response and a public format, edit or build diagnostic. The same
+Haiku model had two additional submissions and no tools or hidden test
+feedback. The protocol and spending limits were locked before new responses.
+
+On the original strict scoring rule, five of eight had their first correct
+repair on turn two and one on turn three. Both Krait file-edit tasks and both
+Rust tasks passed on turn two. Blood passed one task on turn two and the other
+on turn three. The two Krait typed attempts used all three turns and still
+failed. The eight sessions used 19 submissions and 11 diagnostic round trips.
+The 11 additional calls cost $0.465309 at list price. Including their eight
+originals, the feedback group cost $0.840929. The two experiments together
+cost $1.195866 across 27 distinct completed calls.
+
+The new `krait agent edit` diagnostic for a full function declaration was
+added after the first pilot. Both experiments graded submissions using 0.5.0.
+[Follow-up design](results/repairs-feedback-2026-12-31-design.json) · [All turns and public feedback](results/repairs-feedback-2026-12-31.jsonl) · [Costs and first correct turn](results/repairs-feedback-2026-12-31-analysis.json)

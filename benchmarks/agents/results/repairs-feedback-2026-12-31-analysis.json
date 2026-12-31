@@ -1,0 +1,102 @@
+{
+  "design_sha256": "23f6f5fa7943321cf12c7446289a5d8fcaec31cfe0eda49d62b8c51eb2805637",
+  "analysis_utc": "2026-12-31T18:54:32.410150+00:00",
+  "total": {
+    "attempts": 8,
+    "strict_successes": 6,
+    "solved_by_turn": {
+      "1": 0,
+      "2": 5,
+      "3": 6
+    },
+    "submissions": 19,
+    "diagnostic_round_trips": 11,
+    "known_cost_usd": 0.840929,
+    "unknown_cost_calls": 0,
+    "cumulative_provider_seconds": 695.951,
+    "median_provider_seconds_per_attempt": 86.1185,
+    "cumulative_followup_grade_seconds": 41.323
+  },
+  "by_arm": {
+    "krait": {
+      "attempts": 2,
+      "strict_successes": 2,
+      "solved_by_turn": {
+        "1": 0,
+        "2": 2,
+        "3": 2
+      },
+      "submissions": 4,
+      "diagnostic_round_trips": 2,
+      "known_cost_usd": 0.174676,
+      "unknown_cost_calls": 0,
+      "cumulative_provider_seconds": 142.312,
+      "median_provider_seconds_per_attempt": 71.156,
+      "cumulative_followup_grade_seconds": 6.2379999999999995
+    },
+    "krait-typed": {
+      "attempts": 2,
+      "strict_successes": 0,
+      "solved_by_turn": {
+        "1": 0,
+        "2": 0,
+        "3": 0
+      },
+      "submissions": 6,
+      "diagnostic_round_trips": 4,
+      "known_cost_usd": 0.318645,
+      "unknown_cost_calls": 0,
+      "cumulative_provider_seconds": 275.43399999999997,
+      "median_provider_seconds_per_attempt": 137.71699999999998,
+      "cumulative_followup_grade_seconds": 2.0570000000000004
+    },
+    "blood": {
+      "attempts": 2,
+      "strict_successes": 2,
+      "solved_by_turn": {
+        "1": 0,
+        "2": 1,
+        "3": 2
+      },
+      "submissions": 5,
+      "diagnostic_round_trips": 3,
+      "known_cost_usd": 0.210517,
+      "unknown_cost_calls": 0,
+      "cumulative_provider_seconds": 161.379,
+      "median_provider_seconds_per_attempt": 80.6895,
+      "cumulative_followup_grade_seconds": 18.463
+    },
+    "rust": {
+      "attempts": 2,
+      "strict_successes": 2,
+      "solved_by_turn": {
+        "1": 0,
+        "2": 2,
+        "3": 2
+      },
+      "submissions": 4,
+      "diagnostic_round_trips": 2,
+      "known_cost_usd": 0.13709100000000002,
+      "unknown_cost_calls": 0,
+      "cumulative_provider_seconds": 116.826,
+      "median_provider_seconds_per_attempt": 58.413,
+      "cumulative_followup_grade_seconds": 14.565000000000001
+    }
+  },
+  "observed_followup_batch_seconds": 167.399,
+  "followup_calls": 11,
+  "followup_provider_errors": 0,
+  "followup_known_cost_usd": 0.46530900000000003,
+  "first_correct_turns": {
+    "1": 0,
+    "2": 5,
+    "3": 1,
+    "unsolved": 2
+  },
+  "token_totals": {
+    "input_tokens": 28149,
+    "output_tokens": 162556,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0
+  }
+}

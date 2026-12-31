@@ -1,0 +1,77 @@
+{
+  "created_utc": "2026-12-31T18:50:50.877573+00:00",
+  "source_sha256": "10940d2f6ee4172b27169bff66db074ce7fa4998c64d273deba8ab360221f41e",
+  "one_shot_scores_sha256": "351fc8877c34b254cd0d1c46a3881b7cfa3b85b4ab2b361d05a39b882510e331",
+  "runner_sha256": "986391460dbaf7e1a7c75f7b090f7beeee7919841466ac8ed979c9f16405a113",
+  "grader_sha256": "011f4332c322ae4bba82e0e0125c05e004cbbb12849cc596d1d9dee79a7b3a86",
+  "order_seed": 33381,
+  "jobs": [
+    [
+      "tsv-widest",
+      "krait-typed"
+    ],
+    [
+      "status-streak",
+      "krait-typed"
+    ],
+    [
+      "status-streak",
+      "rust"
+    ],
+    [
+      "status-streak",
+      "krait"
+    ],
+    [
+      "tsv-widest",
+      "rust"
+    ],
+    [
+      "tsv-widest",
+      "blood"
+    ],
+    [
+      "status-streak",
+      "blood"
+    ],
+    [
+      "tsv-widest",
+      "krait"
+    ]
+  ],
+  "first_replicate": 1,
+  "seed": 9274103,
+  "turns_max": 3,
+  "additional_turns_max": 2,
+  "additional_calls_max": 16,
+  "per_new_call_max_usd": 0.1,
+  "concurrency": 3,
+  "model_selector": "haiku",
+  "required_served_model": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+  "system_prompt": "You are repairing a small program in the indicated language. You have no tools and no hidden-test feedback. The request includes your original public task, your prior answer and public evaluator feedback. Return one complete replacement submission against the original sources, following the specified JSON schema. Output only that JSON, with no surrounding text or Markdown.",
+  "format_error": "The submission could not be parsed as a single JSON value. Send only the requested JSON object or array, with no surrounding prose or Markdown. Preserve the filenames, key names and value types described in your public task.",
+  "follow_up": {
+    "public_fields": [
+      "original_task",
+      "previous_answer",
+      "public_diagnostic",
+      "instruction"
+    ],
+    "prompt_history": "immediately previous answer only, no oracle, no hidden input or output",
+    "first_correct": "strict native build, no stderr, exact output on every case, as in one-shot",
+    "stop": "at first strict success, any provider failure or turn 3; never retry a provider invocation",
+    "no_observable_error": "report only no public diagnostic, offer another submission after a failed strict grade",
+    "elapsed": "sum provider invocation wall times from original plus follow-ups; follow-up grading separately",
+    "costs": "reported list-price dollars, including failed attempts; missing costs left unknown",
+    "round_trips": "count follow-up calls which received diagnostic feedback",
+    "turns": "count original plus initiated follow-up calls, including failures; raw provider turn count separately"
+  },
+  "tools": [],
+  "no_session_persistence": true,
+  "timeout_seconds": 170,
+  "toolchains": {
+    "krait": "krait 0.5.0",
+    "blood": "blood 0.0.28 (#43475fb3, store vintage #b6a0044a)",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)"
+  }
+}
