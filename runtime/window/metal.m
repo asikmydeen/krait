@@ -64,6 +64,19 @@ fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer
   else if (kind == 7) { float2 a = s.uv.xy, b = s.uv.zw - a, q = in.p - a; out = ready(s.color) * cover(length(q - b * saturate(dot(q, b) / max(dot(b, b), 1e-4))) - s.more.z); }\n\
   else if (kind == 4) out = picture.sample(near, in.uv) * s.color.a;\n\
   else if (kind == 20) { constexpr sampler soft(filter::linear, mip_filter::linear); float4 b = s.sides[0]; out = photo.sample(soft, in.uv) * s.color.a * cover(edge(in.p - b.xy - b.zw / 2, b.zw / 2, s.radius)); }\n\
+  else if (kind == 9) {\n\
+    /* In a canvas: with exact edges, wherever they are. */\n\
+    int how = int(s.from.y), n = int(s.more.w); float whole;\n\
+    if (how == 2) whole = photo.sample(near, in.uv).r;\n\
+    else {\n\
+      float2 q = float2(dot(p, s.uv.xy), dot(p, float2(-s.uv.y, s.uv.x))), r = s.uv.zw;\n\
+      if (how == 0) { float2 c = saturate(min(q + 0.5, r) - max(q - 0.5, -r)); whole = c.x * c.y; }\n\
+      else { float d = edge(q, r, float4(s.radius.x)); whole = max(cover(d) - cover(2 * min(r.x, r.y) + d), 0.0); } }\n\
+    float4 fill = ready(s.color);\n\
+    if (n > 0) {\n\
+      float4 m = s.sides[0]; float2 g = float2(m.x * p.x + m.z * p.y, m.y * p.x + m.w * p.y) + s.sides[1].xy; float t = s.more.z > 1 ? length(g) : g.x; constant Stop* c = stops + int(s.from.x); fill = ready(c[0].color);\n\
+      for (int k = 1; k < n; k++) { float a = c[k - 1].place.x, b = c[k].place.x; fill = mix(fill, ready(c[k].color), t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t)); } }\n\
+    out = fill * whole; }\n\
   else if (kind == 1) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * blurred(p - c, h + s.uv.z, max(s.radius + (s.uv.z > 0 ? select(float4(0), float4(s.uv.z), s.radius > 0) : float4(s.uv.z)), 0.0), s.more.z) * (1 - cover(edge(p, h, s.radius))); }\n\
   else if (kind == 2) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * (1 - blurred(p - c, max(h - s.uv.z, 0.0), max(s.radius - s.uv.z, 0.0), s.more.z)) * cover(edge(p, h, s.radius)); }\n\
   else {\n\

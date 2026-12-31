@@ -174,6 +174,7 @@ fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
 | `menu` | the title | |
 | `item` | the text | `icon`, `checked`, `disabled`, `shortcut`, `on_click` |
 | `separator` | | |
+| `canvas` | | `draw` |
 | `scroll` | | `horizontal` |
 | `list` | | `row_height`; its block is one `for`, of which only the visible rows exist |
 
@@ -582,6 +583,10 @@ keeps it in its cache. Nothing of a browser is in there.
 - **Glass behind the window** is a view of the system (`NSVisualEffectView`, or `NSGlassEffectView` from macOS 26 on) under ours, which is clear where nothing is drawn.
 - **Icons** are numbers in the program, which the compiler makes of SVG (`src/ui/svg.rs`): lines, curves, and what they are drawn with. Core Graphics draws each once for
   every size, and it is copied like a letter then. One of more than 512 pixels has a texture of its own.
+- **A `canvas`** is a list of numbers (`std/ui/canvas.kr`): each call, and what it got. They are compared while `draw` runs, so nobody makes a second list, and a drawing that is the same is not drawn again. `runtime/window/canvas.c` goes
+  through them for each frame. Boxes, circles and lines, also turned ones, are shapes of the same draw call as all else, and their edges are as smooth as those of a browser. The system draws a path as it does an icon, once for as long as it stays the same, into a page of
+  gray pixels, and so it does with boxes that are stretched unevenly. A turned text, a turned clip and a round clip in another one are layers. A canvas with 512 bars that all change with each frame takes 0.2 to 0.4 ms of CPU for a frame, and the
+  system for the program as much again, with `update`, `view` and all that a window does (Apple M5 Pro, 480 frames at 120 Hz).
 - **Images** are read and decoded by ImageIO on other threads, first how large they are, and then as large as they are shown, in steps of 2, so a photo of 24 million pixels that is
   shown small takes little memory. When the textures have more than 128 MB together, those go that were not shown for the longest time. For each image a frame has one more draw call.
 - **Pictures that move** (GIF, APNG, WebP) are taken apart by `runtime/window/film.c`, which gives the system each cut as a still picture and puts it where it belongs, so all systems show the same.
@@ -645,6 +650,9 @@ Missing in this step:
 Of all blend modes on all colors 0.2% differ by more than 8, where a dark color with little of it makes a hue, and of blends in groups 0.02%. Of planes that go through each other it is 0.6%, all at
 edges, which are smoother here.
 
+What a `canvas` draws is compared with plain JavaScript that draws the same on a `<canvas>`: shapes, lines, paths, gradients, transforms and clips. In a window 0.21% of the pixels differ by more than 8 of 255, and in the page 0.30%, all at edges. Of
+its texts it is 0.10%, and none in the page.
+
 `tests/ui/film_compare.py` makes random GIF, APNG and WebP files, and compares each cut with what the decoder of Chrome gives: 3,600 of 3,600 are the same, with their times and how often they run.
 
 One window with frosted glass, a card in perspective, faded groups, all kinds of filters, radial gradients, turned and skewed boxes looks as in Chrome 159: 0.07% of
@@ -687,6 +695,8 @@ the same, so `std::ui::run` needs to know nothing. Layout, drawing and the editi
 - **An event is about one row.** The view runs to say what an event means, as in a window. Rows that it is not about are left out then (`Frame::skips`).
 - **Styles are classes.** `src/ui/page.rs` writes each look as one class, with the declarations in the order in which they count, and without layers. A `var()` is
   put in, unless it depends on a state. `runtime/web.css` has what `start_style` and `base_look` say for a window. Computed properties are set at the element.
+- **A `canvas`** is a `<canvas>` with as many pixels as the screen has there. The calls go over as numbers when they are new, and `runtime/web_canvas.js` keeps them, since a `<canvas>` is empty again when it gets another size. The page has that
+  file only if the program draws. The browser tells the program how large the element is, and `draw` runs again then.
 - **An answer to a key is in time.** The program goes on as soon as the listener returns, and the browser asks after that whether it does something itself.
 - **`list`** has the rows that one sees, and eight more on each side. Browsers have a limit for heights, so one that is higher than 8,000,000 pixels
   scrolls by pixels near both ends, and in the middle a pixel of its bar is more than one.

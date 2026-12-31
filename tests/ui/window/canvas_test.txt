@@ -1,0 +1,133 @@
+column
+  canvas label="Shapes"
+    rect 10 10 60 40 #dc2626
+    rect 90 10 60 40 #dc262680
+    round 170 10 60 40 15 #2563eb
+    circle 280 30 20 #16a34a
+    line 320 30 380 30 10 #000000
+    move_to 10 70
+    line_to 70 70
+    line_to 70 130
+    line_to 10 130
+    close
+    move_to 30 90
+    line_to 30 110
+    line_to 50 110
+    line_to 50 90
+    close
+    fill #2563eb
+    move_to 90 130
+    curve_to 90 60 150 60 150 130
+    stroke 8 #dc2626
+    linear gradient 1 170 0 230 0 #dc2626 #2563eb
+    stop gradient 1 0.5 #ffffff
+    rect 170 70 60 60 gradient 1
+    radial gradient 2 280 100 30 #16a34a #ffffff
+    circle 280 100 30 gradient 2
+    save
+    translate 350 100
+    rotate 45
+    scale 2 1
+    rect -10 -10 20 20 #2563eb
+    restore
+    save
+    clip 10 150 60 60 20
+    clip 10 150 60 30 0
+    rect 0 0 400 300 #dc2626
+    restore
+    align center
+    font 40 700
+    text "Krait" 200 200 #000000
+  row
+    canvas
+      rect 0 0 80 80 #fde68a
+      rect 70 70 10 10 #dc2626
+      rect 80 0 500 500 #16a34a
+  canvas
+    rect 0 100 18 0 #2563eb
+    rect 20 96 18 4 #2563eb
+    rect 40 92 18 8 #2563eb
+    rect 60 88 18 12 #2563eb
+    rect 80 84 18 16 #2563eb
+    rect 100 80 18 20 #2563eb
+    rect 120 76 18 24 #2563eb
+    rect 140 72 18 28 #2563eb
+    rect 160 68 18 32 #2563eb
+    rect 180 64 18 36 #2563eb
+  row gap=10
+    button
+      text "Run"
+    button
+      text "Wide"
+    button
+      text "Other"
+image "Shapes"
+button "Run"
+button "Wide"
+button "Other"
+frame 16
+frame 16
+column
+  canvas label="Shapes"
+    rect 10 10 60 40 #dc2626
+    rect 90 10 60 40 #dc262680
+    round 170 10 60 40 15 #7c3aed
+    circle 280 30 20 #16a34a
+    line 320 30 380 30 10 #000000
+    move_to 10 70
+    line_to 70 70
+    line_to 70 130
+    line_to 10 130
+    close
+    move_to 30 90
+    line_to 30 110
+    line_to 50 110
+    line_to 50 90
+    close
+    fill #7c3aed
+    move_to 90 130
+    curve_to 90 60 150 60 150 130
+    stroke 8 #dc2626
+    linear gradient 1 170 0 230 0 #dc2626 #2563eb
+    stop gradient 1 0.5 #ffffff
+    rect 170 70 60 60 gradient 1
+    radial gradient 2 280 100 30 #16a34a #ffffff
+    circle 280 100 30 gradient 2
+    save
+    translate 350 100
+    rotate 45
+    scale 2 1
+    rect -10 -10 20 20 #2563eb
+    restore
+    save
+    clip 10 150 60 60 20
+    clip 10 150 60 30 0
+    rect 0 0 400 300 #dc2626
+    restore
+    align center
+    font 40 700
+    text "Other" 200 200 #000000
+  row
+    canvas
+      rect 0 0 280 80 #fde68a
+      rect 270 70 10 10 #dc2626
+      rect 280 0 500 500 #16a34a
+  canvas
+    rect 0 68 18 32 #2563eb
+    rect 20 64 18 36 #2563eb
+    rect 40 60 18 40 #2563eb
+    rect 60 56 18 44 #2563eb
+    rect 80 52 18 48 #2563eb
+    rect 100 48 18 52 #2563eb
+    rect 120 44 18 56 #2563eb
+    rect 140 40 18 60 #2563eb
+    rect 160 36 18 64 #2563eb
+    rect 180 32 18 68 #2563eb
+  row gap=10
+    button
+      text "Run"
+    button
+      text "Wide"
+    button
+      text "Other"
+2

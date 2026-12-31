@@ -651,8 +651,10 @@ static int kw_take(int w, int h, bool is_fine) {
     return best;
 }
 static void kw_give_back(int i) { if (i >= 0) kw_targets[i].is_used = false; }
+static void cv_rest(void);
 static void kw_forget_targets(void) {
     kw_frame_number++;
+    cv_rest();
     kw_on->frames++;
     for (size_t i = 0; i < kw_target_count; i++) {
         kw_target* t = &kw_targets[i];
@@ -694,7 +696,7 @@ struct kw_picture_of {
 static kw_picture_of** kw_pictures;     /* a table by name, of which at least half is free */
 static size_t kw_picture_count, kw_picture_room;
 static int64_t kw_picture_frame;
-typedef struct { gpu_texture* texture; size_t shape; int layer; double change; } kw_photo_of;     /* in which layer, and when it is another one */
+typedef struct { gpu_texture* texture; size_t shape; int layer; double change; uint64_t key; } kw_photo_of;     /* in which layer, and when it is another one. `key` says what a mask shows, whose texture has others too */
 static kw_photo_of* kw_photos;          /* what this frame shows, in the order of the shapes */
 static size_t kw_photo_count, kw_photo_room;
 /* With the lock: */
@@ -1143,7 +1145,7 @@ static void kw_photo(gpu_texture* t, kw_v4 whole, kw_v4 room, kw_v4 radius, doub
     float x = fmaxf(whole.x, room.x), y = fmaxf(whole.y, room.y), r = fminf(whole.x + whole.z, room.x + room.z), b = fminf(whole.y + whole.w, room.y + room.w);
     if (r <= x || b <= y) return;
     kw_photos = kw_grown(kw_photos, kw_photo_count, &kw_photo_room, sizeof *kw_photos);
-    kw_photos[kw_photo_count++] = (kw_photo_of){ t, kw_shape_count, kw_in, change };
+    kw_photos[kw_photo_count++] = (kw_photo_of){ t, kw_shape_count, kw_in, change, 0 };
     kw_shape* s = kw_add(SH_PHOTO);
     s->box = (kw_v4){ x, y, r - x, b - y };
     s->uv = (kw_v4){ (x - whole.x) / whole.z, (y - whole.y) / whole.w, (r - whole.x) / whole.z, (b - whole.y) / whole.w };
@@ -1393,16 +1395,17 @@ static uint64_t kw_key(int i) {
             s.from.x = 0;
             h = kw_mixed(h, &s, sizeof s);
             if (count) h = kw_mixed(h, kw_stops + from, count * sizeof *kw_stops);
-            if (s.more.x == SH_PHOTO) { uint64_t t = gpu_texture_number(kw_photos[kw_photo_from(j)].texture); h = kw_mixed(h, &t, sizeof t); }
+            if (s.more.x == SH_PHOTO || s.more.x == SH_DRAWN) { size_t p = kw_photo_from(j); if (p < kw_photo_count && kw_photos[p].shape == j) { uint64_t t = kw_photos[p].key ? kw_photos[p].key : gpu_texture_number(kw_photos[p].texture); h = kw_mixed(h, &t, sizeof t); } }
         }
     }
     return h ? h : 1;
 }
 
-/* The shapes from `from` on and before `to`. Each photo has a texture of its own, so there it begins anew. */
+/* The shapes from `from` on and before `to`. Where a photo or a mask needs another texture it begins anew. */
 static void kw_draw_shapes(size_t from, size_t to, const kw_v4* view) {
     gpu_texture* photo = NULL;
     for (size_t i = kw_photo_from(from); from < to; i++) {
+        while (i < kw_photo_count && kw_photos[i].shape < to && kw_photos[i].texture == photo) i++;
         size_t at = i < kw_photo_count && kw_photos[i].shape < to ? kw_photos[i].shape : to;
         if (at > from) gpu_shapes(from, at - from, view, kw_sheets[0].texture, kw_sheets[1].texture, photo);
         if (at < to) photo = kw_photos[i].texture;

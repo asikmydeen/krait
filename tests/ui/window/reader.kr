@@ -1,7 +1,7 @@
 // What VoiceOver and other programs find in a window, and do with it: tests/run.sh plays
 // `reader.txt`.
 mod std;
-use std::ui::Ui;
+use std::ui::{Canvas, Ui};
 
 struct Model { name: String, note: String, count: i64, is_on: bool, has_more: bool }
 enum Msg { Name(String), Note(String), Up, On(bool), Enter, Row(i64), More }
@@ -37,6 +37,8 @@ fn view(m: &Model) -> Ui<Msg> {
             }
             text("abcdefghij  klmnopqrst\n uvwxyz", width = 100, line_height = "20px", font_size = 14)
             textarea(label = "Note", value = m.note, on_input = Msg::Note, width = 100, height = 100, padding = 0, border_width = 0, line_height = "20px", font_size = 14)
+            canvas(label = "Level", width = 100, height = 20, draw = |c: &mut Canvas| { c.rect(0, 0, 50, 20, "red"); })
+            canvas(width = 100, height = 20, draw = |c: &mut Canvas| {})
         }
     }
 }

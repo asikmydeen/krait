@@ -4,6 +4,7 @@
      events.c   the queue of events, the time, what the window can do: every system
      draw.c     shapes, layers, letters on their sheets, pictures in memory, frames: every system
      film.c     pictures that move, for draw.c: every system
+     canvas.c   what a program draws in a `canvas`: every system
      a GPU      `gpu_*` below: metal.m or vulkan.c
      letters    `kw_measure` and the like, and `sys_*` below: window.m or pango.c
      a system   the window, its events, menus and questions: window.m, or on Linux desktop.c and input.c with wayland.c or x11.c
@@ -28,7 +29,7 @@ typedef struct { kw_v4 what, color; } kw_filter;        /* kind, amount, x, y */
 enum { MOST_CUTS = 8 };                 /* so many lines can cut a layer */
 enum { MOST_FILTERS = 8, MOST_PIXELS = 8192, SHEET = 2048 };
 typedef struct { kw_m4 matrix; kw_v4 box, uv, view, clip, clip_radius, more, radius, last; kw_filter filters[MOST_FILTERS]; kw_v4 cuts[MOST_CUTS]; } kw_put;
-enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL, SH_LINE, SH_CONIC, SH_PHOTO = 20 };
+enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL, SH_LINE, SH_CONIC, SH_DRAWN, SH_PHOTO = 20 };
 
 /* ---- The queue of events (events.c). */
 enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_PICTURE, EV_BLINK = 17, EV_TICK, EV_MENU, EV_ANSWER, EV_AGAIN, EV_WHERE, EV_QUIT, EV_CARRY, EV_DROP };   /* EV_AGAIN: draw again, nothing else is new. EV_CARRY, EV_DROP: see drop.c */

@@ -1,0 +1,347 @@
+//! What a program draws by itself in a `canvas`: `draw` gets a `Canvas`, and each call on that is kept as a few numbers. When the view runs again and they
+//! are the same, nothing is new. No shape is an element, so 512 bars cost 3,000 numbers and no layout. Who shows them goes through the numbers:
+//! `runtime/window/canvas.c` in a window, `runtime/web_canvas.js` in a page, and `written` here for a test.
+
+use std::ui::{Align, Canvas, Color, Frame};
+use std::vec::Vec;
+
+// The calls, as the other two have them. Each is followed by as many numbers as `COUNTS` says. A color is `0xRRGGBBAA`, or less than 0
+// for a gradient: -1 is the first one.
+const RECT: i64 = 1;
+const ROUND: i64 = 2;
+const CIRCLE: i64 = 3;
+const LINE: i64 = 4;
+/// Starts another path.
+const BEGIN: i64 = 5;
+const MOVE: i64 = 6;
+const LINE_TO: i64 = 7;
+const CURVE_TO: i64 = 8;
+const CLOSE: i64 = 9;
+const FILL: i64 = 10;
+const STROKE: i64 = 11;
+/// Which of the texts it is, and where.
+const TEXT: i64 = 12;
+const FONT: i64 = 13;
+const ALIGN: i64 = 14;
+const ENDS: i64 = 15;
+const CLIP: i64 = 16;
+const SAVE: i64 = 17;
+const RESTORE: i64 = 18;
+const TRANSLATE: i64 = 19;
+const ROTATE: i64 = 20;
+const SCALE: i64 = 21;
+/// Each of these two makes the next gradient, with its first and its last color.
+const LINEAR: i64 = 22;
+const RADIAL: i64 = 23;
+/// Of which gradient, where, and the color.
+const STOP: i64 = 24;
+
+/// How many numbers belong to each, a digit for each call.
+const COUNTS: str = "0564622260124211500212653";
+
+// What there is of a path.
+const NO_PATH: i64 = 0;
+const IS_OPEN: i64 = 1;
+/// It was filled or drawn, so the next `move_to` starts another one.
+const IS_DONE: i64 = 2;
+
+/// `src/ui.rs` puts `false` here for a program without a `canvas`.
+fn is_used() -> bool { true }
+
+fn canvas(node: i64) -> Canvas {
+    Canvas { node: node, calls: Vec::new(), at: 0, texts: Vec::new(), text_at: 0, is_new: false, has_drawn: false, wide: 0, high: 0, saves: 0, path: NO_PATH, gradients: 0 }
+}
+
+impl Canvas {
+    /// How large it is inside of its border and padding, in pixels. When that changes, the view runs again. It is 0 as long as nobody has laid it out.
+    fn width(&self) -> f64 { self.wide as f64 / 64.0 }
+
+    fn height(&self) -> f64 { self.high as f64 / 64.0 }
+
+    fn rect(&mut self, x: f64, y: f64, width: f64, height: f64, color: &Color) {
+        self.call(RECT);
+        self.four(x, y, width, height);
+        self.paint(color);
+    }
+
+    /// With round corners.
+    fn round(&mut self, x: f64, y: f64, width: f64, height: f64, radius: f64, color: &Color) {
+        self.call(ROUND);
+        self.four(x, y, width, height);
+        self.put(radius);
+        self.paint(color);
+    }
+
+    /// `x` and `y` are its middle.
+    fn circle(&mut self, x: f64, y: f64, radius: f64, color: &Color) {
+        self.call(CIRCLE);
+        self.put(x);
+        self.put(y);
+        self.put(radius);
+        self.paint(color);
+    }
+
+    fn line(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, width: f64, color: &Color) {
+        self.call(LINE);
+        self.four(x0, y0, x1, y1);
+        self.put(width);
+        self.paint(color);
+    }
+
+    // A path is made point by point, and then filled or drawn, or both. After that `move_to` starts the next one.
+
+    fn move_to(&mut self, x: f64, y: f64) {
+        self.call(if self.path == IS_OPEN { MOVE } else { BEGIN });
+        self.path = IS_OPEN;
+        self.put(x);
+        self.put(y);
+    }
+
+    fn line_to(&mut self, x: f64, y: f64) {
+        self.needs_path("line_to");
+        self.call(LINE_TO);
+        self.put(x);
+        self.put(y);
+    }
+
+    /// A curve to `x` and `y`, which begins in the direction of the first point and comes from that of the second.
+    fn curve_to(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) {
+        self.needs_path("curve_to");
+        self.call(CURVE_TO);
+        self.four(x1, y1, x2, y2);
+        self.put(x);
+        self.put(y);
+    }
+
+    /// A line back to where the last `move_to` was.
+    fn close(&mut self) {
+        self.needs_path("close");
+        self.call(CLOSE);
+    }
+
+    fn needs_path(&self, name: str) { if self.path != IS_OPEN { assert(false, format("`{}` in a `canvas` goes on with a path, which `move_to` has to begin first", [str_from(name)])); } }
+
+    fn fill(&mut self, color: &Color) {
+        self.draw_path("fill");
+        self.call(FILL);
+        self.paint(color);
+    }
+
+    fn stroke(&mut self, width: f64, color: &Color) {
+        self.draw_path("stroke");
+        self.call(STROKE);
+        self.put(width);
+        self.paint(color);
+    }
+
+    fn draw_path(&mut self, name: str) {
+        if self.path == NO_PATH { assert(false, format("`{}` in a `canvas` has no path to draw, which `move_to` begins", [str_from(name)])); }
+        self.path = IS_DONE;
+    }
+
+    /// One line. `y` is that on which the letters stand. The font is that of the element, as its CSS has it.
+    fn text(&mut self, text: str, x: f64, y: f64, color: &Color) {
+        if color.number < 0 { assert(false, "`text` in a `canvas` takes a color, and no gradient"); }
+        self.call(TEXT);
+        self.put(self.text_at as f64);
+        self.put(x);
+        self.put(y);
+        self.paint(color);
+        if self.text_at == self.texts.len() { self.texts.push(str_from(text)); self.is_new = true; } else if self.texts[self.text_at] != text { self.texts[self.text_at] = str_from(text); self.is_new = true; }
+        self.text_at += 1;
+    }
+
+    /// From here on texts have this size in pixels, and this weight.
+    fn font(&mut self, size: f64, weight: i64) {
+        self.call(FONT);
+        self.put(size);
+        self.put(weight as f64);
+    }
+
+    /// Which part of a text is at its `x`.
+    fn align(&mut self, align: Align) {
+        self.call(ALIGN);
+        self.put(match align { Align::Left => 1.0, Align::Center => 2.0, Align::Right => 3.0 });
+    }
+
+    /// Whether lines and paths end round, and are round where they bend. Without this they end where they are said to.
+    fn round_ends(&mut self, on: bool) {
+        self.call(ENDS);
+        self.put(if on { 1.0 } else { 0.0 });
+    }
+
+    /// From here on only what is in this box is drawn, until the `restore` of the `save` before.
+    fn clip(&mut self, x: f64, y: f64, width: f64, height: f64) { self.clip_round(x, y, width, height, 0.0); }
+
+    fn clip_round(&mut self, x: f64, y: f64, width: f64, height: f64, radius: f64) {
+        self.call(CLIP);
+        self.four(x, y, width, height);
+        self.put(radius);
+    }
+
+    /// `restore` brings back what `clip`, `translate`, `rotate`, `scale`, `font`, `align` and `round_ends` were here.
+    fn save(&mut self) {
+        self.call(SAVE);
+        self.saves += 1;
+    }
+
+    fn restore(&mut self) {
+        if self.saves == 0 { assert(false, "`restore` in a `canvas` has no `save` before it"); }
+        self.call(RESTORE);
+        self.saves -= 1;
+    }
+
+    /// From here on `0, 0` is there.
+    fn translate(&mut self, x: f64, y: f64) {
+        self.call(TRANSLATE);
+        self.put(x);
+        self.put(y);
+    }
+
+    /// Clockwise around `0, 0`.
+    fn rotate(&mut self, degrees: f64) {
+        self.call(ROTATE);
+        self.put(degrees);
+    }
+
+    fn scale(&mut self, x: f64, y: f64) {
+        self.call(SCALE);
+        self.put(x);
+        self.put(y);
+    }
+
+    /// A color that goes from one to another between two points, and stays the same beyond them. It is for this drawing only.
+    fn linear(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, from: &Color, to: &Color) -> Color {
+        self.call(LINEAR);
+        self.four(x0, y0, x1, y1);
+        self.gradient(from, to)
+    }
+
+    /// The same from the middle of a circle to its edge.
+    fn radial(&mut self, x: f64, y: f64, radius: f64, from: &Color, to: &Color) -> Color {
+        self.call(RADIAL);
+        self.put(x);
+        self.put(y);
+        self.put(radius);
+        self.gradient(from, to)
+    }
+
+    /// Gives a gradient one more color, at a place from 0 to 1.
+    fn stop(&mut self, gradient: &Color, at: f64, color: &Color) {
+        if gradient.number >= 0 { assert(false, "`stop` in a `canvas` is for what `linear` or `radial` gave, and this is one color"); }
+        self.call(STOP);
+        self.paint(gradient);
+        self.put(at);
+        self.plain(color);
+    }
+
+    fn gradient(&mut self, from: &Color, to: &Color) -> Color {
+        self.plain(from);
+        self.plain(to);
+        self.gradients += 1;
+        Color { number: -self.gradients }
+    }
+
+    fn call(&mut self, what: i64) { self.put(what as f64); }
+
+    fn four(&mut self, a: f64, b: f64, c: f64, d: f64) {
+        self.put(a);
+        self.put(b);
+        self.put(c);
+        self.put(d);
+    }
+
+    fn put(&mut self, x: f64) {
+        if self.at == self.calls.len() { self.calls.push(x); self.is_new = true; } else if self.calls[self.at] != x { self.calls[self.at] = x; self.is_new = true; }
+        self.at += 1;
+    }
+
+    fn paint(&mut self, color: &Color) {
+        if color.number < -self.gradients { assert(false, "a gradient belongs to the drawing in which `linear` or `radial` made it, and this `canvas` has not made it now"); }
+        self.put(color.number as f64);
+    }
+
+    fn plain(&mut self, color: &Color) {
+        if color.number < 0 { assert(false, "a gradient goes from one color to another, and not from or to a gradient"); }
+        self.put(color.number as f64);
+    }
+}
+
+fn of<M>(f: &Frame<M>, n: i64) -> i64 {
+    for i in 0..f.canvases.len() { if f.canvases[i].node == n { return i; } }
+    -1
+}
+
+/// Runs what the program draws in `n`. When the view is only asked what an event means, the model is that of the last time, and so is the drawing.
+fn draw<M>(f: &mut Frame<M>, n: i64, by: fn(&mut Canvas)) {
+    let i = of(f, n);
+    if f.event != 0 && f.canvases[i].has_drawn { return; }
+    if !std::ui::window::IS_PAGE {
+        let (wide, high) = size(f, n);
+        f.canvases[i].wide = wide;
+        f.canvases[i].high = high;
+    }
+    f.canvases[i].at = 0;
+    f.canvases[i].text_at = 0;
+    f.canvases[i].saves = 0;
+    f.canvases[i].path = NO_PATH;
+    f.canvases[i].gradients = 0;
+    by(&mut f.canvases[i]);
+    f.canvases[i].has_drawn = true;
+    if f.canvases[i].at < f.canvases[i].calls.len() {
+        while f.canvases[i].calls.len() > f.canvases[i].at { f.canvases[i].calls.pop(); }
+        f.canvases[i].is_new = true;
+    }
+    while f.canvases[i].texts.len() > f.canvases[i].text_at { f.canvases[i].texts.pop(); }
+    if f.canvases[i].is_new { f.canvases[i].is_new = false; f.mark_new(n, std::ui::NEW_TEXT); }
+}
+
+/// What is within border and padding, in 1/64 of a pixel. As long as nobody has laid it out, that is nothing.
+fn size<M>(f: &Frame<M>, n: i64) -> (i64, i64) {
+    let b = n + 1;
+    if !f.has_boxes || b >= f.boxes.placed.len() || !f.boxes.placed[b].is_known || f.boxes.is_gone[b] { return (0, 0); }
+    let around = f.boxes.parent[b];
+    let whole = if around < 0 { 0 } else { max(f.boxes.w[around] - f.boxes.edges(around, 0, 0), 0) };
+    (max(f.boxes.w[b] - f.boxes.edges(b, 0, whole), 0), max(f.boxes.h[b] - f.boxes.edges(b, 1, whole), 0))
+}
+
+/// Whether one has another size than it was told, so that the view has to run again.
+fn wants_view<M>(f: &Frame<M>) -> bool {
+    for i in 0..f.canvases.len() {
+        if !f.is_here(f.canvases[i].node) { continue; }
+        let (wide, high) = size(f, f.canvases[i].node);
+        if wide != f.canvases[i].wide || high != f.canvases[i].high { return true; }
+    }
+    false
+}
+
+// --- for tests -----------------------------------------------------------------
+
+fn count_of(what: i64) -> i64 { str_byte(COUNTS, what) as i64 - 48 }
+
+fn name_of(what: i64) -> str { ["rect", "round", "circle", "line", "move_to", "move_to", "line_to", "curve_to", "close", "fill", "stroke", "text", "font", "align", "round_ends", "clip", "save", "restore", "translate", "rotate", "scale", "linear", "radial", "stop"][what - 1] }
+
+/// A line for each call, with what it got. What stands for a gradient is its number, from 1 on.
+fn written(c: &Canvas, before: str, out: &mut String) {
+    let mut at = 0;
+    let mut gradients = 0;
+    while at < c.calls.len() {
+        let what = c.calls[at] as i64;
+        let count = count_of(what);
+        str_push(out, before);
+        str_push(out, name_of(what));
+        if what == LINEAR || what == RADIAL { gradients += 1; str_push(out, format(" gradient {}", [int_to_str(gradients)])); }
+        for i in 0..count {
+            let x = c.calls[at + 1 + i];
+            let is_last = i == count - 1;
+            str_push(out, " ");
+            if what == TEXT && i == 0 { str_push(out, std::json::quote(c.texts[x as i64])); continue; }
+            if what == ALIGN { str_push(out, ["", "left", "center", "right"][x as i64]); continue; }
+            if what == ENDS { str_push(out, if x == 1.0 { "true" } else { "false" }); continue; }
+            let is_color = is_last && (what <= LINE || what == FILL || what == STROKE || what == TEXT || what >= LINEAR) || (what == LINEAR || what == RADIAL) && i == count - 2 || what == STOP && i == 0;
+            if !is_color { str_push(out, std::ui::test::short(x)); } else if x < 0.0 { str_push(out, format("gradient {}", [int_to_str(-(x as i64))])); } else { str_push(out, std::ui::style::color_text(x as i64)); }
+        }
+        str_push(out, "\n");
+        at += 1 + count;
+    }
+}

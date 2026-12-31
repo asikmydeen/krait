@@ -10,7 +10,7 @@ struct Item {
     id: i64,
     /// The item that it is in, by its place in the list, or -1.
     around: i64,
-    /// As in `std::ui`. `COLUMN` is a group, whatever its layout, and an icon is an `IMAGE`.
+    /// As in `std::ui`. `COLUMN` is a group, whatever its layout, and an icon and a `canvas` are an `IMAGE`.
     kind: i64,
     name: String,
     /// What is in an input, and what a `select` shows.
@@ -69,7 +69,7 @@ fn find<M>(f: &Frame<M>, n: i64, around: i64, row: i64, rows: i64, is_name: bool
         inner_row = 0;
         inner_rows = 0;
         out.push(Item {
-            node: n, id: f.id_of(n), around: around, kind: if is_control || kind == std::ui::ROLL || kind == std::ui::TEXT { kind } else if scrolls { std::ui::SCROLL } else if kind == std::ui::ICON || kind == std::ui::IMAGE { std::ui::IMAGE } else { std::ui::COLUMN }, name: name,
+            node: n, id: f.id_of(n), around: around, kind: if is_control || kind == std::ui::ROLL || kind == std::ui::TEXT { kind } else if scrolls { std::ui::SCROLL } else if kind == std::ui::ICON || kind == std::ui::IMAGE || kind == std::ui::CANVAS { std::ui::IMAGE } else { std::ui::COLUMN }, name: name,
             value: if std::ui::is_typed_in(kind) || kind == std::ui::SELECT { f.text[n].clone() } else { str_from("") }, placeholder: f.placeholder[n].clone(),
             is_checked: f.is_checked[n], is_disabled: f.is_disabled[n], has_focus: f.states[n] / std::ui::style::FOCUS % 2 == 1, has_menu: f.has_menus && std::ui::menu::context(f, n).len() > 0,
             row: row, rows: rows, has_words: has_words, can_select: has_words && std::ui::select::allows(f, n) && (!is_name || f.fonts[f.font_of[n]].select != std::ui::select::AUTO),

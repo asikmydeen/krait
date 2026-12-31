@@ -6,26 +6,28 @@ use crate::ui::files::File;
 use std::path::Path;
 
 /// The first one includes the others, by these names.
-const MAC: [(&str, &str); 10] = [
+const MAC: [(&str, &str); 11] = [
     ("window.m", include_str!("../../runtime/window.m")),
     ("window/shared.h", include_str!("../../runtime/window/shared.h")),
     ("window/events.c", include_str!("../../runtime/window/events.c")),
     ("window/film.c", include_str!("../../runtime/window/film.c")),
     ("window/planes.c", include_str!("../../runtime/window/planes.c")),
     ("window/draw.c", include_str!("../../runtime/window/draw.c")),
+    ("window/canvas.c", include_str!("../../runtime/window/canvas.c")),
     ("window/metal.m", include_str!("../../runtime/window/metal.m")),
     ("window/remake.c", include_str!("../../runtime/window/remake.c")),
     ("window/system.m", include_str!("../../runtime/window/system.m")),
     ("window/drop.c", include_str!("../../runtime/window/drop.c")),
 ];
 /// The same for Linux.
-const LINUX: [(&str, &str); 18] = [
+const LINUX: [(&str, &str); 19] = [
     ("window/linux.c", include_str!("../../runtime/window/linux.c")),
     ("window/shared.h", include_str!("../../runtime/window/shared.h")),
     ("window/events.c", include_str!("../../runtime/window/events.c")),
     ("window/film.c", include_str!("../../runtime/window/film.c")),
     ("window/planes.c", include_str!("../../runtime/window/planes.c")),
     ("window/draw.c", include_str!("../../runtime/window/draw.c")),
+    ("window/canvas.c", include_str!("../../runtime/window/canvas.c")),
     ("window/shaders/shaders.h", include_str!("../../runtime/window/shaders/shaders.h")),
     ("window/vulkan.c", include_str!("../../runtime/window/vulkan.c")),
     ("window/remake.c", include_str!("../../runtime/window/remake.c")),

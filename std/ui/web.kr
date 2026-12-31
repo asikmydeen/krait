@@ -23,6 +23,7 @@ extern fn krait_page_taken();
 extern fn krait_page_grab(n: i64);
 extern fn krait_page_put(x: i64);
 extern fn krait_page_put_text(text: str);
+extern fn krait_page_put_drawing(calls: Ptr, count: i64, texts: i64);
 extern fn krait_page_begin();
 extern fn krait_page_end();
 extern fn krait_page_step();
@@ -60,6 +61,8 @@ const FRAME: i64 = 15;
 const LOOK: i64 = 16;
 /// Files, as `drop.kr` lists them.
 const DROP: i64 = 17;
+/// How large a `canvas` is within its padding, in pixels.
+const ROOM: i64 = 30;
 
 // Kinds of `krait_page_ask`, next to those of a `Question`.
 const COPY: i64 = 5;
@@ -236,6 +239,14 @@ impl<S, M> App<S, M> {
             }
             15 => { self.frame.ears.ms = x; self.happens(n, std::ui::FRAME); }
             17 => { if self.frame.taker(n) == n { self.send(n, std::ui::DROP, krait_page_text(), false); } }
+            30 => {
+                if std::ui::canvas::is_used() {
+                    let i = std::ui::canvas::of(&self.frame, n);
+                    self.frame.canvases[i].wide = floor(krait_page_real(2) * 64.0 + 0.5) as i64;
+                    self.frame.canvases[i].high = floor(krait_page_real(3) * 64.0 + 0.5) as i64;
+                    self.bring();
+                }
+            }
             _ => {}
         }
     }
@@ -394,7 +405,11 @@ impl<S, M> App<S, M> {
         }
         if what & std::ui::NEW_STATE != 0 { krait_page_put((if self.frame.is_checked[n] { 1 } else { 0 }) + (if self.frame.is_disabled[n] { 2 } else { 0 }) + (if self.frame.is_hidden[n] { 4 } else { 0 }) + (if self.frame.takers.contains(n) { 8 } else { 0 })); }
         if what & std::ui::NEW_ICON != 0 { krait_page_put(self.frame.drawing[n]); }
-        if what & std::ui::NEW_TEXT != 0 {
+        if std::ui::canvas::is_used() && kind == std::ui::CANVAS && what & std::ui::NEW_TEXT != 0 {
+            let i = std::ui::canvas::of(&self.frame, n);
+            krait_page_put_drawing(buffer_ptr(self.frame.canvases[i].calls.buf), self.frame.canvases[i].calls.len(), self.frame.canvases[i].texts.len());
+            for k in 0..self.frame.canvases[i].texts.len() { krait_page_put_text(self.frame.canvases[i].texts[k]); }
+        } else if what & std::ui::NEW_TEXT != 0 {
             if kind == std::ui::IMAGE { krait_page_put(short(self.frame.drawing[n])); }
             krait_page_put_text(self.frame.text[n]);
         }

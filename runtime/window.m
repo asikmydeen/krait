@@ -1806,6 +1806,8 @@ static void sys_icon(uint8_t* pixels, int w, int h, bool has_color, const int64_
     }
 }
 
+#include "window/canvas.c"
+
 /* ---- What a program says to the window. */
 void kw_caret_is(int64_t x, int64_t y, int64_t w, int64_t h) {
     pthread_mutex_lock(&kw_lock);

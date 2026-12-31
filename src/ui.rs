@@ -68,6 +68,7 @@ const ELEMENTS: &[Element] = &[
     Element { name: "menu", kind: "MENU", first: Some("label"), properties: &["label"], events: &[], has_children: true },
     Element { name: "item", kind: "ITEM", first: Some("text"), properties: &["text", "icon", "shortcut", "checked", "disabled"], events: &[("on_click", "CLICK")], has_children: false },
     Element { name: "separator", kind: "SEPARATOR", first: None, properties: &[], events: &[], has_children: false },
+    Element { name: "canvas", kind: "CANVAS", first: None, properties: &["draw"], events: &[], has_children: false },
 ];
 const NESTED: &str = "a `ui { }` cannot stand in another one; its elements can, without the `ui { }` around them";
 /// Properties of every element.
@@ -83,6 +84,12 @@ const ASKED: [(&str, &str, &str); 2] = [("std::ui::is_dark", "is_dark", "__dark"
 /// The same for files that are dropped on it. It is one like those of `ELEMENTS`.
 const DROP: (&str, &str) = ("on_drop", "DROP");
 const STYLE: &str = "std::ui::style";
+/// What `draw` of a `canvas` gets, and the type of its colors with the function that takes one as CSS has it.
+const CANVAS: &str = "std::ui::Canvas";
+const COLOR: &str = "std::ui::Color";
+const COLOR_OF: &str = "std::ui::color";
+/// Which arguments of the calls on a `Canvas` are colors.
+const PAINTS: [(&str, &[usize]); 10] = [("rect", &[4]), ("round", &[5]), ("circle", &[3]), ("line", &[5]), ("fill", &[0]), ("stroke", &[1]), ("text", &[3]), ("linear", &[4, 5]), ("radial", &[3, 4]), ("stop", &[2])];
 
 /// Whether `ui { }` has an element of this name. The loader asks for a name that the program
 /// itself does not have, and writes `std::ui::` before it.
@@ -127,6 +134,8 @@ enum Known {
     Component,
     /// Any other function.
     Function,
+    /// A `&mut Canvas`, in calls on which a color can be a text.
+    Canvas,
     Other,
 }
 
@@ -178,6 +187,7 @@ struct Lower {
     has_keys: bool,
     /// Whether an element hears one of `HEARD` or has something to `show`.
     has_ears: bool,
+    has_canvas: bool,
     /// Which of `ASKED` the function wants to know that is being rewritten.
     asks: [bool; 2],
 }
@@ -287,6 +297,18 @@ impl Looks {
         self.to_page(package, layer, id, &words);
         self.known.insert((package, words), id);
         Ok(id)
+    }
+
+    /// The color that CSS means with `text`, as `0xRRGGBBAA`.
+    fn color(&mut self, text: &str, span: Span) -> Result<i64, Problem> {
+        let package = self.open(span)?;
+        let wrong = |msg: String| Problem { at: At::Program(span), msg, is_style: true };
+        let look = style::own(&self.sheets[&package], &[("background-color".to_string(), text.to_string())]).map_err(|(_, msg)| wrong(msg))?;
+        match look.color() {
+            Some(c) => Ok(c),
+            None if look.rows.len() > 1 => Err(wrong(format!("`{}` is another color when the window is dark or has another size, and a drawing does not notice; ask `std::ui::is_dark()`, and write both", text))),
+            None => Err(wrong(format!("`{}` is no color by itself; write one such as `#3b82f6`", text))),
+        }
     }
 
     fn to_page(&mut self, package: usize, layer: Layer, id: i64, words: &str) {
@@ -457,7 +479,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. }) => Some(name.clone()),
         _ => None,
     });
-    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons, tops: HashSet::new(), images: Vec::new(), has_keys: false, has_ears: false, asks: [false; 2] };
+    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons, tops: HashSet::new(), images: Vec::new(), has_keys: false, has_ears: false, has_canvas: false, asks: [false; 2] };
     for item in &program.items {
         match item {
             Item::Fn(f) if message_of(&f.ret).is_some() => {
@@ -511,6 +533,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
             icons: l.icons.shapes.iter().map(|i| svg::page(i)).collect(),
             images: std::mem::take(&mut l.images),
             has_keys: l.has_keys,
+            has_canvas: l.has_canvas,
         });
         (l.looks.table, l.icons.shapes) = (style::Table::new(), Vec::new());
     }
@@ -525,9 +548,10 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
                 let span = f.span;
                 f.body = block(vec![Stmt { kind: StmtKind::Return(Some(at(ExprKind::Str(std::mem::take(text)), span))), span }], span);
             }
-            if f.name == "std::ui::pointer::is_used" {
+            let is_used = match f.name.as_str() { "std::ui::pointer::is_used" => Some(l.has_ears), "std::ui::canvas::is_used" => Some(l.has_canvas), _ => None };
+            if let Some(is) = is_used {
                 let span = f.span;
-                f.body = block(vec![Stmt { kind: StmtKind::Return(Some(at(ExprKind::Bool(l.has_ears), span))), span }], span);
+                f.body = block(vec![Stmt { kind: StmtKind::Return(Some(at(ExprKind::Bool(is), span))), span }], span);
             }
         }
     }
@@ -691,6 +715,12 @@ fn bind(name: &str, mutable: bool, init: Expr) -> Stmt {
 
 fn block(stmts: Vec<Stmt>, span: Span) -> Block {
     Block { stmts, span }
+}
+
+/// A `Color` with this number.
+fn color(number: Expr) -> Expr {
+    let span = number.span;
+    at(ExprKind::StructLit(COLOR.to_string(), Vec::new(), vec![("number".to_string(), number)]), span)
 }
 
 fn nothing(span: Span) -> Expr {
@@ -1055,6 +1085,24 @@ impl Lower {
                 self.body(b, &mut place.clone());
                 None
             }
+            // `color("#3b82f6")`, which is a number when the program runs.
+            ExprKind::Call(n, args) if n == COLOR_OF => match std::mem::take(args).as_mut_slice() {
+                [text] => {
+                    self.leaves(text, &mut |l, text, span| l.looks.color(text, span), "`color` takes a text in the program, or an `if` or `match` that gives texts: the compiler has to see them all; for a color that is computed there are `rgb`, `rgba` and `hsl`");
+                    self.expr(text, place);
+                    *e = color(std::mem::replace(text, nothing(e.span)));
+                    return;
+                }
+                _ => Some("`color` takes one text with a color, such as `\"#3b82f6\"`".to_string()),
+            },
+            ExprKind::MethodCall(base, m, args) if matches!(&base.kind, ExprKind::Var(n) if place.scope.get(n) == Some(&Known::Canvas)) => {
+                for i in PAINTS.iter().find(|p| p.0 == m).map_or(&[][..], |p| p.1) {
+                    if let Some(a) = args.get_mut(*i) {
+                        self.paint(a);
+                    }
+                }
+                None
+            }
             ExprKind::Cast(_, t) => {
                 self.kept(t, e.span);
                 None
@@ -1068,6 +1116,54 @@ impl Lower {
         }
         for x in e.children_mut() {
             self.expr(x, place);
+        }
+    }
+
+    /// A color in a call on a `Canvas`: a text, or `rgb(0x3b82f6)`, is a `Color`, and one that the program has is only looked at.
+    fn paint(&mut self, e: &mut Expr) {
+        if matches!(e.kind, ExprKind::Borrow(..)) {
+            return;
+        }
+        self.color_value(e, false);
+        let span = e.span;
+        *e = at(ExprKind::Borrow(Box::new(std::mem::replace(e, nothing(span))), false), span);
+    }
+
+    /// With `is_given` a color of the program has to be a copy, since a branch gives it away.
+    fn color_value(&mut self, e: &mut Expr, is_given: bool) {
+        let span = e.span;
+        let is_kept = is_given && is_place(e);
+        match &mut e.kind {
+            ExprKind::Str(text) => {
+                let number = self.looks.color(text, span).unwrap_or_else(|p| {
+                    self.errors.push(p);
+                    0
+                });
+                *e = color(int(number, span));
+            }
+            ExprKind::Int(n) => {
+                let msg = format!("a color is written `rgb(0x{:06x})`, or as in CSS: `\"#{:06x}\"`", n, n);
+                self.error(span, msg);
+            }
+            // Those of a property of CSS, here without a `use`.
+            ExprKind::Call(n, args) if matches!(n.as_str(), "rgb" | "rgba") && !self.functions.contains(n) && args.len() == 1 => {
+                let x = Box::new(args.remove(0));
+                let times = |op, a: Box<Expr>, n| Box::new(at(ExprKind::Binary(op, a, Box::new(int(n, span))), span));
+                *e = color(*if n == "rgb" { times(BinOp::Add, times(BinOp::Mul, times(BinOp::Rem, x, 1 << 24), 256), 255) } else { times(BinOp::Rem, x, 1 << 32) });
+            }
+            ExprKind::Value(b) => self.color_branches(b),
+            _ if is_kept => *e = at(ExprKind::MethodCall(Box::new(std::mem::replace(e, nothing(span))), "clone".to_string(), Vec::new()), span),
+            _ => {}
+        }
+    }
+
+    fn color_branches(&mut self, b: &mut Block) {
+        match b.stmts.last_mut().map(|s| &mut s.kind) {
+            Some(StmtKind::Give(e)) => self.color_value(e, true),
+            Some(StmtKind::Block(b)) => self.color_branches(b),
+            Some(StmtKind::If { then_block, else_block, .. }) => std::iter::once(then_block).chain(else_block).for_each(|b| self.color_branches(b)),
+            Some(StmtKind::Match { arms, .. }) => arms.iter_mut().for_each(|a| self.color_branches(&mut a.body)),
+            _ => {}
         }
     }
 
@@ -1404,6 +1500,18 @@ impl Lower {
                     (ask("asks", vec![plus("__n", own, here), event_is], here), ask("answers", vec![message], here))
                 };
                 out.push(Stmt { kind: StmtKind::If { cond: asked, then_block: block(vec![run(answer)], here), else_block: None }, span: here });
+            } else if el.name == "canvas" && property == "draw" {
+                self.said.properties.push((value.span, property.clone()));
+                let is_function = match &value.kind {
+                    ExprKind::Var(n) => place.scope.get(n).map_or_else(|| self.functions.contains(n), |k| *k == Known::Function),
+                    k => matches!(k, ExprKind::Closure(_)),
+                };
+                if !is_function {
+                    self.error(here, "`draw` takes a function; write `draw = |c: &mut Canvas| { ... }`, or the name of one that takes a `&mut Canvas`".to_string());
+                }
+                lends(&mut value);
+                self.expr(&mut value, place);
+                out.push(run(ask("set_draw", vec![plus("__n", own, here), value], here)));
             } else if property == "show" && el.properties.contains(&"show") {
                 self.has_ears = true;
                 self.said.properties.push((value.span, property.clone()));
@@ -1499,6 +1607,16 @@ impl Lower {
             let or = if el.name == "button" { "a `text` in it or " } else { "" };
             self.error(span, format!("`{}` needs {}a `label`, which is what a screen reader says; write `label = \"...\"`", el.name, or));
         }
+        if el.name == "canvas" {
+            self.has_canvas = true;
+            if !seen.contains("draw") {
+                self.error(span, "`canvas` needs what it draws; write `canvas(width = 300, height = 80, draw = |c: &mut Canvas| { ... })`".to_string());
+            }
+            // One of these can make it higher than nothing.
+            if !["class", "style", "height", "min_height", "flex_grow", "flex", "inset", "bottom", "aspect_ratio"].iter().any(|p| seen.contains(*p)) {
+                self.error(span, "`canvas` has no size of its own; write `width = 300, height = 80`, or give it a `class` that says it".to_string());
+            }
+        }
         if el.name == "image" && !is_named {
             self.error(span, "`image` needs a `label`, which is what a screen reader says; write `label = \"...\"`, or `label = \"\"` for one that says nothing new".to_string());
         }
@@ -1574,6 +1692,11 @@ impl Lower {
         }
     }
 
+    /// Whether this is a function of the program, and not what a property of CSS has it for. A `use` for colors of a `canvas` does no harm.
+    fn is_other(&self, name: &str) -> bool {
+        self.functions.contains(name) && !matches!(name, "std::ui::rgb" | "std::ui::rgba")
+    }
+
     /// The value of a property of CSS as CSS has it, when the program says it with a constant.
     fn literal(&self, property: &str, e: &Expr) -> Option<String> {
         let kind = style::computed(&property.replace('_', "-")).map(|c| c.1);
@@ -1592,13 +1715,13 @@ impl Lower {
         if let ExprKind::Str(text) = &e.kind {
             return Some(text.clone());
         }
-        if let (ExprKind::Call(name, args), false) = (&e.kind, matches!(&e.kind, ExprKind::Call(n, _) if self.functions.contains(n))) {
+        if let (ExprKind::Call(name, args), false) = (&e.kind, matches!(&e.kind, ExprKind::Call(n, _) if self.is_other(n))) {
             let [x] = args.as_slice() else { return None };
             return match (name.as_str(), &x.kind) {
                 ("percent", _) => number(x).map(|x| format!("{}%", x)),
                 ("rem", _) => number(x).map(|x| format!("{}rem", x)),
-                ("rgb", ExprKind::Int(n)) if (0..1 << 24).contains(n) => Some(format!("#{:06x}", n)),
-                ("rgba", ExprKind::Int(n)) if (0..1 << 32).contains(n) => Some(format!("#{:08x}", n)),
+                ("rgb" | "std::ui::rgb", ExprKind::Int(n)) if (0..1 << 24).contains(n) => Some(format!("#{:06x}", n)),
+                ("rgba" | "std::ui::rgba", ExprKind::Int(n)) if (0..1 << 32).contains(n) => Some(format!("#{:08x}", n)),
                 _ => None,
             };
         }
@@ -1633,11 +1756,11 @@ impl Lower {
             style::Computed::Color => "",
         };
         if let ExprKind::Call(f, args) = &mut value.kind {
-            if !self.functions.contains(f) && args.len() == 1 {
+            if !self.is_other(f) && args.len() == 1 {
                 let of = match (f.as_str(), kind) {
                     ("percent", style::Computed::Pixels) => "set_percent",
-                    ("rgb", style::Computed::Color) => "set_rgb",
-                    ("rgba", style::Computed::Color) => "set_rgba",
+                    ("rgb" | "std::ui::rgb", style::Computed::Color) => "set_rgb",
+                    ("rgba" | "std::ui::rgba", style::Computed::Color) => "set_rgba",
                     ("rem", _) => {
                         self.error(here, "`rem` takes a constant; compute the pixels instead, 16 for each `rem`".to_string());
                         return;
@@ -1818,6 +1941,7 @@ fn listed<'n>(names: impl Iterator<Item = &'n str>) -> String {
 
 fn known(t: &Type) -> Known {
     match t {
+        Type::Ref(c, true) if matches!(&**c, Type::Named(n) if n == CANVAS) => Known::Canvas,
         Type::Fn(_, r) if message_of(r).is_some() => Known::Component,
         Type::Fn(..) => Known::Function,
         t if message_of(t).is_some() => Known::Ui,

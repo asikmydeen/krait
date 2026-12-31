@@ -32,7 +32,7 @@ import remake
 
 # Functions for the page: what is there, as `show` and `places` of `std/ui/test.kr` write it.
 HELP = r"""
-window.kinds = { 2: "column", 3: "row", 4: "text", 5: "button", 6: "input", 7: "checkbox", 8: "grid", 9: "stack", 10: "scroll", 11: "list", 12: "icon", 13: "image", 14: "textarea", 15: "select", 17: "menu", 18: "item", 19: "separator", 20: "dialog" }
+window.kinds = { 2: "column", 3: "row", 4: "text", 5: "button", 6: "input", 7: "checkbox", 8: "grid", 9: "stack", 10: "scroll", 11: "list", 12: "icon", 13: "image", 14: "textarea", 15: "select", 17: "menu", 18: "item", 19: "separator", 20: "dialog", 30: "canvas" }
 window.kids = e => [...e.children].flatMap(c => c.$n === undefined ? kids(c) : [c])
 window.label = e => e.getAttribute("aria-label") || (e.$k == 13 ? e.alt : e.$k == 17 ? e.label : "")
 window.show = () => { let out = []
@@ -55,7 +55,7 @@ window.show = () => { let out = []
   for (const e of kids(document.getElementById("app"))) go(e, 0)
   return out.join("\n") }
 window.places = () => { const style = document.createElement("style"); style.textContent = "*{transform:none!important;translate:none!important;rotate:none!important;scale:none!important;perspective:none!important;animation:none!important;transition:none!important}"; document.head.append(style)
-  const out = [], go = e => { if (!e.checkVisibility()) return; const r = e.getBoundingClientRect(); if (e.$k < 17 || e.$k == 20) out.push([kinds[e.$k], r.x, r.y, r.width, r.height]); if (e.$k != 15) kids(e).forEach(go) }
+  const out = [], go = e => { if (!e.checkVisibility()) return; const r = e.getBoundingClientRect(); if (e.$k < 17 || e.$k == 20 || e.$k == 30) out.push([kinds[e.$k], r.x, r.y, r.width, r.height]); if (e.$k != 15) kids(e).forEach(go) }
   kids(document.getElementById("app")).forEach(go); style.remove()
   // Transitions would lead back to where it was.
   document.body.offsetWidth; for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish()
@@ -431,16 +431,17 @@ window.frames=n=>new Promise(r=>{ const next=()=>n--?real(next):r(); next() })
 KEYS = {"2": "Escape", "102": "F2", "103": "F3", "104": "F4", "106": "F6"}
 
 
-def heard(chrome, args, tmp):
-    """`tests/ui/window/pointer.kr`: what elements can hear of. The page is played as the window is, and has to print the same."""
-    window = os.path.join(ROOT, "tests/ui/window")
-    folder = os.path.join(tmp, "pointer")
-    built = subprocess.run([args.krait, "build", os.path.join(window, "pointer.kr"), "--target", "web", "-o", folder], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+def played(chrome, name, program, size, args, tmp):
+    """A program of `tests/ui/window`, which is played as its window is, and has to print the same. Returns its pictures."""
+    play = os.path.splitext(program)[0]
+    folder = os.path.join(tmp, name)
+    built = subprocess.run([args.krait, "build", program, "--target", "web", "-o", folder], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if built.returncode:
         sys.exit(built.stdout.decode()[:4000])
     url, server = serve(folder)
     chrome.call("Browser.grantPermissions", origin=url.rstrip("/"), permissions=["clipboardReadWrite", "clipboardSanitizedWrite"])
-    p = open_page(chrome, url, (500, 500), before=CLOCK, has_font=False)
+    p = open_page(chrome, url, size, before=CLOCK, has_font=False)
+    shots = []
     look = {"prefers-color-scheme": "light", "prefers-reduced-motion": "no-preference"}
     held = [None]
 
@@ -448,7 +449,7 @@ def heard(chrome, args, tmp):
         p.mouse(kind, x, y, button=name, clickCount=clicks, modifiers=mods)
         held[0] = name if kind == "mousePressed" else None
 
-    with open(os.path.join(window, "pointer.txt"), encoding="utf-8") as f:
+    with open(play + ".txt", encoding="utf-8") as f:
         steps = [line.split() for line in f if line.strip()]
     for what, *rest in steps:
         at = [float(x) for x in rest[:2]] if len(rest) > 1 else []
@@ -476,16 +477,32 @@ def heard(chrome, args, tmp):
         elif what in ("dark", "light", "calm"):
             look["prefers-reduced-motion" if what == "calm" else "prefers-color-scheme"] = "reduce" if what == "calm" else what
             p.call("Emulation.setEmulatedMedia", features=[{"name": k, "value": v} for k, v in look.items()])
+        elif what == "shot":
+            shots.append(os.path.join(tmp, name + rest[0]))
+            p.picture(shots[-1])
         elif what == "wait" and int(rest[0]) > 200:
             time.sleep(int(rest[0]) / 1000)
         p.js("frames(4)")
-    with open(os.path.join(window, "pointer_expected.txt"), encoding="utf-8") as f:
+    with open(play + "_expected.txt", encoding="utf-8") as f:
         want = f.read().replace("closed\n", "")
     there = p.said() + "\n"
-    check("what elements hear of", there != want and "".join(difflib.unified_diff(want.splitlines(True), there.splitlines(True), "window", "page")))
+    check(name, there != want and "".join(difflib.unified_diff(want.splitlines(True), there.splitlines(True), "window", "page")))
     if args.pictures:
-        p.picture(os.path.join(args.pictures, "pointer.png"))
+        p.picture(os.path.join(args.pictures, name + ".png"))
     p.close()
+    return shots
+
+
+def heard(chrome, args, tmp):
+    """What elements can hear of."""
+    played(chrome, "pointer", os.path.join(ROOT, "tests/ui/window/pointer.kr"), (500, 500), args, tmp)
+
+
+def drawn(chrome, args, tmp):
+    """What a program draws by itself: `canvas.py` looks at a page as at a window."""
+    shots = played(chrome, "canvas", os.path.join(ROOT, "tests/ui/window/canvas.kr"), (900, 640), args, tmp)
+    looked = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tests/ui/window/canvas.py"), *shots], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    check("pictures of a canvas", looked.returncode and looked.stdout.decode())
 
 
 def refused(args, tmp):
@@ -623,8 +640,9 @@ def main():
             if args.measure:
                 return measure(chrome, args, tmp)
             refused(args, tmp)
-            if not args.only or args.only == "pointer":
-                heard(chrome, args, tmp)
+            for name, of in [("pointer", heard), ("canvas", drawn)]:
+                if not args.only or args.only == name:
+                    of(chrome, args, tmp)
             for name, folder, steps, size in [("tasks", "examples/ui/tasks", TASKS, (900, 640)), ("covers", "examples/ui/covers", COVERS, (860, 560)), ("all", "tests/web/ui", ALL, (800, 600))]:
                 if not args.only or args.only == name:
                     url, server = compare(chrome, name, os.path.join(ROOT, folder), steps, size, args, tmp)

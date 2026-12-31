@@ -1,0 +1,103 @@
+// What a `canvas` keeps of the calls that draw, which colors they take, and when it draws again.
+mod std;
+use std::ui::{Align, Canvas, Color, Ui};
+use std::vec::Vec;
+
+struct Model { bars: Vec<f64>, accent: Color, is_on: bool, name: String, wide: i64, few: i64, level: i64 }
+enum Msg { Go, Tick(i64), Wide, Few, Nothing }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Go => { m.is_on = !m.is_on; }
+        Msg::Tick(ms) => { for i in 0..m.bars.len() { m.bars[i] = m.bars[i] + ms as f64; } }
+        Msg::Wide => { m.wide += 50; }
+        Msg::Few => { m.few = 3 - m.few; }
+        Msg::Nothing => {}
+    }
+}
+
+/// A part of a drawing, with a color that somebody else has.
+fn dial(c: &mut Canvas, x: f64, color: &Color) {
+    c.save();
+    c.translate(x, 50);
+    c.rotate(45);
+    c.scale(2, 0.5);
+    c.rect(-10, -10, 20, 20, color);
+    c.text("a \"dial\"", 0, 0, "red");
+    c.restore();
+}
+
+fn cross(c: &mut Canvas) {
+    c.round_ends(true);
+    c.line(0, 0, c.width(), c.height(), 2, "black");
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        canvas(width = 300, height = 100, label = "Level", draw = |c: &mut Canvas| {
+            let sky = c.linear(0, 0, 0, 100, "#f97316", rgb(0x3b82f6));
+            c.stop(&sky, 0.25, "oklch(63.7% 0.237 25.331)");
+            for i in 0..m.bars.len() { c.rect(i as f64 * 10.0, 100.0 - m.bars[i], 8, m.bars[i], sky); }
+            c.round(10, 10, 50, 20, 6, m.accent);
+            c.circle(100, 50, 12.5, if m.is_on { "lime" } else { m.accent });
+            c.line(0, 99.5, 300, 99.5, 1, match m.level { 0 => "rgb(0 0 0 / 0.5)", 1 => rgba(0x11223344), _ => std::ui::hsl(210.0, 50.0, 40.0) });
+            c.move_to(0, 0);
+            c.curve_to(10, 10, 20, 0, 30, 10);
+            c.line_to(30, 30);
+            c.close();
+            c.move_to(50, 50);
+            c.line_to(60, 60);
+            c.fill(m.accent.with_alpha(0.5));
+            c.stroke(2, "black");
+            c.move_to(1, 2);
+            c.line_to(3, 4);
+            let light = c.radial(5, 5, 5, "white", "transparent");
+            c.stroke(0.5, light);
+            c.align(Align::Center);
+            c.font(12, 600);
+            c.text(m.name, c.width() / 2.0, 90, "white");
+            dial(c, 200, &m.accent);
+            c.clip_round(0, 0, 10, 10, 4);
+            c.clip(0, 0, 10, 10);
+        })
+        for i in 0..m.few key i { canvas(width = 10 * (i + 1), height = 10, draw = |c: &mut Canvas| { c.circle(0, 0, i as f64, "red"); }) }
+        row(width = m.wide, height = 20) { canvas(flex_grow = 1.0, padding = 5, draw = cross) }
+        canvas(width = 0, height = 0, draw = |c: &mut Canvas| {}, on_frame = Msg::Tick, hidden = !m.is_on)
+        row {
+            button(on_click = Msg::Go) { text("Go") }
+            button(on_click = Msg::Wide) { text("Wide") }
+            button(on_click = Msg::Few) { text("Few") }
+            button(on_click = Msg::Nothing) { text("Nothing") }
+        }
+    }
+}
+
+fn start() -> Model {
+    let mut b: Vec<f64> = Vec::new();
+    b.push(10.5);
+    b.push(80.0);
+    Model { bars: b, accent: std::ui::color("#8b5cf6"), is_on: false, name: str_from("Krait"), wide: 100, few: 1, level: 1 }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(start(), update, view);
+    print(w.show());
+    print(w.spoken());
+    print(w.places());
+    // Nothing is new when it draws the same.
+    w.click("Nothing");
+    println("the same", w.changes());
+    w.click("Wide");
+    println("wide", w.changes());
+    w.click("Few");
+    w.model.level = 2;
+    w.click("Go");
+    println("on", w.changes());
+    w.advance(16);
+    println("a frame", w.changes());
+    print(w.show());
+    // Colors by themselves.
+    for c in [std::ui::rgb(0x0ea5e9), std::ui::rgba(0x0ea5e980), std::ui::hsl(0.0, 100.0, 50.0), std::ui::hsl(-120.0, 100.0, 25.0), std::ui::color("rebeccapurple"), std::ui::rgb(0xffffff).with_alpha(0.25)] {
+        println(std::ui::style::color_text(c.number));
+    }
+}

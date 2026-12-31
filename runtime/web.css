@@ -1,7 +1,7 @@
 /* How the elements of `ui { }` start in a page. The numbers are those of `start_style` and `base_look` in
    `std/ui/mod.kr`. No rule here counts more than one class, so what a program says wins.
    Classes: `r` row, `g` grid, `n` one with columns of its own, `k` stack, `v` and `h` what scrolls down or aside, `l` list,
-   `b` all its rows, `i` one of them, `a` what has something `absolute` in it, `f` one with a `position`, `d` a look of the system. Then `m` menu, `q` question, `e` error. */
+   `b` all its rows, `i` one of them, `a` what has something `absolute` in it, `f` one with a `position`, `w` canvas, `d` a look of the system. Then `m` menu, `q` question, `e` error. */
 *, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; outline: 0 solid }
 :root { color-scheme: light dark; background: #fff; color: #0f172a; font: 16px/1.5 system-ui, sans-serif; overflow-wrap: break-word; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent }
 #app { height: 100dvh; overflow: clip; position: relative }
@@ -11,6 +11,7 @@ button, input, textarea, select { appearance: none; border-radius: 0; background
 input, textarea { text-align: start }
 textarea { display: block; resize: none }
 ::placeholder { color: inherit; opacity: .5 }
+.w { flex-shrink: 0 }
 svg { display: block; flex-shrink: 0; width: 1em; height: 1em }
 img { display: block; align-self: var(--ai) }
 select { --pr: 0px; padding-right: calc(var(--pr) + 1em) !important; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4-4 4 4M4 10l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.6'/%3E%3C/svg%3E") right .6em center/.9em no-repeat; text-overflow: ellipsis }
@@ -29,6 +30,8 @@ dialog:not([open]), [hidden] { display: none !important }
 .v > *, .h > * { flex-shrink: 0 !important }
 .l { display: block; overflow: hidden auto; overflow-anchor: none }
 .b { position: relative }
+.w { overflow: clip }
+.w > canvas { flex: 1 1 0; align-self: stretch; min-width: 0; min-height: 0; contain: size }
 .i { position: absolute; left: 0; right: 0; display: grid; grid-template: 100%/100%; contain: layout style }
 :where(.a), :where(.a) > :where(*) { position: relative }
 .d { color: #0f172a }

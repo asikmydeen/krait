@@ -3,11 +3,11 @@
 // `tables` is what the compiler knows of the program: see `src/web.rs`.
 
 // Kinds of nodes, as in `std/ui/mod.kr`.
-const ROW = 3, TEXT = 4, BUTTON = 5, INPUT = 6, CHECKBOX = 7, GRID = 8, STACK = 9, SCROLL = 10, ROLL = 11, ICON = 12, IMAGE = 13, AREA = 14, SELECT = 15, MENU = 17, ITEM = 18, SEPARATOR = 19, DIALOG = 20
+const ROW = 3, TEXT = 4, BUTTON = 5, INPUT = 6, CHECKBOX = 7, GRID = 8, STACK = 9, SCROLL = 10, ROLL = 11, ICON = 12, IMAGE = 13, AREA = 14, SELECT = 15, MENU = 17, ITEM = 18, SEPARATOR = 19, DIALOG = 20, CANVAS = 30
 const TAGS = { [TEXT]: "p", [BUTTON]: "button", [INPUT]: "input", [CHECKBOX]: "input", [IMAGE]: "img", [AREA]: "textarea", [SELECT]: "select", [MENU]: "optgroup", [ITEM]: "option", [SEPARATOR]: "hr", [DIALOG]: "dialog" }
-const BASES = { [ROW]: "r", [GRID]: "g", [STACK]: "k", [SCROLL]: "v", [ROLL]: "l" }
+const BASES = { [ROW]: "r", [GRID]: "g", [STACK]: "k", [SCROLL]: "v", [ROLL]: "l", [CANVAS]: "w" }
 // Events, as in `web.kr`.
-const CLICK = 1, TYPED = 2, SUBMIT = 3, CHECK = 4, KEY = 5, CLOSE = 6, SIGHT = 7, SIZE = 8, OPEN_MENU = 9, ANSWER = 10, POINTER = 11, OVER = 12, FOCUS = 13, SCROLLED = 14, FRAME = 15, LOOK = 16, DROP = 17
+const CLICK = 1, TYPED = 2, SUBMIT = 3, CHECK = 4, KEY = 5, CLOSE = 6, SIGHT = 7, SIZE = 8, OPEN_MENU = 9, ANSWER = 10, POINTER = 11, OVER = 12, FOCUS = 13, SCROLLED = 14, FRAME = 15, LOOK = 16, DROP = 17, ROOM = 30
 const DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3
 // What an element hears of, as bits: the events of `mod.kr`.
 const OF_POINTER = 8, OF_HOVER = 16, OF_FOCUS = 32, OF_SCROLL = 64, OF_FRAME = 128
@@ -46,6 +46,9 @@ export function page(tables) {
     let hears = 0, grabbed = null, last = null, swallows = false, overIs = [], focusIs = [], turns = false
     const shows = [], films = new Set()
     let words, bytes
+
+    // What is in a `canvas` is in a file of its own, which only a page with one has.
+    const drawings = tables.canvas && tables.canvas((el, size) => send(ROOM, el, size))
 
     // An error that ends the program, or keeps it from starting, stands over everything else.
     host.fail = message => {
@@ -337,6 +340,7 @@ export function page(tables) {
       if (kind == ICON) el.setAttribute("aria-hidden", "true")
       if (kind == IMAGE) { el.alt = ""; el.draggable = false }
       if (kind == DIALOG) el.setAttribute("closedby", "none")
+      if (kind == CANVAS) { el.setAttribute("aria-hidden", "true"); drawings.make(el) }
       el.$told = [0, 0]
       if (hear & OF_POINTER) el.style.touchAction = "none"
       if (kind == ROLL) {
@@ -380,7 +384,7 @@ export function page(tables) {
           if (!(what & NEW_LOOK)) dress(el)
         }
       }
-      if (what & NEW_LOOK) { el.$c = words[i++]; el.$s = words[i++]; el.$o = words[i++]; if (kind < MENU || kind == DIALOG) dress(el) }
+      if (what & NEW_LOOK) { el.$c = words[i++]; el.$s = words[i++]; el.$o = words[i++]; if (kind < MENU || kind >= DIALOG) dress(el) }
       if (what & NEW_OWN) { const count = words[i++]; own(el, i, count / 4); i += count }
       if (what & NEW_STATE) {
         const now = words[i++], other = el.$state ^ now
@@ -391,7 +395,11 @@ export function page(tables) {
         if (other & IS_CHECKED) { if (kind == CHECKBOX) el.checked = !!(now & IS_CHECKED); if (kind == ITEM) dirty.add(selectOf(el) || el) }
       }
       if (what & NEW_ICON) { const icon = tables.icons[words[i++]]; if (kind == ICON) { el.setAttribute("viewBox", icon[0]); el.innerHTML = icon[1] } }
-      if (what & NEW_TEXT) {
+      if (what & NEW_TEXT && kind == CANVAS) {
+        const at = words[i++], count = words[i++], texts = []
+        for (let k = words[i++]; k--; i += 2) texts.push(text(words[i], words[i + 1]))
+        drawings.draw(el, new Float64Array(bytes.buffer, at, count).slice(), texts)
+      } else if (what & NEW_TEXT) {
         const id = kind == IMAGE ? words[i++] : 0, at = words[i++], n = words[i++]
         if (id) el.src = picture(id, at, n); else {
           const s = text(at, n)
@@ -462,7 +470,7 @@ export function page(tables) {
       if (kind == MENU) { el.label = s; return }
       if (kind == IMAGE) { el.alt = s; return }
       if (s) el.setAttribute("aria-label", s); else el.removeAttribute("aria-label")
-      if (kind == ICON) { if (s) { el.setAttribute("role", "img"); el.removeAttribute("aria-hidden") } else { el.removeAttribute("role"); el.setAttribute("aria-hidden", "true") } }
+      if (kind == ICON || kind == CANVAS) { if (s) { el.setAttribute("role", "img"); el.removeAttribute("aria-hidden") } else { el.removeAttribute("role"); el.setAttribute("aria-hidden", "true") } }
       else if (!TAGS[kind] && kind != ROLL) { if (s) el.setAttribute("role", "group"); else el.removeAttribute("role") }
     }
 

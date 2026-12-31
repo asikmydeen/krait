@@ -626,7 +626,7 @@ open one in a [test](STDLIB.md#stdui).
 
 - `ui { }` is the result of a function or closure that returns a `std::ui::Ui<M>`, where `M` is the type of its messages.
   In the header of an `if`, `while`, `for` or `match`, `ui` is a variable.
-- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `window`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item` and `separator`. A function of the program with such a name
+- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `window`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item`, `separator` and `canvas`. A function of the program with such a name
   comes first. Properties are `name = value`, behind what has no name. There is no `;` between elements.
 - A function that returns a `Ui<M>` is a component. It can stand between elements and take a block, which goes to its last
   parameter of the type `Ui<M>`. Its arguments can have names, and one of the type `Maybe<T>` can be left out.
@@ -639,6 +639,9 @@ open one in a [test](STDLIB.md#stdui).
   [STDLIB](STDLIB.md#selecting-texts).
 - `image` takes the path of a file, relative to the folder where the program runs, or a `&std::ui::Picture`. It needs a `label`, which is `""`
   for one that says nothing new.
+- `canvas` takes a function `fn(&mut Canvas)` as `draw`, which says what is drawn in it and is no message. It needs a `width` and a `height`, or a `class` or another property that can give it one, since nothing
+  in it does. It takes no block. `draw` runs when the view does, and also when the element has got another size. In a call on a `Canvas` a color is a text as in CSS, also in an `if` or `match`,
+  which the compiler reads, or a `std::ui::Color`. A text whose color depends on the window or on the text around it is an error there. [STDLIB](STDLIB.md#drawing) has the calls.
 - An event property takes a message. `on_input` and `on_change` also take a variant with one value, or a function: they
   get the text, or whether the box is checked now.
 - A `Ui` cannot be in a variable, a field or a `Vec`. A function that gives one cannot be `async` or `extern`, or have `ensures`.

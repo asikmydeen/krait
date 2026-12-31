@@ -27,6 +27,7 @@ AXTextArea Description=Note Value=abcdefghij klmnopqrst
 uvw
 
 abcdefghij SelectedTextRange=0+0 at 0 380 100 100
+AXImage Description=Level at 0 480 100 20
 at Name
 at abcdefghij klmnopqrst uvwxyz
 at Row 0
@@ -70,6 +71,7 @@ AXTextArea Description=Note Value=abcdefghij klmnopqrst
 uvw
 
 abcdefghij SelectedTextRange=0+0 at 0 400 100 100
+AXImage Description=Level at 0 500 100 20
 told AXFocusedUIElementChanged On
 told AXLayoutChanged Reader
 row 23
@@ -114,6 +116,7 @@ AXTextArea Description=Note Value=abcdefghij klmnopqrst
 uvw
 
 abcdefghij SelectedTextRange=0+0 at 0 400 100 100
+AXImage Description=Level at 0 500 100 20
 line 0+11 abcdefghij 
 line 11+11 klmnopqrst 
 line 22+6 uvwxyz
@@ -172,5 +175,6 @@ AXTextArea Description=Note Value=abcdefghij klmnopqrst
 uvw
 
 abcdefghij SelectedTextRange=0+0 at 0 400 100 100
+AXImage Description=Level at 0 500 100 20
 told AXSelectedTextChanged abcdefghij klmnopqrst uvwxyz
 closed

@@ -48,6 +48,12 @@ static void krait_page_put_text(krait_str t) {
     krait_page_put((int64_t)(uintptr_t)t.ptr);
     krait_page_put(t.len);
 }
+/* A drawing: where its numbers are, how many, and how many texts follow. */
+static void krait_page_put_drawing(void* calls, int64_t n, int64_t texts) {
+    krait_page_put((int64_t)(uintptr_t)calls);
+    krait_page_put(n);
+    krait_page_put(texts);
+}
 /* How many numbers follow is known at their end. */
 static void krait_page_begin(void) { krait_page_start = krait_page_count; krait_page_put(0); }
 static void krait_page_end(void) { krait_page_words[krait_page_start] = (int32_t)(krait_page_count - krait_page_start - 1); }

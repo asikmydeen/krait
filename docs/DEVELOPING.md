@@ -322,6 +322,8 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
 - Files that are dropped: `takers` of the `Frame` are the elements with an `on_drop`, and `std/ui/drop.kr` finds the one around the pointer. `runtime/window/drop.c` has the two events and what the program
   answers, `system.m` the side of macOS, and `carry.c` that of Wayland and X11. The system asks at once whether a file may be dropped, on another thread than the program, so it gets the last answer. In a page
   `web_ui.js` decides that itself, by a bit of the state of each element.
+- A `canvas`: `ui.rs` turns the colors in calls on a `Canvas` into numbers (`PAINTS` says which arguments they are). A new call is a number in `canvas.kr` with its place in `COUNTS`, `name_of` and `written`, the same in `runtime/window/canvas.c` and in
+  `runtime/web_canvas.js`, and a line in the scenes of `tests/ui/picture_compare.py`.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
   `is_pure_builtin` knows it.

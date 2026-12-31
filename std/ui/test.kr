@@ -906,6 +906,7 @@ fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
         if f.is_disabled[n] { str_push(out, " disabled"); }
         if f.is_hidden[n] { str_push(out, " hidden"); }
         str_push(out, "\n");
+        if std::ui::canvas::is_used() && kind == std::ui::CANVAS { std::ui::canvas::written(&f.canvases[std::ui::canvas::of(f, n)], str_from("  ").repeat(depth + 1), out); }
         lines(f, f.inside(n), depth + 1, out);
     }
 }
@@ -1000,6 +1001,7 @@ fn kind_name(kind: i64) -> str {
         19 => "separator",
         20 => "dialog",
         21 => "window",
+        30 => "canvas",
         _ => "?",
     }
 }

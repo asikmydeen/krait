@@ -3,7 +3,8 @@
 
 Both get the same CSS and the same boxes, which are all `absolute`. For each scene it says how many pixels differ,
 and with `--keep FOLDER` it leaves the two pictures there, and one with both and what differs, which
-is brighter. It needs Pillow, numpy and a screen.
+is brighter. It needs Pillow, numpy and a screen. `canvas` is what programs draw by themselves, against plain JavaScript that
+draws the same, and with WASI_SDK_PATH `canvas-page` is the page of that program.
 
 usage: python3 tests/ui/picture_compare.py [SCENE...] [--keep FOLDER] [--krait FILE] [--browser FILE] [--std FOLDER]
 """
@@ -28,7 +29,7 @@ WIDE, HIGH = 900, 640
 def grid(all, size=(140, 100), gap=10):
     """One box for each of these, line by line."""
     n = (WIDE - gap) // (size[0] + gap)
-    return [("left: %dpx; top: %dpx; width: %dpx; height: %dpx; %s" % (gap + i % n * (size[0] + gap), gap + i // n * (size[1] + gap), size[0], size[1], css), []) for i, css in enumerate(all)]
+    return [("left: %dpx; top: %dpx; width: %dpx; height: %dpx; %s" % (gap + i % n * (size[0] + gap), gap + i // n * (size[1] + gap), size[0], size[1], css), []) for i, css in enumerate(CANVASES)]
 
 
 def grid_of(all, size=(140, 100)):
@@ -97,6 +98,89 @@ SCENES = {
 }
 
 
+# What a program draws in a `canvas` of 200 x 150, and the same in JavaScript on the context `g`.
+CANVASES = [
+    ("""c.rect(10, 10, 60, 40, "red"); c.rect(80.25, 10.5, 50.5, 40.25, "#3b82f6"); c.rect(140, 10, 40, 40, "rgb(0 128 0 / 0.5)"); c.rect(150, 40, 40, -20, "#0f172a80");
+        for i in 0..40 { c.rect(10.0 + i as f64 * 4.5, 140.0 - i as f64 * 1.7, 3, i as f64 * 1.7, "#8b5cf6"); }""",
+     """g.fillStyle="red"; g.fillRect(10,10,60,40); g.fillStyle="#3b82f6"; g.fillRect(80.25,10.5,50.5,40.25); g.fillStyle="rgb(0 128 0 / 0.5)"; g.fillRect(140,10,40,40); g.fillStyle="#0f172a80"; g.fillRect(150,40,40,-20);
+        g.fillStyle="#8b5cf6"; for (let i=0;i<40;i++) g.fillRect(10+i*4.5,140-i*1.7,3,i*1.7)"""),
+    ("""c.round(10, 10, 80, 50, 12, "#f97316"); c.round(100.5, 10.5, 80, 50, 100, "#0ea5e9"); c.circle(50, 105, 35, "#22c55e"); c.circle(120, 105, 20.5, "#ef444480"); c.circle(140, 105, 20.5, "#3b82f680"); c.circle(180, 105, 2.5, "black");""",
+     """const r=(x,y,w,h,q,c)=>{g.fillStyle=c;g.beginPath();g.roundRect(x,y,w,h,q);g.fill()}, o=(x,y,q,c)=>{g.fillStyle=c;g.beginPath();g.arc(x,y,q,0,7);g.fill()}
+        r(10,10,80,50,12,"#f97316"); r(100.5,10.5,80,50,100,"#0ea5e9"); o(50,105,35,"#22c55e"); o(120,105,20.5,"#ef444480"); o(140,105,20.5,"#3b82f680"); o(180,105,2.5,"black")"""),
+    ("""c.line(10, 10, 190, 10, 1, "black"); c.line(10, 20.5, 190, 20.5, 1, "black"); c.line(10, 30, 190, 60, 0.5, "red"); c.line(20, 60, 100, 130, 12, "#f59e0b"); c.round_ends(true); c.line(110, 70, 180, 130, 12, "#14b8a6"); c.line(30, 130, 30, 130, 14, "blue"); c.line(150, 60, 190, 60, 3, "#7c3aed");""",
+     """const l=(a,b,x,y,w,c)=>{g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(a,b);g.lineTo(x,y);g.stroke()}
+        l(10,10,190,10,1,"black"); l(10,20.5,190,20.5,1,"black"); l(10,30,190,60,0.5,"red"); l(20,60,100,130,12,"#f59e0b"); g.lineCap=g.lineJoin="round"; l(110,70,180,130,12,"#14b8a6"); l(30,130,30,130,14,"blue"); l(150,60,190,60,3,"#7c3aed")"""),
+    ("""c.move_to(20, 20); c.line_to(90, 30); c.curve_to(120, 40, 60, 90, 30, 70); c.close(); c.fill("#fca5a5"); c.stroke(3, "#7f1d1d");
+        c.move_to(110, 20); c.line_to(140, 80); c.line_to(170, 20); c.line_to(185, 80); c.stroke(6, "#1d4ed8"); c.round_ends(true); c.move_to(20, 100); for i in 1..30 { c.line_to(20.0 + i as f64 * 5.6, 115.0 + (i * 37 % 40) as f64 - 20.0); } c.stroke(2, "#0f766e");
+        c.move_to(100, 90); c.line_to(130, 90); c.line_to(130, 120); c.line_to(100, 120); c.close(); c.move_to(110, 100); c.line_to(110, 112); c.line_to(122, 112); c.line_to(122, 100); c.close(); c.fill("#00000080");""",
+     """g.beginPath(); g.moveTo(20,20); g.lineTo(90,30); g.bezierCurveTo(120,40,60,90,30,70); g.closePath(); g.fillStyle="#fca5a5"; g.fill(); g.lineWidth=3; g.strokeStyle="#7f1d1d"; g.stroke()
+        g.beginPath(); g.moveTo(110,20); g.lineTo(140,80); g.lineTo(170,20); g.lineTo(185,80); g.lineWidth=6; g.strokeStyle="#1d4ed8"; g.stroke(); g.lineCap=g.lineJoin="round"; g.beginPath(); g.moveTo(20,100); for (let i=1;i<30;i++) g.lineTo(20+i*5.6,115+i*37%40-20); g.lineWidth=2; g.strokeStyle="#0f766e"; g.stroke()
+        g.beginPath(); g.moveTo(100,90); g.lineTo(130,90); g.lineTo(130,120); g.lineTo(100,120); g.closePath(); g.moveTo(110,100); g.lineTo(110,112); g.lineTo(122,112); g.lineTo(122,100); g.closePath(); g.fillStyle="#00000080"; g.fill()"""),
+    ("""let a = c.linear(10, 0, 190, 0, "red", "blue"); c.stop(&a, 0.25, "yellow"); c.stop(&a, 0.75, "lime"); c.rect(10, 10, 180, 30, a); let b = c.linear(10, 50, 70, 110, "#0f172a", "#38bdf8"); c.round(10, 50, 60, 60, 14, b);
+        let r = c.radial(110, 80, 30, "white", "#be123c"); c.circle(110, 80, 30, r); let s = c.radial(165, 80, 20, "gold", "#1e3a8a"); c.stop(&s, 0.5, "#dc2626"); c.move_to(140, 50); c.line_to(190, 60); c.line_to(170, 110); c.close(); c.fill(s); c.line(10, 130, 190, 140, 8, a);""",
+     """const a=g.createLinearGradient(10,0,190,0); a.addColorStop(0,"red"); a.addColorStop(.25,"yellow"); a.addColorStop(.75,"lime"); a.addColorStop(1,"blue"); g.fillStyle=a; g.fillRect(10,10,180,30); const b=g.createLinearGradient(10,50,70,110); b.addColorStop(0,"#0f172a"); b.addColorStop(1,"#38bdf8"); g.fillStyle=b; g.beginPath(); g.roundRect(10,50,60,60,14); g.fill()
+        const r=g.createRadialGradient(110,80,0,110,80,30); r.addColorStop(0,"white"); r.addColorStop(1,"#be123c"); g.fillStyle=r; g.beginPath(); g.arc(110,80,30,0,7); g.fill(); const s=g.createRadialGradient(165,80,0,165,80,20); s.addColorStop(0,"gold"); s.addColorStop(.5,"#dc2626"); s.addColorStop(1,"#1e3a8a"); g.fillStyle=s; g.beginPath(); g.moveTo(140,50); g.lineTo(190,60); g.lineTo(170,110); g.closePath(); g.fill(); g.strokeStyle=a; g.lineWidth=8; g.beginPath(); g.moveTo(10,130); g.lineTo(190,140); g.stroke()"""),
+    ("""let a = c.linear(-30, 0, 30, 0, "#f43f5e", "#fbbf24"); c.save(); c.translate(50, 50); c.rotate(30); c.rect(-30, -20, 60, 40, a); c.round(-20, -10, 40, 20, 6, "white"); c.restore(); c.save(); c.translate(140, 50); c.scale(2, 0.75); c.circle(0, 0, 20, "#0284c7"); c.round(-10, -20, 20, 40, 8, "#fde68a"); c.rotate(45); c.rect(-5, -5, 10, 10, "black"); c.line(-20, 0, 20, 0, 2, "red"); c.restore();
+        c.save(); c.translate(50, 120); c.rotate(-15); c.scale(-1, 1); c.move_to(-30, 0); c.curve_to(-10, -40, 10, 40, 30, 0); c.stroke(4, a); c.line(-30, 10, 30, 10, 3, "#334155"); c.restore(); c.save(); c.translate(140, 120); c.rotate(20); c.scale(1.5, 0.5); c.move_to(-20, -20); c.line_to(20, -20); c.line_to(0, 30); c.close(); c.fill("#a3e635"); c.stroke(4, "#365314"); c.restore();""",
+     """const a=g.createLinearGradient(-30,0,30,0); a.addColorStop(0,"#f43f5e"); a.addColorStop(1,"#fbbf24"); const D=Math.PI/180, r=(x,y,w,h,q,c)=>{g.fillStyle=c;g.beginPath();g.roundRect(x,y,w,h,q);g.fill()}
+        g.save(); g.translate(50,50); g.rotate(30*D); g.fillStyle=a; g.fillRect(-30,-20,60,40); r(-20,-10,40,20,6,"white"); g.restore(); g.save(); g.translate(140,50); g.scale(2,.75); g.fillStyle="#0284c7"; g.beginPath(); g.arc(0,0,20,0,7); g.fill(); r(-10,-20,20,40,8,"#fde68a"); g.rotate(45*D); g.fillStyle="black"; g.fillRect(-5,-5,10,10); g.lineWidth=2; g.strokeStyle="red"; g.beginPath(); g.moveTo(-20,0); g.lineTo(20,0); g.stroke(); g.restore()
+        g.save(); g.translate(50,120); g.rotate(-15*D); g.scale(-1,1); g.beginPath(); g.moveTo(-30,0); g.bezierCurveTo(-10,-40,10,40,30,0); g.lineWidth=4; g.strokeStyle=a; g.stroke(); g.lineWidth=3; g.strokeStyle="#334155"; g.beginPath(); g.moveTo(-30,10); g.lineTo(30,10); g.stroke(); g.restore(); g.save(); g.translate(140,120); g.rotate(20*D); g.scale(1.5,.5); g.beginPath(); g.moveTo(-20,-20); g.lineTo(20,-20); g.lineTo(0,30); g.closePath(); g.fillStyle="#a3e635"; g.fill(); g.lineWidth=4; g.strokeStyle="#365314"; g.stroke(); g.restore()"""),
+    ("""c.save(); c.clip(20, 20, 60, 50); c.circle(50, 45, 40, "#0ea5e9"); c.save(); c.clip(40, 30, 100, 20); c.rect(0, 0, 200, 150, "#facc15"); c.restore(); c.circle(20, 20, 15, "red"); c.restore(); c.circle(100, 20, 10, "red");
+        c.save(); c.clip_round(110, 40, 70, 60, 20); c.rect(100, 30, 100, 100, "#16a34a"); c.rect(100, 60, 100, 10, "white"); c.restore(); c.save(); c.translate(55, 110); c.rotate(25); c.clip(-30, -15, 60, 30); c.rect(-100, -100, 200, 200, "#6d28d9"); c.circle(-30, -15, 14, "white"); c.restore(); c.rect(100, 130, 80, 8, "black");
+        c.save(); c.clip_round(150, 100, 45, 30, 15); c.clip_round(160, 90, 45, 30, 12); c.rect(0, 0, 200, 150, "#be185d"); c.restore();""",
+     """const o=(x,y,q,c)=>{g.fillStyle=c;g.beginPath();g.arc(x,y,q,0,7);g.fill()}, R=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,w,h)}, C=(x,y,w,h,q)=>{g.beginPath();g.roundRect(x,y,w,h,q);g.clip()}
+        g.save(); C(20,20,60,50,0); o(50,45,40,"#0ea5e9"); g.save(); C(40,30,100,20,0); R(0,0,200,150,"#facc15"); g.restore(); o(20,20,15,"red"); g.restore(); o(100,20,10,"red"); g.save(); C(110,40,70,60,20); R(100,30,100,100,"#16a34a"); R(100,60,100,10,"white"); g.restore(); g.save(); g.translate(55,110); g.rotate(25*Math.PI/180); C(-30,-15,60,30,0); R(-100,-100,200,200,"#6d28d9"); o(-30,-15,14,"white"); g.restore(); R(100,130,80,8,"black")
+        g.save(); C(150,100,45,30,15); C(160,90,45,30,12); R(0,0,200,150,"#be185d"); g.restore()"""),
+]
+
+
+def canvases_in_browser(to, tmp, args):
+    page = os.path.join(tmp, "plain.html")
+    with open(page, "w") as f:
+        f.write("<!doctype html><style>*{margin:0} body{background:white;width:%dpx;height:%dpx;overflow:hidden;position:relative} canvas{position:absolute;width:200px;height:150px}</style>" % (WIDE, HIGH))
+        for i in range(len(CANVASES)):
+            f.write('<canvas width=400 height=300 style="left:%dpx;top:%dpx"></canvas>' % place_of(i))
+        draw = "".join("draw(%d,g=>{%s})\n" % (i, js) for i, (_, js) in enumerate(CANVASES))
+        f.write("<script>const all=document.querySelectorAll('canvas'), draw=(i,f)=>{const g=all[i].getContext('2d');g.scale(2,2);f(g)}, go=()=>{\n%s}; go()</script>" % draw)
+    screenshot("file://" + page, to, tmp, args)
+
+
+def place_of(i):
+    return 10 + i % 4 * 220, 10 + i // 4 * 170
+
+
+def canvases_in_krait(tmp, args):
+    """Builds the program, and returns what runs it."""
+    with open(os.path.join(tmp, "app.css"), "w") as f:
+        f.write("")
+    boxes = "".join('            canvas(position = "absolute", left = %d, top = %d, width = 200, height = 150, draw = |c: &mut std::ui::Canvas| {\n        %s\n            })\n' % (*place_of(i), krait) for i, (krait, _) in enumerate(CANVASES))
+    build(boxes, tmp, args)
+
+
+def canvas_scene(name, ours, theirs, tmp, args):
+    canvases_in_krait(tmp, args)
+    canvases_in_browser(theirs, tmp, args)
+    if name.endswith("-page"):
+        subprocess.run([args.krait, "build", "main.kr", "--target", "web", "-o", "web"], cwd=tmp, stdout=subprocess.DEVNULL, check=True)
+        sys.path.insert(0, os.path.join(ROOT, "tests", "web"))
+        from ui_page import Chrome, serve
+        url, server = serve(os.path.join(tmp, "web"))
+        chrome = Chrome(args.browser)
+        try:
+            p = chrome.open(url, WIDE, HIGH)
+            p.wait("document.querySelector('canvas')")
+            # It has to draw again for the finer screen.
+            p.call("Emulation.setDeviceMetricsOverride", width=WIDE, height=HIGH, deviceScaleFactor=2, mobile=False)
+            p.js("document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))")
+            if p.said():
+                sys.exit(p.said())
+            p.picture(ours)
+        finally:
+            chrome.close()
+    else:
+        play(ours, tmp)
+
+
 def number(tree, rules):
     """Gives each box a class of its own, and collects their CSS. After an `@` are classes of Tailwind."""
     out = []
@@ -120,13 +204,27 @@ def in_browser(tree, css, to, tmp, args):
     page = os.path.join(tmp, "page.html")
     with open(page, "w") as f:
         f.write("<!doctype html><style>*{margin:0;box-sizing:border-box} body{background:white;width:%dpx;height:%dpx;overflow:hidden;position:relative} div{position:absolute}\n%s</style>%s" % (WIDE, HIGH, css, as_html(tree)))
-    subprocess.run([args.browser, "--headless", "--no-sandbox", "--hide-scrollbars", "--force-color-profile=srgb", "--force-device-scale-factor=2", "--window-size=%d,%d" % (WIDE, HIGH + 200), "--user-data-dir=" + os.path.join(tmp, "user"),
-                    "--screenshot=" + to, "file://" + page], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120, check=True)
+    screenshot("file://" + page, to, tmp, args)
+
+
+def screenshot(url, to, tmp, args):
+    # When the machine is busy, it can give up before it has a picture, and also after it, while it ends.
+    for attempt in range(4):
+        subprocess.run([args.browser, "--headless", "--no-sandbox", "--hide-scrollbars", "--force-color-profile=srgb", "--force-device-scale-factor=2", "--window-size=%d,%d" % (WIDE, HIGH + 200), "--user-data-dir=" + os.path.join(tmp, "user"),
+                    "--screenshot=" + to, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        if os.path.exists(to):
+            return
+    sys.exit("the browser made no picture of " + url)
 
 
 def in_krait(tree, css, to, tmp, args):
     with open(os.path.join(tmp, "app.css"), "w") as f:
         f.write(css)
+    build(as_krait(tree), tmp, args)
+    play(to, tmp)
+
+
+def build(elements, tmp, args):
     with open(os.path.join(tmp, "krait.toml"), "w") as f:
         f.write('[package]\nname = "x"\n\n[ui]\nstyles = ["app.css"]\n')
     with open(os.path.join(tmp, "main.kr"), "w") as f:
@@ -139,12 +237,15 @@ fn view(m: &i64) -> Ui<i64> {
     }
 }
 fn main() { std::ui::run("Pictures", 0, |m: &mut i64, x: i64| {}, view); }
-""" % as_krait(tree))
+""" % elements)
     if args.std and not os.path.exists(os.path.join(tmp, "std")):
         os.symlink(os.path.abspath(args.std), os.path.join(tmp, "std"))
     built = subprocess.run([args.krait, "build", "main.kr", "-o", "main"], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if built.returncode:
         sys.exit(built.stdout.decode()[:4000])
+
+
+def play(to, tmp):
     subprocess.run([os.path.join(tmp, "main")], env={**os.environ, "KRAIT_UI_PLAY": "light;wait 200;stop;settle;shot %s;quit" % to}, check=True, timeout=60)
 
 
@@ -164,26 +265,36 @@ def main():
     if not args.browser:
         sys.exit("no Chrome or Chromium; name one with --browser")
     bad = 0
-    for name in args.scenes or SCENES:
+    canvases = ["canvas"] + ["canvas-page"] * bool(os.environ.get("WASI_SDK_PATH"))
+    for name in args.scenes or [*SCENES, *canvases]:
         with tempfile.TemporaryDirectory() as tmp:
+            ours, theirs = os.path.join(tmp, "krait.png"), os.path.join(tmp, "browser.png")
+            if name not in SCENES:
+                canvas_scene(name, ours, theirs, tmp, args)
+                bad += compare(name, ours, theirs, args)
+                continue
             rules = []
             tree = number(SCENES[name], rules)
             css = (open(os.path.join(HERE, "tailwind.css")).read() if "@" in str(SCENES[name]) else "") + "".join(".s%d { position: absolute; %s }\n" % (i, r) for i, r in enumerate(rules))
-            ours, theirs = os.path.join(tmp, "krait.png"), os.path.join(tmp, "browser.png")
             in_krait(tree, css, ours, tmp, args)
             in_browser(tree, css, theirs, tmp, args)
-            a, b = read(ours), read(theirs)
-            d = abs(a - b).max(axis=2)
-            share = [100 * float((d > n).mean()) for n in (2, 8, 32)]
-            print("%-24s %.3f%% of the pixels differ by more than 2 of 255, %.3f%% by more than 8, %.3f%% by more than 32" % (name, *share))
-            bad += share[1] > 2
-            if args.keep:
-                os.makedirs(args.keep, exist_ok=True)
-                shutil.copy(ours, os.path.join(args.keep, name + "-krait.png"))
-                shutil.copy(theirs, os.path.join(args.keep, name + "-browser.png"))
-                both = numpy.concatenate([a, b, numpy.repeat((d * 8).clip(0, 255)[:, :, None], 3, axis=2)], axis=0)
-                Image.fromarray(both.astype("uint8")).resize((WIDE, HIGH * 3)).save(os.path.join(args.keep, name + ".png"))
+            bad += compare(name, ours, theirs, args)
     return 1 if bad else 0
+
+
+def compare(name, ours, theirs, args):
+    """Says how much differs, and returns whether that is too much."""
+    a, b = read(ours), read(theirs)
+    d = abs(a - b).max(axis=2)
+    share = [100 * float((d > n).mean()) for n in (2, 8, 32)]
+    print("%-24s %.3f%% of the pixels differ by more than 2 of 255, %.3f%% by more than 8, %.3f%% by more than 32" % (name, *share))
+    if args.keep:
+        os.makedirs(args.keep, exist_ok=True)
+        shutil.copy(ours, os.path.join(args.keep, name + "-krait.png"))
+        shutil.copy(theirs, os.path.join(args.keep, name + "-browser.png"))
+        both = numpy.concatenate([a, b, numpy.repeat((d * 8).clip(0, 255)[:, :, None], 3, axis=2)], axis=0)
+        Image.fromarray(both.astype("uint8")).resize((WIDE, HIGH * 3)).save(os.path.join(args.keep, name + ".png"))
+    return share[1] > 2
 
 
 if __name__ == "__main__":

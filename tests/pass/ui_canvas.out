@@ -1,0 +1,126 @@
+canvas label="Level"
+  linear gradient 1 0 0 0 100 #f97316 #3b82f6
+  stop gradient 1 0.25 #fb2c36
+  rect 0 89.5 8 10.5 gradient 1
+  rect 10 20 8 80 gradient 1
+  round 10 10 50 20 6 #8b5cf6
+  circle 100 50 12.5 #8b5cf6
+  line 0 99.5 300 99.5 1 #11223344
+  move_to 0 0
+  curve_to 10 10 20 0 30 10
+  line_to 30 30
+  close
+  move_to 50 50
+  line_to 60 60
+  fill #8b5cf680
+  stroke 2 #000000
+  move_to 1 2
+  line_to 3 4
+  radial gradient 2 5 5 5 #ffffff #00000000
+  stroke 0.5 gradient 2
+  align center
+  font 12 600
+  text "Krait" 150 90 #ffffff
+  save
+  translate 200 50
+  rotate 45
+  scale 2 0.5
+  rect -10 -10 20 20 #8b5cf6
+  text "a \"dial\"" 0 0 #ff0000
+  restore
+  clip 0 0 10 10 4
+  clip 0 0 10 10 0
+canvas
+  circle 0 0 0 #ff0000
+row
+  canvas
+    round_ends true
+    line 0 0 90 10 2 #000000
+canvas hidden
+row
+  button
+    text "Go"
+  button
+    text "Wide"
+  button
+    text "Few"
+  button
+    text "Nothing"
+image "Level"
+button "Go"
+button "Wide"
+button "Few"
+button "Nothing"
+canvas "Level" 0 0 300 100
+canvas 0 100 10 10
+row 0 110 100 20
+  canvas 0 110 100 20
+row 0 130 800 32
+  button 0 130 40 32
+    text "Go" 12 134 16 24
+  button 40 130 56 32
+    text "Wide" 52 134 32 24
+  button 96 130 48 32
+    text "Few" 108 134 24 24
+  button 144 130 80 32
+    text "Nothing" 156 134 56 24
+the same 0
+wide 2
+on 2
+a frame 1
+canvas label="Level"
+  linear gradient 1 0 0 0 100 #f97316 #3b82f6
+  stop gradient 1 0.25 #fb2c36
+  rect 0 73.5 8 26.5 gradient 1
+  rect 10 4 8 96 gradient 1
+  round 10 10 50 20 6 #8b5cf6
+  circle 100 50 12.5 #00ff00
+  line 0 99.5 300 99.5 1 #336699
+  move_to 0 0
+  curve_to 10 10 20 0 30 10
+  line_to 30 30
+  close
+  move_to 50 50
+  line_to 60 60
+  fill #8b5cf680
+  stroke 2 #000000
+  move_to 1 2
+  line_to 3 4
+  radial gradient 2 5 5 5 #ffffff #00000000
+  stroke 0.5 gradient 2
+  align center
+  font 12 600
+  text "Krait" 150 90 #ffffff
+  save
+  translate 200 50
+  rotate 45
+  scale 2 0.5
+  rect -10 -10 20 20 #8b5cf6
+  text "a \"dial\"" 0 0 #ff0000
+  restore
+  clip 0 0 10 10 4
+  clip 0 0 10 10 0
+canvas
+  circle 0 0 0 #ff0000
+canvas
+  circle 0 0 1 #ff0000
+row
+  canvas
+    round_ends true
+    line 0 0 140 10 2 #000000
+canvas
+row
+  button
+    text "Go"
+  button
+    text "Wide"
+  button
+    text "Few"
+  button
+    text "Nothing"
+#0ea5e9
+#0ea5e980
+#ff0000
+#000080
+#663399
+#ffffff40

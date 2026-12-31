@@ -1,0 +1,19 @@
+light
+wait 200
+stop
+settle
+shot SHOT1.png
+down 100 50
+up 100 50
+click 45 520
+pass 16
+pass 17
+pass 0
+click 45 520
+pass 100
+click 145 520
+click 245 520
+pass 10
+settle
+shot SHOT2.png
+quit

@@ -180,6 +180,9 @@ static void krait_win_items_end(int64_t anchor, int64_t caret) { kw_items_end(an
 static void krait_win_where(bool is_known, int64_t a, int64_t b, int64_t c, int64_t d) { kw_where(is_known, a, b, c, d); }
 static void krait_win_note(bool on) { kw_note(on); }
 static int64_t krait_win_noted(int64_t i) { return kw_noted(i); }
+extern void kw_canvas_text(int64_t i, const char* p, int64_t n), kw_canvas(const double* calls, int64_t count, int64_t x, int64_t y, int64_t size, int64_t weight, int64_t italic, int64_t family, int64_t spacing);
+static void krait_win_canvas_text(int64_t i, krait_str t) { kw_canvas_text(i, t.ptr, t.len); }
+static void krait_win_canvas(void* calls, int64_t count, int64_t x, int64_t y, int64_t size, int64_t weight, int64_t italic, int64_t family, int64_t spacing) { kw_canvas(calls, count, x, y, size, weight, italic, family, spacing); }
 static void krait_win_icons(krait_str shapes) { kw_icons(shapes.ptr, shapes.len); }
 static void krait_win_icon(int64_t icon, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) { kw_icon(icon, x, y, w, h, color); }
 static int64_t krait_win_picture_size(krait_str source, int64_t id) { return kw_picture_size(source.ptr, source.len, id); }

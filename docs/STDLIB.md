@@ -567,6 +567,7 @@ text "saved 1 times"
 | `menu` | the title | `item`, `separator` and more `menu`s in it; see below |
 | `item` | the text | `icon`, `checked`, `disabled`, `shortcut`, `on_click` |
 | `separator` | | a line between items |
+| `canvas` | | `draw`, what is drawn in it, [see below](#drawing). Needs a height; without a `label` a screen reader does not know of it |
 
 All that are in the window have [`class`, `style` and the properties of CSS](SPEC.md#classes-and-properties-of-css), such as `width` and `background`. All have `label`, which is what a screen reader says and what tests find them by, and `hidden`. All but `text` are also
 useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` for keys that it does not take. A `Key` has a
@@ -907,6 +908,57 @@ fn main() {
   first. It allows both only for a while after a click or a key.
 - **`std::ui::is_dark()`** and **`std::ui::less_motion()`** say in a view what the user has chosen in the system. CSS has `prefers-color-scheme` and `prefers-reduced-motion` for the same.
 - With a finger on Linux `on_pointer` only gets a tap, since moving it scrolls. In a page a finger on an element with `on_pointer` does not scroll.
+
+#### Drawing
+
+A `canvas` is for what has no element: a chart, a level, a waveform. Its `draw` gets a `Canvas`, and what it draws are no elements, so 512 bars cost no more than 512 calls.
+
+```krait
+mod std;
+use std::ui::{Canvas, Ui};
+use std::vec::Vec;
+
+fn view(m: &Vec<f64>) -> Ui<i64> {
+    ui {
+        canvas(label = "Level", width = 300, height = 80, draw = |c: &mut Canvas| {
+            let sky = c.linear(0, 0, 0, c.height(), "#38bdf8", "#1d4ed8");
+            let wide = c.width() / m.len() as f64;
+            for i in 0..m.len() { c.rect(i as f64 * wide, c.height() - m[i], wide - 1.0, m[i], sky); }
+            c.line(0, 40, c.width(), 40, 1, if std::ui::is_dark() { "white" } else { "rgb(0 0 0 / 0.3)" });
+        })
+    }
+}
+
+fn main() {
+    let mut m: Vec<f64> = Vec::new();
+    m.push(20.0);
+    m.push(60.5);
+    let mut w = std::ui::test::open(m, |m: &mut Vec<f64>, x: i64| {}, view);
+    print(w.show());        // each call in a line: `rect 0 60 149 20 gradient 1`
+}
+```
+
+Places and lengths are an `f64` of pixels, from the upper left corner within the padding. The screen can have more pixels than that, and all of them are used.
+
+| Call | Draws |
+|---|---|
+| `rect(x, y, width, height, color)`, `round(x, y, width, height, radius, color)`, `circle(x, y, radius, color)` | a box, one with round corners, a circle around `x`, `y` |
+| `line(x0, y0, x1, y1, width, color)` | a line |
+| `move_to(x, y)`, `line_to(x, y)`, `curve_to(x1, y1, x2, y2, x, y)`, `close()` | nothing yet: they make a path. A curve goes to `x`, `y`, and the other two points pull at it |
+| `fill(color)`, `stroke(width, color)` | the path; the next `move_to` begins another one. In a path with several parts, one that goes around the other way makes a hole |
+| `text(text, x, y, color)` | one line in the font of the element, standing on `y`. `font(size, weight)` and `align(Align::Center)` count for those after it; `Align` is `Left`, `Center` or `Right`, and says what is at `x` |
+| `linear(x0, y0, x1, y1, from, to)`, `radial(x, y, radius, from, to)` | nothing: they give a color that is a gradient, for this drawing. `stop(&gradient, at, color)` puts one more color into it, at a place from 0 to 1. A text takes none |
+| `translate(x, y)`, `rotate(degrees)`, `scale(x, y)` | what follows somewhere else |
+| `clip(x, y, width, height)`, `clip_round(x, y, width, height, radius)` | of what follows only what is in this box |
+| `save()`, `restore()` | `restore` takes back what `translate`, `rotate`, `scale`, `clip`, `font`, `align` and `round_ends` did since the `save` |
+| `round_ends(true)` | from here on lines end round, and bend round |
+| `width()`, `height()` | what there is to draw in. Both are 0 at first, and `draw` runs again when they are known |
+
+- **A color** is a text as CSS has it, which the compiler reads: `"#3b82f6"`, `"rgb(0 0 0 / 0.5)"`, `"oklch(63.7% 0.237 25)"`. One that a model keeps or a program computes is a `std::ui::Color`: `std::ui::color("tomato")`,
+  `std::ui::rgb(0x3b82f6)`, `std::ui::rgba(0x3b82f680)`, `std::ui::hsl(217.0, 91.0, 60.0)`, and `color.with_alpha(0.5)`.
+- **It is drawn again** when the view runs and `draw` does something else than before. For something that moves, `on_frame` changes the model with each frame.
+- `draw` can be a function of the program, and it can hand its `&mut Canvas` on to others.
+- Elements over a drawing are in a `stack` with it. The `canvas` hears of the pointer as all do, with places in it, so the program knows what is there.
 
 Work that takes time, such as asking a server, belongs into a [task](#stdtask). `std::ui::run_with(title, model, inbox, update, view)` gives
 `update` a third parameter, an `Inbox` for messages that no element sends. The window can be used while a task runs:

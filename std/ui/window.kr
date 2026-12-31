@@ -104,6 +104,8 @@ extern fn krait_win_primary(text: str);
 extern fn krait_win_primary_text() -> String;
 extern fn krait_win_icons(shapes: str);
 extern fn krait_win_icon(icon: i64, x: i64, y: i64, w: i64, h: i64, color: i64);
+extern fn krait_win_canvas_text(i: i64, text: str);
+extern fn krait_win_canvas(calls: Ptr, count: i64, x: i64, y: i64, size: i64, weight: i64, italic: i64, family: i64, spacing: i64);
 extern fn krait_win_picture_size(source: str, id: i64) -> i64;
 extern fn krait_win_picture(source: str, id: i64, x: i64, y: i64, w: i64, h: i64, left: i64, top: i64, wide: i64, high: i64);
 
@@ -1924,7 +1926,7 @@ impl<S, M> App<S, M> {
         let paints = if i < 0 { tint } else { (color, self.frame.movers[i].color) };
         // An element whose parts lie on each other is faded as one, and so is one with filters, one that is mixed with what is behind it, and
         // one that something in it is mixed with.
-        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || self.frame.has_blends && (self.frame.looks[l].blend > 0 || std::ui::space::is_context(&self.frame, n) && std::ui::space::has_blend_in(&self.frame, n)) || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.looks[l].background_blend.len() > 0 || self.frame.kind[n] == std::ui::TEXT || self.frame.kind[n] == std::ui::SELECT || std::ui::is_typed_in(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
+        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || self.frame.has_blends && (self.frame.looks[l].blend > 0 || std::ui::space::is_context(&self.frame, n) && std::ui::space::has_blend_in(&self.frame, n)) || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.looks[l].background_blend.len() > 0 || self.frame.kind[n] == std::ui::TEXT || self.frame.kind[n] == std::ui::SELECT || self.frame.kind[n] == std::ui::CANVAS || std::ui::is_typed_in(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
         let is_seen = !self.frame.fonts[self.frame.font_of[n]].is_invisible;
         let has_space = self.frame.has_moves && self.frame.boxes.first[b] >= 0 && std::ui::space::is_deep(&self.frame, n);
         // One that is in such a space itself has its planes there too.
@@ -2028,6 +2030,7 @@ impl<S, M> App<S, M> {
         if kind == std::ui::INPUT { self.paint_input(n, x, y, tint); }
         if kind == std::ui::ICON || kind == std::ui::IMAGE { self.paint_picture(n, x, y, w, h, tint); }
         if kind == std::ui::SELECT { self.paint_select(n, x, y, tint); }
+        if std::ui::canvas::is_used() && kind == std::ui::CANVAS { self.paint_canvas(n, x, y, w); }
         if kind == std::ui::CHECKBOX && self.frame.is_checked[n] {
             krait_win_font(h * 3 / 4, 800, 0, 0, 0, 1);
             krait_win_text("✓", x, y, w, h, if self.frame.looks[l].background % 256 > 127 { 0xffffffff } else { self.color_of(n, tint) }, 2, 0, 0, false);
@@ -2170,6 +2173,22 @@ impl<S, M> App<S, M> {
         let after = w - wide - before;
         set_corners(&self.frame.looks[l], w, before, after, after, before);
         krait_win_picture(self.frame.text[n], self.frame.drawing[n], x + before, y + above, wide, high, x + before + at[0], y + above + at[1], at[2], at[3]);
+    }
+
+    /// What the program draws, as far as it is within the padding and the corners.
+    fn paint_canvas(&self, n: i64, left: i64, top: i64, w: i64) {
+        let i = std::ui::canvas::of(&self.frame, n);
+        let count = self.frame.canvases[i].calls.len();
+        if count == 0 { return; }
+        let (x, y, wide, high) = self.content_at(n, left, top);
+        let before = x - left;
+        let after = w - wide - before;
+        set_corners(&self.frame.looks[self.frame.shown[n]], w, before, after, after, before);
+        krait_win_clip(x, y, wide, high);
+        for k in 0..self.frame.canvases[i].texts.len() { krait_win_canvas_text(k, self.frame.canvases[i].texts[k]); }
+        let f = self.frame.font_of[n];
+        krait_win_canvas(buffer_ptr(self.frame.canvases[i].calls.buf), count, x, y, self.frame.fonts[f].size, self.frame.fonts[f].weight, if self.frame.fonts[f].is_italic { 1 } else { 0 }, self.frame.fonts[f].family, self.frame.fonts[f].letter_spacing());
+        krait_win_unclip();
     }
 
     /// Asks how large the pictures are that are new, or all of them. The system knows it once it has

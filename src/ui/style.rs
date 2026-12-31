@@ -129,6 +129,15 @@ pub struct Look {
     frames: Vec<Keyframes>,
 }
 
+impl Look {
+    /// The color of the background, if it is the same in all states and not that of a text.
+    pub fn color(&self) -> Option<i64> {
+        let of = |row: &Vec<Entry>| row.iter().find(|e| e[0] == p::BACKGROUND).filter(|e| e[1] == 0).map(|e| e[2]);
+        let first = of(self.rows.first()?)?;
+        self.rows.iter().all(|r| of(r) == Some(first)).then_some(first)
+    }
+}
+
 /// What is wrong with the use of a class, and where in the CSS.
 #[derive(Debug, PartialEq)]
 pub struct Wrong {

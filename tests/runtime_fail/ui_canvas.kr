@@ -1,0 +1,7 @@
+// A path begins with `move_to`.
+mod std;
+use std::ui::{Canvas, Ui};
+
+fn view(m: &i64) -> Ui<i64> { ui { canvas(width = 10, height = 10, draw = |c: &mut Canvas| { c.line_to(1, 1); }) } }
+
+fn main() { let mut w = std::ui::test::open(0, |m: &mut i64, x: i64| {}, view); print(w.show()); }

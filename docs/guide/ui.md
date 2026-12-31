@@ -9,19 +9,19 @@ use std::vec::Vec;
 struct Model { draft: String, items: Vec<String>, news: String }
 enum Msg { Draft(String), Add, Remove(i64), Load, Loaded(Result<String, String>) }
 
-async fn load() -> Result<String, String> { Result::Ok(std::http::get("https://example.com/news")?.body()) }
+async fn load() -> Result<String, String> { Result::Ok(std::http::get("https://example.com")?.body()) }
 
-fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {      // only this changes the model
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) { // only this changes the model
     match msg {
         Msg::Draft(s) => { m.draft = s; }
         Msg::Add => { m.items.push(m.draft.clone()); m.draft = str_new(); }
         Msg::Remove(i) => { m.items.remove(i); }
         Msg::Load => { inbox.send_later(async { Msg::Loaded(load().await) }); }
-        Msg::Loaded(r) => { m.news = r.unwrap_or(str_from("no news")); }
+        Msg::Loaded(r) => { m.news = r.unwrap_or(str_new()); }
     }
 }
 
-fn view(m: &Model) -> Ui<Msg> {      // only computes: no printing, files, clock
+fn view(m: &Model) -> Ui<Msg> { // only computes: no files, clock
     ui {
         row(gap = 8) {
             input(label = "Item", value = m.draft, on_input = Msg::Draft, on_submit = Msg::Add, flex_grow = 1.0)
@@ -30,26 +30,26 @@ fn view(m: &Model) -> Ui<Msg> {      // only computes: no printing, files, clock
         for i in 0..m.items.len() key m.items[i] {
             row { text(m.items[i]) button(label = "Remove", on_click = Msg::Remove(i)) { icon("trash") } }
         }
-        if m.news != "" { text(m.news, color = "gray") }
+        if m.news != "" { text(m.news) }
     }
 }
 
 fn empty() -> Model { Model { draft: str_new(), items: Vec::new(), news: str_new() } }
 fn main() { std::ui::run_with("Shopping", empty(), Inbox::new(), update, view); }
 
-fn test_add() {      // `krait test f.kr` needs no screen
+fn test_add() { // `krait test f.kr`: no screen
     let mut w = std::ui::test::open_with(empty(), Inbox::new(), update, view);
     w.type_into("Item", "tea");
     w.click("Add");
-    assert(w.has_text("tea") && w.value("Item") == "", "added");
+    assert(w.has_text("tea") && w.value("Item") == "", "tea");
 }
 ```
 
 - Elements: `column row grid stack scroll list text button input textarea checkbox select image icon
-  dialog window menu item`. `list(row_height = 24, height = 300)` with one `for` takes a million rows.
+  dialog window menu item`. `list(row_height = 24, height = 300)` with one `for`.
+  `canvas(height = 9, draw = |c: &mut Canvas| { c.rect(0, 0, 9, 9, "red"); })`.
 - All hear `on_key on_pointer on_hover on_focus on_scroll on_frame`. `inbox` has `every(ms, || -> Msg {..})`, `copy`, `paste`.
-- Properties are those of CSS with `_`: `padding = "8px 4px"`. `class = "p-4"` is from CSS files or Tailwind in
+- Properties are those of CSS with `_`: `padding = "8px"`. `class = "p-4"` is from CSS files or Tailwind in
   `krait.toml`: `[ui]`, `styles = ["app.css"]`.
 - `krait build f.kr --target web -o dist` makes a page (needs `WASI_SDK_PATH`).
-- A C call that blocks stops the window: `spawn` it in a task and `t.await` (`krait guide async`).
-- More: `docs/STDLIB.md`.
+- A C call that blocks stops the window: `spawn` it and `t.await` (`krait guide async`). More: `docs/STDLIB.md`.

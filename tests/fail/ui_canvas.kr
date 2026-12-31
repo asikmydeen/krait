@@ -1,0 +1,25 @@
+mod std;
+use std::ui::{Canvas, Color, Ui};
+
+fn draw(c: &mut Canvas) { c.rect(0, 0, 10, 10, "bleu"); }
+
+fn tint(name: str) -> Color { std::ui::color(name) }
+
+fn view(m: &i64) -> Ui<i64> {
+    let size = 3;
+    ui {
+        canvas(width = 10, height = 10)
+        canvas(width = 10, draw = draw)
+        canvas(width = 10, height = 10, draw = size)
+        canvas(width = 10, height = 10, color = "red") { text("a") }
+        canvas(width = 10, height = 10, draw = |c: &mut Canvas| {
+            c.circle(1, 1, 1, 0xff0000);
+            c.fill("light-dark(red, blue)");
+            c.stroke(1, "currentColor");
+            c.text("a", 1, 1, "var(--none)");
+        })
+        text("a", draw = draw)
+    }
+}
+
+fn main() {}

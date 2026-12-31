@@ -23,6 +23,8 @@ pub struct Looks {
     pub images: Vec<String>,
     /// Whether anything in it wants to know about keys.
     pub has_keys: bool,
+    /// Whether it draws in a `canvas`, which needs `runtime/web_canvas.js`.
+    pub has_canvas: bool,
 }
 
 thread_local! {
@@ -46,6 +48,7 @@ pub fn keep(looks: Looks) {
 
 const HOST: &str = include_str!("../runtime/web.js");
 const UI: &str = include_str!("../runtime/web_ui.js");
+const CANVAS: &str = include_str!("../runtime/web_canvas.js");
 const NET: &str = include_str!("../runtime/web_net.js");
 const STORE: &str = include_str!("../runtime/web_store.js");
 const CSS: &str = include_str!("../runtime/web.css");
@@ -131,10 +134,11 @@ fn script(looks: &Looks, images: &[(&str, String)], wasm: &str, has_ui: bool, ha
     let pair = |a: &str, b: &str| format!("[{},{}]", text(a), text(b));
     let choices = looks.choices.iter().map(|(id, pairs)| format!("{}:{}", id, list(pairs.iter().map(|(n, v)| pair(n, v)).collect()))).collect::<Vec<_>>();
     out += &small_js(UI);
+    let canvas = if looks.has_canvas { out += &small_js(CANVAS); ",canvas:drawing" } else { "" };
     out + &format!(
-        "start(fetch(new URL(\"app.wasm?v={}\",import.meta.url)),page({{absolute:{},placed:{},choices:{{{}}},icons:{},images:{{{}}},keys:{}}}){})\n",
+        "start(fetch(new URL(\"app.wasm?v={}\",import.meta.url)),page({{absolute:{},placed:{},choices:{{{}}},icons:{},images:{{{}}},keys:{}{}}}){})\n",
         wasm, list(looks.absolute.iter().map(|c| text(c)).collect()), list(looks.placed.iter().map(|c| text(c)).collect()), choices.join(","), list(looks.icons.iter().map(|(size, inside)| pair(size, inside)).collect()),
-        images.iter().map(|(path, mark)| format!("{}:{}", text(path), text(mark))).collect::<Vec<_>>().join(","), looks.has_keys, more
+        images.iter().map(|(path, mark)| format!("{}:{}", text(path), text(mark))).collect::<Vec<_>>().join(","), looks.has_keys, canvas, more
     )
 }
 

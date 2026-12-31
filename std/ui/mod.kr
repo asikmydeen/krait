@@ -11,6 +11,7 @@ use std::ui::style::{Font, Look, Table};
 use std::vec::Vec;
 
 mod app;
+mod canvas;
 mod edit;
 mod layout;
 mod matrix;
@@ -83,6 +84,8 @@ const SELECT: i64 = 15;
 const MENU: i64 = 17;
 const ITEM: i64 = 18;
 const SEPARATOR: i64 = 19;
+/// `canvas`: the program draws in it. See `std/ui/canvas.kr`.
+const CANVAS: i64 = 30;
 
 /// Rows of a `list` come and go this many at a time, so that not each step of scrolling needs
 /// a run of the view.
@@ -176,6 +179,59 @@ fn pointer(phase: Phase, x: f64, y: f64) -> Pointer {
 
 /// How far an element is scrolled, in pixels, how much of what is in it can be seen at once, and how large that is.
 struct Scroll { top: f64, left: f64, width: f64, height: f64, content_width: f64, content_height: f64 }
+
+/// A color for a `canvas`, which can be kept: `color("#3b82f6")`, `rgb(0x3b82f6)`, `rgba(0x3b82f680)` or `hsl(217.0, 91.0, 60.0)`. In a call on a `Canvas` the
+/// text alone is enough. It is `0xRRGGBBAA`, or less than 0 for a gradient of one drawing.
+struct Color { number: i64 }
+
+/// As CSS writes it, also with a `var()`. `src/ui.rs` puts the number in place of this, so the text has to be in the program.
+fn color(text: str) -> Color { Color { number: 0 } }
+
+fn rgb(color: i64) -> Color { Color { number: color % 16777216 * 256 + 255 } }
+
+fn rgba(color: i64) -> Color { Color { number: color % 4294967296 } }
+
+/// A hue in degrees, and how colorful and how light it is, from 0 to 100.
+fn hsl(hue: f64, saturation: f64, lightness: f64) -> Color {
+    let light = min(max(lightness, 0.0), 100.0) / 100.0;
+    let wide = min(max(saturation, 0.0), 100.0) / 100.0 * min(light, 1.0 - light);
+    let turn = (hue / 360.0 - floor(hue / 360.0)) * 12.0;
+    let part = |n: f64| -> i64 {
+        let at = if n + turn >= 12.0 { n + turn - 12.0 } else { n + turn };
+        floor((light - wide * max(min(min(at - 3.0, 9.0 - at), 1.0), -1.0)) * 255.0 + 0.5) as i64
+    };
+    Color { number: (part(0.0) * 65536 + part(8.0) * 256 + part(4.0)) * 256 + 255 }
+}
+
+impl Color {
+    /// The same with this much of it, from 0 to 1.
+    fn with_alpha(&self, alpha: f64) -> Color {
+        assert(self.number >= 0, "a gradient has no `with_alpha`; its colors have");
+        Color { number: self.number / 256 * 256 + floor(min(max(alpha, 0.0), 1.0) * 255.0 + 0.5) as i64 }
+    }
+}
+
+/// Which part of a text is at the `x` that a `canvas` draws it at.
+enum Align { Left, Center, Right }
+
+/// What a `canvas` draws. What can be called on it is in `std/ui/canvas.kr`.
+struct Canvas {
+    node: i64,
+    /// Each call as a number, and then what it got. `at` is where the next one goes while it is drawn.
+    calls: Vec<f64>,
+    at: i64,
+    texts: Vec<String>,
+    text_at: i64,
+    /// Whether anything is not what it was.
+    is_new: bool,
+    has_drawn: bool,
+    /// The size that it was told, in 1/64 of a pixel.
+    wide: i64,
+    high: i64,
+    saves: i64,
+    path: i64,
+    gradients: i64,
+}
 
 /// Whether the system has dark windows now, and whether its user wants less motion. Only a function that gives a `Ui` can ask this,
 /// and it runs again when the answer is another one: `src/ui.rs` makes these a question to its `Frame`.
@@ -584,6 +640,8 @@ struct Frame<M> {
     /// Each `textarea` that is there, and its lines.
     areas: Vec<i64>,
     papers: Vec<Paper>,
+    /// What each `canvas` that is there draws.
+    canvases: Vec<Canvas>,
     /// Whether there was ever a menu or a `select`, whether those of the menu bar may be others than
     /// before, and each `select` whose items may be.
     has_menus: bool,
@@ -597,7 +655,7 @@ struct Frame<M> {
     rows_only: [i64; 2],
     /// Whether the keys are those of Linux.
     is_linux: bool,
-    /// Whether a `list` has to have other rows, so that the view has to run again.
+    /// Whether a `list` has to have other rows, or a `canvas` another size than it was told, so that the view has to run again.
     wants_rows: bool,
     /// Whether there ever was an image.
     has_images: bool,
@@ -636,7 +694,7 @@ fn frame<M>() -> Frame<M> {
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false, has_blends: false,
-        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
+        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), canvases: Vec::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No, takers: Vec::new(), carried: -1, ears: std::ui::pointer::ears(),
     }
 }
@@ -740,6 +798,7 @@ impl<M> Frame<M> {
         if kind == SELECT || std::ui::menu::is_part(kind) { self.has_menus = true; }
         if kind == AREA { self.columns[n] = 3; self.areas.push(n); self.papers.push(std::ui::edit::paper()); }
         if kind == IMAGE { self.has_images = true; }
+        if std::ui::canvas::is_used() && kind == CANVAS { self.canvases.push(std::ui::canvas::canvas(n)); }
         self.mark_new(n, NEW_NODE);
         self.relinked.push(n);
         let before = if parent < 0 { self.tail[self.made] } else { self.last[parent] };
@@ -794,6 +853,7 @@ impl<M> Frame<M> {
                 self.papers.remove(i);
             }
             if self.takers.len() > 0 { let i = self.takers.index_of(n); if i >= 0 { self.takers.remove(i); } }
+            if std::ui::canvas::is_used() && self.kind[n] == CANVAS { self.canvases.remove(std::ui::canvas::of(self, n)); }
             if self.kind[n] == DIALOG { self.dialogs.remove(self.dialogs.index_of(n)); self.relinked.push(self.window_of(n)); }
             if self.kind[n] == WINDOW { self.drop_window(n); }
             if self.kind[n] == ROLL {
@@ -1080,6 +1140,7 @@ impl<M> Frame<M> {
             let (from, to) = self.rows_in_sight(n);
             if from != self.row_from[n] || to != self.row_to[n] { self.wants_rows = true; }
         }
+        if std::ui::canvas::is_used() && !std::ui::window::IS_PAGE && std::ui::canvas::wants_view(self) { self.wants_rows = true; }
     }
 
     /// The slot for the next row. The row that had this key is in there.
@@ -1221,6 +1282,9 @@ impl<M> Frame<M> {
         self.text[n] = source.content();
         self.mark_new(n, NEW_TEXT);
     }
+
+    /// What a `canvas` draws.
+    fn set_draw(&mut self, n: i64, by: fn(&mut Canvas)) { std::ui::canvas::draw(self, n, by); }
 
     fn set_placeholder(&mut self, n: i64, text: str) {
         if self.placeholder[n] != text { self.placeholder[n] = str_from(text); self.mark_new(n, NEW_HINT); }
@@ -1903,7 +1967,7 @@ fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Sty
             s.align_items = std::ui::layout::CENTER;
             s.justify_content = std::ui::layout::CENTER;
         }
-        12 => { s.shrink = 0; }
+        12 | 30 => { s.shrink = 0; }
         _ => {}
     }
     s

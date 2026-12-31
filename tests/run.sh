@@ -1546,6 +1546,12 @@ if [ "$windows" != no ]; then
         window "graphics of a window" graphics graphics "$TMP/pictures"
         seen "pictures of graphics" python3 -B "$W/graphics.py" check "$TMP/shot1.png" "$TMP/shot2.png" "$TMP/shot3.png" "$TMP/shot4.png"
     fi
+    # What a program draws by itself. `tests/web/ui.py` plays the same in a page.
+    if LANE=screen on "canvas in a window" "pictures of a canvas"; then
+        window "canvas in a window" canvas canvas
+        seen "pictures of a canvas" python3 -B "$W/canvas.py" "$TMP/shot1.png" "$TMP/shot2.png"
+    fi
+    seen "canvas in a window for tests" sh -c "'$FULL' run $W/canvas.kr -- test 2>&1 | cmp - $W/canvas_test.txt && '$FULL' run --interp $W/canvas.kr -- test 2>&1 | cmp - $W/canvas_test.txt"
     # What a screen reader finds in a window, asked for as another program would. On Linux that needs no
     # bus: the program has one of its own for this.
     if LANE=screen on "window for a screen reader"; then

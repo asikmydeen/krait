@@ -1,0 +1,19 @@
+// What the checker finds in calls on a `Canvas`.
+mod std;
+use std::ui::{Canvas, Ui};
+
+fn other(x: i64) {}
+
+fn view(m: &i64) -> Ui<i64> {
+    ui {
+        canvas(width = 10, height = 10, draw = other)
+        canvas(width = 10, height = 10, draw = |c: &mut Canvas| {
+            c.rect(0, 0, 10, 10);
+            c.rect(0, 0, "a", 10, "red");
+            c.fill(m);
+            c.square(1);
+        })
+    }
+}
+
+fn main() {}

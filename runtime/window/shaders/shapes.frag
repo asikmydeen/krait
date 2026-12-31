@@ -58,6 +58,19 @@ void main() {
   else if (kind == 7) { vec2 a = S.uv.xy, b = S.uv.zw - a, q = in_p - a; c = ready(S.color) * cover(length(q - b * saturate(dot(q, b) / max(dot(b, b), 1e-4))) - S.more.z); }
   else if (kind == 4) c = textureLod(sampler2D(picture, near), in_uv, 0) * S.color.a;
   else if (kind == 20) { vec4 b = S.sides[0]; c = texture(sampler2D(photo, smaller), in_uv) * S.color.a * cover(edge(in_p - b.xy - b.zw / 2, b.zw / 2, S.radius)); }
+  else if (kind == 9) {
+    /* In a canvas: with exact edges, wherever they are. */
+    int how = int(S.from.y), n = int(S.more.w); float whole; vec4 uv = S.uv;
+    if (how == 2) whole = textureLod(sampler2D(photo, near), in_uv, 0).r;
+    else {
+      vec2 q = vec2(dot(p, uv.xy), dot(p, vec2(-uv.y, uv.x))), r = uv.zw;
+      if (how == 0) { vec2 o = saturate(min(q + 0.5, r) - max(q - 0.5, -r)); whole = o.x * o.y; }
+      else { float d = edge(q, r, vec4(S.radius.x)); whole = max(cover(d) - cover(2 * min(r.x, r.y) + d), 0.0); } }
+    vec4 fill = ready(S.color);
+    if (n > 0) {
+      vec4 m = S.sides[0]; vec2 g = vec2(m.x * p.x + m.z * p.y, m.y * p.x + m.w * p.y) + S.sides[1].xy; float t = S.more.z > 1 ? length(g) : g.x; int at = int(S.from.x); fill = ready(stops[at].color);
+      for (int k = 1; k < n; k++) { float a = stops[at + k - 1].place.x, b = stops[at + k].place.x; fill = mix(fill, ready(stops[at + k].color), t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t)); } }
+    c = fill * whole; }
   else if (kind == 1) { vec4 uv = S.uv, r = S.radius; c = ready(S.color) * blurred(p - uv.xy, h + uv.z, max(r + (uv.z > 0 ? mix(vec4(0), vec4(uv.z), greaterThan(r, vec4(0))) : vec4(uv.z)), 0.0), S.more.z) * (1 - cover(edge(p, h, r))); }
   else if (kind == 2) { vec4 uv = S.uv, r = S.radius; c = ready(S.color) * (1 - blurred(p - uv.xy, max(h - uv.z, 0.0), max(r - uv.z, 0.0), S.more.z)) * cover(edge(p, h, r)); }
   else {
