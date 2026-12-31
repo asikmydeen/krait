@@ -1,0 +1,162 @@
+{
+  "machine": "macOS-27.3-arm64-arm-64bit",
+  "cpu": "Apple M5 Pro",
+  "input_bytes": 13184172,
+  "output_bytes": 48000000,
+  "input_sha256": "0ea11def29004b743fb9214fe4ff6e124280a851263c410759ba17a2830c5d66",
+  "output_sha256": "d03a4fcdcbf244b9e46c3c4d02c123e07840c6cd5fa948b7649c6ede6250ead7",
+  "binary_sha256": {
+    "Krait": "93a304a287c9ef7e89065d0b6e8395b4fe4f1413e3eb53493066577ed370b1b2",
+    "system gzip": "71f3e24a7c634d265f3dd436cfd89f158c557e9521c12526e7128905e3d43602"
+  },
+  "system_version": "Apple gzip 487.60.2",
+  "commands": {
+    "Krait": [
+      "checked",
+      "INPUT.gz"
+    ],
+    "system gzip": [
+      "/usr/bin/gzip",
+      "-dc",
+      "INPUT.gz"
+    ]
+  },
+  "order_seed": 357218,
+  "warmups": 2,
+  "samples_wall_ns": [
+    {
+      "system gzip": 71964958,
+      "Krait": 126467917
+    },
+    {
+      "Krait": 127078792,
+      "system gzip": 74592750
+    },
+    {
+      "Krait": 121367875,
+      "system gzip": 72708208
+    },
+    {
+      "Krait": 120600417,
+      "system gzip": 72198791
+    },
+    {
+      "Krait": 125722750,
+      "system gzip": 73592917
+    },
+    {
+      "system gzip": 71259500,
+      "Krait": 125986875
+    },
+    {
+      "Krait": 128963917,
+      "system gzip": 75071417
+    },
+    {
+      "system gzip": 77676208,
+      "Krait": 127637750
+    },
+    {
+      "Krait": 132913542,
+      "system gzip": 72568000
+    },
+    {
+      "system gzip": 73015042,
+      "Krait": 119976917
+    },
+    {
+      "Krait": 126764417,
+      "system gzip": 70395584
+    },
+    {
+      "system gzip": 67612541,
+      "Krait": 130460417
+    },
+    {
+      "system gzip": 74735542,
+      "Krait": 127731875
+    },
+    {
+      "system gzip": 71520667,
+      "Krait": 124200000
+    },
+    {
+      "Krait": 131373875,
+      "system gzip": 68228792
+    },
+    {
+      "system gzip": 68436167,
+      "Krait": 121400292
+    }
+  ],
+  "order": [
+    [
+      "system gzip",
+      "Krait"
+    ],
+    [
+      "Krait",
+      "system gzip"
+    ],
+    [
+      "Krait",
+      "system gzip"
+    ],
+    [
+      "Krait",
+      "system gzip"
+    ],
+    [
+      "Krait",
+      "system gzip"
+    ],
+    [
+      "system gzip",
+      "Krait"
+    ],
+    [
+      "Krait",
+      "system gzip"
+    ],
+    [
+      "system gzip",
+      "Krait"
+    ],
+    [
+      "Krait",
+      "system gzip"
+    ],
+    [
+      "system gzip",
+      "Krait"
+    ],
+    [
+      "Krait",
+      "system gzip"
+    ],
+    [
+      "system gzip",
+      "Krait"
+    ],
+    [
+      "system gzip",
+      "Krait"
+    ],
+    [
+      "system gzip",
+      "Krait"
+    ],
+    [
+      "Krait",
+      "system gzip"
+    ],
+    [
+      "system gzip",
+      "Krait"
+    ]
+  ],
+  "median_ms": {
+    "Krait": 126.616167,
+    "system gzip": 72.3833955
+  }
+}

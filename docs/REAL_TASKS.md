@@ -87,28 +87,34 @@ At distances of at least 16 bytes it reads a whole 16-byte chunk before writing 
 output buffer has 15 spare bytes for the last chunk. Only the requested length enters
 the checksum, output stream and history of the next match.
 
-On December 31, 2026, four executables unpacked the same 13,184,172 bytes into 48,000,000 bytes
-on a shared 18-core Apple M5 Pro, macOS 27.3. Each ran twice to warm up and once in each of
-16 interleaved rounds. Each order had a reverse order. Wall time includes startup and writing
-to a file. Each run's output digest was checked after the timer stopped.
+On December 31, 2026, four executables unpacked the same 13,184,172 bytes into
+48,000,000 bytes on a shared 18-core Apple M5 Pro, macOS 27.3. After two warmups,
+each ran once in each of 16 interleaved rounds. Each order had a reverse order.
+Wall time includes startup and writing a file. The output digest was checked after
+each timer stopped. The final run followed the macOS and Linux validation suites.
 
 | Implementation | Median wall time | Median CPU time | Median peak RSS |
 |---|---:|---:|---:|
-| Krait before (`d8f5caa`) | 133.1 ms | 126.9 ms | 16.17 MB |
-| First checked chunk-copy implementation | 113.3 ms | 104.8 ms | 16.17 MB |
-| C (`cc -O2`) | 126.7 ms | 119.1 ms | 15.94 MB |
-| Rust (`rustc -O -C overflow-checks=on`) | 136.5 ms | 127.2 ms | 16.24 MB |
+| Krait before, source from 0.5.0 | 136.4 ms | 127.5 ms | 16.17 MB |
+| Krait with proved match ranges | 111.6 ms | 102.0 ms | 16.17 MB |
+| C (`cc -O2`) | 123.1 ms | 116.9 ms | 15.94 MB |
+| Rust (`rustc -O -C overflow-checks=on`) | 136.2 ms | 127.2 ms | 16.24 MB |
 
-Both Krait programs used the same compiler and default checks. The candidate finished sooner
-than its predecessor in all 16 rounds, cutting median elapsed time by 14.9%. The C and Rust
-implementations still copy matches byte by byte. The input came from `bench.sources(48)` at
-`3914efb`, compressed with gzip level 6 and mtime 0. The run used Apple Clang 21 and Rust
-1.98.1. [Samples and input/output digests](../benchmarks/real/gunzip-match-macos-arm64.json)
+Both Krait programs were rebuilt with the same compiler and ordinary checked
+build flags. The final Krait decoder finished sooner than its predecessor in
+all 16 rounds. Median elapsed time fell 18.2%. The input came from
+`bench.sources(48)` at `3914efb`, compressed at gzip level 6 with mtime 0.
+The C and Rust programs used Apple Clang 21 and Rust 1.98.1. An earlier
+16-round session measured the first chunk-copy implementation, before its
+caller proved the destination and distance bounds.
+[Final samples, binary identities and file digests](../benchmarks/real/gunzip-match-solver-free-macos-arm64.json) · [First implementation](../benchmarks/real/gunzip-match-macos-arm64.json)
 
-The repository harness also checked system gzip on a freshly generated 48 MB corpus, using
-`python3 benchmarks/real/bench.py gunzip --megabytes 48 --runs 5 --json /tmp/gunzip.json`.
-In five shared-host runs, system gzip took 60 ms and checked Krait took 127 ms.
-[Harness results](../benchmarks/real/gunzip-48mb-macos-arm64.json)
+In a separate two-tool comparison on the same 48,000,000-byte output, the
+median was 72.4 ms for Apple gzip 487.60.2 and 126.6 ms for final Krait. That
+comparison used two warmups, 16 balanced rounds, matching output digests and
+`/usr/bin/gzip -dc INPUT.gz`. The repository harness also compared a freshly
+generated corpus with `python3 benchmarks/real/bench.py gunzip --megabytes 48 --runs 5 --json /tmp/gunzip.json`.
+[Same-input system gzip samples](../benchmarks/real/gunzip-system-frozen-macos-arm64.json) · [Repository harness run](../benchmarks/real/gunzip-48mb-macos-arm64.json)
 
 The match helper has 15 proof obligations, covering its arithmetic, bounds and loop invariant.
 The decoder rejects nonpositive lengths and distances, unavailable history and insufficient
