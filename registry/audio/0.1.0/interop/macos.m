@@ -14,6 +14,7 @@ static void au_say(char *why, NSError *e, const char *what) {
 }
 
 /* ---- Files. */
+const int au_mp3_delay = 0;
 struct au_source {
     void *file, *read, *mixed, *mixer;  /* objects, which `au_source_close` gives back */
 };
@@ -100,6 +101,8 @@ void au_source_close(au_source *s) {
 }
 
 /* ---- The device. */
+const bool au_device_moves = false;
+
 static AudioObjectID au_device(void) {
     AudioObjectID id = kAudioObjectUnknown;
     UInt32 size = sizeof id;
@@ -108,8 +111,6 @@ static AudioObjectID au_device(void) {
     return id;
 }
 
-int64_t au_device_id(void) { return au_device(); }
-
 int64_t au_device_rate(void) {
     AudioObjectID id = au_device();
     Float64 rate = 0;
@@ -117,17 +118,6 @@ int64_t au_device_rate(void) {
     AudioObjectPropertyAddress what = { kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
     if (id == kAudioObjectUnknown || AudioObjectGetPropertyData(id, &what, 0, NULL, &size, &rate) != noErr) return 0;
     return llround(rate);
-}
-
-void au_device_name(char *to, size_t room) {
-    AudioObjectID id = au_device();
-    CFStringRef name = NULL;
-    UInt32 size = sizeof name;
-    AudioObjectPropertyAddress what = { kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
-    to[0] = 0;
-    if (id == kAudioObjectUnknown || AudioObjectGetPropertyData(id, &what, 0, NULL, &size, &name) != noErr || !name) return;
-    CFStringGetCString(name, to, (CFIndex)room, kCFStringEncodingUTF8);
-    CFRelease(name);
 }
 
 /* The system may be about to say something while the player goes. */
@@ -233,6 +223,19 @@ void au_output_free(au_output *o) {
         for (int i = 0; i < 6; i++) if (objects[i]) CFRelease(objects[i]);
     }
     free(o);
+}
+
+int64_t au_output_device(au_output *o, char *to, size_t room) {
+    (void)o;
+    AudioObjectID id = au_device();
+    CFStringRef name = NULL;
+    UInt32 size = sizeof name;
+    AudioObjectPropertyAddress what = { kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    to[0] = 0;
+    if (id == kAudioObjectUnknown || AudioObjectGetPropertyData(id, &what, 0, NULL, &size, &name) != noErr || !name) return id;
+    CFStringGetCString(name, to, (CFIndex)room, kCFStringEncodingUTF8);
+    CFRelease(name);
+    return id;
 }
 
 int64_t au_output_delay(au_output *o) {

@@ -6,6 +6,7 @@
 
    Frames of the ring have numbers that only grow. `marks` say what is heard from which number on. A jump, such as `seek`,
    puts what comes next behind all that is there, and then tells `au_render` to go on from there. */
+#define _GNU_SOURCE
 #include "audio.h"
 #include <krait_port.h>
 #include <errno.h>
@@ -143,7 +144,7 @@ static void au_rates_run(au_rates *r, au_frames *out) {
 
 /* ---- A file. The encoder of an MP3 puts silence around the sound and notes how much, which counts when files follow
    one another. Some decoders cut it off themselves. */
-typedef struct { au_source *source; int64_t rate, frames, skip, at; bool cut; } au_file;
+typedef struct { au_source *source; int64_t rate, frames, skip, drop, at; bool cut; } au_file;
 
 static int64_t au_big(const uint8_t *b, int n) { int64_t x = 0; while (n--) x = x << 8 | *b++; return x; }
 
@@ -171,7 +172,7 @@ static bool au_padding(const char *path, int64_t frames, int64_t *skip, int64_t 
     int64_t sound = all - before - after;
     if (before + after == 0 || sound <= 0 || frames < sound) return false;
     /* macOS cuts it off for some encoders, but counts the start at rates below 32,000. */
-    *skip = frames < all - (before + after) / 2 ? 0 : before;
+    *skip = frames < all - (before + after) / 2 ? 0 : before + au_mp3_delay;
     *count = sound;
     return true;
 }
@@ -184,7 +185,8 @@ static bool au_file_open(au_file *f, const char *path, char *why) {
     else f->source = au_source_open(path, &f->rate, &f->frames, why);
     if (!f->source) return false;
     f->cut = au_padding(path, f->frames, &f->skip, &f->frames);
-    if (f->cut) au_source_seek(f->source, f->skip);
+    /* These are read, since a seek so near to the start is off by one with GStreamer. */
+    f->drop = f->skip;
     return true;
 }
 static void au_file_close(au_file *f) {
@@ -195,9 +197,15 @@ static bool au_file_seek(au_file *f, int64_t frame) {
     if (frame < 0) frame = 0;
     if (f->frames > 0 && frame > f->frames) frame = f->frames;
     f->at = frame;
+    f->drop = 0;
     return au_source_seek(f->source, f->skip + frame);
 }
 static int64_t au_file_read(au_file *f, float *to, int64_t n, char *why) {
+    while (f->drop > 0) {
+        int64_t dropped = au_source_read(f->source, to, n < f->drop ? n : f->drop, why);
+        if (dropped <= 0) return dropped;
+        f->drop -= dropped;
+    }
     if (f->cut && n > f->frames - f->at) n = f->frames - f->at;
     n = n > 0 ? au_source_read(f->source, to, n, why) : 0;
     if (n > 0) f->at += n;
@@ -260,7 +268,7 @@ struct au_player {
     int64_t put;                /* the frames in the ring; `write` is what others know of */
     bool staging;               /* a jump is being made: its marks are in `staged` */
     au_marks staged;
-    int64_t device_id;
+    int64_t device_id, remade;  /* and when the output was made again last */
 
     /* ---- Between the worker and the thread that plays. */
     au_bell bell;
@@ -401,6 +409,7 @@ static int au_track_at(const au_player *p, int64_t id) {
 }
 /* Takes `n` tracks from the list, the first one from place `at`. */
 static void au_track_take(au_player *p, int at, int n) {
+    if (!n) return;
     for (int i = 0; i < n; i++) free(p->tracks[at + i].path);
     memmove(p->tracks + at, p->tracks + at + n, (size_t)(p->track_count - at - n) * sizeof *p->tracks);
     p->track_count -= n;
@@ -563,7 +572,7 @@ static void au_step(au_player *p) {
         au_mark_add(p, p->put + (ahead > 0 ? (int64_t)ceil(ahead) : 0), p->begins[told].track, p->begins[told].ms);
     }
     p->begin_count -= told;
-    memmove(p->begins, p->begins + told, (size_t)p->begin_count * sizeof *p->begins);
+    if (told) memmove(p->begins, p->begins + told, (size_t)p->begin_count * sizeof *p->begins);
     if (n <= 0) {
         au_mark_add(p, p->put, 0, 0);
         p->drained = true;
@@ -757,6 +766,14 @@ static void au_stop(au_player *p) {
     p->started = false;
 }
 
+static void au_fails(au_player *p, int64_t track, const char *why) {
+    pthread_mutex_lock(&p->lock);
+    p->playing = false;
+    pthread_mutex_unlock(&p->lock);
+    atomic_store(&p->sounds, false);
+    au_tell(p, 'f', track, why);
+}
+
 /* Opens and stops what plays, as the program wants. Gives the time to come again, or AU_NEVER. */
 static int64_t au_outputs(au_player *p) {
     char why[AU_WHY] = "";
@@ -767,32 +784,31 @@ static int64_t au_outputs(au_player *p) {
     pthread_mutex_unlock(&p->lock);
     atomic_store(&p->sounds, on);
     if (changed && p->output && (p->device || p->paced)) {
-        int64_t id = au_device_id();
-        if (id != p->device_id || (p->started && !au_output_runs(p->output))) {
+        char name[200];
+        int64_t id = au_output_device(p->output, name, sizeof name), now = au_now();
+        bool other = id != p->device_id, broken = p->started && !au_output_runs(p->output);
+        if (broken || (other && !au_device_moves)) {
             au_stop(p);
             au_output_free(p->output);
             p->output = NULL;
+            /* Once more can help, and more often would never end. */
+            if (!other && on && now - p->remade < 2000000000) {
+                au_fails(p, track, "the device stops again and again");
+                on = false;
+            }
+            p->remade = now;
         }
-        if (id != p->device_id) {
-            char name[200];
-            au_device_name(name, sizeof name);
-            p->device_id = id;
-            au_tell(p, 'd', 0, name);
-        }
+        p->device_id = id;
+        if (other) au_tell(p, 'd', 0, name);
     }
     if (on) p->stops_at = 0;
     if (on && !p->started) {
         if (!p->output) {
-            if (p->device) p->device_id = au_device_id();
+            char name[200];
             p->output = au_output_new(p, p->device, p->rate, why);
+            if (p->output) p->device_id = au_output_device(p->output, name, sizeof name);
         }
-        if (!p->output || !au_start(p, why)) {
-            pthread_mutex_lock(&p->lock);
-            p->playing = false;
-            pthread_mutex_unlock(&p->lock);
-            atomic_store(&p->sounds, false);
-            au_tell(p, 'f', track, why);
-        }
+        if (!p->output || !au_start(p, why)) au_fails(p, track, why);
     }
     if (on || !p->started || (!p->device && !p->paced)) return AU_NEVER;
     /* It fades out, and may be wanted again soon. */

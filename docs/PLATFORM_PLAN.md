@@ -434,6 +434,17 @@ Done when: a file made by the test plays into a file, not the speaker, and its f
 
 Afterglow leaves out most of `macos/playback.m` (630 lines).
 
+**Built.** Steps 1, 2, 3 and 5: the package [`audio`](../registry/audio/0.1.0/README.md), for macOS and Linux, and `dsp`. `media` of step 4 is a package of its own. What differs:
+
+- The queue, the change of rate and speed, fading and the ring are one C file for both systems, not nodes of `AVAudioEngine`. So files with different rates follow each other without a gap
+  too, and both systems give the same samples. The engine only plays what the ring has.
+- The tags are read in Krait, not by the system: macOS missed the cover of a FLAC file, the album of a WAV, and read UTF-8 there as Latin-1.
+- The silence that encoders put into MP3 is cut off, which macOS does only for files of LAME.
+- `KRAIT_AUDIO=-` or a file makes every program silent, for tests. `to_memory` gives the samples to the program.
+
+Measured: in WAV, FLAC, MP3, AAC and Opus the first sample of the second file is where it has to be, on both systems. Playing takes about 0.5% of a core. A recording of three seconds from a
+null sink of PulseAudio has the same samples as the files. The device of a Mac was not opened in any test: `registry/audio/0.1.0/tests/device.kr` does that with silence.
+
 ### P10. Patterns and text
 
 Every part changes the parser, `fmt`, the checker, both backends and `written`/`aliased_in` in `proof.rs`. So it is one step at a time, and the kernel is reviewed each time.

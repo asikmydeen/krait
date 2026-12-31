@@ -13,3 +13,7 @@ sources = ["interop/player.c"]
 frameworks = ["AVFoundation", "CoreAudio", "Foundation"]
 sources = ["interop/macos.m"]
 flags = ["-fobjc-arc"]
+
+[link.linux]
+libs = ["m", "dl", "pthread"]
+sources = ["interop/linux.c"]

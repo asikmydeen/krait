@@ -318,7 +318,7 @@ fn test_what_cannot_play() {
     assert(length(&v) > 8810 && length(&v) <= 8820, "the good ones follow each other");
     let all = told(&p);
     assert(all.starts_with("failed 1: No such file or directory, failed 2: this is no file, "), all);
-    assert(all.contains("failed 4: this is no sound") && all.contains("started 3, ended 3, started 5") && all.ends_with("ended 5"), all);
+    assert(all.contains("failed 4: ") && all.contains("started 3, ended 3, started 5") && all.ends_with("ended 5"), all);
     p.open("/nowhere/a.mp3");
     p.play();
     p.render(10);

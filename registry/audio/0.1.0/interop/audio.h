@@ -19,21 +19,24 @@ au_source *au_source_open(const char *path, int64_t *rate, int64_t *frames, char
 int64_t au_source_read(au_source *s, float *to, int64_t frames, char *why);
 bool au_source_seek(au_source *s, int64_t frame);
 void au_source_close(au_source *s);
+/* So many frames of silence come out of the decoder for MP3 before the first one that the encoder made. */
+extern const int au_mp3_delay;
 
 /* ---- What plays. One on the `device` of the user calls `au_render` from its own thread, and another one only in
    `au_output_pull`. All but that belongs to one thread. */
 typedef struct au_output au_output;
 /* The frames in a second of the device, or 0 if there is none. This does not open it. */
 int64_t au_device_rate(void);
-/* Which one it is, and what it is called. This does not open it. */
-int64_t au_device_id(void);
-void au_device_name(char *to, size_t room);
+/* The system brings the sound to another device itself. Otherwise the output has to be made again for that. */
+extern const bool au_device_moves;
 au_output *au_output_new(au_player *p, bool device, int64_t rate, char *why);
 bool au_output_start(au_output *o, char *why);
 void au_output_stop(au_output *o);
 /* False if it was stopped, also by the system. */
 bool au_output_runs(au_output *o);
 void au_output_free(au_output *o);
+/* A number for the device that the user has now, and what it is called. */
+int64_t au_output_device(au_output *o, char *name, size_t room);
 /* So many frames later the user hears what `au_render` gives now. */
 int64_t au_output_delay(au_output *o);
 bool au_output_pull(au_output *o, float *to, int64_t frames, char *why);

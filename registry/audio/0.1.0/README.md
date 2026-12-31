@@ -1,7 +1,7 @@
 # audio
 
 Plays sound files, and reads their tags: a queue without gaps, seeking, volume, speed, events for a window, and the samples
-for a visualizer. It uses what the system has, so a program needs nothing else to be built.
+for a visualizer. It uses what macOS and Linux have, so a program needs nothing else to be built.
 
 ```sh
 krait install audio dsp
@@ -61,11 +61,17 @@ inbox.send_later_all(player.events(), |e: audio::Event| -> Msg { Msg::Audio(e) }
   `inbox.send_later({ let task = on_thread(|| -> Result<audio::Tags, String> { audio::tags(path) }); async { Msg::Read(task.await) } })`.
 - `std::ui::picture(tags.cover)` is the picture for `image`.
 
+## On Linux
+
+The program needs GStreamer when it runs, not when it is built. Most desktops have it. If it is missing, `Event::Failed` and `tags` say so:
+`apt install gstreamer1.0-plugins-good` adds it, with MP3, FLAC, Ogg, Opus and WAV. AAC needs `gstreamer1.0-libav`. Sound goes to PipeWire or PulseAudio.
+When the user chooses another device there, they move it, and `Event::Device` tells its name.
+
 ## The player
 
 | Function | What it does |
 |---|---|
-| `audio::Player::new() -> Result<Player, String>` | one that the user hears, on the device that he has chosen. It opens the device when it plays, and gives it back half a second after it stops |
+| `audio::Player::new() -> Result<Player, String>` | one that the user hears, on the device that he has chosen. It opens the device when it plays, and gives it back half a second after a pause or the end |
 | `audio::Player::to_file(path: str, rate: i64)` | one that nobody hears. It is as fast as the first, and writes a WAV file, which is complete when the player goes |
 | `audio::Player::to_memory(rate: i64)` | one that only goes on in `render` |
 | `p.open(path: str) -> i64` | a file in place of all others, from its start. Gives the number of the track. If the player plays, it is heard at once |
@@ -110,12 +116,12 @@ So the tests of a program make no noise, and also run where there is no device.
 ## How it works
 
 A thread of the player reads files and puts samples for half a second into a ring. The thread of the system that plays takes them from there: it takes no lock and
-allocates nothing. On macOS files are read with `AVAudioFile`, and `AVAudioEngine` plays.
+allocates nothing. On macOS files are read with `AVAudioFile`, and `AVAudioEngine` plays. On Linux GStreamer does both. All between them is the same C.
 
 ## Tests
 
 `krait test tests/audio_test.kr`, in the folder of the package. All of it goes into memory and into files. `tests/device.kr` is the only program that opens the
-device: it plays three seconds of silence.
+device: it plays three seconds of silence, says what the player tells, and leaves the device and its volume as they are.
 
 ## Versions
 
