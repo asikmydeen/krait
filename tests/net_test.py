@@ -1853,6 +1853,8 @@ def part_js():
     # Krait 0.2.3 gives back the handler of Node.js in a way that never ends on macOS.
     for sign in (signal.SIGTERM, signal.SIGINT):
         with App("end_ms=1500", path="tests/net/js.kr", keeps=True) as app:
+            # The fixture publishes its port before run() installs the signal handlers.
+            same("js: the server is handling requests", one(app.port, get("/plain")).body, b"plain")
             app.process.send_signal(sign)
             said = app.process.stdout.readline()
             status, took = app.stop(sign, within=5)
