@@ -1,0 +1,599 @@
+//! Plays sound files, and says what is in them.
+//!
+//!     let player = audio::Player::new()?;
+//!     player.open("song.flac");
+//!     player.add("next.mp3");                         // follows without a gap
+//!     player.play();
+//!     while let Maybe::Yes(e) = player.events().receive() { .. }
+//!
+//! Nothing here waits for a file or for the device: what goes wrong is an `Event::Failed`.
+mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+use std::task::Port;
+use std::vec::Vec;
+
+extern type Handle { drop: kaudio_free }
+extern fn kaudio_new(kind: i64, path: CStr, rate: i64, events: &Port<String>, why: Ptr) -> Handle;
+extern fn kaudio_add(p: &Handle, path: CStr, instead: bool) -> i64;
+extern fn kaudio_skip(p: &Handle) -> bool;
+extern fn kaudio_clear(p: &Handle);
+extern fn kaudio_play(p: &Handle, on: bool);
+extern fn kaudio_seek(p: &Handle, ms: i64);
+extern fn kaudio_volume(p: &Handle, volume: f64);
+extern fn kaudio_speed(p: &Handle, speed: f64);
+extern fn kaudio_state(p: &Handle, what: i64) -> i64;
+extern fn kaudio_heard(p: &Handle, to: Ptr, n: i64, both: bool);
+extern fn kaudio_render(p: &Handle, to: Ptr, frames: i64, why: Ptr) -> bool;
+extern fn kaudio_length(path: CStr, why: Ptr) -> i64;
+extern fn kaudio_text(to: &Port<String>, bytes: Ptr, n: i64);
+
+/// What happens while a player plays. A track has the number that `open` or `add` gave.
+enum Event {
+    /// The track is heard from now on. After a seek or a pause it is still the same one.
+    Started(i64),
+    /// The track was heard to its end, and not left before.
+    Ended(i64),
+    /// The track cannot be played, and why. The next one is played instead.
+    Failed(i64, String),
+    /// Sound comes out of this device now, because the user chose another one or unplugged the last.
+    Device(String),
+}
+
+/// Room for why something failed, as `AU_WHY` in `audio.h`.
+fn reason() -> Buffer<u8> { buffer_filled(400, 0) }
+
+fn text_of(why: Buffer<u8>) -> String { str_from(ptr_read_str(buffer_ptr(why))) }
+
+/// Such as `f3 No such file or directory`.
+fn event(text: str) -> Event {
+    let space = str_find(text, " ");
+    let track = str_slice(text, 1, space).to_int();
+    let more = str_slice(text, space + 1, str_len(text));
+    match str_slice(text, 0, 1) {
+        "s" => Event::Started(track),
+        "e" => Event::Ended(track),
+        "f" => Event::Failed(track, more),
+        _ => Event::Device(more),
+    }
+}
+
+/// Files that play one after the other. It stays on its thread, and sound ends with it.
+struct Player { handle: Handle, port: Port<Event> }
+
+impl Player {
+    /// One that the user hears, on the device that he has chosen, now and later. When the environment has
+    /// `KRAIT_AUDIO`, it is `to_file` with that path, or with none for `-`: a test makes no noise.
+    fn new() -> Result<Player, String> {
+        let to = env("KRAIT_AUDIO");
+        if to == "-" { return Player::to_file("", 48000); }
+        if to != "" { return Player::to_file(to, 48000); }
+        Player::make(0, "", 0)
+    }
+
+    /// One that nobody hears: what would be heard goes into a WAV file, as fast as it would be, with
+    /// `rate` frames in a second. The file is complete when the player goes. Without a path it is lost.
+    fn to_file(path: str, rate: i64) -> Result<Player, String> { Player::make(1, path, rate) }
+
+    /// One that only goes on in `render`.
+    fn to_memory(rate: i64) -> Result<Player, String> { Player::make(2, "", rate) }
+
+    fn make(kind: i64, path: str, rate: i64) -> Result<Player, String> {
+        let raw: Port<String> = Port::new(256);
+        let port: Port<Event> = Port::new(256);
+        let why = reason();
+        let handle = kaudio_new(kind, cstr_from(path), rate, &raw, buffer_ptr(why));
+        if ptr_is_null(handle as Ptr) { return Result::Err(text_of(why)); }
+        let to = port.clone();
+        async {
+            while let Maybe::Yes(text) = raw.receive() { to.send(event(text)); }
+            to.close();
+        };
+        Result::Ok(Player { handle: handle, port: port })
+    }
+
+    /// What happens, for `receive` or `inbox.send_later_all`. It ends with the player. All that this gives
+    /// is one queue for 256 events, so only one place should receive.
+    fn events(&self) -> Port<Event> { self.port.clone() }
+
+    /// Takes a file in place of all others, at its start, and gives its number. If the player plays, it is
+    /// heard at once.
+    fn open(&self, path: str) -> i64 { kaudio_add(&self.handle, cstr_from(path), true) }
+
+    /// Puts a file behind the others, and gives its number.
+    fn add(&self, path: str) -> i64 { kaudio_add(&self.handle, cstr_from(path), false) }
+
+    /// Goes to the next track, and is false if there is none.
+    fn skip(&self) -> bool { kaudio_skip(&self.handle) }
+
+    /// Takes away the tracks behind the one that is heard.
+    fn clear(&self) { kaudio_clear(&self.handle); }
+
+    /// Goes on. When all tracks have ended, it begins with those that were added since, or with the last one again.
+    fn play(&self) { kaudio_play(&self.handle, true); }
+
+    fn pause(&self) { kaudio_play(&self.handle, false); }
+
+    /// Whether it plays, or will as soon as it can. False once all tracks have ended.
+    fn is_playing(&self) -> bool { kaudio_state(&self.handle, 3) != 0 }
+
+    /// Goes to `ms` of the track, or to its end if that is before.
+    fn seek(&self, ms: i64) { kaudio_seek(&self.handle, ms); }
+
+    /// Where the track is, in milliseconds.
+    fn position(&self) -> i64 { kaudio_state(&self.handle, 0) }
+
+    /// How long the track is, in milliseconds: 0 until its file is open, which it is when it has started.
+    fn length(&self) -> i64 { kaudio_state(&self.handle, 1) }
+
+    /// The number of the track, or 0 if there is none.
+    fn track(&self) -> i64 { kaudio_state(&self.handle, 2) }
+
+    /// From 0.0 to 1.0, only for this player. That of the computer stays as it is.
+    fn set_volume(&self, volume: f64) {
+        assert(volume >= 0.0 && volume <= 1.0, "a volume is from 0.0 to 1.0");
+        kaudio_volume(&self.handle, volume);
+    }
+
+    /// How fast it plays, from 0.25 to 4.0. Voices and tones stay as high as they are.
+    fn set_rate(&self, rate: f64) {
+        assert(rate >= 0.25 && rate <= 4.0, "a rate is from 0.25 to 4.0");
+        kaudio_speed(&self.handle, rate);
+    }
+
+    /// The samples in a second of what `heard` and `render` give.
+    fn sample_rate(&self) -> i64 { kaudio_state(&self.handle, 4) }
+
+    /// The last `n` samples that were heard, both ears in one, from -1.0 to 1.0: up to 16,384 of them, and
+    /// silence while it does not play. The volume does not change them. `dsp::Spectrum` takes them as they are.
+    fn heard(&self, n: i64) -> Vec<f64> {
+        assert(n >= 0 && n <= 16384, "a player keeps the last 16384 samples");
+        let samples: Buffer<f64> = buffer_filled(n, 0.0);
+        kaudio_heard(&self.handle, buffer_ptr(samples), n, false);
+        Vec<f64> { buf: samples, len: n, cap: n }
+    }
+
+    /// The same with the ears apart, left and right in turns, so 2 * `n` numbers. What is opposite in both ears is
+    /// silence in `heard`, and not here.
+    fn heard_both(&self, n: i64) -> Vec<f64> {
+        assert(n >= 0 && n <= 16384, "a player keeps the last 16384 samples");
+        let samples: Buffer<f64> = buffer_filled(n * 2, 0.0);
+        kaudio_heard(&self.handle, buffer_ptr(samples), n, true);
+        Vec<f64> { buf: samples, len: n * 2, cap: n * 2 }
+    }
+
+    /// For a player `to_memory`: the next `frames` frames, each with a sample for the left ear and one for the right.
+    fn render(&self, frames: i64) -> Vec<f32> {
+        assert(frames >= 0 && frames <= 1000000000, "a number of frames");
+        let samples: Buffer<f32> = buffer_filled(frames * 2, 0.0 as f32);
+        let why = reason();
+        assert(kaudio_render(&self.handle, buffer_ptr(samples), frames, buffer_ptr(why)), text_of(why));
+        Vec<f32> { buf: samples, len: frames * 2, cap: frames * 2 }
+    }
+}
+
+/// What a sound file says of itself. A text is empty and a number 0 when it does not say it.
+struct Tags {
+    title: String,
+    artist: String,
+    album: String,
+    album_artist: String,
+    track: i64,
+    /// The number of the disc, for an album with several.
+    disc: i64,
+    /// In milliseconds.
+    length: i64,
+    /// The bytes of a picture, such as a JPEG, for `std::ui::picture`.
+    cover: String,
+}
+
+/// Reads the tags of a file: ID3, MP4, FLAC, Ogg, WAV, AIFF and CAF. It reads the whole file if that is how its length is
+/// found, so a window calls it in `std::task::on_thread`.
+fn tags(path: str) -> Result<Tags, String> {
+    Reader::open(path)?;
+    let why = reason();
+    let length = kaudio_length(cstr_from(path), buffer_ptr(why));
+    if length < 0 { return Result::Err(text_of(why)); }
+    let mut t = Read { path: str_from(path), size: file_size(path), texts: std::vec::new(6, str_from("")), cover: Vec::new(), is_front: false };
+    for i in 0..6 { t.texts.push(str_from("")); }
+    t.file();
+    Result::Ok(Tags {
+        title: t.texts[TITLE].clone(), artist: t.texts[ARTIST].clone(), album: t.texts[ALBUM].clone(), album_artist: t.texts[BAND].clone(),
+        track: number(t.texts[TRACK]), disc: number(t.texts[DISC]), length: length, cover: raw(&t.cover),
+    })
+}
+
+/// A `String` of any bytes: `std::str::from_bytes` takes only texts, and a port takes all that C sends.
+fn raw(bytes: &Vec<u8>) -> String {
+    let port: Port<String> = Port::new(1);
+    kaudio_text(&port, buffer_ptr(bytes.buf), bytes.len());
+    port.try_receive().unwrap_or(str_from(""))
+}
+
+/// The number that a text begins with, such as `3/12`.
+fn number(text: str) -> i64 {
+    let mut n = 0;
+    for i in 0..str_len(text) {
+        let c = str_byte(text, i) as i64 - 48;
+        if c < 0 || c > 9 || n > 100000000 { break; }
+        n = n * 10 + c;
+    }
+    n
+}
+
+const TITLE: i64 = 0;
+const ARTIST: i64 = 1;
+const ALBUM: i64 = 2;
+const BAND: i64 = 3;
+const TRACK: i64 = 4;
+const DISC: i64 = 5;
+const NOTHING: i64 = -1;
+
+/// The number of `key` in a list such as `TIT2 TPE1`.
+fn which(key: str, keys: str) -> i64 {
+    let all = keys.split(" ");
+    for i in 0..all.len() { if all[i] == key { return i; } }
+    NOTHING
+}
+
+/// `n` bytes at `at` as a number, the highest first.
+fn big(b: &Vec<u8>, at: i64, n: i64) -> i64 {
+    let mut x = 0;
+    for i in at..at + n { x = x * 256 + (if i >= 0 && i < b.len() { b[i] as i64 } else { 0 }); }
+    x
+}
+
+/// Eight bytes, or -1 when no file is as large as that.
+fn huge(b: &Vec<u8>, at: i64) -> i64 { if big(&b, at, 2) != 0 { NOTHING } else { big(&b, at + 2, 6) } }
+
+/// The same with the lowest first.
+fn little(b: &Vec<u8>, at: i64) -> i64 { big(&b, at + 3, 1) * 16777216 + big(&b, at + 2, 1) * 65536 + big(&b, at + 1, 1) * 256 + big(&b, at, 1) }
+
+/// Four bytes with seven bits each, as ID3 has them.
+fn seven(b: &Vec<u8>, at: i64) -> i64 { ((big(&b, at, 1) & 127) << 21) | ((big(&b, at + 1, 1) & 127) << 14) | ((big(&b, at + 2, 1) & 127) << 7) | (big(&b, at + 3, 1) & 127) }
+
+/// `n` bytes at `at` as a name: bytes of no letter are a `?`.
+fn name(b: &Vec<u8>, at: i64, n: i64) -> String {
+    let mut out: Vec<u8> = Vec::new();
+    for i in at..at + n {
+        let c = big(&b, i, 1);
+        out.push(if c >= 32 && c < 127 { c as u8 } else { 63 });
+    }
+    std::str::from_bytes(&out).unwrap()
+}
+
+fn slice(b: &Vec<u8>, from: i64, to: i64) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let end = if to < b.len() { to } else { b.len() };
+    let mut i = if from > 0 { from } else { 0 };
+    while i < end {
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+fn push_code(out: &mut Vec<u8>, c: i64) {
+    if c < 128 { out.push(c as u8); return; }
+    if c < 2048 { out.push((192 + c / 64) as u8); out.push((128 + c % 64) as u8); return; }
+    if c < 65536 { out.push((224 + c / 4096) as u8); }
+    else { out.push((240 + c / 262144) as u8); out.push((128 + c / 4096 % 64) as u8); out.push((128 + c / 64 % 64) as u8); out.push((128 + c % 64) as u8); return; }
+    out.push((128 + c / 64 % 64) as u8);
+    out.push((128 + c % 64) as u8);
+}
+
+/// A text in UTF-8, or in Latin-1 if it is none.
+fn plain(b: &Vec<u8>) -> String {
+    match std::str::from_bytes(&b) {
+        Maybe::Yes(s) => s,
+        Maybe::No => {
+            let mut out: Vec<u8> = Vec::new();
+            for c in b { push_code(&mut out, c as i64); }
+            std::str::from_bytes(&out).unwrap()
+        }
+    }
+}
+
+/// A text in UTF-16. It may say itself in which order its bytes are.
+fn wide(b: &Vec<u8>, is_big: bool) -> String {
+    let mut out: Vec<u8> = Vec::new();
+    let mut (order, i, high) = (is_big, 0, 0);
+    while i + 1 < b.len() {
+        let c = if order { big(&b, i, 2) } else { big(&b, i + 1, 1) * 256 + big(&b, i, 1) };
+        i += 2;
+        if c == 65534 { order = !order; continue; }
+        if c == 65279 { continue; }
+        if c >= 55296 && c < 56320 { high = c; continue; }
+        if c >= 56320 && c < 57344 {
+            if high != 0 { push_code(&mut out, 65536 + (high - 55296) * 1024 + c - 56320); }
+            high = 0;
+            continue;
+        }
+        push_code(&mut out, c);
+    }
+    std::str::from_bytes(&out).unwrap_or(str_from(""))
+}
+
+/// Base64, as the comments of Ogg have a picture.
+fn unpack(s: str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut (bits, n) = (0, 0);
+    for i in 0..str_len(s) {
+        let c = str_byte(s, i) as i64;
+        let v = if c >= 65 && c <= 90 { c - 65 } else if c >= 97 && c <= 122 { c - 71 } else if c >= 48 && c <= 57 { c + 4 } else if c == 43 { 62 } else if c == 47 { 63 } else { -1 };
+        if v < 0 { continue; }
+        bits = (bits * 64 + v) % 16777216;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push(((bits >> n) & 255) as u8);
+        }
+    }
+    out
+}
+
+/// A file while its tags are looked for. What comes first stays.
+struct Read { path: String, size: i64, texts: Vec<String>, cover: Vec<u8>, is_front: bool }
+
+impl Read {
+    /// Up to `n` bytes at `at`.
+    fn piece(&self, at: i64, n: i64) -> Vec<u8> {
+        if at < 0 || at >= self.size || n <= 0 { return Vec::new(); }
+        let most = if n < self.size - at { n } else { self.size - at };
+        slice(&file_read(self.path, at, most, "").bytes(), 0, most)
+    }
+
+    /// NUL is between several values, and may be at the end.
+    fn put(&mut self, what: i64, text: String) {
+        if what < 0 || self.texts[what] != "" { return; }
+        let mut all: Vec<String> = Vec::new();
+        for part in text.split("\0") { let s = part.trim(); if s != "" { all.push(s); } }
+        self.texts[what] = all.join(", ");
+    }
+
+    /// A picture of the front counts more than others.
+    fn put_cover(&mut self, bytes: Vec<u8>, kind: i64) {
+        if bytes.len() == 0 || self.is_front || (self.cover.len() > 0 && kind != 3) { return; }
+        self.cover = bytes;
+        self.is_front = kind == 3;
+    }
+
+    fn file(&mut self) {
+        let mut at = 0;
+        let mut head = self.piece(0, 16);
+        // ID3 comes before the sound, and not only in an MP3.
+        while name(&head, 0, 3) == "ID3" && at < self.size {
+            let n = 10 + seven(&head, 6);
+            let tag = self.piece(at, n);
+            self.id3(&tag);
+            at += n;
+            head = self.piece(at, 16);
+        }
+        let kind = name(&head, 0, 4);
+        if kind == "fLaC" { self.flac(at + 4); }
+        else if kind == "OggS" { self.ogg(at); }
+        else if kind == "RIFF" || kind == "RF64" { self.chunks(12, false); }
+        else if kind == "FORM" { self.chunks(12, true); }
+        else if kind == "caff" { self.caf(); }
+        else if name(&head, 4, 4) == "ftyp" { self.boxes(0, self.size, 0); }
+        else {
+            let last = self.piece(self.size - 128, 128);
+            if name(&last, 0, 3) == "TAG" {
+                self.put(TITLE, plain(&until_nul(&slice(&last, 3, 33))));
+                self.put(ARTIST, plain(&until_nul(&slice(&last, 33, 63))));
+                self.put(ALBUM, plain(&until_nul(&slice(&last, 63, 93))));
+                if last[125] == 0 && last[126] != 0 { self.put(TRACK, int_to_str(last[126] as i64)); }
+            }
+        }
+    }
+
+    fn id3(&mut self, tag: &Vec<u8>) {
+        let version = big(&tag, 3, 1);
+        let flags = big(&tag, 5, 1);
+        if version < 2 || version > 4 { return; }
+        let body = slice(&tag, 10, tag.len());
+        let b = if (flags & 128) != 0 && version < 4 { joined(&body) } else { body };
+        let mut at = if (flags & 64) == 0 || version == 2 { 0 } else if version == 4 { seven(&b, 0) } else { 4 + big(&b, 0, 4) };
+        let head = if version == 2 { 6 } else { 10 };
+        while at + head < b.len() && b[at] != 0 {
+            let key = name(&b, at, if version == 2 { 3 } else { 4 });
+            let n = if version == 2 { big(&b, at + 3, 3) } else if version == 3 { big(&b, at + 4, 4) } else { seven(&b, at + 4) };
+            let how = if version == 2 { 0 } else { big(&b, at + 9, 1) };
+            at += head;
+            if n <= 0 || n > b.len() - at { break; }
+            let is_closed = if version == 3 { (how & 192) != 0 } else { (how & 12) != 0 };
+            if !is_closed {
+                let mut frame = slice(&b, if version == 4 && (how & 1) != 0 { at + 4 } else { at }, at + n);
+                if version == 4 && (how & 2) != 0 { frame = joined(&frame); }
+                self.frame(key, &frame);
+            }
+            at += n;
+        }
+    }
+
+    fn frame(&mut self, key: String, b: &Vec<u8>) {
+        if b.len() < 2 { return; }
+        let what = which(key, if key.len() == 3 { "TT2 TP1 TAL TP2 TRK TPA" } else { "TIT2 TPE1 TALB TPE2 TRCK TPOS" });
+        if what >= 0 {
+            self.put(what, words(&slice(&b, 1, b.len()), b[0] as i64));
+            return;
+        }
+        if key != "APIC" && key != "PIC" { return; }
+        let mut at = 1;
+        if key == "PIC" { at = 4; } else { while at < b.len() && b[at] != 0 { at += 1; } at += 1; }
+        let kind = big(&b, at, 1);
+        at += 1;
+        // Behind a text about the picture, which ends with NUL as wide as its letters.
+        if b[0] == 1 || b[0] == 2 { while at + 1 < b.len() && big(&b, at, 2) != 0 { at += 2; } at += 2; }
+        else { while at < b.len() && b[at] != 0 { at += 1; } at += 1; }
+        self.put_cover(slice(&b, at, b.len()), kind);
+    }
+
+    fn flac(&mut self, from: i64) {
+        let mut at = from;
+        while at < self.size {
+            let head = self.piece(at, 4);
+            let n = big(&head, 1, 3);
+            let kind = big(&head, 0, 1);
+            if kind % 128 == 4 { let b = self.piece(at + 4, n); self.comments(&b, 0); }
+            if kind % 128 == 6 { let b = self.piece(at + 4, n); self.picture(&b); }
+            at += 4 + n;
+            if kind >= 128 { break; }
+        }
+    }
+
+    /// A picture as FLAC has it.
+    fn picture(&mut self, b: &Vec<u8>) {
+        let mut at = 8 + big(&b, 4, 4);
+        at += 4 + big(&b, at, 4) + 16;
+        let n = big(&b, at, 4);
+        self.put_cover(slice(&b, at + 4, at + 4 + n), big(&b, 0, 4));
+    }
+
+    /// Lines such as `TITLE=..`, as FLAC and Ogg have them.
+    fn comments(&mut self, b: &Vec<u8>, from: i64) {
+        let mut at = from + 4 + little(&b, from);
+        let count = little(&b, at);
+        at += 4;
+        for i in 0..count {
+            if at + 4 > b.len() { break; }
+            let n = little(&b, at);
+            let line = plain(&slice(&b, at + 4, at + 4 + n));
+            at += 4 + n;
+            let is = str_find(line, "=");
+            if is < 1 { continue; }
+            let key = str_slice(line, 0, is).to_upper();
+            let value = str_slice(line, is + 1, str_len(line));
+            if key == "METADATA_BLOCK_PICTURE" { self.picture(&unpack(value)); }
+            else if key == "ALBUM_ARTIST" || key == "ALBUM ARTIST" { self.put(BAND, value); }
+            else { self.put(which(key, "TITLE ARTIST ALBUM ALBUMARTIST TRACKNUMBER DISCNUMBER"), value); }
+        }
+    }
+
+    /// The second packet of a stream has the comments.
+    fn ogg(&mut self, from: i64) {
+        let mut at = from;
+        let mut packet: Vec<u8> = Vec::new();
+        let mut done = 0;
+        let mut stream = -1;
+        while at < self.size && packet.len() < 67108864 {
+            let head = self.piece(at, 27);
+            if name(&head, 0, 4) != "OggS" { return; }
+            let count = big(&head, 26, 1);
+            let sizes = self.piece(at + 27, count);
+            let mut n = 0;
+            for s in &sizes { n += s as i64; }
+            at += 27 + count;
+            if stream < 0 { stream = little(&head, 14); }
+            if stream == little(&head, 14) {
+                let data = self.piece(at, n);
+                let mut place = 0;
+                for s in &sizes {
+                    if done == 1 { for i in place..place + s as i64 { if i < data.len() { packet.push(data[i]); } } }
+                    place += s as i64;
+                    if s < 255 { done += 1; }
+                    if done == 2 { break; }
+                }
+            }
+            at += n;
+            if done == 2 { break; }
+        }
+        let kind = name(&packet, 0, 8);
+        if kind == "OpusTags" { self.comments(&packet, 8); }
+        else if name(&packet, 1, 6) == "vorbis" { self.comments(&packet, 7); }
+        else { self.comments(&packet, 4); }
+    }
+
+    /// The parts of a WAV or an AIFF file.
+    fn chunks(&mut self, from: i64, is_big: bool) {
+        let mut at = from;
+        while at + 8 <= self.size {
+            let head = self.piece(at, 12);
+            let key = name(&head, 0, 4);
+            let n = if is_big { big(&head, 4, 4) } else { little(&head, 4) };
+            if key.to_upper() == "ID3 " { let b = self.piece(at + 8, n); self.id3(&b); }
+            else if key == "LIST" && name(&head, 8, 4) == "INFO" { let b = self.piece(at + 12, n - 4); self.info(&b); }
+            else if key == "NAME" || key == "AUTH" { let b = self.piece(at + 8, n); self.put(which(key, "NAME AUTH"), plain(&b)); }
+            at += 8 + n + n % 2;
+        }
+    }
+
+    fn info(&mut self, b: &Vec<u8>) {
+        let mut at = 0;
+        while at + 8 < b.len() {
+            let n = little(&b, at + 4);
+            let what = which(name(&b, at, 4), "INAM IART IPRD ???? ITRK");
+            let more = if name(&b, at, 4) == "IPRT" { TRACK } else { what };
+            self.put(if more == BAND { NOTHING } else { more }, plain(&slice(&b, at + 8, at + 8 + n)));
+            at += 8 + n + n % 2;
+        }
+    }
+
+    fn caf(&mut self) {
+        let mut at = 8;
+        while at + 12 <= self.size {
+            let head = self.piece(at, 12);
+            let n = huge(&head, 4);
+            if name(&head, 0, 4) == "info" {
+                let b = self.piece(at + 16, n - 4);
+                let parts = plain(&b).split("\0");
+                let mut i = 0;
+                while i + 1 < parts.len() {
+                    let key = parts[i].to_lower();
+                    let what = if key == "track number" { TRACK } else { which(key, "title artist album album_artist track disc") };
+                    self.put(what, parts[i + 1].clone());
+                    i += 2;
+                }
+            }
+            // The sound can be last, and then need not say how long it is.
+            if n < 0 { break; }
+            at += 12 + n;
+        }
+    }
+
+    /// The boxes of an MP4: those with tags are in `moov`, `udta`, `meta` and `ilst`.
+    fn boxes(&mut self, from: i64, to: i64, depth: i64) {
+        let path = "moov udta meta ilst";
+        let mut at = from;
+        while at + 8 <= to {
+            let head = self.piece(at, 16);
+            let key = name(&head, 4, 4);
+            let mut n = big(&head, 0, 4);
+            let mut start = 8;
+            if n == 1 { n = huge(&head, 8); start = 16; }
+            if n == 0 { n = to - at; }
+            if n < start || n > to - at { break; }
+            if depth == 4 { self.item(name(&head, 4, 4), at + start, at + n); }
+            else if which(key, path) == depth { self.boxes(at + start + (if key == "meta" { 4 } else { 0 }), at + n, depth + 1); }
+            at += n;
+        }
+    }
+
+    fn item(&mut self, key: String, at: i64, to: i64) {
+        let what = which(key, "?nam ?ART ?alb aART trkn disk");
+        if what < 0 && key != "covr" { return; }
+        let b = self.piece(at, to - at);
+        if name(&b, 4, 4) != "data" { return; }
+        let end = big(&b, 0, 4);
+        if key == "covr" { self.put_cover(slice(&b, 16, end), 3); }
+        else if what == TRACK || what == DISC { let n = big(&b, 18, 2); if n > 0 { self.put(what, int_to_str(n)); } }
+        else { self.put(what, plain(&slice(&b, 16, end))); }
+    }
+}
+
+/// Up to the first NUL.
+fn until_nul(b: &Vec<u8>) -> Vec<u8> {
+    let mut n = 0;
+    while n < b.len() && b[n] != 0 { n += 1; }
+    slice(&b, 0, n)
+}
+
+/// A text of ID3, in one of its four ways.
+fn words(b: &Vec<u8>, how: i64) -> String { if how == 1 { wide(&b, false) } else if how == 2 { wide(&b, true) } else { plain(&b) } }
+
+/// ID3 can have a zero behind each 255, for players that know no tags.
+fn joined(b: &Vec<u8>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for i in 0..b.len() { if b[i] != 0 || i == 0 || b[i - 1] != 255 { out.push(b[i]); } }
+    out
+}

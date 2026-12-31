@@ -1,0 +1,19 @@
+[package]
+name = "audio"
+version = "0.1.1"
+description = "Plays sound files: a queue without gaps, seeking, speed, samples for a visualizer, and tags"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/krait"
+
+[link]
+flags = ["-O2"]
+sources = ["interop/player.c"]
+
+[link.macos]
+frameworks = ["AVFoundation", "CoreAudio", "Foundation"]
+sources = ["interop/macos.m"]
+flags = ["-fobjc-arc"]
+
+[link.linux]
+libs = ["m", "dl", "pthread"]
+sources = ["interop/linux.c"]
