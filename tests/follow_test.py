@@ -280,8 +280,12 @@ def ends(exe, tmp, is_watched):
     expect("watchers that end", "done", p.stdout.readline().strip())
 
     if MAC:
-        # The system keeps some threads for whatever queue comes next, and takes them away when it likes.
-        threads = subprocess.run(["ps", "-M", str(p.pid)], capture_output=True, text=True).stdout.count("\n") - 1
+        # The system keeps some threads for whatever queue comes next, more of them on a busy machine, and takes them away
+        # when it likes.
+        for _ in range(60):
+            threads = subprocess.run(["ps", "-M", str(p.pid)], capture_output=True, text=True).stdout.count("\n") - 1
+            if threads < 10: break
+            time.sleep(0.5)
         files = subprocess.run(["lsof", "-p", str(p.pid)], capture_output=True, text=True).stdout
         expect("threads and open files", (True, 0), (threads < 10, files.count("fsevents") + files.count(str(folder))))
     else:
