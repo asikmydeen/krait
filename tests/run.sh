@@ -1409,13 +1409,22 @@ case "$BIN" in /*) FULL="$BIN" ;; *) FULL="$PWD/$BIN" ;; esac
 # may draw on the CPU. `window TITLE PROGRAM PLAY [ARGUMENT]` plays PLAY.txt and compares what the
 # program says with PLAY_expected.txt, or on Linux with PLAY_expected.linux.txt if that is there.
 # It is a case of its own, or belongs to the open one if that has its title. The same for `seen`.
+# A step comes 30 ms after the one before. On a slow machine that can be too early, so after each one the play
+# also waits until the program has done it. Not where something always moves, where the test is about what
+# comes meanwhile, or where the play says itself when to wait for that.
+play_of() { # a play
+    case $1 in
+        controls/* | worker | newest | port) cat "$W/$1.txt" ;;
+        *) if grep -q '^settle' "$W/$1.txt"; then cat "$W/$1.txt"; else awk '{ print } $1 != "quit" { print "settle" }' "$W/$1.txt"; fi ;;
+    esac | sed "s#SHOT#$TMP/shot#" | tr '\n' ';'
+}
 window() {
     open_is "$1" || LANE=screen on "$1" || return 0
     windows_open || return 0
     local want="$W/$3_expected.txt"
     [ "$SYSTEM" = Linux ] && [ -f "${want%.txt}.linux.txt" ] && want="${want%.txt}.linux.txt"
     "$BIN" build "$W/$2.kr" -o "$TMP/window" --cc-flags "$(cc_flags_of "$W/$2.kr")" >"$TMP/note" 2>&1 &&
-        KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/shot#" "$W/$3.txt" | tr '\n' ';')" on_screen "$TMP/window" ${4:+"$4"} >"$TMP/said" 2>&1
+        KRAIT_UI_PLAY="$(play_of "$3")" on_screen "$TMP/window" ${4:+"$4"} >"$TMP/said" 2>&1
     sed "s#$TMP/##" "$TMP/said" | cmp -s - "$want" && return
     echo "FAIL ($1)"
     sed "s#$TMP/##" "$TMP/said" | diff "$want" - | head -12 | sed 's/^/    | /'
