@@ -2798,9 +2798,7 @@ impl<'a> FnCtx<'a> {
         // A `str` is an immutable borrowed view: it can only be used with
         // `&self` methods. A by-value `self` would try to own/free the view,
         // and `&mut self` would mutate a temporary instead of the source.
-        if !self.registry.draft {
-            self.methods.insert(e as *const Expr as usize, fn_name.clone());
-        }
+        self.methods.insert(e as *const Expr as usize, fn_name.clone());
         if bt == Type::Str {
             match sig.params.first() {
                 Some(Type::Ref(_, true)) => {
@@ -4481,6 +4479,15 @@ pub struct Draft {
     pub string_methods: HashMap<usize, &'static str>,
     /// Without `found` and `missing`: whether there are no errors.
     pub is_right: bool,
+    /// Every function was typed against exactly this final set of declarations.
+    fresh: bool,
+    /// Declarations and their errors, before per-function diagnostics.
+    tables: Option<(Checked, Vec<CheckError>)>,
+}
+
+pub struct LastRound {
+    tables: Option<(Checked, Vec<CheckError>)>,
+    types: Option<Vec<Typed>>,
 }
 
 impl Drafts {
@@ -4493,7 +4500,7 @@ impl Drafts {
         self.0.retain(|name, _| whole.decls.contains_key(name));
         let todo: Vec<&FnDecl> = functions(program).filter(|f| !self.0.contains_key(&f.name)).collect();
         let mut new = crate::cores::each(&todo, |f| typed(f, &whole));
-        let mut draft = Draft::default();
+        let mut draft = Draft { fresh: self.0.is_empty() && todo.len() == whole.decls.len(), ..Draft::default() };
         let mut literals = crate::mono::Inferred::new();
         for t in &mut new {
             draft.found.extend(t.infers.found.drain());
@@ -4515,9 +4522,12 @@ impl Drafts {
         }
         let all: Vec<&Typed> = functions(program).filter_map(|f| self.0.get(&f.name)).collect();
         draft.string_methods = all.iter().flat_map(|t| &t.infers.string_methods).map(|(k, m)| (*k, *m)).collect();
+        let declarations = errors.len();
         functions(program).for_each(|f| of_program(f, registry, &mut checked, &mut errors));
         between_threads(all.iter().copied(), program, &checked, &mut errors);
         draft.is_right = errors.is_empty() && functions(program).any(|f| f.name == "main") && all.iter().all(|t| t.errors.is_empty());
+        errors.truncate(declarations);
+        draft.tables = Some((checked, errors));
         draft
     }
 
@@ -4538,14 +4548,24 @@ impl Drafts {
         blame(self.0.iter().map(|(name, t)| (name.as_str(), t)), registry)
     }
 
-    /// What `apply_rewrites` has to change after the last round.
-    pub fn changes(self) -> Changes {
-        let mut changes = Changes { ops: HashMap::new(), rewrites: HashMap::new() };
-        for t in self.0.into_values().filter(|t| !t.unfinished) {
-            changes.ops.extend(t.ops);
-            changes.rewrites.extend(t.rewrites);
+    /// A rewrite can move expression addresses. Reuse types only on the untouched final
+    /// tree, when every function was checked against its current declarations in one round.
+    pub fn finish(mut self, program: &mut Program, last: Draft) -> LastRound {
+        // Rewrites touch expressions only. Types of declarations and constant values stay valid.
+        let tables = last.tables;
+        if last.is_right && self.0.values().any(|t| !t.unfinished && (!t.ops.is_empty() || !t.rewrites.is_empty())) {
+            let mut changes = Changes { ops: HashMap::new(), rewrites: HashMap::new() };
+            for t in self.0.into_values().filter(|t| !t.unfinished) {
+                changes.ops.extend(t.ops);
+                changes.rewrites.extend(t.rewrites);
+            }
+            apply_rewrites(program, &changes);
+            return LastRound { tables, types: None };
         }
-        changes
+        let types = if last.fresh && tables.is_some() {
+            functions(program).map(|f| self.0.remove(&f.name)).collect()
+        } else { None };
+        LastRound { tables, types }
     }
 }
 
@@ -4556,8 +4576,8 @@ fn blame<'t>(all: impl Iterator<Item = (&'t str, &'t Typed)>, registry: &crate::
 }
 
 /// Checks a program whose types are all there, and proves what it claims.
-pub fn check(program: &Program, registry: &crate::mono::TraitRegistry) -> Result<Checked, (Vec<CheckError>, crate::mono::Blame)> {
-    let (mut checked, mut errors) = tables(program, registry);
+pub fn check(program: &Program, registry: &crate::mono::TraitRegistry, last: LastRound) -> Result<Checked, (Vec<CheckError>, crate::mono::Blame)> {
+    let (mut checked, mut errors) = last.tables.unwrap_or_else(|| tables(program, registry));
     let whole = Whole::new(program, registry, &checked);
     let grounds = Grounds {
         logic: crate::logic::logic(&whole.decls, &checked.structs, &checked.enums),
@@ -4565,11 +4585,20 @@ pub fn check(program: &Program, registry: &crate::mono::TraitRegistry) -> Result
         has_solver: crate::range::has_solver(),
     };
     let fns: Vec<&FnDecl> = functions(program).collect();
-    let mut found = crate::cores::each(&fns, |f| {
-        let types = typed(f, &whole);
-        let proofs = if types.unfinished { Some(Judged::default()) } else { judged(f, &whole, &grounds, &types, false) };
-        (types, proofs)
-    });
+    let prove = |f: &FnDecl, t: &Typed| {
+        if t.unfinished { Some(Judged::default()) } else { judged(f, &whole, &grounds, t, false) }
+    };
+    let mut found = if let Some(types) = last.types {
+        let inputs: Vec<_> = fns.iter().zip(&types).collect();
+        let proofs = crate::cores::each(&inputs, |(f, t)| prove(f, t));
+        types.into_iter().zip(proofs).collect()
+    } else {
+        crate::cores::each(&fns, |f| {
+            let t = typed(f, &whole);
+            let proofs = prove(f, &t);
+            (t, proofs)
+        })
+    };
     let open: Vec<usize> = (0..fns.len()).filter(|i| found[*i].1.is_none()).collect();
     let asked = crate::cores::each_waiting(&open, |i| judged(fns[*i], &whole, &grounds, &found[*i].0, true));
     open.into_iter().zip(asked).for_each(|(i, proofs)| found[i].1 = proofs);
