@@ -372,6 +372,18 @@ in Chrome, and in `std::ui::test` in both backends, and `controls.py` looks at t
 - A finger that scrolls across a slider moves nothing in a window. In a page the browser puts the slider where the finger came down first.
 - Programs without one of them pay little, since `lower` in `src/ui.rs` leaves out of `std::ui` what is behind a switch that is off: `check` of `examples/ui/tasks` 1.85 to 1.89 s of CPU (middle of 5, on a busy machine), its page 77.6 to 78.6 kB with gzip.
 
+**Built.** `list` and CSS: `row_height` and `header`, `position: sticky`, files in a background, and `clip-path`. Each plays the same events with the same result in a window on macOS and Linux and in Chrome
+(`tests/ui/window/rows.kr`, `sticky.kr`, `surfaces/`).
+
+- More than the plan: a header stays at the top until the next one pushes it out, also in a page. `background-size`, `-position` and `-repeat` came with the files, for gradients too, so a pattern of dots is one shape.
+  `ellipse()` is there, shapes go over into each other in a transition, and the pointer does not find what is cut off.
+- `row_height` and `header` are asked for every row after each message, not only when the number of rows changes: nothing else shows that a height did. That is 1.8 ms for both and a million rows, and nothing while the list
+  scrolls. A list whose rows are all alike asks nothing.
+- Not there: `background-origin`, `-clip` and `-attachment`, addresses in `url()`, `clip-path` with `path()`, `shape()` or another box than that with the border. Each is an error where a program uses it.
+- As in Chrome: 3,000 of 3,000 trees with sticky boxes, 57,634 places in 1,500 shapes, and the pictures but for 1.1% of the pixels of backgrounds and 0.3% of those of shapes, all at edges.
+- Programs without any of it: `krait check` of `examples/ui/tasks` takes 7% more instructions than before, 16.8 for 15.7 billion, and its page is 1.7 kB larger with gzip. That is what is left when `leave_out` has taken out the rest:
+  where the rows of a `list` are, and more properties in the tables of styles.
+
 ### P7. The app and its system
 
 | Module | Functions |
