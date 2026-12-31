@@ -1,0 +1,280 @@
+light
+wait 200
+click 100 20
+key 6
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+click 20 50
+key 6 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 8
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 6 8
+key 8
+key 8 1
+key 8 1
+key 8 1
+key 8 1
+key 8 1
+key 0 8 c
+copied
+key 8
+type !
+key 4
+key 6 8
+key 8
+key 8 1
+key 8 1
+key 8 1
+key 8 1
+key 8 1
+key 9
+type !
+key 4
+key 7 8
+key 9 1
+key 9 1
+key 9 1
+key 9 1
+key 9 1
+key 9 1
+key 9 1
+key 0 8 c
+copied
+click 100 160
+key 6
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 f
+key 0 3 f
+key 0 3 f
+key 0 8 c
+copied
+key 0 2 f
+type !
+key 4
+key 0 3 b
+key 0 2 b
+type !
+key 4
+click 200 190
+key 6 8
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 f
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 0 2 b
+type !
+key 4
+key 6 8
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 7 8
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+key 9
+type !
+key 4
+quit

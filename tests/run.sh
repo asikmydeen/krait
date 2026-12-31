@@ -1517,6 +1517,7 @@ if [ "$windows" != no ]; then
     fi
     window "veto and save on application quit" quit quit
     window "visual selection in input and textarea" bidi bidi
+    window "way of the caret in both directions" walk walk
     seen "shaped caret and queued input" on_screen sh "$W/input.sh" "$TMP/window-input"
     # The menu bar, context menus, dropdowns and shortcuts. No menu is shown, only what would be in it.
     window "menus of a window" menu menu

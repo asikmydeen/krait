@@ -10,6 +10,7 @@
 #include "drop.c"
 #include "fonts.c"
 #include "told.c"
+#include "caret.c"
 #include "pango.c"
 #include "canvas.c"
 #include "desktop.c"

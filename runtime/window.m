@@ -1228,6 +1228,7 @@ static sys_bitmap sys_glyph(uint64_t font_number, uint32_t glyph, double scale, 
     NSData* charBytes;                    /* for edits: original byte offset at each UTF-16 index */
     NSMutableDictionary<NSNumber*, NSArray<NSData*>*>* stops;
     bool latinBytes;
+    int direction;                      /* of the paragraph: 1 from the left, -1 from the right, and 0 as long as nobody asked */
 }
 @end
 @implementation KWText
@@ -1238,6 +1239,7 @@ static NSMutableDictionary<NSString*, id>* kw_fonts;
 static NSMutableDictionary<NSData*, KWText*>* kw_texts;
 
 #include "window/fonts.c"
+#include "window/caret.c"
 
 static CTFontRef kw_font_of(kw_font f);
 /* What the system needs to know of a face, with its places on the axes. */
@@ -1405,8 +1407,8 @@ int64_t kw_above(void) { return kw_whole(kw_last ? kw_last->above : CTFontGetAsc
 int64_t kw_below(void) { return kw_whole(kw_last ? kw_last->below : CTFontGetDescent(kw_font_of(kw_now))); }
 
 
-/* Caret positions in one shaped line, sorted left to right. A byte can have two visual
-   positions at a bidi boundary; both hosts use the primary position, as they do when painting. */
+/* Caret positions in one shaped line, sorted left to right, for what is under the pointer. A byte can have two visual
+   positions at a bidi boundary; both hosts use the primary position, as they do when painting. The arrow keys go by `caret.c`. */
 typedef struct { int64_t x; size_t at; } kw_caret_stop;
 static int kw_by_x(const void* a, const void* b) {
     const kw_caret_stop *u = a, *v = b;
@@ -1479,6 +1481,9 @@ static NSArray<NSData*>* kw_line_stops(KWText* t, NSUInteger line) {
         if (*value == INT64_MIN) *value = x;
         else if (*value != x) *value = (int64_t)llround(CTLineGetOffsetForStringIndex(l, at, NULL) * 64);
     });
+    /* At the ends of the line there is only one edge to be had, and it can be the other one. */
+    positions[0] = (int64_t)llround(CTLineGetOffsetForStringIndex(l, range.location, NULL) * 64);
+    positions[range.length] = (int64_t)llround(CTLineGetOffsetForStringIndex(l, (CFIndex)end, NULL) * 64);
     NSMutableData* data = [NSMutableData new];
     for (NSUInteger c = first;;) {
         if (positions[c-first] == INT64_MIN) positions[c-first] = (int64_t)llround(CTLineGetOffsetForStringIndex(l, (CFIndex)c, NULL) * 64);
@@ -1500,7 +1505,25 @@ static int64_t kw_cursor_x(KWText* t, NSUInteger line, NSUInteger at) {
     }
     return (int64_t)llround(CTLineGetOffsetForStringIndex(l, (CFIndex)at, NULL) * 64);
 }
+/* Whether the paragraph is read from right to left: the first letter that has a direction says that, but for those in isolates. */
+static bool kw_is_back(KWText* t) {
+    if (!t->direction) {
+        static NSRegularExpression* first;
+        if (!first) first = [NSRegularExpression regularExpressionWithPattern:@"^(?:[\u2066-\u2068][^\u2069]*(?:\u2069|$)|[^\\p{Bidi_Class=L}\\p{Bidi_Class=R}\\p{Bidi_Class=AL}])*[\\p{Bidi_Class=R}\\p{Bidi_Class=AL}]" options:0 error:NULL];
+        NSUInteger n = t->text.length, i = 0;
+        while (i < n && [t->text characterAtIndex:i] < 0x590) i++;
+        t->direction = i < n && [first rangeOfFirstMatchInString:t->text options:0 range:NSMakeRange(0, n)].location != NSNotFound ? -1 : 1;
+    }
+    return t->direction < 0;
+}
 static NSUInteger kw_nearest(KWText* t, NSUInteger line, int64_t x) {
+    /* Beside the line is its start or its end, also where another place is at the same point. */
+    CTLineRef l = (__bridge CTLineRef)t->lines[line];
+    bool is_right = x > (int64_t)ceil(CTLineGetTypographicBounds(l, NULL, NULL, NULL) * 64);
+    if (is_right || x < 0) {
+        CFRange r = CTLineGetStringRange(l);
+        return (NSUInteger)(is_right == kw_is_back(t) ? r.location : r.location + r.length);
+    }
     NSData* data = kw_line_stops(t, line)[0];
     const kw_caret_stop* s = data.bytes;
     size_t n = data.length / sizeof *s, i = kw_stop_index(s, n, x, false);
@@ -1555,23 +1578,59 @@ int64_t kw_byte_in(const char* p, int64_t n, int64_t line, int64_t x, int64_t ro
 }
 bool kw_leans(void) { return kw_found_leans; }
 
-/* Returns -1 at the physical edge. The caller can cross to an adjacent displayed row. */
-int64_t kw_visual_step(const char* p, int64_t n, int64_t byte, int64_t by, int64_t room, int64_t line) {
+/* The way of the caret through a text with such lines. That of the last one is kept, since a key is often pressed again. */
+static void kw_find_way(KWText* t) {
+    static KWText* known;
+    if (t == known) return;
+    known = t;
+    NSString* s = t->text;
+    NSUInteger n = s.length, count = t->lines.count;
+    cr_begin(n, kw_is_back(t));
+    for (NSUInteger i = 0; i < count; i++) {
+        NSUInteger start = [t->starts[i] unsignedIntegerValue], next = [t->starts[i + 1] unsignedIntegerValue], end = start;
+        for (id each in (__bridge NSArray*)CTLineGetGlyphRuns((__bridge CTLineRef)t->lines[i])) {
+            CTRunRef run = (__bridge CTRunRef)each;
+            CFRange r = CTRunGetStringRange(run);
+            bool is_back = CTRunGetStatus(run) & kCTRunStatusRightToLeft;
+            NSUInteger from = (NSUInteger)r.location, stop = from + (NSUInteger)r.length;
+            end = MAX(end, stop);
+            /* What begins before the run belongs to that one. */
+            if (from > start && from < stop) { NSRange sign = [s rangeOfComposedCharacterSequenceAtIndex:from]; if (sign.location < from) from = NSMaxRange(sign); }
+            for (NSUInteger at = is_back ? stop : from; is_back ? at > from : at < stop;) {
+                unichar c = [s characterAtIndex:is_back ? at - 1 : at], other = is_back ? (at - 1 > from ? [s characterAtIndex:at - 2] : 0) : at + 1 < n ? [s characterAtIndex:at + 1] : 0;
+                bool is_single = c < 0x300 && other < 0x300 && c != '\r' && other != '\r';
+                NSRange sign = is_single ? NSMakeRange(is_back ? at - 1 : at, 1) : [s rangeOfComposedCharacterSequenceAtIndex:is_back ? at - 1 : at];
+                cr_add(sign.location, NSMaxRange(sign), is_back);
+                at = is_back ? sign.location : NSMaxRange(sign);
+            }
+        }
+        /* An end of line is in no run. */
+        if (end < next) {
+            size_t signs = cr.count - cr.first;
+            cr_add(end, next, cr.is_back);
+            if (cr.is_back && signs) { cr_sign last = cr.signs[cr.count - 1]; memmove(&cr.signs[cr.first + 1], &cr.signs[cr.first], signs * sizeof last); cr.signs[cr.first] = last; }
+        }
+        cr_line(start, next);
+    }
+    cr_end(n);
+}
+int64_t kw_visual_step(const char* p, int64_t n, int64_t byte, int64_t by, int64_t room) {
     @autoreleasepool {
         KWText* t = kw_text_of(p, n, kw_now, room);
-        if (line < 0 || (NSUInteger)line >= t->lines.count) return -1;
-        NSData* data = kw_line_stops(t, (NSUInteger)line)[0];
-        const kw_caret_stop* s = data.bytes;
-        size_t count = data.length / sizeof *s;
-        int64_t x = kw_cursor_x(t, (NSUInteger)line, kw_edit_char(t, byte));
-        size_t i = kw_stop_index(s, count, x, by > 0);
-        if (by < 0) {
-            if (!i) return -1;
-            i = kw_stop_index(s, count, s[i-1].x, false);
-        }
-        return i < count ? kw_edit_offsets(t)[s[i].at] : -1;
+        kw_find_way(t);
+        int64_t at = cr_step(kw_edit_char(t, byte), by);
+        return at < 0 ? at : kw_edit_offsets(t)[at];
     }
 }
+/* Where the caret goes when what is selected is left on one side: that of the start of the paragraph, or of its end. */
+int64_t kw_beside(const char* p, int64_t n, int64_t from, int64_t to, bool is_last, int64_t room) {
+    @autoreleasepool {
+        KWText* t = kw_text_of(p, n, kw_now, room);
+        kw_find_way(t);
+        return kw_edit_offsets(t)[cr_beside(kw_edit_char(t, from), kw_edit_char(t, to), is_last)];
+    }
+}
+bool kw_goes_back(const char* p, int64_t n) { @autoreleasepool { return kw_is_back(kw_text_of(p, n, kw_now, -1)); } }
 
 /* The end of the sign or word before (-1) or after (1) a place, which can be several characters. */
 int64_t kw_step(const char* p, int64_t n, int64_t byte, int64_t by, bool is_word) {

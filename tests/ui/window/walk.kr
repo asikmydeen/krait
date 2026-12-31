@@ -1,0 +1,34 @@
+// The keys to the left and to the right, and Control with B and F, in texts that go both ways and in several lines. After each step the play
+// types a `!` and takes it back, and this says before which byte that was. `input.c` compares longer ways with a text of the system.
+mod std;
+use std::ui::Ui;
+
+struct Fields { texts: std::vec::Vec<String> }
+enum Msg { Typed(i64, String) }
+
+fn update(m: &mut Fields, msg: Msg) {
+    match msg {
+        Msg::Typed(i, s) => {
+            let at = s.find("!");
+            if at >= 0 { println(["mixed", "wrapped", "hebrew", "lines"][i], at); }
+            m.texts[i] = s;
+        }
+    }
+}
+
+fn view(m: &Fields) -> Ui<Msg> {
+    ui {
+        column {
+            input(label = "mixed", value = m.texts[0], width = 240, height = 40, on_input = |s: String| -> Msg { Msg::Typed(0, s) })
+            textarea(label = "wrapped", value = m.texts[1], width = 42, height = 100, padding = 0, border_width = 0, font_size = 16, on_input = |s: String| -> Msg { Msg::Typed(1, s) })
+            input(label = "hebrew", value = m.texts[2], width = 240, height = 40, on_input = |s: String| -> Msg { Msg::Typed(2, s) })
+            textarea(label = "lines", value = m.texts[3], width = 240, height = 100, on_input = |s: String| -> Msg { Msg::Typed(3, s) })
+        }
+    }
+}
+
+fn main() {
+    let mut v = std::vec::Vec::new();
+    for s in ["aא", "אבגד הוזח טיכל", "אבגד", "aא\n\nאב גד"] { v.push(str_from(s)); }
+    std::ui::run("Walk", Fields { texts: v }, update, view);
+}

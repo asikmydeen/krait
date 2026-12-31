@@ -395,6 +395,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `std/ui/tiles.kr`, `src/ui/picture.rs` | `cargo test --release ui::`; `tests/pass/ui_backgrounds.kr`; `tests/ui/picture_compare.py backgrounds backgrounds-in-boxes`; `tests/ui/window/surfaces/`, and `tests/web/ui.py $K --only surfaces` |
 | `std/ui/clip.kr` | `tests/pass/ui_shapes.kr`; `tests/ui/css_compare.py --shapes`; `tests/ui/picture_compare.py shapes`; `tests/ui/window/surfaces/`, and `tests/web/ui.py $K --only surfaces` |
 | `std/ui/edit.kr` | `tests/pass/ui_edit.kr`, `ui_menu_icon.kr`; on a Mac `tests/ui/window/edit.kr`, and `select.kr` with `select_linux.txt` |
+| `runtime/window/caret.c`, `kw_visual_step` and `kw_caret_at` | `sh tests/ui/window/input.sh /tmp/input` and `tests/ui/window/walk.kr` on macOS and Linux |
 | `std/ui/select.kr` | `tests/pass/ui_select.kr`; on a Mac `tests/ui/window/select.kr`, and look at its pictures |
 | `runtime/window/{draw,planes,film}.c`, `metal.m`, `vulkan.c`, `shaders/` | `tests/ui/picture_compare.py` and `film_compare.py` (need Chrome); `tests/ui/window/graphics.kr` on macOS and Linux, whose pictures are the same; `KRAIT_UI_TIMES=1` before and after. The shaders are in `metal.m` and in `shaders/`, which `make.py` compiles |
 | `std/ui/web.kr`, `runtime/web_ui.{js,c}`, `runtime/web.css`, `src/web.rs`, `src/ui/page.rs` | with `WASI_SDK_PATH` and Chrome: `tests/web/ui.py $K`, and with `--measure` before and after; for CSS `tests/web/ui_classes.py $K --runs 600`. What a `window` of `window.kr` offers to `mod.kr` is in `web.kr` too |

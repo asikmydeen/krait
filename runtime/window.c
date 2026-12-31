@@ -19,8 +19,11 @@ extern void kw_clip_to(int64_t x, int64_t y, int64_t w, int64_t h), kw_unclip(vo
 extern void kw_with_font(int64_t size, int64_t weight, int64_t italic, int64_t family, int64_t spacing, int64_t white_space);
 extern int64_t kw_measure(const char* p, int64_t n, int64_t room), kw_narrow(void), kw_wide(void), kw_above(void), kw_below(void);
 extern int64_t kw_caret_at(const char* p, int64_t n, int64_t byte), kw_byte_at(const char* p, int64_t n, int64_t x), kw_step(const char* p, int64_t n, int64_t byte, int64_t by, bool is_word);
-extern int64_t kw_visual_step(const char* p, int64_t n, int64_t byte, int64_t by, int64_t room, int64_t line);
-static int64_t krait_win_visual_step(krait_str t, int64_t byte, int64_t by, int64_t room, int64_t line) { return kw_visual_step(t.ptr, t.len, byte, by, room, line); }
+extern int64_t kw_visual_step(const char* p, int64_t n, int64_t byte, int64_t by, int64_t room), kw_beside(const char* p, int64_t n, int64_t from, int64_t to, bool is_last, int64_t room);
+extern bool kw_goes_back(const char* p, int64_t n);
+static int64_t krait_win_visual_step(krait_str t, int64_t byte, int64_t by, int64_t room) { return kw_visual_step(t.ptr, t.len, byte, by, room); }
+static int64_t krait_win_beside(krait_str t, int64_t from, int64_t to, bool is_last, int64_t room) { return kw_beside(t.ptr, t.len, from, to, is_last, room); }
+static bool krait_win_goes_back(krait_str t) { return kw_goes_back(t.ptr, t.len); }
 extern void kw_text(const char* p, int64_t n, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t under, int64_t most, bool has_ellipsis);
 extern void kw_caret_is(int64_t x, int64_t y, int64_t w, int64_t h), kw_cursor(int64_t c), kw_copy(const char* p, int64_t n);
 extern bool kw_is_read(void), kw_leans(void);

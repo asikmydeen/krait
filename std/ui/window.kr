@@ -54,7 +54,9 @@ extern fn krait_win_fade(by: f64);
 extern fn krait_win_font(size: i64, weight: i64, italic: i64, family: i64, spacing: i64, white_space: i64);
 extern fn krait_win_caret_at(text: str, byte: i64) -> i64;
 extern fn krait_win_byte_at(text: str, x: i64) -> i64;
-extern fn krait_win_visual_step(text: str, byte: i64, by: i64, room: i64, line: i64) -> i64;
+extern fn krait_win_visual_step(text: str, byte: i64, by: i64, room: i64) -> i64;
+extern fn krait_win_beside(text: str, from: i64, to: i64, is_last: bool, room: i64) -> i64;
+extern fn krait_win_goes_back(text: str) -> bool;
 extern fn krait_win_step(text: str, byte: i64, by: i64, is_word: bool) -> i64;
 extern fn krait_win_text(text: str, x: i64, y: i64, w: i64, line_height: i64, color: i64, align: i64, under: i64, most: i64, has_ellipsis: bool);
 extern fn krait_win_caret_is(x: i64, y: i64, w: i64, h: i64);
@@ -1916,7 +1918,15 @@ impl<S, M> App<S, M> {
 
     /// The keys that work in every text on a Mac, with Control.
     fn edits_as_emacs(&mut self, text: String, all: String, has_shift: bool) -> bool {
-        let code = match text.to_lower() { "a" => 10, "e" => 11, "b" => 8, "f" => 9, "p" => 6, "n" => 7, "h" => 4, "d" => 5, _ => 0 };
+        let low = text.to_lower();
+        // To the next sign as the text is read, which in Hebrew is not the way of the arrow.
+        if low == "b" || low == "f" {
+            let is_back = low == "b";
+            self.pane.edit.go(if self.pane.edit.has_selection() && !has_shift { if is_back { self.pane.edit.from() } else { self.pane.edit.to() } } else { self.step(all, if is_back { -1 } else { 1 }, false) }, has_shift);
+            self.move_caret();
+            return true;
+        }
+        let code = match low { "a" => 10, "e" => 11, "p" => 6, "n" => 7, "h" => 4, "d" => 5, _ => 0 };
         if code > 0 { return self.edits(code, if has_shift { 1 } else { 0 }, str_from("")); }
         if text != "k" { return false; }
         // To the end of the paragraph, or that end itself.
@@ -1940,47 +1950,41 @@ impl<S, M> App<S, M> {
         start + krait_win_step(all.slice(start, end), at - start, by, is_word)
     }
 
-    /// Plain Left/Right follow the shaped line. Deletion still uses logical grapheme boundaries.
+    /// The arrows go from place to place as they are seen, `runtime/window/caret.c` has the way. Deletion goes by signs as they are read.
     fn go_sideways(&mut self, all: String, by: i64, extend: bool) {
-        let n = self.frame.focused;
-        self.set_font(n);
+        self.set_font(self.frame.focused);
         let caret = self.pane.edit.caret;
-        let anchor = self.pane.edit.anchor;
-        let area = self.is_area();
-        if caret != anchor && !extend {
-            let (c, cr) = self.place_of_byte(caret, self.pane.edit.leans);
-            let (a, ar) = self.place_of_byte(anchor, false);
-            let caret_first = cr < ar || cr == ar && c < a;
-            let use_caret = caret_first == (by < 0);
-            let leans = use_caret && self.pane.edit.leans;
-            self.pane.edit.go(if use_caret { caret } else { anchor }, false);
-            self.pane.edit.leans = leans;
-            return;
-        }
-        if !area {
-            let at = krait_win_visual_step(all, caret, by, -1, 0);
+        if self.pane.edit.has_selection() && !extend { self.pane.edit.go(self.beside_selection(all, by), false); return; }
+        if !self.is_area() {
+            let at = krait_win_visual_step(all, caret, by, -1);
             if at >= 0 { self.pane.edit.go(at, extend); }
             return;
         }
-        let i = self.frame.paper_of(n);
+        let i = self.frame.paper_of(self.frame.focused);
         let p = self.frame.papers[i].at(caret);
         let base = self.frame.papers[i].starts[p];
-        let part = all.slice(base, self.frame.papers[i].end(p));
-        let (_, row) = self.place_of_byte(caret, self.pane.edit.leans);
-        let line = row - self.frame.papers[i].rows[p];
-        let room = self.frame.papers[i].room;
-        let at = krait_win_visual_step(part, caret - base, by, room, line);
+        let at = krait_win_visual_step(all.slice(base, self.frame.papers[i].end(p)), caret - base, by, self.frame.papers[i].room);
         if at >= 0 {
-            let _x = krait_win_place_in(part, at, room, false);
-            let leans = krait_win_place_line() > line;
             self.pane.edit.go(base + at, extend);
-            self.pane.edit.leans = leans;
-        } else if row + by >= 0 && row + by < self.frame.papers[i].lines() {
-            let next = self.byte_in(row + by, if by < 0 { 1000000000 } else { -1 });
-            let leans = self.pane.edit.leans;
-            self.pane.edit.go(next, extend);
-            self.pane.edit.leans = leans;
+        } else if at == -1 && p > 0 {
+            self.pane.edit.go(self.frame.papers[i].end(p - 1), extend);
+        } else if at == -2 && p + 1 < self.frame.papers[i].count() {
+            self.pane.edit.go(self.frame.papers[i].starts[p + 1], extend);
         }
+    }
+
+    /// The place on the left or on the right of what is selected. Of several paragraphs the first one says on which side the text goes on.
+    fn beside_selection(&self, all: str, by: i64) -> i64 {
+        let from = self.pane.edit.from();
+        let to = self.pane.edit.to();
+        if !self.is_area() { return krait_win_beside(all, from, to, by > 0 != krait_win_goes_back(all), -1); }
+        let i = self.frame.paper_of(self.frame.focused);
+        let a = self.frame.papers[i].at(from);
+        let is_last = by > 0 != krait_win_goes_back(all.slice(self.frame.papers[i].starts[a], self.frame.papers[i].end(a)));
+        let p = if is_last { self.frame.papers[i].at(to) } else { a };
+        let base = self.frame.papers[i].starts[p];
+        let end = self.frame.papers[i].end(p);
+        base + krait_win_beside(all.slice(base, end), max(from, base) - base, min(to, end) - base, is_last, self.frame.papers[i].room)
     }
 
     /// Where the caret is in a `textarea`: how far from the left, and in which line.

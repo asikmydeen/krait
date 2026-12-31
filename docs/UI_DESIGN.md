@@ -633,7 +633,9 @@ keeps it in its cache. Nothing of a browser is in there.
   there is a reader. Wayland shows a key only to the window, so the window asks the reader first about each key, while one listens: `Insert+t` says the time and types nothing. A reader that hangs
   delays each key by up to a second, and none is lost.
 - **Texts that are typed** are in `std/ui/edit.kr`: the caret, what is selected, and what can be undone, which is a change for each word. A `textarea` is measured
-  paragraph by paragraph, so after a letter only one of them is measured again. Left and Right use the grapheme positions of the shaped line, including Hebrew and mixed text. Backspace and Delete remove a logical grapheme. The Mac keeps byte offsets and line caret positions for the last editing layout. Nothing blinks or redraws while the window has no focus.
+  paragraph by paragraph, so after a letter only one of them is measured again. Backspace and Delete remove a logical grapheme, and Control with F and B on a Mac go by those too.
+  Left and Right go from place to place as one sees them, also over the end of a line, which in Hebrew goes on to the left. Where the direction changes two places can be at the same point, so `runtime/window/caret.c` does not go by points: it has a list of all
+  places of the paragraph, each once, in the order of AppKit. `tests/ui/window/input.c` compares whole ways with an `NSTextView`. That list, and on the Mac the byte offsets and caret positions, are kept for the text of the last key. Nothing blinks or redraws while the window has no focus.
 - **Menus** are those of the system, so keys, search by letters and VoiceOver work in them as everywhere. `menu`, `item` and `separator` are nodes of the `Frame` as other elements
   are, but without a box (`std/ui/menu.kr`). The menu bar is made anew when something in it changed, a context menu and a dropdown when they open. A choice is a click
   on the item, for which the view is asked as for a button. Lines at the start or the end of a menu, or next to each other, are left out, so an `if` around a group needs no more. A `select` is laid out as a

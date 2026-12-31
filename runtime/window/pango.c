@@ -592,12 +592,15 @@ enum { PG_MOST_TEXTS = 25000, PG_MOST_BYTES = 32 << 20 };
 typedef struct { pg_text** at; size_t room, count, bytes; } pg_half;
 static pg_half pg_halves[2];
 static pg_text* pg_last;
+static const pg_text* pg_path_of;        /* whose way `caret.c` has, in lines of this room */
+static int64_t pg_path_room;
 
 static void pg_forget(pg_half* h) {
     for (size_t i = 0; i < h->room; i++) while (h->at[i]) {
         pg_text* t = h->at[i];
         h->at[i] = t->next;
         if (t == pg_last) pg_last = NULL;
+        if (t == pg_path_of) pg_path_of = NULL;
         pg_lines* all[] = { &t->plain, &t->others[0], &t->others[1] };
         for (int k = 0; k < 3; k++) if (all[k]->list != &all[k]->one) free(all[k]->list);
         free(t);
@@ -775,6 +778,15 @@ static int64_t pg_x_of(const pg_text* t, size_t at) {
     return end->level & 1 ? end->x : end->x + end->wide;
 }
 
+/* The same for a caret, which stays with the sign before it where the direction changes, as on the Mac: so it is where one has just typed. */
+static int64_t pg_caret_x(const pg_text* t, size_t at) {
+    for (size_t i = 0; i < pg_piece_count; i++) {
+        const pg_piece* p = &pg_pieces[i];
+        if (t->clusters[p->end].at == at && p->end > p->first) return p->level & 1 ? p->x : p->x + p->wide;
+    }
+    return pg_x_of(t, at);
+}
+
 /* The nearest place where a caret can be. Outside of the pieces it is `start` or `end`. */
 static size_t pg_at_x(const pg_text* t, int64_t x, size_t start, size_t end, int base) {
     if (!pg_piece_count) return start;
@@ -799,7 +811,7 @@ static size_t pg_at_x(const pg_text* t, int64_t x, size_t start, size_t end, int
     /* Where two directions meet, two places have a side there, but a caret is shown there for only one of them. */
     int64_t side = way + wide * nearest / signs;
     side = is_back ? p->x + p->wide - side : p->x + side;
-    if (pg_x_of(t, at) == side) return at;
+    if (pg_caret_x(t, at) == side) return at;
     for (size_t k = 0; k < pg_piece_count; k++) for (int is_right = 0; is_right < 2; is_right++) {
         const pg_piece* q = &pg_pieces[k];
         if ((is_right ? q->x + q->wide : q->x) != side) continue;
@@ -807,7 +819,7 @@ static size_t pg_at_x(const pg_text* t, int64_t x, size_t start, size_t end, int
         bool is_first = is_right == (q->level & 1);
         for (uint32_t c = is_first ? q->first : q->end;; c = is_first ? c + 1 : c - 1) {
             size_t other = t->clusters[c].at;
-            if (t->flags[other] & PG_SIGN && pg_x_of(t, other) == side) return other;
+            if (t->flags[other] & PG_SIGN && pg_caret_x(t, other) == side) return other;
             if (c == (is_first ? q->end : q->first) || t->clusters[is_first ? c : c - 1].width) break;
         }
     }
@@ -823,7 +835,7 @@ static size_t pg_start_of(const pg_text* t, const pg_lines* l, size_t i) { retur
 static int64_t pg_caret(const pg_text* t, const pg_lines* lines, size_t i, size_t at) {
     pg_lay_line(t, &lines->list[i]);
     while (at > 0 && !(t->flags[at] & PG_SIGN)) at--;
-    int64_t x = pg_to_64(pg_x_of(t, at));
+    int64_t x = pg_to_64(pg_caret_x(t, at));
     return x > 0 ? x : 0;
 }
 int64_t kw_caret_at(const char* p, int64_t n, int64_t byte) {
@@ -870,37 +882,56 @@ int64_t kw_byte_in(const char* p, int64_t n, int64_t line, int64_t x, int64_t ro
 }
 bool kw_leans(void) { return pg_found_leans; }
 
-/* Build stops from the positioned clusters, in the same coordinates as pg_caret. The next
-   logical cluster owns its leading edge where two runs meet. */
-int64_t kw_visual_step(const char* p, int64_t n, int64_t byte, int64_t by, int64_t room, int64_t line) {
-    pg_text* t = pg_text_of(p, n);
-    const pg_lines* lines = pg_lines_of(t, room);
-    if (line < 0 || (size_t)line >= lines->count) return -1;
-    const pg_line* l = &lines->list[line];
-    pg_lay_line(t, l);
-    int64_t x = pg_to_64(pg_x_of(t, pg_place_of(t, byte))), best = by < 0 ? INT64_MIN : INT64_MAX;
-    size_t chosen = SIZE_MAX;
-    for (size_t j = 0; j < pg_piece_count; j++) {
-        const pg_piece* piece = &pg_pieces[j];
-        bool rtl = piece->level & 1;
-        int64_t start = piece->x + (rtl ? piece->wide : 0);
-        for (uint32_t k = piece->first; k < piece->end; k++) {
-            uint32_t a = t->clusters[k].at, b = t->clusters[k+1].at;
-            int64_t width = t->flags[a] & PG_TAB ? piece->wide : t->clusters[k].width;
-            int signs = pg_signs_in(t, k), seen = 0;
-            for (uint32_t at = a; at <= b; at++) {
-                if (at == b && k+1 != l->end) break;
-                if (!(t->flags[at] & PG_SIGN)) continue;
-                int64_t offset = at == b ? width : width * (at == a ? 0 : ++seen) / signs;
-                int64_t pos = pg_to_64(start + (rtl ? -offset : offset));
-                if ((by < 0 ? pos < x && pos >= best : pos > x && pos <= best) && (pos != best || at < chosen)) {
-                    chosen = at; best = pos;
+/* The way of the caret through a text with such lines. That of the last one is kept, since a key is often pressed again. */
+static void pg_find_way(const pg_text* t, const pg_lines* lines) {
+    if (t == pg_path_of && lines->room == pg_path_room) return;
+    pg_path_of = t;
+    pg_path_room = lines->room;
+    cr_begin(t->length, lines->count && lines->list[0].base & 1);
+    for (size_t i = 0; i < lines->count; i++) {
+        const pg_line* l = &lines->list[i];
+        size_t start = t->clusters[l->first].at, next = i + 1 < lines->count ? t->clusters[lines->list[i + 1].first].at : t->length, end = t->clusters[l->end].at;
+        pg_lay_line(t, l);
+        /* An end of line is in no piece. It is behind all that is read. */
+        if (end < next && cr.is_back) cr_add(end, next, true);
+        for (size_t k = 0; k < pg_piece_count; k++) {
+            bool is_back = pg_pieces[k].level & 1;
+            size_t from = t->clusters[pg_pieces[k].first].at, stop = t->clusters[pg_pieces[k].end].at;
+            for (size_t at = is_back ? stop : from; is_back ? at > from : at < stop;) {
+                size_t other = at;
+                if (is_back) {
+                    do at--; while (at > from && !(t->flags[at] & PG_SIGN));
+                    /* The end of a sign that begins in another piece. */
+                    if (!(t->flags[at] & PG_SIGN)) break;
+                    while (other < t->length && !(t->flags[other] & PG_SIGN)) other++;
+                    cr_add(at, other, true);
+                } else {
+                    do other++; while (other < t->length && !(t->flags[other] & PG_SIGN));
+                    if (t->flags[at] & PG_SIGN) cr_add(at, other, false);
+                    at = other;
                 }
             }
-            start += rtl ? -width : width;
         }
+        if (end < next && !cr.is_back) cr_add(end, next, false);
+        cr_line(start, next);
     }
-    return chosen == SIZE_MAX ? -1 : pg_byte_of(t, chosen);
+    cr_end(t->length);
+}
+int64_t kw_visual_step(const char* p, int64_t n, int64_t byte, int64_t by, int64_t room) {
+    pg_text* t = pg_text_of(p, n);
+    pg_find_way(t, pg_lines_of(t, room));
+    int64_t at = cr_step(pg_place_of(t, byte), by);
+    return at < 0 ? at : pg_byte_of(t, (size_t)at);
+}
+/* Where the caret goes when what is selected is left on one side: that of the start of the paragraph, or of its end. */
+int64_t kw_beside(const char* p, int64_t n, int64_t from, int64_t to, bool is_last, int64_t room) {
+    pg_text* t = pg_text_of(p, n);
+    pg_find_way(t, pg_lines_of(t, room));
+    return pg_byte_of(t, cr_beside(pg_place_of(t, from), pg_place_of(t, to), is_last));
+}
+bool kw_goes_back(const char* p, int64_t n) {
+    const pg_text* t = pg_text_of(p, n);
+    return t->plain.count && t->plain.list[0].base & 1;
 }
 
 /* The end of the sign or word before (-1) or after (1) a place, which can be several characters. */
