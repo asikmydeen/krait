@@ -15,6 +15,21 @@ fn first(all: &Vec<Shape>) -> i64
 
 fn make(n: i64) -> Shape { if n > 1 { Shape::Dot(Point { x: n, name: str_from("made") }) } else { Shape::Line(n, 9) } }
 
+enum Id { Of(i64, String) }
+struct Two { id: Id, at: i64 }
+
+// The same in a `let`: numbers are copied, so `t` can change behind it.
+fn let_lent(t: Two) -> i64 {
+    let mut t = t;
+    let Two { at, .. } = &t;
+    t.at = at + 1;
+    let Two { id: Id::Of(n, name), at: now } = &t;
+    println(name, n, at, now);
+    let Id::Of(_, again) = &t.id;
+    println(again, t.at);
+    now
+}
+
 fn main() {
     let mut s = Shape::Dot(Point { x: 3, name: str_from("a") });
     match &s {
@@ -52,4 +67,5 @@ fn main() {
     match &rows[0].shape { Shape::Dot(p) => println(p.name, rows[0].at), _ => {} }
     rows[0].at = 5;
     println(rows[0].at);
+    println(let_lent(Two { id: Id::Of(4, str_from("four")), at: 8 }));
 }

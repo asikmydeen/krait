@@ -3107,7 +3107,7 @@ impl<'a> FnCtx<'a> {
                 let pattern = crate::ast::let_pattern(name, init).filter(|(_, arm)| arm.body.stmts.is_empty());
                 let init = pattern.map_or(init, |(e, _)| e);
                 if let (None, Some(_), ExprKind::Value(b)) = (pattern, crate::ast::let_pattern(name, init), &init.kind) {
-                    self.certain = b.stmts.first().map_or(0, |s| s as *const Stmt as usize);
+                    self.certain = b.stmts.last().map_or(0, |s| s as *const Stmt as usize);
                 }
                 if name == foreign::LOOP {
                     self.looped = init as *const Expr as usize;

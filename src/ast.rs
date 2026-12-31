@@ -416,7 +416,8 @@ pub const LET: &str = "__let_";
 pub fn let_pattern<'e>(name: &str, init: &'e Expr) -> Option<(&'e Expr, &'e MatchArm)> {
     let ExprKind::Value(b) = &init.kind else { return None };
     match b.stmts.as_slice() {
-        [Stmt { kind: StmtKind::Match { scrutinee, arms }, .. }] if name.starts_with(LET) && arms.len() == 1 => Some((scrutinee, &arms[0])),
+        // `sugar.rs` may have put the name of a borrow before it.
+        [.., Stmt { kind: StmtKind::Match { scrutinee, arms }, .. }] if name.starts_with(LET) && arms.len() == 1 => Some((scrutinee, &arms[0])),
         _ => None,
     }
 }

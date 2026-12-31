@@ -123,7 +123,12 @@ impl Sugar<'_> {
         }
         match &mut s.kind {
             StmtKind::Let { name, init, .. } => {
-                self.expr(init);
+                // `let P { x, .. } = &p;` lends `p` to all that follows, not to a `match`.
+                let is_plain = crate::ast::let_pattern(name, init).is_some_and(|(_, arm)| arm.body.stmts.is_empty());
+                match &mut init.kind {
+                    ExprKind::Value(b) if is_plain => b.stmts.iter_mut().for_each(|s| self.stmt(s)),
+                    _ => self.expr(init),
+                }
                 // `let _ = e;` names nothing, so there may be several.
                 if name == "_" {
                     self.unnamed += 1;
