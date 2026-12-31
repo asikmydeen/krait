@@ -13,6 +13,9 @@ const WINDOW: i64 = 32768;
 
 const PIECE: i64 = 1048576;
 
+// A final match chunk can write up to COPY_BYTES - 1 spare bytes past the logical end.
+const COPY_BYTES: i64 = 16;
+
 // Codes of up to this many bits are looked up at once.
 const FAST: i64 = 10;
 
@@ -196,6 +199,29 @@ fn numbers(text: str, n: i64) -> Buffer<i64> {
 
 struct Tables { length: Buffer<i64>, length_bits: Buffer<i64>, distance: Buffer<i64>, distance_bits: Buffer<i64> }
 
+/// Short distances read bytes as they are produced. With a full chunk of history,
+/// each chunk is already present before it is copied. Only bytes before end count
+/// as output. The caller overwrites or discards the spare bytes of the final chunk.
+fn copy_match(out: &Buffer<u8>, at: i64, end: i64, distance: i64)
+    requires { 0 < distance && distance <= at && at <= end && end <= buffer_len(out) - (COPY_BYTES - 1) }
+{
+    if distance < COPY_BYTES {
+        for i in at..end {
+            buffer_set(out, i, buffer_get(out, i - distance));
+        }
+    } else {
+        let mut i = at;
+        while i < end
+            invariant { at <= i && i <= end + (COPY_BYTES - 1) }
+        {
+            let mut chunk = [0 as u8; 16];
+            for j in 0..len(chunk) { chunk[j] = buffer_get(out, i - distance + j); }
+            for j in 0..len(chunk) { buffer_set(out, i + j, chunk[j]); }
+            i += len(chunk);
+        }
+    }
+}
+
 /// One block of literals and copies.
 fn packed_block(input: &mut Input, output: &mut Output, literals: &Code, distances: &Code, t: &Tables) -> Result<(), String> {
     let out = output.data;
@@ -239,13 +265,15 @@ fn packed_block(input: &mut Input, output: &mut Output, literals: &Code, distanc
             let distance = buffer_get(t.distance, entry >> 4) + (input.bits & ((1 << far) - 1));
             input.bits = input.bits >> far;
             input.count -= (entry & 15) + far;
-            if entry == 0 || length == 0 || distance == 0 || distance > at || input.is_past_end() {
+            if entry == 0 || length <= 0 || distance <= 0 || distance > at || input.is_past_end() {
                 return Result::Err(str_from("bad or missing data"));
             }
-            for i in at..at + length {
-                buffer_set(out, i, buffer_get(out, i - distance));
+            let end = at + length;
+            if end > buffer_len(out) - (COPY_BYTES - 1) {
+                return Result::Err(str_from("bad or missing data"));
             }
-            at += length;
+            copy_match(&out, at, end, distance);
+            at = end;
         }
     }
     Result::Ok(())
@@ -402,7 +430,7 @@ fn main() -> Result<(), String> {
         got += n;
     }
     let mut input = Input { data: data, size: size, at: 0, bits: 0, count: 0 };
-    let mut output = Output { data: buffer_filled(WINDOW + PIECE + 258, 0), at: 0, from: 0, total: 0, sum: 0, table: crc_table() };
+    let mut output = Output { data: buffer_filled(WINDOW + PIECE + 258 + (COPY_BYTES - 1), 0), at: 0, from: 0, total: 0, sum: 0, table: crc_table() };
     let mut more = true;
     while more {
         member(&mut input, &mut output)?;

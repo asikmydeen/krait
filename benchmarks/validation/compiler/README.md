@@ -49,3 +49,48 @@ python3 -B project_check.py --baseline "$OLD_KRAIT" --candidate "$NEW_KRAIT" \
 On the shared Apple M5 Pro, the medians were 155.36 ms before and 149.34 ms
 after. The median paired saving was 10.00 ms. Both binaries reported 67 proved,
 nine unproved and 23 assumed contract entries. [Application samples](dispatch-check.json)
+
+## First rejection and repair in Krait
+
+Compare two Krait builds on a signature edit with fresh CLI processes. The
+default mixed fixture extends the graph above with a second caller in another
+file, a generic identity function and a statically checked precondition. A
+changed parameter must diagnose both callers. A subsequent edit breaks the
+precondition. Repairing the signature must leave exactly the contract error,
+and the last repair must restore the original contract counts. The scalar
+fixture keeps the graph used in the Blood comparison.
+
+```sh
+python3 -B signature_check.py --baseline "$OLD_KRAIT" --candidate "$NEW_KRAIT" \
+  --scenario mixed --groups 32 --leaves 64 --pairs 9
+```
+
+Both compilers visit the same files with separate stores, in alternating
+order. Each pair starts with empty stores. An untimed baseline process with
+a new store checks each state independently. The runner verifies the expected
+diagnostics and compares the complete JSON output, stderr and exit status to
+that cold result. The report omits one warmup pair, includes each sample in
+milliseconds and distinguishes the first rejection from a repeat of the same
+invalid source. For the original scalar graph, use `--scenario scalar`.
+
+Use `--scenario commonmark` to exercise the renderer in `examples/commonmark`.
+The driver copies its Krait sources before each pair, changes the parameter of
+`text::ascii_punct` from an integer to a Boolean, then restores it. Six calls
+in three files must fail in the same order and at the same locations as a
+fresh baseline check. A repair must restore the original successful report.
+
+A checker build based on `d8f5caa` retained the final round's declarations.
+It also retained expression types when every function had just been typed
+against those declarations and no expression had since been rewritten. Each
+check still derived its proofs. These measurements used the commands above
+on a shared 18-core Apple M5 Pro, macOS 27.3, with nine measured pairs per
+scenario and the default compiler thread count. Times are milliseconds.
+
+| First rejection | Baseline median | Candidate median | Median paired saving |
+|---|---:|---:|---:|
+| [2,082 scalar functions](signature-scalar-macos-arm64.json) | 46.199 | 43.330 | 1.072 |
+| [2,085 functions with generics and a contract](signature-mixed-macos-arm64.json) | 39.776 | 38.260 | 1.516 |
+| [CommonMark application](signature-commonmark-macos-arm64.json) | 59.227 | 59.892 | −1.386 |
+
+The two generated graphs improved on this host. CommonMark's first rejection
+took longer. The JSON files include the repair timings and every paired sample.

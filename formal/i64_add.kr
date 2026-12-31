@@ -1,0 +1,16 @@
+fn bounded(left: i64, right: i64) -> i64
+    requires { left >= -9223372036854775807 }
+    requires { left <= 9223372036854775806 }
+    requires { right >= -1 }
+    requires { right <= 1 }
+{
+    left + right
+}
+
+fn open(left: i64, right: i64) -> i64 { left + right }
+
+fn main() {
+    let a = str_parse_int(arg(1));
+    let b = str_parse_int(arg(2));
+    if arg_count() == 4 { println(open(a, b)); } else { println(bounded(a, b)); }
+}

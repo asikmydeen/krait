@@ -1,0 +1,572 @@
+{
+  "host": "Apple M5 Pro, macOS 27.3 arm64",
+  "seed": 3082,
+  "load_before": [
+    9.3212890625,
+    9.70068359375,
+    8.166015625
+  ],
+  "load_after": [
+    9.3212890625,
+    9.70068359375,
+    8.166015625
+  ],
+  "commands": {
+    "Krait": [
+      "/private/tmp/krait-action-mark.3WubzJFi/after",
+      "--commonmark",
+      "--unsafe-html"
+    ],
+    "Blood": [
+      "/private/tmp/krait050-comparison.bDa5UbIn/commonmark/bmd",
+      "--commonmark",
+      "--unsafe-html"
+    ],
+    "cmark": [
+      "/private/tmp/krait-mark-current.fYj5EG/reference-build/src/cmark",
+      "--unsafe"
+    ]
+  },
+  "hashes": {
+    "Krait": "74c4a7e071e6191b79f069ec3b237b579eb097b773961dea27af4772c26a4ae4",
+    "Blood": "28c5e4ba68139017f017e4ff76a573d6e029fa572764fdbfb9929c83b78163b9",
+    "cmark": "df38888857b3e43d931f9e268053c69d3bdb7c7502021647ef935ac3bd986bce"
+  },
+  "input_bytes": 3280430,
+  "input_sha256": "cd9c1113e1139b0654316a456bd0189c9e9e0923bdbcc96bda3d73dd4262747a",
+  "output_bytes": 3655136,
+  "output_sha256": "ebe2ba436364d76f350ceb0047126542e91923657730d5f9931cb525189a17c1",
+  "warmups": 3,
+  "orders": [
+    [
+      "Krait",
+      "cmark",
+      "Blood"
+    ],
+    [
+      "Blood",
+      "Krait",
+      "cmark"
+    ],
+    [
+      "Blood",
+      "cmark",
+      "Krait"
+    ],
+    [
+      "cmark",
+      "Krait",
+      "Blood"
+    ],
+    [
+      "Krait",
+      "Blood",
+      "cmark"
+    ],
+    [
+      "cmark",
+      "Blood",
+      "Krait"
+    ],
+    [
+      "Blood",
+      "cmark",
+      "Krait"
+    ],
+    [
+      "Krait",
+      "cmark",
+      "Blood"
+    ],
+    [
+      "cmark",
+      "Krait",
+      "Blood"
+    ],
+    [
+      "Blood",
+      "Krait",
+      "cmark"
+    ],
+    [
+      "cmark",
+      "Blood",
+      "Krait"
+    ],
+    [
+      "Krait",
+      "Blood",
+      "cmark"
+    ],
+    [
+      "Blood",
+      "Krait",
+      "cmark"
+    ],
+    [
+      "Blood",
+      "cmark",
+      "Krait"
+    ],
+    [
+      "cmark",
+      "Blood",
+      "Krait"
+    ],
+    [
+      "cmark",
+      "Krait",
+      "Blood"
+    ],
+    [
+      "Krait",
+      "cmark",
+      "Blood"
+    ],
+    [
+      "Krait",
+      "Blood",
+      "cmark"
+    ],
+    [
+      "Blood",
+      "Krait",
+      "cmark"
+    ],
+    [
+      "cmark",
+      "Blood",
+      "Krait"
+    ],
+    [
+      "Krait",
+      "Blood",
+      "cmark"
+    ],
+    [
+      "Blood",
+      "cmark",
+      "Krait"
+    ],
+    [
+      "cmark",
+      "Krait",
+      "Blood"
+    ],
+    [
+      "Krait",
+      "cmark",
+      "Blood"
+    ]
+  ],
+  "samples": [
+    {
+      "Krait": {
+        "wall_ns": 25836375,
+        "cpu_ns": 20146000,
+        "peak_rss_bytes": 14336000
+      },
+      "cmark": {
+        "wall_ns": 34559000,
+        "cpu_ns": 28703000,
+        "peak_rss_bytes": 27623424
+      },
+      "Blood": {
+        "wall_ns": 16201458,
+        "cpu_ns": 11341000,
+        "peak_rss_bytes": 3407872
+      }
+    },
+    {
+      "Blood": {
+        "wall_ns": 15731417,
+        "cpu_ns": 10852000,
+        "peak_rss_bytes": 3407872
+      },
+      "Krait": {
+        "wall_ns": 31678792,
+        "cpu_ns": 22159000,
+        "peak_rss_bytes": 14663680
+      },
+      "cmark": {
+        "wall_ns": 43528042,
+        "cpu_ns": 32256000,
+        "peak_rss_bytes": 27623424
+      }
+    },
+    {
+      "Blood": {
+        "wall_ns": 16701167,
+        "cpu_ns": 10313000,
+        "peak_rss_bytes": 3489792
+      },
+      "cmark": {
+        "wall_ns": 32432000,
+        "cpu_ns": 26736000,
+        "peak_rss_bytes": 27590656
+      },
+      "Krait": {
+        "wall_ns": 23807167,
+        "cpu_ns": 17640000,
+        "peak_rss_bytes": 14303232
+      }
+    },
+    {
+      "cmark": {
+        "wall_ns": 31692417,
+        "cpu_ns": 26612000,
+        "peak_rss_bytes": 27607040
+      },
+      "Krait": {
+        "wall_ns": 23070166,
+        "cpu_ns": 18065000,
+        "peak_rss_bytes": 14385152
+      },
+      "Blood": {
+        "wall_ns": 16298292,
+        "cpu_ns": 9056000,
+        "peak_rss_bytes": 3391488
+      }
+    },
+    {
+      "Krait": {
+        "wall_ns": 23540083,
+        "cpu_ns": 18445000,
+        "peak_rss_bytes": 14499840
+      },
+      "Blood": {
+        "wall_ns": 13388667,
+        "cpu_ns": 9008000,
+        "peak_rss_bytes": 3407872
+      },
+      "cmark": {
+        "wall_ns": 30794291,
+        "cpu_ns": 26319000,
+        "peak_rss_bytes": 27574272
+      }
+    },
+    {
+      "cmark": {
+        "wall_ns": 31819792,
+        "cpu_ns": 26915000,
+        "peak_rss_bytes": 27574272
+      },
+      "Blood": {
+        "wall_ns": 13757500,
+        "cpu_ns": 9456000,
+        "peak_rss_bytes": 3407872
+      },
+      "Krait": {
+        "wall_ns": 24431959,
+        "cpu_ns": 19528000,
+        "peak_rss_bytes": 14237696
+      }
+    },
+    {
+      "Blood": {
+        "wall_ns": 14874000,
+        "cpu_ns": 10268000,
+        "peak_rss_bytes": 3407872
+      },
+      "cmark": {
+        "wall_ns": 33543375,
+        "cpu_ns": 27730000,
+        "peak_rss_bytes": 27656192
+      },
+      "Krait": {
+        "wall_ns": 22687667,
+        "cpu_ns": 17697000,
+        "peak_rss_bytes": 14286848
+      }
+    },
+    {
+      "Krait": {
+        "wall_ns": 22846000,
+        "cpu_ns": 18064000,
+        "peak_rss_bytes": 14286848
+      },
+      "cmark": {
+        "wall_ns": 33904792,
+        "cpu_ns": 28306000,
+        "peak_rss_bytes": 27574272
+      },
+      "Blood": {
+        "wall_ns": 17247625,
+        "cpu_ns": 9839000,
+        "peak_rss_bytes": 3391488
+      }
+    },
+    {
+      "cmark": {
+        "wall_ns": 32769542,
+        "cpu_ns": 27310000,
+        "peak_rss_bytes": 27607040
+      },
+      "Krait": {
+        "wall_ns": 23681000,
+        "cpu_ns": 18370000,
+        "peak_rss_bytes": 14286848
+      },
+      "Blood": {
+        "wall_ns": 14519458,
+        "cpu_ns": 9483000,
+        "peak_rss_bytes": 3391488
+      }
+    },
+    {
+      "Blood": {
+        "wall_ns": 14595875,
+        "cpu_ns": 9919000,
+        "peak_rss_bytes": 3391488
+      },
+      "Krait": {
+        "wall_ns": 23194542,
+        "cpu_ns": 18130000,
+        "peak_rss_bytes": 14385152
+      },
+      "cmark": {
+        "wall_ns": 31987917,
+        "cpu_ns": 27146000,
+        "peak_rss_bytes": 27672576
+      }
+    },
+    {
+      "cmark": {
+        "wall_ns": 31111209,
+        "cpu_ns": 26727000,
+        "peak_rss_bytes": 27607040
+      },
+      "Blood": {
+        "wall_ns": 13399666,
+        "cpu_ns": 9270000,
+        "peak_rss_bytes": 3407872
+      },
+      "Krait": {
+        "wall_ns": 21389292,
+        "cpu_ns": 16761000,
+        "peak_rss_bytes": 14286848
+      }
+    },
+    {
+      "Krait": {
+        "wall_ns": 23148125,
+        "cpu_ns": 15976000,
+        "peak_rss_bytes": 14385152
+      },
+      "Blood": {
+        "wall_ns": 12600750,
+        "cpu_ns": 8560000,
+        "peak_rss_bytes": 3407872
+      },
+      "cmark": {
+        "wall_ns": 29731709,
+        "cpu_ns": 24769000,
+        "peak_rss_bytes": 27590656
+      }
+    },
+    {
+      "Blood": {
+        "wall_ns": 16317625,
+        "cpu_ns": 8011000,
+        "peak_rss_bytes": 3407872
+      },
+      "Krait": {
+        "wall_ns": 21475208,
+        "cpu_ns": 16836000,
+        "peak_rss_bytes": 14286848
+      },
+      "cmark": {
+        "wall_ns": 28259292,
+        "cpu_ns": 24095000,
+        "peak_rss_bytes": 27590656
+      }
+    },
+    {
+      "Blood": {
+        "wall_ns": 12650792,
+        "cpu_ns": 8724000,
+        "peak_rss_bytes": 3473408
+      },
+      "cmark": {
+        "wall_ns": 30568459,
+        "cpu_ns": 25749000,
+        "peak_rss_bytes": 27590656
+      },
+      "Krait": {
+        "wall_ns": 20992500,
+        "cpu_ns": 16489000,
+        "peak_rss_bytes": 14286848
+      }
+    },
+    {
+      "cmark": {
+        "wall_ns": 29262625,
+        "cpu_ns": 24600000,
+        "peak_rss_bytes": 27623424
+      },
+      "Blood": {
+        "wall_ns": 15245417,
+        "cpu_ns": 9410000,
+        "peak_rss_bytes": 3407872
+      },
+      "Krait": {
+        "wall_ns": 24118250,
+        "cpu_ns": 18572000,
+        "peak_rss_bytes": 14499840
+      }
+    },
+    {
+      "cmark": {
+        "wall_ns": 32019000,
+        "cpu_ns": 27424000,
+        "peak_rss_bytes": 27557888
+      },
+      "Krait": {
+        "wall_ns": 25987125,
+        "cpu_ns": 18959000,
+        "peak_rss_bytes": 14385152
+      },
+      "Blood": {
+        "wall_ns": 14859041,
+        "cpu_ns": 10160000,
+        "peak_rss_bytes": 3407872
+      }
+    },
+    {
+      "Krait": {
+        "wall_ns": 27574250,
+        "cpu_ns": 19296000,
+        "peak_rss_bytes": 14417920
+      },
+      "cmark": {
+        "wall_ns": 34891000,
+        "cpu_ns": 28922000,
+        "peak_rss_bytes": 27672576
+      },
+      "Blood": {
+        "wall_ns": 22240083,
+        "cpu_ns": 10328000,
+        "peak_rss_bytes": 3407872
+      }
+    },
+    {
+      "Krait": {
+        "wall_ns": 23263375,
+        "cpu_ns": 18675000,
+        "peak_rss_bytes": 14254080
+      },
+      "Blood": {
+        "wall_ns": 14460208,
+        "cpu_ns": 9290000,
+        "peak_rss_bytes": 3407872
+      },
+      "cmark": {
+        "wall_ns": 31045500,
+        "cpu_ns": 26325000,
+        "peak_rss_bytes": 27623424
+      }
+    },
+    {
+      "Blood": {
+        "wall_ns": 12556208,
+        "cpu_ns": 8250000,
+        "peak_rss_bytes": 3407872
+      },
+      "Krait": {
+        "wall_ns": 26588375,
+        "cpu_ns": 17735000,
+        "peak_rss_bytes": 14237696
+      },
+      "cmark": {
+        "wall_ns": 33926125,
+        "cpu_ns": 27597000,
+        "peak_rss_bytes": 27721728
+      }
+    },
+    {
+      "cmark": {
+        "wall_ns": 30073667,
+        "cpu_ns": 25504000,
+        "peak_rss_bytes": 27590656
+      },
+      "Blood": {
+        "wall_ns": 13319417,
+        "cpu_ns": 8884000,
+        "peak_rss_bytes": 3407872
+      },
+      "Krait": {
+        "wall_ns": 22513083,
+        "cpu_ns": 17331000,
+        "peak_rss_bytes": 14254080
+      }
+    },
+    {
+      "Krait": {
+        "wall_ns": 25665625,
+        "cpu_ns": 17480000,
+        "peak_rss_bytes": 14286848
+      },
+      "Blood": {
+        "wall_ns": 12742459,
+        "cpu_ns": 8339000,
+        "peak_rss_bytes": 3407872
+      },
+      "cmark": {
+        "wall_ns": 29656500,
+        "cpu_ns": 25092000,
+        "peak_rss_bytes": 27639808
+      }
+    },
+    {
+      "Blood": {
+        "wall_ns": 13342666,
+        "cpu_ns": 9009000,
+        "peak_rss_bytes": 3407872
+      },
+      "cmark": {
+        "wall_ns": 28841375,
+        "cpu_ns": 24589000,
+        "peak_rss_bytes": 27623424
+      },
+      "Krait": {
+        "wall_ns": 19753416,
+        "cpu_ns": 15231000,
+        "peak_rss_bytes": 14286848
+      }
+    },
+    {
+      "cmark": {
+        "wall_ns": 30002583,
+        "cpu_ns": 25134000,
+        "peak_rss_bytes": 27623424
+      },
+      "Krait": {
+        "wall_ns": 30987584,
+        "cpu_ns": 18934000,
+        "peak_rss_bytes": 14974976
+      },
+      "Blood": {
+        "wall_ns": 12930708,
+        "cpu_ns": 8644000,
+        "peak_rss_bytes": 3407872
+      }
+    },
+    {
+      "Krait": {
+        "wall_ns": 22216833,
+        "cpu_ns": 16712000,
+        "peak_rss_bytes": 14237696
+      },
+      "cmark": {
+        "wall_ns": 29966667,
+        "cpu_ns": 25255000,
+        "peak_rss_bytes": 27672576
+      },
+      "Blood": {
+        "wall_ns": 12455667,
+        "cpu_ns": 8010000,
+        "peak_rss_bytes": 3407872
+      }
+    }
+  ]
+}

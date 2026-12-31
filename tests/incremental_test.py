@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check cross-process declaration read reuse against the uncached compiler."""
+import json
 import os
 import re
 from pathlib import Path
@@ -86,6 +87,20 @@ fn identity<T>(x: T) -> T { x }
     assert compare("library methods warm", 0) == (count, count)
     main.write_text(main.read_text().replace("nums.get(0)", "nums.missing_method()"))
     compare("library method diagnostic", 1)
+    # Thread eligibility can depend on a closure of the same type in an uncalled function.
+    closures = """fn unused(x: i64) { let f = || { let value = x; }; }
+fn sender() { let f = || { println(1); }; let t = spawn(f); join(t); }
+fn main() { sender(); }
+"""
+    main.write_text(closures)
+    compare("sendable closure", 0)
+    main.write_text(closures.replace("x: i64", "x: Buffer<i64>"))
+    compare("signature changes unrelated closure eligibility", 1)
+    diagnostic, = [json.loads(line) for line in run(["--incremental"]).stdout.splitlines()]
+    assert (diagnostic["code"], diagnostic["line"], diagnostic["col"]) == ("E_THREAD", 2, 56), diagnostic
+    main.write_text(closures)
+    compare("restored closure eligibility", 0)
+
 print("incremental check matches fresh diagnostics")
 
 # Type size doubles while the source grows by one binding.

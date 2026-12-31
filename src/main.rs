@@ -1757,8 +1757,7 @@ fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Resul
     let mut rounds = 0;
     let mut expanded = mono::Expanded::new(&registry);
     let mut drafts = check::Drafts::default();
-    registry.draft = true;
-    let (mut program, is_right) = loop {
+    let (mut program, last) = loop {
         timings.stage(Some(Stage::DesugarMono));
         let mut program = match expanded.monomorphize(&source, &mut registry) {
             Ok(p) => p,
@@ -1784,7 +1783,7 @@ fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Resul
                 drafts.forget_string_methods();
                 draft = drafts.round(&program, &registry, true);
             }
-            break (program, draft.is_right);
+            break (program, draft);
         }
         rounds += 1;
         if rounds > 100 {
@@ -1798,19 +1797,11 @@ fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Resul
         registry.copies.wanted.extend(draft.missing);
         registry.decided.extend(draft.decided);
     };
-    if is_right {
-        let changes = drafts.changes();
-        if !changes.rewrites.is_empty() || !changes.ops.is_empty() {
-            // Narrow arithmetic gets its overflow checks, then the proofs
-            // (keyed by AST address) are made for the final tree.
-            check::apply_rewrites(&mut program, &changes);
-        }
-    }
+    let last = drafts.finish(&mut program, last);
     drop(expanded);
     // To prove takes longer than all the rest, so only the last round does.
     timings.stage(Some(Stage::CheckProve));
-    registry.draft = false;
-    match check::check(&program, &registry) {
+    match check::check(&program, &registry, last) {
         Ok(checked) => {
             if has_ui {
                 for (span, msg) in effects::of_views(&program, &checked) {

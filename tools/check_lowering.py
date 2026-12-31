@@ -59,25 +59,20 @@ def markers(source):
     return (identity for _, _, identity, _, _ in notes)
 
 
-def pairs(clean, opens):
+def closing_paren(clean, start):
     # Runtime text can contain preprocessor alternatives with unbalanced delimiters.
     # Only pair the ordinary parentheses enclosing a guard in generated function code.
-    ends = {}
-    for start in opens:
-        if start < 0 or clean[start] != "(":
-            raise Wrong("guard annotation is outside its expression")
-        depth = 1
-        for i in range(start + 1, len(clean)):
-            if clean[i] == "(":
-                depth += 1
-            elif clean[i] == ")":
-                depth -= 1
-                if depth == 0:
-                    ends[start] = i
-                    break
-        else:
-            raise Wrong("unterminated annotated expression")
-    return ends
+    if start < 0 or clean[start] != "(":
+        raise Wrong("guard annotation is outside its expression")
+    depth = 1
+    for i in range(start + 1, len(clean)):
+        if clean[i] == "(":
+            depth += 1
+        elif clean[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    raise Wrong("unterminated annotated expression")
 
 
 def same_operation(op, code, prefix):
@@ -101,6 +96,15 @@ def same_operation(op, code, prefix):
     operator = {"add":"+", "sub":"-", "mul":"*", "div":"/", "rem":"%"}.get(op)
     if operator is None or not re.match(r"^\(\((?:u?int64_t)\)\(", code):
         return False
+    # A worker casts the sum or product of two unsigned partial values back to i64.
+    cast = "((int64_t)((uint64_t)"
+    if op in ("add", "mul") and code.startswith(cast + "("):
+        left_end = closing_paren(code, len(cast))
+        right_cast = f" {operator} (uint64_t)"
+        if code.startswith(right_cast + "(", left_end + 1):
+            right_end = closing_paren(code, left_end + 1 + len(right_cast))
+            if code[right_end + 1:] == "))":
+                return True
     depth = 0
     for i, c in enumerate(code):
         if c == "(": depth += 1
@@ -138,22 +142,29 @@ def verify(c_path, evidence):
     observed = {(identity, digest, at) for _, _, identity, digest, at in notes}
     if observed != expected:
         raise Wrong("missing, extra or changed guard site in the lowering inventory")
-    ends = pairs(clean, (start - 1 for start, _, _, _, _ in notes))
+    previous_end = None
     for start, end, identity, digest, _ in notes:
         claim = claims.get(identity)
         if not claim or claim["status"] != "proved":
             raise Wrong(f"generated C uses {identity} without a proved certificate")
-        stop = ends[start - 1]
+        if source[end:end + 1] != " ":
+            raise Wrong(f"lowered expression differs at {identity}")
+        # An outer annotation reuses the parentheses of an already annotated operand.
+        # Consecutive markers then have one opening and closing pair, but distinct digests.
+        if previous_end is None or start != previous_end + 1:
+            opening = start - 1
+            stop = closing_paren(clean, opening)
+        previous_end = end
         # The annotation has parentheses of its own, or is inside of those that the expression has.
         for before, after in ("", ""), ("(", ")"):
+            if not before and source.startswith("/* krait elided ", end + 1):
+                continue  # An annotated operand already had parentheses when it was hashed.
             code = before + source[end + 1:stop] + after
             if hashlib.sha256(code.encode()).hexdigest() == digest:
                 break
         else:
             raise Wrong(f"lowered expression differs at {identity}")
-        if source[end:end + 1] != " ":
-            raise Wrong(f"lowered expression differs at {identity}")
-        if not same_operation(claim.get("operation"), before + clean[end + 1:stop] + after, clean[max(0, start - 512):start - 1]):
+        if not same_operation(claim.get("operation"), before + clean[end + 1:stop] + after, clean[max(0, opening - 511):opening]):
             raise Wrong(f"lowered operation disagrees with evidence at {identity}")
     return len(notes)
 

@@ -1,0 +1,30 @@
+--- blood/main.blood
++++ blood/main.blood
+@@ -17 +17 @@
+-            if streak > best { best = streak; start = row - streak + 1 }
++            if streak >= best { best = streak; start = row - streak + 1 }
+--- blood/status.blood
++++ blood/status.blood
+@@ -4 +4 @@
+-    row.len() >= 2 && row[0] == 111u8 && row[1] == 107u8
++    row.len() == 2 && row[0] == 111u8 && row[1] == 107u8
+--- krait/main.kr
++++ krait/main.kr
+@@ -16 +16 @@
+-            if streak > best { best = streak; start = row - streak + 1; }
++            if streak >= best { best = streak; start = row - streak + 1; }
+--- krait/status.kr
++++ krait/status.kr
+@@ -2 +2 @@
+-    row.len() >= 2 && row.byte(0) == b'o' && row.byte(1) == b'k'
++    row.len() == 2 && row.byte(0) == b'o' && row.byte(1) == b'k'
+--- rust/main.rs
++++ rust/main.rs
+@@ -11 +11 @@
+-            if streak > best {
++            if streak >= best {
+--- rust/status.rs
++++ rust/status.rs
+@@ -2 +2 @@
+-    row.starts_with("ok")
++    row == "ok"

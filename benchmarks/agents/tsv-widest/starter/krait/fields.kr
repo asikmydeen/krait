@@ -1,0 +1,7 @@
+fn count(row: str) -> i64 {
+    let mut total = 1;
+    for i in 0..row.len() {
+        if row.byte(i) == b' ' { total += 1; }
+    }
+    total
+}

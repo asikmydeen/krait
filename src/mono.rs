@@ -49,8 +49,6 @@ pub struct TraitRegistry {
     pub inferred: Inferred,
     /// For type arguments a later use decided, that use.
     pub decided: HashMap<(String, Span), Span>,
-    /// Another check follows, so this one proves nothing.
-    pub draft: bool,
     /// Methods of `templates`, and who calls them.
     pub copies: Copies,
 }

@@ -132,6 +132,12 @@ checked in two ways:
   the compiler, and looks whether the invariants it uses are proved. It cannot tell
   whether the claims are the right ones for the program.
 
+For ordinary signed 64-bit addition, a separate Z3 model checks that bounds on
+both input intervals suffice for a defined C result equal to the Krait result.
+A fixture checks the operand conversions, operation and retained overflow check
+in the C the compiler emits. Other operations and the surrounding program still
+rely on the backend. [Scalar addition model and scope](FORMAL.md#scalar-signed-addition-in-emitted-c)
+
 What this does not cover:
 
 - The checker's reading of the program is trusted, and so are the parser, the type

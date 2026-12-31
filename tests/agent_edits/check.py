@@ -66,6 +66,23 @@ with tempfile.TemporaryDirectory() as tmp:
     edit("{ x }", "--apply", "--no-check", error="usage")
     edit("{}", "--apply", name="test_value", error="protected")
     edit("{ x }", "--apply", name="id", error="protected")
+    declaration = "fn value(x: i64) -> i64 { x }"
+    message = "expected a braced function body; pass only `{ ... }` and omit the function signature"
+    for mode in ("--apply", "--dry-run"):
+        assert edit(declaration, mode, error="body") == [
+            {"version": 1, "ok": False, "code": "body", "message": message}]
+    candidate_file = root.with_suffix(".body")
+    candidate_file.write_text("/// New implementation\n" + declaration + "\n")
+    assert call("edit", root, "value", "--revision", rev, "--body-file", candidate_file,
+                "--apply", error="body")[-1]["message"] == message
+    assert root.read_bytes() == SOURCE.encode()
+    alias = root.with_name("link.kr")
+    alias.symlink_to(root)
+    call("edit", alias, "value", "--revision", rev, "--body", declaration, "--apply", error="target")
+    edit(declaration, "--apply", revision="stale", error="stale_revision")
+    edit(declaration, "--apply", name="missing", error="symbol")
+    edit(declaration, "--apply", name="test_value", error="protected")
+    edit("fn incomplete(", "--apply", error="parse")
     edit("{ x } fn injected() {}", "--apply", error="body")
     edit("{", "--apply", error="parse")
     assert edit("{ true }", "--apply", error="check")[0]["code"] == "E_TYPE_MISMATCH"

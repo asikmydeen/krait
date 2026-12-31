@@ -1,0 +1,30 @@
+--- krait/fields.kr
++++ krait/fields.kr
+@@ -4 +4 @@
+-        if row.byte(i) == b' ' { total += 1; }
++        if row.byte(i) == b'\t' { total += 1; }
+--- krait/main.kr
++++ krait/main.kr
+@@ -14 +14 @@
+-        if count >= best_count { best_count = count; best_row = number; }
++        if count > best_count { best_count = count; best_row = number; }
+--- rust/fields.rs
++++ rust/fields.rs
+@@ -2 +2 @@
+-    1 + row.iter().filter(|&&byte| byte == b' ').count()
++    1 + row.iter().filter(|&&byte| byte == b'\t').count()
+--- rust/main.rs
++++ rust/main.rs
+@@ -11 +11 @@
+-        if count >= best_count {
++        if count > best_count {
+--- blood/fields.blood
++++ blood/fields.blood
+@@ -6 +6 @@
+-        if byte == 32u8 { total += 1 }
++        if byte == 9u8 { total += 1 }
+--- blood/main.blood
++++ blood/main.blood
+@@ -15 +15 @@
+-        if count >= best_count { best_count = count; best_row = number }
++        if count > best_count { best_count = count; best_row = number }

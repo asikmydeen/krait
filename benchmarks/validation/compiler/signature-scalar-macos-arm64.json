@@ -1,0 +1,174 @@
+{
+  "system": "macOS-27.3-arm64-arm-64bit",
+  "cpu": "Apple M5 Pro",
+  "logical_cpus": 18,
+  "compiler_threads": null,
+  "scenario": "scalar",
+  "pairs": 9,
+  "groups": 32,
+  "leaves_per_group": 64,
+  "functions": 2082,
+  "checked_summary": {
+    "contracts": {
+      "proved": 0,
+      "unproved": 0,
+      "assumed": 0
+    },
+    "functions": 2081
+  },
+  "compiler_sha256": {
+    "baseline": "8717bc6ae15009b55704fcd20afe3e00d6d087c7d431acfed09f6858720aa16f",
+    "candidate": "00f1a20f4faae8838e1a774494d3acfa21632dc016aa6b969141ba6521e023cd"
+  },
+  "median_ms": {
+    "fresh": {
+      "candidate": 37.975,
+      "baseline": 39.255
+    },
+    "unchanged": {
+      "candidate": 14.501,
+      "baseline": 12.862
+    },
+    "first_rejection": {
+      "candidate": 43.33,
+      "baseline": 46.199
+    },
+    "repeated_rejection": {
+      "candidate": 41.207,
+      "baseline": 44.345
+    },
+    "all_repaired": {
+      "candidate": 12.124,
+      "baseline": 12.781
+    }
+  },
+  "median_paired_saving_ms": {
+    "fresh": 1.633,
+    "unchanged": -1.307,
+    "first_rejection": 1.072,
+    "repeated_rejection": 1.356,
+    "all_repaired": 0.369
+  },
+  "samples_ms": {
+    "fresh": {
+      "candidate": [
+        38.49,
+        37.622,
+        49.41,
+        36.395,
+        51.925,
+        49.183,
+        34.654,
+        35.457,
+        37.975
+      ],
+      "baseline": [
+        39.522,
+        39.255,
+        53.449,
+        35.786,
+        55.638,
+        47.634,
+        38.915,
+        38.94,
+        38.639
+      ]
+    },
+    "unchanged": {
+      "candidate": [
+        14.501,
+        11.638,
+        15.946,
+        11.114,
+        27.284,
+        15.771,
+        11.598,
+        14.291,
+        29.117
+      ],
+      "baseline": [
+        12.243,
+        11.37,
+        14.124,
+        12.862,
+        41.47,
+        12.763,
+        10.711,
+        12.984,
+        19.647
+      ]
+    },
+    "first_rejection": {
+      "candidate": [
+        43.33,
+        41.294,
+        58.395,
+        52.389,
+        65.234,
+        46.167,
+        39.787,
+        40.994,
+        39.764
+      ],
+      "baseline": [
+        43.415,
+        48.365,
+        67.984,
+        45.351,
+        61.863,
+        44.151,
+        46.274,
+        42.066,
+        46.199
+      ]
+    },
+    "repeated_rejection": {
+      "candidate": [
+        41.854,
+        41.014,
+        44.576,
+        43.213,
+        60.43,
+        40.075,
+        41.207,
+        40.406,
+        41.179
+      ],
+      "baseline": [
+        43.913,
+        44.022,
+        45.248,
+        44.569,
+        50.838,
+        55.032,
+        41.923,
+        44.345,
+        38.23
+      ]
+    },
+    "all_repaired": {
+      "candidate": [
+        11.558,
+        11.014,
+        12.311,
+        12.124,
+        14.09,
+        11.237,
+        11.764,
+        12.934,
+        13.982
+      ],
+      "baseline": [
+        11.094,
+        11.383,
+        12.072,
+        17.892,
+        14.606,
+        12.781,
+        11.546,
+        12.956,
+        17.983
+      ]
+    }
+  }
+}

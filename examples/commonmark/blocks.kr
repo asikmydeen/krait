@@ -16,7 +16,8 @@ const RULE: i64 = 8;
 
 /// Children and siblings are arena indices. Each container keeps its last child for appends.
 /// For lists, mark and number carry the marker and start. For code they carry the fence
-/// character and length. keep excludes trailing blank lines from indented code.
+/// character and length. A verbatim leaf lives in source[from..keep] when from >= 0.
+/// For owned code, keep excludes trailing blank lines.
 struct Node {
     kind: i64,
     parent: i64,
@@ -30,6 +31,7 @@ struct Node {
     number: i64,
     content: String,
     info: String,
+    from: i64,
     keep: i64,
     tight: bool,
 }
@@ -37,7 +39,7 @@ struct Node {
 fn node(kind: i64, parent: i64, line: i64) -> Node {
     Node { kind: kind, parent: parent, first: -1, last: -1, next: -1,
         start: line, finish: line, indent: 0, mark: 0, number: 0,
-        content: str_new(), info: str_new(), keep: 0, tight: true }
+        content: str_new(), info: str_new(), from: -1, keep: 0, tight: true }
 }
 
 struct Document { nodes: Vec<Node>, open: Vec<i64>, refs: Map<String, Target> }
@@ -123,6 +125,28 @@ fn append_line(n: &mut Node, value: str, line: i64, significant: bool) {
     if significant { n.finish = line; n.keep = n.content.len(); }
 }
 
+/// Adjacent lines need only two offsets. A stripped container prefix makes a gap:
+/// materialize the previous lines once and continue in owned storage. Definitions
+/// are removed during parsing, so keep paragraphs starting with '[' in owned storage.
+fn paragraph_line(n: &mut Node, source: str, start: i64, end: i64, line: i64) {
+    if n.from >= 0 {
+        if start == n.keep + 1 {
+            n.keep = end;
+            n.finish = line;
+            return;
+        }
+        n.content = source.slice(n.from, n.keep);
+        str_push(n.content, "\n");
+        n.from = -1;
+    } else if n.content.len() == 0 && byte_at(source, start) != b'[' as i64 {
+        n.from = start;
+        n.keep = end;
+        n.finish = line;
+        return;
+    }
+    append_line(n, source.slice(start, end), line, true);
+}
+
 fn quote_prefix(s: str, c: &mut Cursor, indent: i64) -> bool {
     if indent > 3 { return false; }
     let mut next = Cursor { at: c.at, col: c.col, pending: c.pending };
@@ -184,7 +208,7 @@ fn close_to(doc: &mut Document, count: i64) {
     }
 }
 
-fn consume_line(doc: &mut Document, s: str, line: i64) {
+fn consume_line(doc: &mut Document, s: str, line: i64, source: str, offset: i64) {
     let mut cursor = Cursor { at: 0, col: 0, pending: 0 };
     let mut matched = 1;
     while matched < doc.open.len() {
@@ -259,7 +283,7 @@ fn consume_line(doc: &mut Document, s: str, line: i64) {
         let setext = inside_paragraph && within && (c == b'-' as i64 || c == b'=' as i64) && end >= trim_right(s);
         if setext {
             definitions(doc, tip);
-            if doc.nodes[tip].content.len() > 0 {
+            if doc.nodes[tip].from >= 0 || doc.nodes[tip].content.len() > 0 {
                 doc.nodes[tip].kind = HEADING;
                 doc.nodes[tip].number = if c == b'=' as i64 { 1 } else { 2 };
                 doc.nodes[tip].finish = line;
@@ -267,12 +291,12 @@ fn consume_line(doc: &mut Document, s: str, line: i64) {
                 return;
             }
             // A definition alone leaves no heading text. The underline starts the paragraph.
-            append_line(&mut doc.nodes[tip], s.slice(at, s.len()), line, true);
+            paragraph_line(&mut doc.nodes[tip], source, offset + at, offset + s.len(), line);
             return;
         }
         let starts = within && c == b'>' as i64 || fence || heading || rule || new_list || html_type > 0 && (!paragraph || html_type < 7);
         if paragraph && !starts {
-            append_line(&mut doc.nodes[tip], s.slice(at, s.len()), line, true);
+            paragraph_line(&mut doc.nodes[tip], source, offset + at, offset + s.len(), line);
             return;
         }
         close_to(doc, matched);
@@ -358,7 +382,7 @@ fn consume_line(doc: &mut Document, s: str, line: i64) {
             return;
         }
         let id = attach(doc, PARA, parent, line);
-        append_line(&mut doc.nodes[id], s.slice(at, s.len()), line, true);
+        paragraph_line(&mut doc.nodes[id], source, offset + at, offset + s.len(), line);
         doc.open.push(id);
         return;
     }
@@ -384,36 +408,44 @@ fn newline(out: &mut String) {
     if out.len() > 0 && !out.ends_with("\n") { str_push(out, "\n"); }
 }
 
-fn enter(doc: &Document, n: &Node, raw: bool, out: &mut String) {
+fn enter_inline(doc: &Document, n: &Node, value: str, raw: bool, out: &mut String) {
+    if value.len() == 0 && n.kind == PARA { return; }
+    let mut end = value.len();
+    while end > 0 {
+        let c = byte_at(value, end - 1);
+        if c != 32 && (c < 9 || c > 13) { break; }
+        end -= 1;
+    }
+    let item = n.parent;
+    if n.kind == PARA && doc.nodes[item].kind == ITEM && doc.nodes[doc.nodes[item].parent].tight {
+        inlines::render_to(out, value.slice(0, end), &doc.refs, raw);
+        return;
+    }
+    newline(out);
+    let digit = if n.kind == HEADING { int_to_str(n.number) } else { str_new() };
+    if n.kind == PARA {
+        str_push(out, "<p>");
+    } else {
+        str_push(out, "<h");
+        str_push(out, digit);
+        str_push(out, ">");
+    }
+    inlines::render_to(out, value.slice(0, end), &doc.refs, raw);
+    if n.kind == PARA {
+        str_push(out, "</p>\n");
+    } else {
+        str_push(out, "</h");
+        str_push(out, digit);
+        str_push(out, ">\n");
+    }
+}
+
+fn enter(doc: &Document, n: &Node, raw: bool, out: &mut String, source: str) {
     if n.kind == PARA || n.kind == HEADING {
-        if n.content.len() == 0 && n.kind == PARA { return; }
-        let mut end = n.content.len();
-        while end > 0 {
-            let c = byte_at(n.content, end - 1);
-            if c != 32 && (c < 9 || c > 13) { break; }
-            end -= 1;
-        }
-        let item = n.parent;
-        if n.kind == PARA && doc.nodes[item].kind == ITEM && doc.nodes[doc.nodes[item].parent].tight {
-            inlines::render_to(out, n.content.slice(0, end), &doc.refs, raw);
-            return;
-        }
-        newline(out);
-        let digit = if n.kind == HEADING { int_to_str(n.number) } else { str_new() };
-        if n.kind == PARA {
-            str_push(out, "<p>");
+        if n.from >= 0 {
+            enter_inline(doc, n, source.slice(n.from, n.keep), raw, out);
         } else {
-            str_push(out, "<h");
-            str_push(out, digit);
-            str_push(out, ">");
-        }
-        inlines::render_to(out, n.content.slice(0, end), &doc.refs, raw);
-        if n.kind == PARA {
-            str_push(out, "</p>\n");
-        } else {
-            str_push(out, "</h");
-            str_push(out, digit);
-            str_push(out, ">\n");
+            enter_inline(doc, n, n.content, raw, out);
         }
     } else if n.kind == CODE {
         newline(out);
@@ -425,7 +457,14 @@ fn enter(doc: &Document, n: &Node, raw: bool, out: &mut String) {
             str_push(out, "\"");
         }
         str_push(out, ">");
-        text::append_escaped(out, n.content.slice(0, n.keep));
+        if n.from >= 0 {
+            if n.keep > n.from {
+                text::append_escaped(out, source.slice(n.from, n.keep));
+                if byte_at(source, n.keep - 1) != 10 { str_push(out, "\n"); }
+            }
+        } else {
+            text::append_escaped(out, n.content.slice(0, n.keep));
+        }
         str_push(out, "</code></pre>\n");
     } else if n.kind == HTML {
         newline(out);
@@ -451,6 +490,32 @@ fn enter(doc: &Document, n: &Node, raw: bool, out: &mut String) {
     }
 }
 
+/// An unindented fence at the root preserves every byte up to its closing line.
+/// consume_line closes the block and handles fences whose container strips indentation.
+fn fenced_lines(n: &mut Node, s: str, from: i64, line: &mut i64) -> i64 {
+    let mut at = from;
+    n.from = from;
+    n.keep = from;
+    while at < s.len() {
+        let mut first = at;
+        while first - at < 3 && byte_at(s, first) == 32 { first += 1; }
+        if byte_at(s, first) == n.mark {
+            let run = repeat_end(s, first, n.mark);
+            if run - first >= n.number {
+                let mut tail = run;
+                while horizontal(byte_at(s, tail)) { tail += 1; }
+                if tail == s.len() || byte_at(s, tail) == 10 { break; }
+            }
+        }
+        line += 1;
+        let end = s.find("\n", at);
+        at = if end < 0 { s.len() } else { end + 1 };
+        n.finish = line;
+        n.keep = at;
+    }
+    at
+}
+
 fn parse(s: str) -> Document {
     let mut doc = Document { nodes: Vec::new(), open: Vec::new(), refs: Map::new() };
     doc.nodes.push(node(ROOT, -1, 0));
@@ -461,8 +526,14 @@ fn parse(s: str) -> Document {
         let next = s.find("\n", at);
         let end = if next < 0 { s.len() } else { next };
         line += 1;
-        consume_line(&mut doc, s.slice(at, end), line);
+        consume_line(&mut doc, s.slice(at, end), line, s, at);
         at = end + 1;
+        if doc.open.len() == 2 {
+            let id = doc.open[1];
+            if doc.nodes[id].kind == CODE && doc.nodes[id].mark != 0 && doc.nodes[id].indent == 0 {
+                at = fenced_lines(&mut doc.nodes[id], s, at, &mut line);
+            }
+        }
     }
     close_to(&mut doc, 1);
     for i in 0..doc.nodes.len() {
@@ -471,12 +542,12 @@ fn parse(s: str) -> Document {
     doc
 }
 
-fn write(doc: Document, raw: bool) {
+fn write(doc: Document, raw: bool, source: str) {
     let mut tree = doc;
     let mut out = str_new();
     let mut id = tree.nodes[0].first;
     while id >= 0 {
-        enter(&tree, &tree.nodes[id], raw, &mut out);
+        enter(&tree, &tree.nodes[id], raw, &mut out, source);
         // A completed line is also a safe boundary for newline() on the next block.
         if out.len() >= 65536 && out.ends_with("\n") { print(out); out = str_new(); }
         tree.nodes[id].content = str_new();

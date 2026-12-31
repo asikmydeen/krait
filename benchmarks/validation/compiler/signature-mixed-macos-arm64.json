@@ -1,0 +1,232 @@
+{
+  "system": "macOS-27.3-arm64-arm-64bit",
+  "cpu": "Apple M5 Pro",
+  "logical_cpus": 18,
+  "compiler_threads": null,
+  "scenario": "mixed",
+  "pairs": 9,
+  "groups": 32,
+  "leaves_per_group": 64,
+  "functions": 2085,
+  "checked_summary": {
+    "contracts": {
+      "proved": 1,
+      "unproved": 0,
+      "assumed": 1
+    },
+    "functions": 2084
+  },
+  "compiler_sha256": {
+    "baseline": "8717bc6ae15009b55704fcd20afe3e00d6d087c7d431acfed09f6858720aa16f",
+    "candidate": "00f1a20f4faae8838e1a774494d3acfa21632dc016aa6b969141ba6521e023cd"
+  },
+  "median_ms": {
+    "fresh": {
+      "candidate": 33.762,
+      "baseline": 36.603
+    },
+    "unchanged": {
+      "candidate": 29.229,
+      "baseline": 30.228
+    },
+    "first_rejection": {
+      "candidate": 38.26,
+      "baseline": 39.776
+    },
+    "repeated_rejection": {
+      "candidate": 37.657,
+      "baseline": 40.804
+    },
+    "new_contract_error": {
+      "candidate": 39.147,
+      "baseline": 42.697
+    },
+    "signature_repaired": {
+      "candidate": 38.643,
+      "baseline": 42.009
+    },
+    "all_repaired": {
+      "candidate": 30.644,
+      "baseline": 34.235
+    }
+  },
+  "median_paired_saving_ms": {
+    "fresh": 0.577,
+    "unchanged": 0.999,
+    "first_rejection": 1.516,
+    "repeated_rejection": 1.437,
+    "new_contract_error": 1.844,
+    "signature_repaired": 1.37,
+    "all_repaired": 3.416
+  },
+  "samples_ms": {
+    "fresh": {
+      "candidate": [
+        70.513,
+        35.934,
+        38.656,
+        33.689,
+        32.917,
+        32.921,
+        33.131,
+        33.762,
+        37.12
+      ],
+      "baseline": [
+        38.404,
+        38.289,
+        36.603,
+        34.793,
+        43.767,
+        33.498,
+        32.107,
+        32.537,
+        40.616
+      ]
+    },
+    "unchanged": {
+      "candidate": [
+        31.798,
+        30.376,
+        29.811,
+        29.229,
+        26.376,
+        29.087,
+        28.392,
+        28.698,
+        30.941
+      ],
+      "baseline": [
+        34.165,
+        32.688,
+        32.503,
+        30.228,
+        26.917,
+        28.91,
+        29.028,
+        28.687,
+        33.084
+      ]
+    },
+    "first_rejection": {
+      "candidate": [
+        38.26,
+        39.29,
+        39.064,
+        36.68,
+        35.237,
+        40.868,
+        37.864,
+        37.447,
+        43.877
+      ],
+      "baseline": [
+        39.776,
+        41.431,
+        42.137,
+        37.871,
+        39.679,
+        44.07,
+        36.583,
+        38.729,
+        42.838
+      ]
+    },
+    "repeated_rejection": {
+      "candidate": [
+        39.271,
+        37.657,
+        35.388,
+        35.018,
+        35.553,
+        41.041,
+        36.933,
+        42.241,
+        48.244
+      ],
+      "baseline": [
+        38.825,
+        40.804,
+        38.228,
+        36.602,
+        41.03,
+        42.478,
+        38.321,
+        41.397,
+        49.477
+      ]
+    },
+    "new_contract_error": {
+      "candidate": [
+        38.343,
+        38.621,
+        45.593,
+        38.151,
+        39.147,
+        42.344,
+        36.112,
+        47.424,
+        51.224
+      ],
+      "baseline": [
+        42.697,
+        38.602,
+        50.489,
+        37.997,
+        41.379,
+        41.256,
+        43.038,
+        44.602,
+        53.068
+      ]
+    },
+    "signature_repaired": {
+      "candidate": [
+        38.398,
+        42.469,
+        44.709,
+        33.773,
+        37.688,
+        38.643,
+        38.429,
+        40.224,
+        43.162
+      ],
+      "baseline": [
+        43.576,
+        38.373,
+        46.079,
+        42.009,
+        36.209,
+        41.27,
+        38.678,
+        42.961,
+        43.529
+      ]
+    },
+    "all_repaired": {
+      "candidate": [
+        30.644,
+        29.189,
+        34.227,
+        32.33,
+        27.259,
+        29.161,
+        27.687,
+        38.189,
+        31.818
+      ],
+      "baseline": [
+        31.954,
+        34.556,
+        43.911,
+        32.446,
+        29.721,
+        34.235,
+        32.757,
+        38.61,
+        35.234
+      ]
+    }
+  }
+}

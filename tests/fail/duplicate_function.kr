@@ -1,0 +1,4 @@
+fn score(x: i64) -> i64 { x + false }
+fn score(x: i64) -> i64 { x + 1 }
+
+fn main() { println(score(2)); }

@@ -1,0 +1,5 @@
+namespace streak
+
+pub fn success(row: [u8]) -> bool {
+    row.len() >= 2 && row[0] == 111u8 && row[1] == 107u8
+}

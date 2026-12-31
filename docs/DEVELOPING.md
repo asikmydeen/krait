@@ -377,7 +377,11 @@ spellings, such as `&x` for an argument that a builtin only reads (`reads`).
   monomorphized.
 
 ### `src/check.rs`
-`check(&Program, &TraitRegistry) -> Result<(Checked, Vec<CheckError>), Vec<CheckError>>`.
+The final check takes the program, the trait registry and the last round of
+type inference. Declaration tables survive expression rewrites. Per-expression
+types survive only when the last round typed every function against the same
+declarations and no later rewrite changed the tree. Proofs always run on the
+final tree.
 
 1. Collects structs, enums, enum variants (payload types), function signatures.
    Validates struct fields, extern structs, extern `fn` signatures (only FFI
