@@ -324,7 +324,7 @@ def with_faults(c):
     c = once(c, "    } else if (wait > 0) {\n", "    } else if (krait_fault_hit && wait > 0) {\n        krait_fault_early += wait;\n    } else if (wait > 0) {\n")
     c = once(c, "if ((me->doomed && !me->ending) || (me->reading && me->input_cancelled))",
              "if (((me->doomed || me->stuck) && !me->ending) || (me->reading && me->input_cancelled))")
-    c = once(c, "static void krait_task_nap(int64_t ms) {\n", "static void krait_task_nap(int64_t ms) {\n    if (krait_fault_hit && ms > 5) { krait_fault_early += (ms - 5) * 1000000; ms = 5; }\n")
+    c = once(c, "static void krait_task_nap(int64_t ms) {\n", "static void krait_task_nap(int64_t ms) {\n    if (krait_fault_hit && ms > 5) { krait_fault_early += (ms < 1000000000 ? ms - 5 : 1000000000) * 1000000; ms = 5; }\n")
     c = once(c, "return (int64_t)ts.tv_sec * 1000000000 + (int64_t)ts.tv_nsec;", "return (int64_t)ts.tv_sec * 1000000000 + (int64_t)ts.tv_nsec + krait_fault_early;")
     c = once(c, "return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);", "return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000) + krait_fault_early / 1000000;")
     # A call of any function may fail, once the function has what it was given.
