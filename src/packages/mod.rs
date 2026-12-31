@@ -278,6 +278,9 @@ pub fn native(file: &str, program: &Program, checked: &Checked, c: &str, roots: 
             native.window.push(object);
         }
     }
+    if c.contains(crate::codegen_c::FOLLOW) && cfg!(target_os = "macos") && target.is_none_or(|t| t.ends_with("-darwin")) {
+        native.flags.extend(["-framework".to_string(), "CoreServices".to_string()]);
+    }
     let cargo = root.join(CARGO).is_file();
     let calls = c.contains(crate::codegen_c::foreign::RUST);
     if !cargo && !calls {

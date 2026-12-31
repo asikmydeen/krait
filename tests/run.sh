@@ -1840,6 +1840,7 @@ if command -v python3 >/dev/null 2>&1; then
     open_is "nothing left behind by errors" && grep -q '^skip' "$TMP/said" && skip "what errors leave behind (a C compiler with AddressSanitizer)"
     LANE=time on "files, stdin and pipes piece by piece" && check 0 "$(python3 -B tests/stream_test.py "$BIN" >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "folders and settings" && check 0 "$(python3 -B tests/files_test.py "$BIN" >"$TMP/note" 2>&1; echo $?)"
+    LANE=time on "what changes in a folder" && check 0 "$(python3 -B tests/follow_test.py "$BIN" --runs 4 >"$TMP/note" 2>&1; echo $?)"
     LANE=time on "real programs" && check 0 "$(python3 tests/real_test.py >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "C library as in the headers" && check 0 "$(python3 tests/libc_check.py >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "the first of several errors" && check 0 "$(python3 -B tests/order_fuzz.py "$BIN" --runs 12 >"$TMP/note" 2>&1; echo $?)"

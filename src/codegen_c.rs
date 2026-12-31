@@ -801,6 +801,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push_str(DISK);
         out.push('\n');
     }
+    if mentions("krait_follow_") {
+        out.push_str(FOLLOW);
+        out.push('\n');
+    }
     if mentions("krait_file_part(") || mentions("krait_remove_file(") {
         out.push_str(FILES);
         out.push('\n');
@@ -3103,6 +3107,8 @@ const BLOCKS: &str = include_str!("../runtime/blocks.c");
 const FLOATS: &str = include_str!("../runtime/floats.c");
 const DIRECTORY: &str = include_str!("../runtime/directory.c");
 const DISK: &str = include_str!("../runtime/disk.c");
+/// Its functions are `krait_follow_*`; on macOS it needs CoreServices, which `packages::native` links.
+pub const FOLLOW: &str = include_str!("../runtime/follow.c");
 const FILES: &str = include_str!("../runtime/files.c");
 const INPUT: &str = include_str!("../runtime/input.c");
 const POSITIONS: &str = include_str!("../runtime/positions.c");
@@ -3123,13 +3129,13 @@ pub const WINDOW: &str = include_str!("../runtime/window.c");
 
 /// `c` without the parts of the runtime of which `audit` knows what they do.
 pub fn without_runtimes(c: &str) -> String {
-    [TASKS, LOOPS, LOOP_FAIL, port::HEADER, port::RUNTIME, INPUT, DIRECTORY, DISK, NET, PAGE_NET, PAGE_STORE, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
+    [TASKS, LOOPS, LOOP_FAIL, port::HEADER, port::RUNTIME, INPUT, DIRECTORY, DISK, FOLLOW, NET, PAGE_NET, PAGE_STORE, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
 }
 
 /// Whether a C function comes with the runtime, in the file that calls it. Such a function
 /// can also take a `str` or a `&mut String`, and return a `String`.
 pub fn in_runtime(symbol: &str) -> bool {
-    ["krait_input_", "krait_disk_", "krait_store_", "krait_app_", "krait_ui_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p)) || symbol == "krait_dir_entries" || on_tasks(symbol)
+    ["krait_input_", "krait_disk_", "krait_follow_", "krait_store_", "krait_app_", "krait_ui_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p)) || symbol == "krait_dir_entries" || on_tasks(symbol)
 }
 
 /// Whether it needs `task.c`, too.

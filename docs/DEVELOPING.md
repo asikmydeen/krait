@@ -149,6 +149,7 @@ krait/
     net_test.py net/    sockets, TLS, web server and clients against those of Python
     stream_test.py      files, stdin and pipes piece by piece, and the memory for a large log
     files_test.py       folders and settings of a program, and what a crash leaves of them
+    follow_test.py      what a program is told of the changes in a folder
     audit_check.py      every run-time error the tests hit must be listed by `krait audit`
     linux_check.sh      compiles and runs the generated C on Linux (docker)
     leak_check.sh       runs every pass program under macOS leaks --atExit
@@ -961,6 +962,10 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   own. It looks at the rights of what they make, reads random settings and spoiled ones and compares with `json` of Python, and ends programs in
   the middle of `save`: native ones after each step of it, with a header that turns that function of C into a `kill`, both with a disk that
   takes only half of the file, and both at any moment. The old or the new settings have to be there, all of them.
+- **`tests/follow_test.py`**: `std::fs::watch`. It makes, writes, moves and removes files and folders at random. The program prints what it is
+  told, and a list that is made of nothing else has to have the same names as the folder in the end. Then 10,000 files while it listens, while
+  it is stopped, and while it does something else, which has to end in a `Reread`. At last 60 watchers that end while a task waits, and what is
+  left of them.
 - **`tests/order_fuzz.py`**: random statements in which several parts fail, each in a way of its own, or
   print something. Both backends have to stop with the same error at the same place, one statement for each
   run of a program and all of them inside of `attempt`. On a Mac it finds less than on Linux with x86-64,

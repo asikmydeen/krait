@@ -79,3 +79,77 @@ fn replace_private(path: str, bytes: str) -> std::result::Result<(), String> {
 
 /// When a file or folder was changed last, in milliseconds as `clock_ms` counts them, or -1 when it is not there.
 fn modified(path: str) -> i64 { krait_disk_modified(path) }
+
+// --- what changes in a folder ------------------------------------------------
+
+/// What happened in a folder that a `Watcher` watches, with the path. It begins as `watch` was given it.
+enum Change {
+    /// There is something new by this name: it was made, or got this name, or took the place of what had it.
+    Created(String),
+    /// Whoever wrote the file has closed it.
+    Modified(String),
+    /// Nothing has this name any more. What was in a folder went with it.
+    Removed(String),
+    /// More happened than could be told, somewhere in this folder: read it again.
+    Reread(String),
+    /// Nothing more comes, and why.
+    Ended(String),
+}
+
+extern type Follow { drop: krait_follow_end }
+
+extern fn krait_follow_start(path: str, changes: &std::task::Port<String>, lost: &std::task::Port<i64>, why: &std::task::Port<String>) -> Follow;
+extern fn krait_follow_why(follow: &Follow) -> String;
+extern fn krait_follow_rest();
+
+/// Has the system tell what changes in a folder and in those inside. It ends with the last use of this.
+struct Watcher {
+    path: String,
+    changes: std::task::Port<String>,
+    /// Has a value when `changes` was full.
+    lost: std::task::Port<i64>,
+    why: std::task::Port<String>,
+    follow: Follow,
+}
+
+/// Tells from now on what changes in the folder `path` and in those inside. For a file, watch the folder that it is in.
+fn watch(path: str) -> std::result::Result<Watcher, String> {
+    let changes: std::task::Port<String> = std::task::Port::new(16384);
+    let lost: std::task::Port<i64> = std::task::Port::new(1);
+    let why: std::task::Port<String> = std::task::Port::new(1);
+    let follow = krait_follow_start(path, &changes, &lost, &why);
+    let problem = krait_follow_why(&follow);
+    if problem != "" { return std::result::Result::Err(format("cannot watch {}: {}", [str_from(path), problem])); }
+    std::result::Result::Ok(Watcher { path: str_from(path), changes: changes, lost: lost, why: why, follow: follow })
+}
+
+impl Watcher {
+    /// The next change: `w.next().await`. The same one can come twice.
+    fn next(&self) -> std::task::Task<Change> {
+        let path = self.path.clone();
+        let changes = self.changes.clone();
+        let lost = self.lost.clone();
+        let why = self.why.clone();
+        async {
+            if let std::result::Maybe::Yes(_) = lost.try_receive() {
+                // What waits is older than what the program reads now.
+                for i in 0..changes.len() { changes.try_receive(); }
+                Change::Reread(path)
+            } else {
+                if changes.len() == 0 { krait_follow_rest(); }
+                match changes.receive() {
+                    std::result::Maybe::Yes(text) => {
+                        let at = text.slice(1, text.len());
+                        match str_byte(text, 0) { b'c' => Change::Created(at), b'm' => Change::Modified(at), b'r' => Change::Removed(at), _ => Change::Reread(at) }
+                    }
+                    std::result::Maybe::No => {
+                        let text = why.receive().unwrap_or(str_from(""));
+                        // For who asks again.
+                        why.send(text.clone());
+                        Change::Ended(text)
+                    }
+                }
+            }
+        }
+    }
+}

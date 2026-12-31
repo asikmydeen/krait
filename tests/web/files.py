@@ -52,6 +52,9 @@ def main():
         expect("a browser that keeps nothing", (0, " 0 none\nsave cannot write App/settings.json: the browser does not keep it\n" + FILES, ""), run())
         (tmp / "dirs.kr").write_text(REFUSED)
         _, why = node.build(krait, tmp / "dirs.kr", tmp / "dirs")
+        (tmp / "watch.kr").write_text('mod std;\nfn main() { println(std::fs::watch("a").is_ok()); }\n')
+        _, no = node.build(krait, tmp / "watch.kr", tmp / "watch")
+        expect("what others change", True, "a page of a browser cannot do what `std::fs::watch` does: its files are only its own" in (no or "") and "watch.kr:2:" in no)
         expect("folders of the user", True, "a page of a browser cannot do what `std::dirs::music` does: it has no folders of the user" in (why or "") and "dirs.kr:2:" in why)
     print(f"files on the web: {bad} wrong")
     return 1 if bad else 0

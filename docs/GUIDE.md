@@ -721,7 +721,7 @@ file argument.
 | `std::path` | join, basename, dirname, extension |
 | `std::hash` | `sha256(text)`, `sha256_bytes(&bytes)` |
 | `std::io` | `Reader`: `open`, `stdin` or `text`, and methods line, chunk |
-| `std::fs` | read_lines, write_lines, read_dir, read, replace, copy, rename, create_dirs, modified |
+| `std::fs` | read_lines, write_lines, read_dir, read, replace, copy, rename, create_dirs, modified, watch |
 | `std::dirs` | data, cache, config, music, downloads |
 | `std::settings` | `open` gives a `Settings`: get, set and the same for other types, save |
 

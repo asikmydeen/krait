@@ -1233,6 +1233,51 @@ takes, and the most memory that it has, with a log of each size
   the old file open goes on reading it. What is no file on a disk, such as `/dev/null`, is refused.
 - In a page, files are in memory until it closes. All folders are there, and `modified` is 0.
 
+### What changes in a folder
+
+`std::fs::watch(path: str) -> Result<Watcher, String>` has the system tell what changes in a folder and in all folders inside, from
+now on: FSEvents on macOS, inotify on Linux. Nothing asks again and again, and it costs nothing while nothing changes.
+
+```krait
+mod std;
+use std::fs::Change;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let w = std::fs::watch("covers")?;
+    loop {
+        match w.next().await {
+            Change::Created(path) => println("new:", path),
+            Change::Modified(path) => println("written:", path),
+            Change::Removed(path) => println("gone:", path),
+            Change::Reread(folder) => println("read all of it again:", folder),
+            Change::Ended(why) => { println("no more:", why); break; }
+        }
+    }
+    Result::Ok(())
+}
+```
+
+| Change | Meaning |
+|---|---|
+| `Created(path)` | there is something new by this name: it was made, or got this name, or took the place of what had it, as with `replace` |
+| `Modified(path)` | whoever wrote the file has closed it. It need not be another text than before |
+| `Removed(path)` | nothing has this name any more, because it is gone or has another one. What was in a folder went with it |
+| `Reread(folder)` | more happened than could be told, somewhere in this folder. Read it again; what comes after this is newer |
+| `Ended(why)` | nothing more comes: the folder itself is gone or has another name, or the system watches no more folders |
+
+- `next() -> Task<Change>`. A path begins as `watch` was given it. A file that gets another name is a `Removed` and a `Created`, and a
+  folder that comes from elsewhere is a `Created` for it and for each thing in it.
+- **The same change can come twice, and what was there a moment before `watch` can come as new.** So take a change as "look at this path".
+  On macOS what happens to a path within 50 ms comes together: a file that was made and removed is only a `Removed`.
+- Up to 16,384 changes wait for a program that is busy. After that it gets one `Reread` in place of all of them.
+- Rights and dates are not told, nor what is behind a link. In Linux each folder counts for `fs.inotify.max_user_watches`; if there are too many,
+  `watch` says so, and a folder around the one that is watched can get another name without a word.
+- For a single file, watch its folder. Editors, and `replace`, put a new file in its place.
+- The watching ends with the `Watcher`: no thread and no open file is left. A task that still waits in `next` gets `Ended`.
+- A window gets the changes as messages from a task: `async { loop { match w.next().await { .. => inbox.send(..) } } }`.
+- The interpreter refuses `watch`, and so does the compiler for a page.
+
 ## `std::dirs`
 
 Where a program keeps what is its own, and where the user keeps things. `app` is the name of the program.
