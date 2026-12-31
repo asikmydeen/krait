@@ -1418,6 +1418,7 @@ window() {
         KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/shot#" "$W/$3.txt" | tr '\n' ';')" on_screen "$TMP/window" ${4:+"$4"} >"$TMP/said" 2>&1
     sed "s#$TMP/##" "$TMP/said" | cmp -s - "$want" && return
     echo "FAIL ($1)"
+    sed "s#$TMP/##" "$TMP/said" | diff "$want" - | head -12 | sed 's/^/    | /'
     fail=$((fail + 1))
 }
 seen() { # what, a command
