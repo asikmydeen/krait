@@ -38,7 +38,7 @@ static void walk(const char* text, int least) {
 #ifdef __APPLE__
         KWText* shaped = kw_text_of(text, n, kw_now, -1);
         CTLineRef l = (__bridge CTLineRef)shaped->lines[0];
-        CFIndex c = (CFIndex)kw_bytes_to_chars(shaped->text, byte);
+        CFIndex c = (CFIndex)kw_edit_char(shaped, byte);
         int64_t expected = (int64_t)llround(CTLineGetOffsetForStringIndex(l, c, NULL) * 64);
         assert(kw_caret_at(text, n, byte) == expected);
 #endif
@@ -61,6 +61,20 @@ static void walk(const char* text, int least) {
         assert(++steps <= n);
     }
     assert(steps >= least);
+}
+
+static int64_t painted(const char* text, int64_t n, int64_t from, int64_t to) {
+    kw_note(true);
+    kw_select(text, n, from, to, false, false, 0, 0, 1000 * 64, 20 * 64, 0xff);
+    kw_note(false);
+    return kw_noted(2) - kw_noted(0);
+}
+/* What is selected can be seen, also in bytes that are no UTF-8, and is as wide as the way of the caret. */
+static void selected(void) {
+    const char bad[] = "A\xFFXY";
+    assert(painted(bad, 4, 2, 3) > 0);
+    for (int64_t i = 0; i < 4; i++) assert(llabs(painted(bad, 4, i, i + 1) - (kw_caret_at(bad, 4, i + 1) - kw_caret_at(bad, 4, i))) <= 1);
+    assert(painted("aאבb", 6, 1, 3) > 0 && painted("aאבb", 6, 1, 5) > painted("aאבb", 6, 1, 3));
 }
 
 static void drops(void) {
@@ -122,6 +136,7 @@ int main(void) {
     fifo(16384);
     drops();
     sizes();
+    selected();
     walk("latin", 5);
     walk("אבגד", 4);
     walk("aאבגדb", 4);

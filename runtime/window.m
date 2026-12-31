@@ -1404,16 +1404,6 @@ static int64_t kw_whole(double x) { double scale = kw_scale_now(); return (int64
 int64_t kw_above(void) { return kw_whole(kw_last ? kw_last->above : CTFontGetAscent(kw_font_of(kw_now))); }
 int64_t kw_below(void) { return kw_whole(kw_last ? kw_last->below : CTFontGetDescent(kw_font_of(kw_now))); }
 
-static NSUInteger kw_bytes_to_chars(NSString* s, int64_t bytes) {
-    NSUInteger i = 0;
-    int64_t at = 0;
-    while (i < s.length && at < bytes) {
-        unichar c = [s characterAtIndex:i];
-        if (CFStringIsSurrogateHighCharacter(c) && i + 1 < s.length) { at += 4; i += 2; } else { at += c < 0x80 ? 1 : c < 0x800 ? 2 : 3; i++; }
-    }
-    return i;
-}
-static int64_t kw_chars_to_bytes(NSString* s, NSUInteger chars) { return (int64_t)[[s substringToIndex:MIN(chars, s.length)] lengthOfBytesUsingEncoding:NSUTF8StringEncoding]; }
 
 /* Caret positions in one shaped line, sorted left to right. A byte can have two visual
    positions at a bidi boundary; both hosts use the primary position, as they do when painting. */
@@ -1684,7 +1674,7 @@ int64_t kw_byte_under(const char* p, int64_t n, int64_t line, int64_t x, int64_t
         KWText* t = kw_text_of(p, n, kw_now, w);
         kw_found_letters = false;
         if (line < 0) return 0;
-        if ((NSUInteger)line >= kw_lines_drawn(t, most)) return kw_chars_to_bytes(t->text, t->text.length);
+        if ((NSUInteger)line >= kw_lines_drawn(t, most)) return kw_edit_offsets(t)[t->text.length];
         kw_drawn_line d = kw_drawn_at(t, (NSUInteger)line, (double)w / 64, align, most, has_ellipsis);
         double at = (double)x / 64 - d.left;
         kw_found_letters = at >= 0 && at < d.wide;
@@ -1696,7 +1686,7 @@ int64_t kw_byte_under(const char* p, int64_t n, int64_t line, int64_t x, int64_t
             else i = (CFIndex)kw_line_start(t, (NSUInteger)line) + CTLineGetStringIndexForPosition(d.all, CGPointMake(is_rtl ? at + kw_width_of(d.all) - d.wide : at, 0));
         } else i = CTLineGetStringIndexForPosition(d.line, CGPointMake(at, 0));
         kw_drop_line(d);
-        return i == kCFNotFound ? 0 : kw_chars_to_bytes(t->text, (NSUInteger)i);
+        return i == kCFNotFound ? 0 : kw_edit_offsets(t)[MIN((NSUInteger)i, t->text.length)];
     }
 }
 
@@ -1728,7 +1718,7 @@ static void kw_stretches(CTLineRef line, CFIndex a, CFIndex b, void (^with)(doub
 void kw_select_text(const char* p, int64_t n, int64_t from, int64_t to, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t most, bool has_ellipsis) {
     @autoreleasepool {
         KWText* t = kw_text_of(p, n, kw_now, w);
-        NSUInteger a = kw_bytes_to_chars(t->text, from), b = kw_bytes_to_chars(t->text, to);
+        NSUInteger a = kw_edit_char(t, from), b = kw_edit_char(t, to);
         for (NSUInteger i = 0; i < kw_lines_drawn(t, most); i++) {
             NSUInteger start = kw_line_start(t, i), end = kw_line_start(t, i + 1);
             int64_t top = y + line_height * (int64_t)i;
@@ -1765,7 +1755,7 @@ void kw_select_text(const char* p, int64_t n, int64_t from, int64_t to, int64_t 
 void kw_select(const char* p, int64_t n, int64_t from, int64_t to, bool goes_on, bool is_mark, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color) {
     @autoreleasepool {
         KWText* t = kw_text_of(p, n, kw_now, w);
-        NSUInteger a = kw_bytes_to_chars(t->text, from), b = kw_bytes_to_chars(t->text, to), count = MAX(t->lines.count, 1);
+        NSUInteger a = kw_edit_char(t, from), b = kw_edit_char(t, to), count = MAX(t->lines.count, 1);
         for (NSUInteger i = 0; i < count; i++) {
             bool is_last = i + 1 == count;
             NSUInteger start = t->lines.count ? kw_line_start(t, i) : 0, end = is_last ? t->text.length : kw_line_start(t, i + 1);
@@ -1775,7 +1765,10 @@ void kw_select(const char* p, int64_t n, int64_t from, int64_t to, bool goes_on,
             void (^fill)(double, double) = ^(double left, double right) {
                 int64_t l = MAX((int64_t)llround(left * 64), 0);
                 int64_t r = MIN((int64_t)llround(right * 64), w);
-                if (l < r) { kw_radius(0, 0, 0, 0); kw_fill(x + l, top, r - l, is_mark ? 64 : line_height, color, 0); }
+                if (l >= r) return;
+                if (kw_notes) { kw_note_box(x + l, top, r - l, line_height); return; }
+                kw_radius(0, 0, 0, 0);
+                kw_fill(x + l, top, r - l, is_mark ? 64 : line_height, color, 0);
             };
             double tail = 0;
             bool rtl = false;
