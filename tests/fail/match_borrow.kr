@@ -1,0 +1,10 @@
+// What `match &x` has lent cannot be changed or given away in it, and a value without a name cannot be lent.
+mod std;
+struct P { x: i64, name: String }
+fn main() {
+    let mut p = P { x: 1, name: str_from("a") };
+    match &p { P { x: 1, name } => { p.name = str_from("b"); println(name); } _ => {} }
+    let q = P { x: 2, name: str_from("c") };
+    match &q { P { x: 2, .. } => { let r = q; println(r.x); } _ => {} }
+    match &3 { 3 => {} "x" => {} _ => {} }
+}

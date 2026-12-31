@@ -1,0 +1,55 @@
+// `match &x`, `if let P = &x` and `while let P = &x`: what is matched is only lent.
+mod std;
+use std::result::Maybe;
+use std::vec::Vec;
+
+struct Point { x: i64, name: String }
+struct Row { shape: Shape, at: i64 }
+enum Shape { Dot(Point), Line(i64, i64), Group(Vec<i64>), None }
+
+fn first(all: &Vec<Shape>) -> i64
+    requires { all.len() > 0 }
+{
+    match &all[0] { Shape::Dot(p) => p.x, Shape::Line(a, b) if a > b => a - b, Shape::Line(a, _) => a, _ => -1 }
+}
+
+fn make(n: i64) -> Shape { if n > 1 { Shape::Dot(Point { x: n, name: str_from("made") }) } else { Shape::Line(n, 9) } }
+
+fn main() {
+    let mut s = Shape::Dot(Point { x: 3, name: str_from("a") });
+    match &s {
+        Shape::Dot(Point { x: 1..=5, name }) => println("small", name),
+        Shape::Dot(p) => println(p.name),
+        _ => {}
+    }
+    // The loan ends with the `match`.
+    s = Shape::Line(1, 2);
+    if let Shape::Line(a, b) = &s { println(a + b); } else { println("no line"); }
+    let n = match &s { Shape::Line(a, _) => a, _ => 0 };
+    let kind = match &s { Shape::Dot(_) => "dot", Shape::Line(_, _) => "line", _ => "other" };
+    println(n, kind);
+    // One in another, and in a closure.
+    let t = Shape::Group(Vec::new());
+    {
+        let of = &t;
+        let look = |a: &Shape| -> i64 { match a { Shape::Line(x, _) => match of { Shape::Group(v) => v.len() + x, _ => 5 }, _ => 6 } };
+        println(look(&s));
+    }
+    match &s { Shape::Line(x, _) => { match &t { Shape::Group(v) => println("both", x, v.len()), _ => {} } } _ => {} }
+    let mut all: Vec<Shape> = Vec::new();
+    all.push(make(7));
+    all.push(make(1));
+    for i in 0..all.len() { match &all[i] { Shape::Dot(p) => println(i, p.name), Shape::Line(a, b) => println(i, a, b), _ => {} } }
+    println(first(&all));
+    all.push(Shape::None);
+    let mut m = Maybe::Yes(3);
+    while let Maybe::Yes(3) = &m { println("three"); break; }
+    match &m { Maybe::Yes(k) => println("k", k), Maybe::No => {} }
+    m = Maybe::No;
+    println(m.is_no());
+    let mut rows: Vec<Row> = Vec::new();
+    rows.push(Row { shape: make(4), at: 1 });
+    match &rows[0].shape { Shape::Dot(p) => println(p.name, rows[0].at), _ => {} }
+    rows[0].at = 5;
+    println(rows[0].at);
+}

@@ -319,7 +319,7 @@ fn area(s: Shape) -> f64 {
   `(Maybe::Yes(n @ 1..=9), true)`. A tuple and a variant need a pattern for each part, `_` if
   nothing else. Through a reference a pattern sees what it refers to.
 - What an arm gives a name to comes out of the value, which is then gone, as with a payload.
-  Behind a reference (`let r = &p; match r { ... }`, `let Point { x, .. } = &p;`) it stays, and the
+  Behind a reference (`match &p { ... }`, `let Point { x, .. } = &p;`) it stays, and the
   names get copies.
 - `if c` behind a pattern is a guard: `Shape::Line(n) if n > 9 => "long",`. The arm runs
   when the pattern fits and `c` is true. Otherwise the next arm has its turn with the same

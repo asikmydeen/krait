@@ -82,6 +82,35 @@ impl Sugar<'_> {
         for s in &mut b.stmts {
             self.stmt(s);
         }
+        // `match &x { .. }` is `let r = &x; match r { .. }`. The last one can be the value of the block, so it stays where
+        // it is. Any other gets a block around it, where the borrow ends.
+        let last = b.stmts.len().wrapping_sub(1);
+        for i in (0..b.stmts.len()).rev() {
+            let Some(borrow) = self.name_borrow(&mut b.stmts[i]) else { continue };
+            if i == last {
+                b.stmts.insert(i, borrow);
+            } else {
+                let span = b.stmts[i].span;
+                let choice = std::mem::replace(&mut b.stmts[i].kind, StmtKind::Break);
+                b.stmts[i].kind = StmtKind::Block(Block { stmts: vec![borrow, Stmt { kind: choice, span }], span });
+            }
+        }
+    }
+
+    /// Takes the borrow out of a `match &x`, as a `let` with the name that is there instead. An element of a `Vec` is lent
+    /// to no variable; a `match` only reads it, so nothing but the `&` goes.
+    fn name_borrow(&mut self, s: &mut Stmt) -> Option<Stmt> {
+        let StmtKind::Match { scrutinee, .. } = &mut s.kind else { return None };
+        let ExprKind::Borrow(place, is_mut) = &mut scrutinee.kind else { return None };
+        if !*is_mut && of_element(place) {
+            *scrutinee = std::mem::replace(place, Expr { kind: ExprKind::Bool(false), span: scrutinee.span });
+            return None;
+        }
+        self.unnamed += 1;
+        let (name, span) = (format!("__of_{}", self.unnamed), scrutinee.span);
+        let init = std::mem::replace(scrutinee, Expr { kind: ExprKind::Var(name.clone()), span });
+        self.bindings.insert(name.clone());
+        Some(Stmt { kind: StmtKind::Let { name, mutable: false, ty: None, init }, span })
     }
 
     fn stmt(&mut self, s: &mut Stmt) {
@@ -176,7 +205,7 @@ impl Sugar<'_> {
     }
 }
 
-/// A place that can be written twice without computing anything twice.
+/// Makes a `return` of what each branch of a value gives.
 pub fn gives_return(b: &mut Block) {
     let Some(last) = b.stmts.last_mut() else { return };
     match &mut last.kind {
@@ -196,6 +225,15 @@ pub fn gives_return(b: &mut Block) {
     }
 }
 
+fn of_element(place: &Expr) -> bool {
+    match &place.kind {
+        ExprKind::Index(..) => true,
+        ExprKind::Field(x, _) => of_element(x),
+        _ => false,
+    }
+}
+
+/// A place that can be written twice without computing anything twice.
 fn simple_place(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Var(_) => true,
