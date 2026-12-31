@@ -1,7 +1,7 @@
 # Plan: what desktop programs still need from Krait
 
-Status: accepted by the owner on 2026-12-30, with all defaults of [Decisions](#decisions-for-the-owner). What is built has a line
-"**Built.**" under its package. It answers a report that was written while
+Status: all packages are built, for 0.5.0. The owner accepted the plan on 2026-12-30, with all defaults of [Decisions](#decisions-for-the-owner).
+Each package has a part "**Built.**", which says what differs from the plan and what nobody has tried. The plan answers a report that was written while
 building Afterglow, a music player. Every claim of the report was checked against Krait 0.4.0
 (`bc12cfd`), most of them with a small program. Paths and line numbers are those of that commit.
 
@@ -78,7 +78,7 @@ flowchart LR
 P1 is first because each later package is developed with windows. P2 comes sixth although it is small:
 the other agent is changing the same files now.
 
-Suggested releases: **0.5.0** with P1, P3, P4 and P5; **0.6.0** with P2, P6, P7 and P8; **0.7.0** with P9 and P10.
+The plan had suggested three releases. All of it is in one, **0.5.0**, with the work of the other agent.
 
 ## Working next to the other agent
 
