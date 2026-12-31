@@ -1887,6 +1887,17 @@ if command -v python3 >/dev/null 2>&1; then
     # The limit of `x >> 10` is the largest number that evidence does not have as text.
     printf 'fn f(x: i64) -> i64 { (x >> 10) / 4 }\nfn main() { println(f(5000)); }\n' > "$TMP/limit.kr"
     on "evidence: with a limit just below 2^53" && check 0 "$("$BIN" proofs "$TMP/limit.kr" -o "$TMP/limit.json" >"$TMP/note" 2>&1 && "$BIN" proofs "$TMP/limit.kr" --verify "$TMP/limit.json" >"$TMP/note" 2>&1; echo $?)"
+    if on "evidence: a sum too large to check"; then
+        # The search can find a proof for the outer addition whose scaled claim does not fit i128.
+        cat >"$TMP/large.kr" <<'EOF'
+fn f(u: u64) -> u64 {
+    let w = (18446744073709551615 as u64) / 2;
+    (4 + u) + w / 18446744073709551615
+}
+fn main() {}
+EOF
+        check "evidence: a sum too large to check" 0 "$("$BIN" proofs "$TMP/large.kr" -o "$TMP/large.json" >"$TMP/note" 2>&1 && "$BIN" proofs "$TMP/large.kr" --verify "$TMP/large.json" >"$TMP/note" 2>&1; echo $?)"
+    fi
     for how in "" --interp; do
         on "programs that must stop do ($how)" || continue
         # shellcheck disable=SC2086

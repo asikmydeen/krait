@@ -293,13 +293,16 @@ impl Evidence for Recorder {
     }
 
     fn proof(&mut self, view: View, claim: &Claim) -> Option<Proof> {
-        let p = self.from.proof(view, claim);
+        // A candidate may need larger intermediate sums than the kernel can check.
+        let p = self.from.proof(view, claim).filter(|p| view.holds(claim, p));
         self.answers.push(p.as_ref().map_or(Json::Null, write_proof));
         p
     }
 
     fn upper(&mut self, view: View, l: &Lin) -> Option<(i128, Proof)> {
-        let found = self.from.upper(view, l);
+        let found = self.from.upper(view, l).filter(|(n, p)| {
+            Claim::at_most(l, &Lin::int(*n)).is_some_and(|claim| view.holds(&claim, p))
+        });
         self.answers.push(match &found {
             Some((n, p)) => Json::Arr(vec![number(*n), write_proof(p)]),
             None => Json::Null,

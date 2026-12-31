@@ -123,7 +123,7 @@ pub enum Claim {
 }
 
 impl Claim {
-    fn at_most(a: &Lin, b: &Lin) -> Option<Claim> {
+    pub fn at_most(a: &Lin, b: &Lin) -> Option<Claim> {
         Some(Claim::AtMost(a.plus(-1, b)?))
     }
 
