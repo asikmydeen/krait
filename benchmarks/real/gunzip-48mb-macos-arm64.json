@@ -1,0 +1,69 @@
+{
+ "machine": "Apple M5 Pro, 18 cores, Darwin 27.3.0",
+ "versions": {
+  "c": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "node": "v24.22.2",
+  "bun": "1.4.2",
+  "python": "3.9.6"
+ },
+ "runs": 5,
+ "gunzip": {
+  "plain_bytes": 48000000,
+  "packed_bytes": 13185663,
+  "built": {
+   "krait": {
+    "build_ms": 686,
+    "bytes": 92992
+   },
+   "krait, unchecked": {
+    "build_ms": 769,
+    "bytes": 88968
+   },
+   "c": {
+    "build_ms": 230,
+    "bytes": 34248
+   },
+   "rust": {
+    "build_ms": 681,
+    "bytes": 507528
+   },
+   "rust, overflow checks": {
+    "build_ms": 591,
+    "bytes": 508152
+   }
+  },
+  "runs": {
+   "krait": {
+    "ms": 127.2,
+    "best_ms": 123.0,
+    "mb": 16.2
+   },
+   "krait, unchecked": {
+    "ms": 117.2,
+    "best_ms": 112.3,
+    "mb": 16.2
+   },
+   "c": {
+    "ms": 146.4,
+    "best_ms": 124.3,
+    "mb": 15.9
+   },
+   "rust": {
+    "ms": 149.4,
+    "best_ms": 138.0,
+    "mb": 16.3
+   },
+   "rust, overflow checks": {
+    "ms": 155.5,
+    "best_ms": 143.1,
+    "mb": 16.3
+   },
+   "gzip of the system": {
+    "ms": 60.0,
+    "best_ms": 54.1,
+    "mb": 1.4
+   }
+  }
+ }
+}

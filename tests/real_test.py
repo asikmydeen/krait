@@ -192,6 +192,41 @@ def run(command, path, *more):
     return p.returncode, p.stdout, p.stderr.decode(errors="replace")
 
 
+def match_member(prefix, *matches):
+    """A stored prefix followed by fixed-Huffman matches of controlled size and distance."""
+    raw = bytearray()
+    for start in range(0, len(prefix), 65535):
+        part = prefix[start:start + 65535]
+        raw += b"\0" + len(part).to_bytes(2, "little") + (65535 - len(part)).to_bytes(2, "little") + part
+    bits = [1, 1, 0]  # final fixed-Huffman block
+
+    def put(x, width, huffman=False):
+        order = reversed(range(width)) if huffman else range(width)
+        bits.extend((x >> i) & 1 for i in order)
+
+    plain = bytearray(prefix)
+    for distance, length in matches:
+        if 3 <= length <= 10:
+            put(length - 2, 7, huffman=True)  # symbols 257 through 264
+        elif 15 <= length <= 18:
+            put(11 + (length - 15) // 2, 7, huffman=True)  # symbols 267 and 268
+            put((length - 15) % 2, 1)
+        else:
+            assert length == 258
+            put(0xC5, 8, huffman=True)  # symbol 285
+        extra = max(0, (distance - 1).bit_length() - 2)
+        code = (distance - 1) >> extra
+        put(code + 2 * extra, 5, huffman=True)
+        put((distance - 1) & ((1 << extra) - 1), extra)
+        if distance <= len(plain):  # An invalid match must fail before the CRC.
+            for _ in range(length):
+                plain.append(plain[-distance])
+    put(0, 7, huffman=True)  # end of block
+    for pos in range(0, len(bits), 8):
+        raw.append(sum(b << i for i, b in enumerate(bits[pos:pos + 8])))
+    return bytes.fromhex("1f8b08000000000000ff") + raw + zlib.crc32(plain).to_bytes(4, "little") + len(plain).to_bytes(4, "little")
+
+
 def packed(r):
     """Data of many kinds, packed in every way that zlib knows."""
     text = (ROOT / "src/proof.rs").read_bytes()
@@ -203,6 +238,15 @@ def packed(r):
         for level, strategy in ((6, zlib.Z_DEFAULT_STRATEGY), (r.choice([1, 9]), zlib.Z_DEFAULT_STRATEGY), (6, zlib.Z_FIXED), (6, zlib.Z_HUFFMAN_ONLY), (6, zlib.Z_RLE), (0, zlib.Z_DEFAULT_STRATEGY)):
             z = zlib.compressobj(level, zlib.DEFLATED, 31, r.choice([1, 8, 9]), strategy)
             yield plain, z.compress(plain) + z.flush()
+    history = bytes(range(251)) * 131
+    window = 32768
+    flush_at = window + 1048576
+    for distance, length, at in [(1, 258, 1), (2, 258, 2), (15, 17, 15),
+                                 (16, 3, 16), (16, 15, 16), (16, 16, 16), (16, 17, 16),
+                                 (17, 258, 17), (window, 258, window),
+                                 (window, 258, flush_at - 1), (window, 3, flush_at + 1)]:
+        data = match_member((history * (at // len(history) + 1))[:at], (distance, length))
+        yield gzip.decompress(data), data
     named = io.BytesIO()
     with gzip.GzipFile("a name.txt", "wb", fileobj=named) as f:
         f.write(b"named")
@@ -215,6 +259,13 @@ def packed(r):
 
 def test_gunzip(r, tmp):
     commands = versions("gunzip", tmp)
+    evidence = Path(tmp) / "proofs.json"
+    subprocess.run([KRAIT, "proofs", str(ROOT / "benchmarks/real/gunzip.kr"), "-o", str(evidence)], check=True, capture_output=True)
+    functions = json.loads(evidence.read_text())["functions"]
+    claims = next(f["obligations"] for f in functions if f["function"] == "copy_match")
+    check("gunzip: match loop is proved", {o["status"] for o in claims}, {"proved"})
+    check("gunzip: match reads and writes have proofs",
+          {"buffer_get", "buffer_set"} <= {o.get("operation") for o in claims}, True)
     path = Path(tmp) / "file.gz"
     good = broken = noticed = 0
     for plain, data in packed(r):
@@ -222,6 +273,13 @@ def test_gunzip(r, tmp):
         for name, command in commands.items():
             check(f"gunzip ({name}), {len(plain)} bytes", run(command, path), (0, plain, ""))
         good += 1
+    # The first match produces three logical bytes. Its thirteen spare bytes
+    # cannot make the second match's distance of twenty valid.
+    path.write_bytes(match_member(bytes(range(16)), (16, 3), (20, 3)))
+    result = run(commands["krait"], path)
+    check("gunzip: distance beyond history", result, (1, b"", "error: bad or missing data\n"))
+    broken += 1
+    noticed += result[0] == 1
     plain = (ROOT / "README.md").read_bytes()[:3000] + r.randbytes(200)
     whole = gzip.compress(plain, 6, mtime=0)
     cases = [whole[:n] for n in range(0, len(whole), 7)]
