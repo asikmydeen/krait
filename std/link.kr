@@ -306,7 +306,7 @@ impl Way {
                 Result::Ok(reply) => return Result::Ok(reply),
                 Result::Err(e) => {
                     if !e.starts_with(" ") || !again || std::result::is_yes(&c.write) {
-                        return Result::Err(request_error(c.method, e));
+                        return Result::Err(std::http::request_error(c.method, e));
                     }
                     replaying = true;
                 }
@@ -314,10 +314,10 @@ impl Way {
         }
         let stream = match self.connect(url, end) {
             Result::Ok(open) => open,
-            Result::Err(e) => return Result::Err(if replaying { request_error(c.method, e) } else { e }),
+            Result::Err(e) => return Result::Err(if replaying { std::http::request_error(c.method, e) } else { e }),
         };
         let method = c.method.clone();
-        std::result::map_err(self.talk(c, url, key, stream, end), |e: String| -> String { request_error(method, e) })
+        std::result::map_err(self.talk(c, url, key, stream, end), |e: String| -> String { std::http::request_error(method, e) })
     }
 
     fn connect(&self, url: &Url, end: i64) -> Result<Stream, String> {
@@ -482,12 +482,6 @@ impl Way {
         stream.set_deadline(-1);
         Result::Ok(talk_on(line.socket, line.input, a.body, line.to, true))
     }
-}
-
-/// Once a request has reached the transport an incomplete reply leaves a write uncertain.
-fn request_error(method: str, error: str) -> String {
-    if method == "GET" || method == "HEAD" || method == "OPTIONS" { return str_trim(error); }
-    format("request outcome unknown: {}", [str_trim(error)])
 }
 
 fn has_close(b: &Buffer<u8>, from: i64, to: i64) -> bool {

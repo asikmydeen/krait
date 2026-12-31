@@ -1169,6 +1169,12 @@ impl Caller {
     }
 }
 
+/// Once a request has reached the transport an incomplete reply leaves a write uncertain.
+fn request_error(method: str, error: str) -> String {
+    if method == "GET" || method == "HEAD" || method == "OPTIONS" { return str_trim(error); }
+    format("request outcome unknown: {}", [str_trim(error)])
+}
+
 /// Another handle of the same storage.
 fn same<T>(b: &Buffer<T>) -> Buffer<T> {
     b

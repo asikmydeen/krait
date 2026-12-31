@@ -96,7 +96,10 @@ impl Way {
             sent = !buffer_get(failed, 0);
         }
         if !sent || !krait_net_page_ask(&rest.socket, call.body) {
-            return Result::Err(format("no answer from {}: {}", [call.url, krait_net_why()]));
+            let why = krait_net_why();
+            let error = format("no answer from {}: {}", [call.url, why]);
+            // Else a browser does not say whether the server got it.
+            return Result::Err(if why.starts_with("the browser does not send this") { error } else { std::http::request_error(call.method, error) });
         }
         let head = krait_net_page_text(&rest.socket, FIELDS);
         let size = str_len(head);

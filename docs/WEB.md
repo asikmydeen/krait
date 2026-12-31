@@ -536,6 +536,8 @@ What a page may not do is an `Err` with the reason, as far as the browser tells:
 | `with_header` | not for what the browser writes itself, such as `Cookie`, `Origin`, `Referer`, `User-Agent` in some, and all that start with `Sec-`. For another server it has to be allowed there |
 | `reply.header(name)` | not `Set-Cookie`, and from another server only what `Access-Control-Expose-Headers` names. The names are in small letters, and in order of the alphabet |
 | A body with `GET` or `HEAD`, the method `TRACE` | errors |
+| `retry_writes(allow)` | does nothing: the browser decides what it sends again |
+| A request that is not `GET`, `HEAD` or `OPTIONS` and gets no answer | is `request outcome unknown:`, also if there is no server, since the browser does not say how far it came. Only what the browser refuses to send is `no answer` |
 | `with_stream(write)` | goes out when `write` has returned. The parts are in memory until then |
 | `follow(n)` | the browser follows up to 20 redirects, whatever `n` is. With `follow(0)` a redirect is an error: a page does not get to see where it leads |
 | Cookies | go along to the server of the page, and to no other |
