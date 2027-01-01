@@ -65,7 +65,7 @@ STEPS = [
     ("Cargo lists the missing crate", lambda: write("interop/rust/Cargo.toml", '[dependencies]\nshop = "1"\n')),
     ("the generated module appears", lambda: write(".saanru/rust/shop/mod.snru", "fn buy() {}\n")),
     ("the project adds a registry dependency", lambda: write("saanru.toml", '[package]\nname="a"\n[dependencies]\ndep="1.2.3"\n')),
-    ("the package lock appears", lambda: write("packages.lock", 'version=1\n[[package]]\nname="dep"\nversion="1.2.3"\nregistry="local"\nsha256="' + "a" * 64 + '"\n')),
+    ("the package lock appears", lambda: write("packages.lock", 'version=2\n[[package]]\nname="dep"\nversion="1.2.3"\nregistry="local"\nsha256="' + "a" * 64 + '"\n')),
     ("the package seal appears", lambda: write(".saanru/packages/dep-1.2.3.sha256", "a" * 64)),
     ("the installed manifest appears", install_manifest),
 ]

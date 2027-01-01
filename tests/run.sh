@@ -1835,7 +1835,7 @@ if command -v cc >/dev/null 2>&1; then
         # shellcheck disable=SC2086
         (cd "$TMP/beside" && "$ABS_BIN" build prog.snru ${job#*:}) >/dev/null 2>&1
         code=$?
-        check "build leaves its neighbours alone (${job#*:})" "${job%%:*} mine mine prog.c prog.snru prog.metal.m" \
+        check "build leaves its neighbours alone (${job#*:})" "${job%%:*} mine mine prog.c prog.metal.m prog.snru" \
             "$code $(cd "$TMP/beside" && cat prog.c prog.metal.m 2>/dev/null | tr '\n' ' ')$(ls -A "$TMP/beside" | grep -vx prog | tr '\n' ' ' | sed 's/ $//')"
     done
 fi
