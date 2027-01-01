@@ -4,6 +4,7 @@
   "revision": "197cdffda540f8acac8ac1ff5ed31fb86f4f905e",
   "compiler_sha256": "4fd29ea54a728841c8fba4cb8940d668a6c6daaeab990da21130474ed15df0db",
   "release_archive_sha256": "985d3faf312934cabc7c04357047bac774a0acba9c4b5b20ccae5a5b0e6336c3",
+  "setup": "Use the v0.7.1 checkout and place the released platform executable at target/release/saanru. The driver selects that path.",
   "command": "python3 -B benchmarks/real/bench.py gunzip server --megabytes 48 --runs 9 --seconds 2 --rounds 3 --json target/real-0.7.1.json",
   "timing_context": "Shared unpinned developer host under sustained compiler and VM load. Treat these as within-session results. Compare only equivalent workloads on the same host and within this session.",
   "validation": {

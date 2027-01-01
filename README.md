@@ -2,7 +2,7 @@
 
 **A native systems language with checkable contracts.**
 
-[Explore the language](https://asikmydeen.github.io/saanru/) · [Benchmarks](https://asikmydeen.github.io/saanru/#benchmarks) · [Download v0.7.1](https://github.com/asikmydeen/saanru/releases/tag/v0.7.1)
+[Explore the language](https://asikmydeen.com/saanru/) · [Benchmarks](https://asikmydeen.com/saanru/#benchmarks) · [Download v0.7.1](https://github.com/asikmydeen/saanru/releases/tag/v0.7.1)
 
 Saanru is named for **சான்று**, the Tamil word for evidence, proof, or witness.
 Write what a function requires and guarantees. The compiler records which
@@ -62,7 +62,7 @@ saanru proofs clamp.snru --verify evidence.json      # replay both proofs
   [Examples](examples) · [Web and app targets](docs/WEB.md) · [Package registry](registry-saanru/README.md)
 - **See where the time and memory go.** The benchmarks include a SQLite-backed
   HTTP API, a gzip reader, and a streaming aggregation over 50 million rows.
-  See results with the workloads and measurement setup. [Benchmark dashboard](https://asikmydeen.github.io/saanru/#benchmarks) · [Real programs and source](docs/REAL_TASKS.md)
+  See results with the workloads and measurement setup. [Benchmark dashboard](https://asikmydeen.com/saanru/#benchmarks) · [Real programs and source](docs/REAL_TASKS.md)
 
 ## Documentation
 
