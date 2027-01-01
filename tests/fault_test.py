@@ -162,6 +162,19 @@ static long long saanru_fault_python(const char* path) {
 }
 static void saanru_fault_blocks(void* to) {
     saanru_py_enter();
+    /* CPython's internal caches change the block count according to what has run. */
+    void* sys = py.PyImport_AddModule("sys");
+    void* clear = py.PyObject_GetAttrString(sys, "_clear_internal_caches");
+    if (!clear) {
+        py.PyErr_Clear();
+        clear = py.PyObject_GetAttrString(sys, "_clear_type_cache");
+    }
+    if (clear) {
+        void* result = py.PyObject_Vectorcall(clear, NULL, 0, NULL);
+        py.Py_DecRef(clear);
+        if (result) py.Py_DecRef(result);
+    }
+    if (py.PyErr_Occurred()) py.PyErr_Clear();
     saanru_fault_python("gc.collect");
     *(long*)to = (long)saanru_fault_python("sys.getallocatedblocks");
     saanru_py_leave();
