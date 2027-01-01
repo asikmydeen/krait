@@ -7,7 +7,7 @@ and [offline locks](LOCK.md) for their flags and examples.
 
 ```
 saanru help                              show the usage message
-saanru version                           print the version (saanru 0.7.1)
+saanru version                           print the version (saanru 0.8.0)
 saanru compute FILE --map NAME -o FILE   compile an independent data-parallel map
 saanru compute FILE --map NAME --emit-wasm -o FILE   build a WebAssembly scalar module
       --wasm-buffer                       also export an in-place batch over instance memory

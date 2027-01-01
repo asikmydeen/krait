@@ -81,7 +81,7 @@ Examples:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh -s -- --dir /usr/local/bin
-curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh -s -- --version 0.7.1
+curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh -s -- --version 0.8.0
 sh install.sh --from-source --source-dir .
 ```
 
@@ -169,8 +169,8 @@ Releases are built by
 matching `v*` is pushed:
 
 ```sh
-git tag v0.7.1
-git push origin v0.7.1
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
 The workflow builds every target with `cargo build --release --locked`, tries each
@@ -198,7 +198,7 @@ is all that is needed.
 ## Verify the installation
 
 ```sh
-saanru version     # prints: saanru 0.7.1
+saanru version     # prints: saanru 0.8.0
 saanru help        # lists every command
 ```
 

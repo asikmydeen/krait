@@ -150,7 +150,7 @@ Program + Checked
 | Header that Saanru offers to C sources | A file in `runtime/include/` and a line in `HEADERS` of `objects.rs`; FFI |
 | New version of a package | A folder in `registry-saanru/`, which everybody gets as soon as it is on `main`, also with the last release: so it has to compile with that one. Its line in `registry-saanru/README.md` and in `website/packages.js` |
 | What a package may hold, or its hash | `registry/files.rs`. Locks in use have the old hash, so a change needs a new `FORMAT` in `registry/lock.rs` |
-| Version | `Cargo.toml`, `Cargo.lock`, `docs/CLI.md` and `docs/INSTALL.md`. A release is a tag `v` + that version. Before it, `gh workflow run release.yml` tries the binaries for all systems |
+| Version | `Cargo.toml`, `Cargo.lock`, `docs/CLI.md`, `docs/INSTALL.md`, `docs/PACKAGES.md`, the link in `README.md` and the label at the top of `website/index.html`. A release is a tag `v` + that version. Before it, `gh workflow run release.yml` tries the binaries for all systems |
 
 ## Key Directories
 
