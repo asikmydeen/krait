@@ -309,17 +309,18 @@ def crashes(saanru, backends, tmp):
         expect(f"{b.name}: the first save", "ok\n", run(command + [str(size), "1"], at).stdout)
         file = at / CONFIG / "App/settings.json"
         before = file.read_bytes()
-        # The disk takes only a part of it: the system ends the program there, or tells it.
+        # A write at the limit can return EFBIG before the default SIGXFSZ ends the process.
         for how, status in ((signal.SIG_DFL, -signal.SIGXFSZ), (signal.SIG_IGN, 0)):
             def less():
                 signal.signal(signal.SIGXFSZ, how)
                 resource.setrlimit(resource.RLIMIT_FSIZE, (size // 2, size // 2))
                 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            left = set(file.parent.glob(".saanru-*"))
             r = run(command + [str(size), "1"], at, preexec_fn=less)
             expect(f"{b.name}: a write that ends in the middle", (status, True), (r.returncode, file.read_bytes() == before))
             if not status:
                 expect(f"{b.name}: what it says", True, "ERR cannot write" in r.stdout and "File too large" in r.stdout)
-                expect(f"{b.name}: nothing of it is left", 1, len(list(file.parent.glob(".saanru*"))))
+                expect(f"{b.name}: no temporary file left by the handled error", left, set(file.parent.glob(".saanru-*")))
         # At any moment.
         at_least = 1
         for _ in range(25):
