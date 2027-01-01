@@ -99,7 +99,8 @@ def variables(file):
     listed = subprocess.run(["objdump", "-t", file], capture_output=True, text=True, check=True).stdout
     for line in listed.splitlines():
         m = re.match(r"[0-9a-f]+ (.{7})\s*(\S+)\s+(.*)$", line)
-        if not m or m[2] in ("*UND*", "*ABS*") or "d" in m[1]: continue
+        # Of what is weak the linker keeps one.
+        if not m or m[2] in ("*UND*", "*ABS*") or "d" in m[1] or "w" in m[1]: continue
         section, name = m[2], m[3].split()[-1]
         writable = re.match(r"__DATA,__(data|bss|common|thread_data|thread_bss|thread_vars)$", section) or re.match(r"\.(data|bss|tdata|tbss)(\.(?!rel\.ro)|$)|\*COM\*", section)
         # Labels are no names. GCC tells variables of functions apart by a number alone, and two functions can have one of the same name.

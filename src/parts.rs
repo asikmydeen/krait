@@ -153,7 +153,9 @@ fn read<'a>(text: &'a str, mut i: usize, from: usize, mut ends: impl FnMut(&[Tok
                 // A line in a function. What a condition asks for are macros, which are everywhere. What a macro there calls counts.
                 i = past_line(b, i);
                 if text[start + 1..i].trim_start().starts_with("define") {
-                    tokens.extend(all_tokens(&text[start + 1..i]).into_iter().skip(1).map(|t| Token { at: t.at + start + 1 - from, ..t }));
+                    let called = all_tokens(&text[start + 1..i]);
+                    if hides_variable(&called) { return None; }
+                    tokens.extend(called.into_iter().skip(1).map(|t| Token { at: t.at + start + 1 - from, ..t }));
                 }
                 continue;
             }
@@ -189,6 +191,7 @@ fn scan<'a>(c: &'a str, in_program: bool, items: &mut Vec<Item<'a>>) -> Result<(
             let text = &c[from..i];
             let tokens = all_tokens(&text[1..]);
             let is_macro = tokens.first().is_some_and(|t| t.text == "define");
+            if is_macro && hides_variable(&tokens) { return Err(from); }
             let names = if is_macro { vec![tokens.get(1).ok_or(from)?.text] } else { Vec::new() };
             items.push(Item { kind: if is_macro { Kind::Macro } else { Kind::Line }, text, tokens: tokens.into_iter().skip(2).collect(), names, body: (0, 0), in_program });
             if text == "#ifdef __cplusplus" { i = past_condition(c, i); }
@@ -246,6 +249,16 @@ fn past_condition(c: &str, mut i: usize) -> usize {
 fn past_line(b: &[u8], mut i: usize) -> usize {
     while i < b.len() && b[i] != b'\n' { i += if b[i] == b'\\' { 2 } else { 1 }; }
     i.min(b.len())
+}
+
+/// Whether a macro could declare something that has to be in one part: nobody would see that where it is used.
+fn hides_variable(t: &[Token]) -> bool {
+    let [_, name, body @ ..] = t else { return false };
+    let tls = |s: &str| matches!(s, "KRAIT_PER_THREAD" | "KRAIT_CB_SLOT");
+    // The code generator puts these qualifiers after a visible `static`. A definition and
+    // its extern declaration must keep the same qualifier when they go to different parts.
+    if tls(name.text) && matches!(body, [word] if word.text == "_Thread_local") { return false; }
+    body.iter().any(|t| tls(t.text) || matches!(t.text, "static" | "__thread" | "_Thread_local"))
 }
 
 /// The tokens of a macro, whose brackets need not match.
@@ -759,9 +772,34 @@ mod tests {
     }
 
     #[test]
+    fn generated_thread_local_qualifiers_stay_on_definitions_and_declarations() {
+        for name in ["KRAIT_PER_THREAD", "KRAIT_CB_SLOT"] {
+            let runtime = format!("#if defined(HAS_THREADS)\n#define {name} _Thread_local\n#else\n#define {name}\n#endif\n\
+                                   static {name} int slot;\nstatic int next(void) {{ static {name} int n; return ++n; }}\n");
+            let all = parts(&runtime, &format!("{}int main(void) {{ return krait_f_a(0) + next(); }}\n",
+                                               long("krait_f_a", "x += ++slot + next();")));
+            assert_eq!(with(&all, &format!("\nKRAIT_ONE {name} int slot;\n")), ["runtime"]);
+            assert_eq!(with(&all, &format!("extern KRAIT_ONE {name} int slot;")), ["program"]);
+            assert_eq!(with(&all, &format!("static {name} int n;")), ["runtime"]);
+        }
+    }
+
+    #[test]
+    fn macros_cannot_hide_storage_in_a_declaration_or_in_a_copied_function() {
+        for definition in ["ALIAS static", "OTHER _Thread_local", "LOCAL(x) static int x",
+                           "KRAIT_CB_SLOT _Thread_local int n", "T(x) __thread int x", "T(x) KRAIT_PER_THREAD int x"] {
+            for c in [format!("#define {definition}\nint main(void) {{ return 0; }}\n"),
+                      format!("int main(void) {{\n#define {definition}\nreturn 0; }}\n")] {
+                assert!(of(&format!("{PROGRAM}{c}"), true).is_err(), "{c}");
+            }
+        }
+    }
+
+    #[test]
     fn what_is_not_understood_is_an_error() {
         assert!(of("int main(void) { return 0; }\n", true).is_err());
-        for c in ["int main(void) { return 0;\n", "static int f(void) { return 0; } }\n", "static int f(void) { return 0; }\n"] {
+        let hidden = "#define COUNT static int n\nstatic int f(void) { COUNT; return ++n; }\nint main(void) { return f(); }\n";
+        for c in ["int main(void) { return 0;\n", "static int f(void) { return 0; } }\n", "static int f(void) { return 0; }\n", hidden] {
             assert!(of(&format!("{PROGRAM}{c}"), true).is_err(), "{c}");
         }
         assert!(of("int main(void) { return 0; }\n", false).is_ok_and(|parts| parts.is_none()));

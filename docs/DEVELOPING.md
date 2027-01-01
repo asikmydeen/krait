@@ -54,6 +54,7 @@ krait/
     split.rs            one closed form of recursion, for native and compute code
     export.rs           shared library, C header and Python module (`--lib`)
     cache.rs            compiled programs kept for `krait run`
+    parts.rs            the C of a large program in parts, for `run` and `test`
     cores.rs            questions about many functions, answered on all cores
     bundle.rs           `krait bundle`, and what `[app]` in krait.toml says
     link.rs             `[link]` of krait.toml, and the commands that link a program
@@ -143,6 +144,7 @@ krait/
     watch_test.py       `check --watch` against `check`
     registry_test.py    packages: versions, the lock, git, publishing, what is refused
     cli_test.py         flags, arguments of the program, and notes about the interpreter
+    parts_test.py       programs whose C is compiled in parts, and what an edit compiles again
     bundle_test.py      what users install: its files, libraries, signature, and how it starts
     link_fuzz.py        random changes of the files that a program with `[link]` is made of
     names_test.py       what wrong names and uses that disagree are answered with
@@ -623,6 +625,14 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
   the places where it would have found a library earlier. `missing_frameworks` looks into the `.tbd` files of the SDK.
 - `src/objects.rs`: `compile` gives an object file, from the cache or a new one. What Krait offers to C is in the table
   `HEADERS`: a new header is a file in `runtime/include/` and a line there, and every source file can include it.
+- `src/parts.rs`: `of` hands the functions in the C of a large program out to several files. `krait run` and `krait test` compile those at once
+  and keep their objects, so an edit costs one or two small files and the linker. It reads C only as `codegen_c.rs` and `runtime/` write it: declarations
+  that end in `;`, functions, and lines for the preprocessor. What keeps something is in one part, and so is a function with a `static` variable or one whose
+  address is taken. Short functions are copied to where they are called, and one that a single function calls is compiled next to it: in parts
+  `view` and layout of a program with a window ran 2.8% more instructions than in one piece. What it does not understand, or what the C
+  compiler refuses, is compiled in one piece, as `krait build` does. `KRAIT_DEBUG=1` says why, and with `KRAIT_PARTS=all` it is an error.
+  It works because an edit leaves the C of other functions as it is: `codegen_c.rs` counts names anew in each function, and the place
+  of an error is a number in a table of its file (`Sites` in `src/ast.rs`), so lines that move only change the tables.
 - `src/inputs.rs`: `Inputs` collects files, and `same` says whether they are as they were. It goes by size and times, and by
   the content for files that were younger than two seconds. A build whose files change meanwhile is not kept.
 - `src/audit.rs` reads the generated C. It relies on the names `krait_f_*`,
@@ -955,6 +965,9 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   names that are not UTF-8 are refused, and `krait run` says why it interprets.
   `linked_programs` changes everything that goes into a program with `[link]`, and counts the calls of
   the C compiler.
+- **`tests/parts_test.py`**: after an edit only the parts are compiled that it changes, every variable of a program is in one of its objects,
+  and a C compiler that refuses a part gets the program in one piece. With `--all` each program of `tests/` prints in parts
+  what it prints in one piece. `tests/run.sh` has a case for each of `tests/pass`, which are too small to have parts otherwise.
 - **`tests/link_fuzz.py`**: `krait run` prints what the files say now after each random change of a source file, a header, a
   library or a flag, also when the new file has the length and the time of the old one. Without a change it needs no C compiler.
 - **`tests/names_test.py`**: the signatures of the builtins hold, a wrong name gets the

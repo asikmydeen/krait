@@ -420,6 +420,23 @@ if command -v cc >/dev/null 2>&1; then
             fail=$((fail + 1))
         fi
     done
+    # `krait run` compiles the C of a large program in parts. These are small, so it is told to.
+    for f in tests/pass/*.kr; do
+        lane_of "$f"
+        on "$f, in parts" || continue
+        if ! said=$(KRAIT_PARTS=all "$BIN" run "$f" 2>&1) || [ "$said" != "$(cat "${f%.kr}.out")" ]; then
+            echo "FAIL (another program in parts): $f"
+            diff <(printf '%s\n' "$said") "${f%.kr}.out" | head -20 | sed 's/^/    /'
+            fail=$((fail + 1))
+        fi
+    done
+    if command -v python3 >/dev/null 2>&1 && SLOW=1 on "parts: what an edit compiles, and one home for each variable"; then
+        if ! python3 -B tests/parts_test.py "$BIN" >"$TMP/note" 2>&1; then
+            echo "FAIL (the C of a program in parts)"
+            sed 's/^/    /' "$TMP/note"
+            fail=$((fail + 1))
+        fi
+    fi
     # The parallel build must also agree with the interpreter. Memoized
     # functions run no tasks, so there is a build without that as well.
     for f in tests/pass/*.kr; do

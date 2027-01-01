@@ -47,8 +47,6 @@ jobs:
         run: diff <(tests/run.sh --list | LC_ALL=C sort) <(for i in 1 2 3 4; do tests/run.sh --part $i/4 --list; done | LC_ALL=C sort)
       - if: matrix.part == 1
         run: cargo test --release --locked
-      - if: matrix.part == 1
-        run: python3 -B tests/parts_test.py target/release/krait
       # The release has a build for Windows, which no other job compiles.
       - if: matrix.part == 2
         run: rustup target add x86_64-pc-windows-msvc && cargo check --release --locked --target x86_64-pc-windows-msvc
@@ -196,8 +194,6 @@ jobs:
       - run: cargo build --release --locked
       - if: matrix.part == 1
         run: cargo test --release --locked
-      - if: matrix.part == 1
-        run: python3 -B tests/parts_test.py target/release/krait
       - run: tests/run.sh -j "$(sysctl -n hw.ncpu)" --part ${{ matrix.part }}/4
       - if: matrix.part == 2
         run: bash tests/leak_check.sh

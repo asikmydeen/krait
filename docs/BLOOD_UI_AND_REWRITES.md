@@ -43,7 +43,9 @@ range across launches. [Raw measurements and replay](../benchmarks/ui/gallery_tr
 The cache checks exercise a source edit, changing compiler modes in the same cache, and
 falling back after a C compiler rejects a section. A Python, Rust and port replay compared
 24 normal and failing programs with and without splitting on macOS, including stdout,
-stderr and exit status. On Linux, forced splitting produced the expected output for all
+stderr and exit status. A second replay verified that seven C, SQLite, Python and Rust
+callback programs produced split objects, matched their complete output and kept both
+wrong-thread failures. On Linux, forced splitting produced the expected output for all
 652 CommonMark cases with GCC and for the native picker with Clang. [Object-cache tests](../tests/parts_test.py) · [CLI checks](../tests/cli_test.py)
 
 ### What a port still has to provide

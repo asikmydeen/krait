@@ -34,6 +34,7 @@ Program + Checked
   |- interp.rs     `run --interp`: the reference semantics; interp/tasks.rs: what may have to wait
   |- codegen_c.rs  C11 for `build`, `run` and `test`, then the C compiler
   |                  fork.rs: --parallel recursion, gpu.rs: --gpu, export.rs: --lib, cache.rs: `run`,
+  |                  parts.rs: the C of a large program in several files for `run` and `test`,
   |                  link.rs: `[link]` of packages, whose sources objects.rs compiles
   |                  foreign.rs: objects of Python and JavaScript, and conversions
   |- glue.rs       what rustc gets for `extern rust`: the code of the program, and what C calls
@@ -219,6 +220,9 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
   }
   ```
 
+- An edit must not change the C of other functions, or `krait run` compiles more than it has to: `tmp_counter` and the
+  others begin anew in each function. So a name at file scope that has such a number also has the function in it. A macro
+  cannot declare a `static` variable: `parts.rs` would not know that its function has to be in one place.
 - Names: `krait_f_` functions, `krait_s_` types, `krait_clo_` closures, `v_` variables, `kr_` CPU
   pool, `kg_` GPU. `mangle` writes any other character as `_<hex>_`: `krait_f_add_5f_bounded`.
 - A new `#include` in the prelude can clash with an `extern fn` of a program, as `<time.h>` does
@@ -284,6 +288,7 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 | `KRAIT_OPENSSL` | in built programs: the folder with `libssl` and `libcrypto` for `std::tls` |
 | `KRAIT_WILD_GUESSES` | a seed: offers the kernel wrong facts, to test it |
 | `KRAIT_TEST_CLOCK=1` | in the interpreter time passes only while every task waits, as with `tests/test_clock.h` in native code |
+| `KRAIT_PARTS` | `off`: `run` and `test` compile the C of a program in one piece; `all`: in parts also if it is small, and it is an error when that fails |
 | `KRAIT_REQUIRE_ALL=1` | `tests/run.sh` fails for what it cannot test, as in CI |
 
 ## Testing & QA
@@ -372,6 +377,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `bundle.rs`, `std/ui/app.kr`, `runtime/app.c` | `tests/bundle_test.py $K` on macOS and Linux, and with `--window` |
 | `std/ui/app.kr`, `tray`, `runtime/window/{told,session}.c`, `system.m` | `tests/pass/ui_app.kr`, `tests/fail/ui_tray.kr`; `tests/ui/window/told/` on macOS and Linux; `tests/ui/window/told.py $K` on both, which is the desktop on Linux; `tests/web/ui.py $K --only told`. A play shows no notification and no icon: look at those by hand, and at the question of macOS before the first notification |
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
+| `parts.rs`, `Sites` in `ast.rs`, names in `codegen_c.rs` | `cargo test --release parts`; `tests/parts_test.py $K`; what a program does at all also with `--all` (4 min), on Linux with `CC=gcc` and `CC=clang` |
 | `link.rs`, `objects.rs`, `inputs.rs` | the same, on macOS and on Linux with `CC=gcc` and `CC=clang`; `tests/link_fuzz.py $K --runs 500`; `tests/registry_test.py $K`; `tests/locks/check.py $K` |
 | `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
 | `runtime/port.c`, `krait_port.h`, `interp/port.rs`, `port.rs`, `check/port.rs` | `tests/pass/task_port*.kr`, `ui_port.kr`; `tests/native/port_*.kr`, `tests/native_fail/port_*.kr`; `port_many.kr` with `-fsanitize=thread`; `tests/ui/window/port.kr`; `benchmarks/ports.kr` before and after; and the next row |

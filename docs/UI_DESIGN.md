@@ -595,6 +595,8 @@ keeps it in its cache. Nothing of a browser is in there.
   When its size changes, the system waits for the new frame, for at most 0.2 s, and shows both together.
 - **A frame** is one draw call: each box, shadow and letter is an instance of the same rectangle, and the shader rounds corners, blurs
   shadows and draws borders and gradients. Letters are drawn once by Core Text for each quarter of a pixel, and then copied.
+  They are on two sheets, of 1024 pixels on a side for gray ones and 512 for those with colors, which is made when the first of them comes. When a sheet is full, the frame is drawn
+  again with one where all of it has room, up to 2048. A frame that needs more than that shows what fits.
 - **A frame is a tree of layers.** What is faded, filtered or turned as a whole is drawn into a texture of its own first, and that is put into what is
   around it. All layers are drawn before the window, so the GPU does not go back and forth. A layer that is the same as in the frame before, only turned or
   faded otherwise, is not drawn again: seven covers in 3D with blurred lights behind them take 1.4 ms on the GPU, not 5.5 (Apple M5 Pro, median of 388 frames). Glass (`backdrop-filter`) copies and blurs what is

@@ -17,7 +17,13 @@ fn pieces(path: str, size: i64, end: str) -> String {
 }
 
 fn main() {
-    let path = "/tmp/krait_file_parts_test.txt";
+    let dir = exec("mktemp -d /tmp/krait-file-parts.XXXXXXXX").trim();
+    assert(dir.starts_with("/tmp/krait-file-parts."), "a temporary directory");
+    check_files(dir, std::path::join(dir, "test.txt"), std::path::join(dir, "other.txt"));
+    assert(exec_status(format("rmdir {}", [dir])) == 0, "the directory is empty");
+}
+
+fn check_files(dir: str, path: str, other: str) {
     file_write(path, "line one\nline two é\n\nthree");
     println(file_read(path, 9));
     print(file_read(path, 0, 3));
@@ -68,20 +74,20 @@ fn main() {
 
     // Another file between two pieces. Who goes on where a piece ended reads the same file, even if
     // its name belongs to another one by then, and who begins anew does not.
-    let other = "/tmp/krait_file_parts_other.txt";
+    let move_file = format("mv {} {}", [str_from(other), str_from(path)]);
     file_write(path, "1 one\n1 two\n1 three\n");
     file_write(other, "2 one\n2 two\n2 three\n");
     print(file_read(path, 0, 1), file_read(other, 0, 1), file_read(path, 6, 1), file_read(other, 6, 1));
-    println(exec_status("mv /tmp/krait_file_parts_other.txt /tmp/krait_file_parts_test.txt"), file_exists(other));
+    println(exec_status(move_file), file_exists(other));
     print(file_read(path, 12, 1), file_read(path, 0, 1), file_read(path, 6, 1));
     file_write(other, "3 one\n3 two\n3 three\n");
     print(file_read(path, 0, 1));
-    exec_status("mv /tmp/krait_file_parts_other.txt /tmp/krait_file_parts_test.txt");
+    exec_status(move_file);
     print(file_read(path, 0, 1), file_read(path, 6, 1), file_read(path, 12, 1));
     // From any other place, and after the end of a file, it is the one that has the name now.
     file_write(other, "4 one\n4 two\n4 three\n4 four\n");
     print(file_read(path, 20, 1).len(), file_read(path, 0, 1));
-    exec_status("mv /tmp/krait_file_parts_other.txt /tmp/krait_file_parts_test.txt");
+    exec_status(move_file);
     print(file_read(path, 20, 1), file_read(path, 12, 1));
     // One that the program itself removed is gone, also for who was reading it.
     print(file_read(path, 0, 1));
@@ -91,7 +97,7 @@ fn main() {
     // More of them than stay open.
     let mut names = Vec::new();
     for i in 10..22 {
-        names.push(format("/tmp/krait_file_parts_{}.txt", [int_to_str(i)]));
+        names.push(format("{}/{}.txt", [str_from(dir), int_to_str(i)]));
         file_write(names[i - 10], format("{}\n{}\n{}\n", [int_to_str(i), int_to_str(i * 2), int_to_str(i * 3)]));
     }
     for place in [0, 3, 6, 3, 9] {
