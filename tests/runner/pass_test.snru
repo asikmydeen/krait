@@ -12,7 +12,7 @@ fn test_assert() {
 
 fn test_strings() -> bool {
     let s = str_from("saanru");
-    return str_len(s) == 5 && s.starts_with("snru");
+    return str_len(s) == 6 && s.starts_with("saan");
 }
 
 fn helper() -> i64 {

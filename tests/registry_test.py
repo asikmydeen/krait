@@ -520,7 +520,7 @@ def attacks():
         fails(f"git attack: {name}", message, p, "install", name)
     p = project("git attack good", "", show("good"), f"../../bare/attacks.git#deep")
     ok("a good package next to them", "installed good 1.0.0\n", p, "install", "good")
-    expect("without the hidden link", ["saanru.toml", "lib.snru", "src"], sorted(f.name for f in (p / ".saanru/packages/good-1.0.0").rglob("*")))
+    expect("without the hidden link", ["lib.snru", "saanru.toml", "src"], sorted(f.name for f in (p / ".saanru/packages/good-1.0.0").rglob("*")))
     ok("no colors from a description", "good  1.0.0  d [31m\n", p, "search", "good")
     fails("a folder that is not there", ["no folder `registry` in", "attacks.git", "no package was published there yet"], p, "search", SAANRU_REGISTRY=f"{bare}#registry")
     ok("a folder without packages, as before the first one", f"no package in {bare}#deep/good/1.0.0/src\n", p, "search", SAANRU_REGISTRY=f"{bare}#deep/good/1.0.0/src")
@@ -989,7 +989,7 @@ def needs():
     expect("what git does not ignore", [
         "interop/npm/.gitignore", "interop/npm/package-lock.json", "interop/npm/package.json", "interop/packages.toml", "interop/python/requirements.txt",
         "interop/rust/.gitignore", "interop/rust/Cargo.lock", "interop/rust/Cargo.toml", "interop/rust/saanru.rs", "interop/rust/src/lib.rs",
-        "saanru.toml", "packages.lock", "src/main.snru"], seen)
+        "packages.lock", "saanru.toml", "src/main.snru"], seen)
     shutil.rmtree(p / ".git")
     saved = [(p / f).read_bytes() for f in FOREIGN]
     for gone in ("interop/npm/node_modules", ".saanru", "interop/rust/target"):

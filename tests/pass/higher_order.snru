@@ -26,7 +26,7 @@ fn main() {
         println(x * x);
     });
 
-    println((str_from("saanru")).starts_with("snru"));
-    println((str_from("saanru")).ends_with("it"));
+    println((str_from("saanru")).starts_with("saan"));
+    println((str_from("saanru")).ends_with("ru"));
     println((str_from("ab")).repeat(3));
 }
