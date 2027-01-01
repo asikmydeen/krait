@@ -1,6 +1,6 @@
 /* Filters stdin to stdout from C:  ./csvfilter COLUMN VALUE < people.csv
  *
- *     krait build csvfilter.kr --lib -o csvfilter
+ *     saanru build csvfilter.snru --lib -o csvfilter
  *     cc -O2 csvfilter_host.c csvfilter.dylib -o csvfilter             (macOS)
  *     cc -O2 csvfilter_host.c "$PWD/libcsvfilter.so" -o csvfilter      (Linux)
  */

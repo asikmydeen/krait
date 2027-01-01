@@ -6,7 +6,7 @@
 - An `ensures` that is proved must hold on every run.
 - In every fourth program loops have invariants, nearly all of them wrong, and a solver
   that says yes to everything. No proof may rest on one of these.
-- The evidence must pass `krait proofs --verify` and tools/check_evidence.py, and
+- The evidence must pass `saanru proofs --verify` and tools/check_evidence.py, and
   must not pass once a number in it is changed so that it says something else.
 
 usage: python3 tests/proof_fuzz.py [--runs N] [--seed S]
@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "target/release/krait"
+BIN = ROOT / "target/release/saanru"
 sys.path.insert(0, str(ROOT / "tools"))
 import check_evidence  # noqa: E402
 
@@ -400,10 +400,10 @@ def one(seed, tmp):
     r = random.Random(seed)
     lies = seed % 4 > 1 and seed // 4 % 2 == 0
     text = Gen(r, lies).program()
-    src, out = Path(tmp) / f"p{seed}.kr", Path(tmp) / f"p{seed}.json"
+    src, out = Path(tmp) / f"p{seed}.snru", Path(tmp) / f"p{seed}.json"
     src.write_text(text)
     # Every other time the checker is offered facts that are mostly wrong.
-    env = dict(os.environ, **({"KRAIT_WILD_GUESSES": str(seed)} if seed % 2 else {}), **({"KRAIT_SMT": str(Path(tmp) / "liar")} if lies else {}))
+    env = dict(os.environ, **({"SAANRU_WILD_GUESSES": str(seed)} if seed % 2 else {}), **({"SAANRU_SMT": str(Path(tmp) / "liar")} if lies else {}))
     run = lambda *a: subprocess.run([str(BIN), *map(str, a)], capture_output=True, text=True, env=env)
     made = run("proofs", src, "-o", out)
     if made.returncode:

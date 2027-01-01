@@ -5,7 +5,7 @@ Each program runs interpreted and as native code, in a home folder of its own. T
 make, and at what is left when a program ends in the middle of `save`: killed at each step, by a disk that is full, and at
 any moment. Settings are compared with what `json` of Python reads and writes, also from files that are no JSON.
 
-usage: python3 -B tests/files_test.py [KRAIT] [--runs N] [--seed S]
+usage: python3 -B tests/files_test.py [SAANRU] [--runs N] [--seed S]
 """
 import argparse
 import json
@@ -91,21 +91,21 @@ SAVES = HEAD + """fn main() {
     for n in 1..str_parse_int(arg(2)) + 1 { s.set_int("n", first + n); s.set("long", long); done(s.save()); }
 }
 """
-# Native code that ends at a step of `krait_disk_put`: all of it calls this in place of one function of C.
-DIES = "extern int raise(int);\nint krait_dies(void) { return raise(9); }\n"
+# Native code that ends at a step of `saanru_disk_put`: all of it calls this in place of one function of C.
+DIES = "extern int raise(int);\nint saanru_dies(void) { return raise(9); }\n"
 
 
 class Backend:
-    def __init__(self, krait, tmp, name, is_native, flags=()):
-        self.krait, self.tmp, self.name, self.is_native, self.flags = krait, tmp, name, is_native, list(flags)
+    def __init__(self, saanru, tmp, name, is_native, flags=()):
+        self.saanru, self.tmp, self.name, self.is_native, self.flags = saanru, tmp, name, is_native, list(flags)
 
     def command(self, program, name):
-        source = self.tmp / f"{name}.kr"
+        source = self.tmp / f"{name}.snru"
         source.write_text(program)
         if not self.is_native:
-            return [self.krait, "run", "--interp", source, "--"]
+            return [self.saanru, "run", "--interp", source, "--"]
         out = self.tmp / f"{name}-{self.name}"
-        built = subprocess.run([self.krait, "build", source, "-o", out, *self.flags], capture_output=True, text=True)
+        built = subprocess.run([self.saanru, "build", source, "-o", out, *self.flags], capture_output=True, text=True)
         if built.returncode:
             sys.exit(built.stderr)
         return [out]
@@ -118,7 +118,7 @@ def home(tmp):
 def run(command, at, env=None, **more):
     """`env` without a value takes the variable away."""
     keep = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
-    keep.setdefault("KRAIT_CACHE", str(Path.home() / ".cache/krait"))
+    keep.setdefault("SAANRU_CACHE", str(Path.home() / ".cache/saanru"))
     all = {**keep, "HOME": str(at), **(env or {})}
     return subprocess.run(command, cwd=at, env={k: v for k, v in all.items() if v is not None}, capture_output=True, text=True, errors="surrogateescape", **more)
 
@@ -174,7 +174,7 @@ def writes(b, tmp):
     expect(f"{b.name}: a link still leads there", (True, "aim"), ((at / "link").is_symlink(), os.readlink(at / "link")))
     expect(f"{b.name}: rights", ["0o640", "0o640", "0o600", "0o600", "0o600", "0o750", "0o604", "0o600"], [rights(at / n) for n in ("old", "fresh", "aim", "mine", "open", "tool2", "old2", "big2")])
     expect(f"{b.name}: rights of folders", ["0o750", "0o750", "0o700", "0o700", "0o700", "0o700"], [rights(at / n) for n in ("a", "a/c", "p", "p/q", "p/q/r", "a/z")])
-    expect(f"{b.name}: nothing is left", [], [p.name for p in at.rglob(".krait*")])
+    expect(f"{b.name}: nothing is left", [], [p.name for p in at.rglob(".saanru*")])
     (at / "shut").chmod(0o700)
 
 
@@ -301,7 +301,7 @@ def whole(what, at, least, size):
     return found["n"] if good else least
 
 
-def crashes(krait, backends, tmp):
+def crashes(saanru, backends, tmp):
     for b in backends:
         size = 1 << (20 if b.is_native else 18)
         command = b.command(SAVES, "saves")
@@ -319,7 +319,7 @@ def crashes(krait, backends, tmp):
             expect(f"{b.name}: a write that ends in the middle", (status, True), (r.returncode, file.read_bytes() == before))
             if not status:
                 expect(f"{b.name}: what it says", True, "ERR cannot write" in r.stdout and "File too large" in r.stdout)
-                expect(f"{b.name}: nothing of it is left", 1, len(list(file.parent.glob(".krait*"))))
+                expect(f"{b.name}: nothing of it is left", 1, len(list(file.parent.glob(".saanru*"))))
         # At any moment.
         at_least = 1
         for _ in range(25):
@@ -336,7 +336,7 @@ def crashes(krait, backends, tmp):
     (tmp / "dies.c").write_text(DIES)
     # After each step of it: the file is made, written, on the disk, and has its new name.
     for step in ("open", "write", "fcntl" if MAC else "fsync", "close", "rename"):
-        b = Backend(krait, tmp, f"dies-{step}", True, ["--cc-flags", f"-U_FORTIFY_SOURCE -D{step}=krait_dies {tmp / 'dies.c'}"])
+        b = Backend(saanru, tmp, f"dies-{step}", True, ["--cc-flags", f"-U_FORTIFY_SOURCE -D{step}=saanru_dies {tmp / 'dies.c'}"])
         at = home(tmp)
         folder = at / CONFIG / "App"
         folder.mkdir(parents=True)
@@ -348,19 +348,19 @@ def crashes(krait, backends, tmp):
 
 def main():
     ask = argparse.ArgumentParser()
-    ask.add_argument("krait", nargs="?", default=str(ROOT / "target/release/krait"))
+    ask.add_argument("saanru", nargs="?", default=str(ROOT / "target/release/saanru"))
     ask.add_argument("--runs", type=int, default=150)
     ask.add_argument("--seed", type=int, default=1)
     args = ask.parse_args()
-    krait = os.path.abspath(args.krait)
+    saanru = os.path.abspath(args.saanru)
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
-        backends = [Backend(krait, tmp, "native", True), Backend(krait, tmp, "interpreted", False)]
+        backends = [Backend(saanru, tmp, "native", True), Backend(saanru, tmp, "interpreted", False)]
         for b in backends:
             dirs(b, tmp)
             writes(b, tmp)
             settings(b, tmp, args.runs, args.seed)
-        crashes(krait, backends, tmp)
+        crashes(saanru, backends, tmp)
     print(f"files: {args.runs} settings, seed {args.seed}; {failed} wrong")
     return 1 if failed else 0
 

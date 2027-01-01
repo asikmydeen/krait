@@ -6,7 +6,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 compiler = Path(sys.argv[1]).resolve()
-source = (root / "examples/refinements/index.kr").read_text()
+source = (root / "examples/refinements/index.snru").read_text()
 
 
 def run(*args, failure=None):
@@ -20,7 +20,7 @@ def run(*args, failure=None):
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / "case.kr"
+    path = Path(tmp) / "case.snru"
     path.write_text(source)
     formatted = run("fmt", path)
     assert formatted.count("where {") == 3
@@ -54,8 +54,8 @@ with tempfile.TemporaryDirectory() as tmp:
 print("static refinement proofs, negative cases, formatting and replay passed")
 
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / "case.kr"
-    template = (root / "examples/refinements/forall.kr").read_text()
+    path = Path(tmp) / "case.snru"
+    template = (root / "examples/refinements/forall.snru").read_text()
     path.write_text(template)
     assert run("run", path, "--interp") == "4\n"
     run("check", path)

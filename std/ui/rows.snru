@@ -1,0 +1,433 @@
+//! Where the rows of a `list` are when they have several heights, and which of them are headers, that stay at its top while their part
+//! scrolls (`stuck.snru`). The functions of the program that say this are asked for all rows after each message, but not while the user only
+//! scrolls. Those lists keep where each 256th row begins. A list with a model-owned Index uses the index directly.
+
+use std::ui::Frame;
+use std::ui::layout::PIXEL;
+use std::vec::Vec;
+
+/// Heights and header positions of a list. Copies share the index, including structural edits.
+struct Index { data: Vec<RowData> }
+
+/// A negative entry marks a sticky header. The Fenwick tree stores the total height and
+/// number of headers of blocks. It needs two extra words per 32 rows.
+struct RowData { rows: Vec<i64>, sums: Vec<[i64; 2]>, pixels: i64 }
+
+const INDEX_BLOCK: i64 = 32;
+const MAX_PIXELS: i64 = 144115188075855871;
+
+fn low_bit(n: i64) -> i64 { n & (0 - n) }
+
+fn value(entry: i64, axis: i64) -> i64 {
+    if axis == 0 { abs(entry) } else if entry < 0 { 1 } else { 0 }
+}
+
+fn signed_height(height: i64, header: bool) -> i64 {
+    assert(height > 0 && height <= MAX_PIXELS, "a row height must fit in a positive layout length");
+    if header { -height } else { height }
+}
+
+impl RowData {
+    fn prefix_blocks(&self, blocks: i64, axis: i64) -> i64 {
+        let mut k = blocks;
+        let mut sum = 0;
+        while k > 0 { sum += self.sums[k - 1][axis]; k -= low_bit(k); }
+        sum
+    }
+
+    fn prefix(&self, end: i64, axis: i64) -> i64 {
+        let b = end / INDEX_BLOCK;
+        let mut sum = self.prefix_blocks(b, axis);
+        for row in b * INDEX_BLOCK..end { sum += value(self.rows[row], axis); }
+        sum
+    }
+
+    /// The first row whose inclusive prefix exceeds the requested offset or header rank.
+    fn seek(&self, offset: i64, axis: i64) -> i64 {
+        let count = self.sums.len();
+        let mut step = 1;
+        while step <= count / 2 { step *= 2; }
+        let mut blocks = 0;
+        let mut left = max(offset, 0);
+        while step > 0 {
+            let next = blocks + step;
+            if next <= count && self.sums[next - 1][axis] <= left {
+                left -= self.sums[next - 1][axis];
+                blocks = next;
+            }
+            step /= 2;
+        }
+        let mut row = min(blocks * INDEX_BLOCK, self.rows.len());
+        while row < self.rows.len() {
+            let part = value(self.rows[row], axis);
+            if part > left { break; }
+            left -= part;
+            row += 1;
+        }
+        row
+    }
+
+    fn add(&mut self, row: i64, height: i64, headers: i64) -> i64 {
+        let mut key = row / INDEX_BLOCK + 1;
+        let mut work = 0;
+        while key <= self.sums.len() {
+            self.sums[key - 1][0] += height;
+            self.sums[key - 1][1] += headers;
+            key += low_bit(key);
+            work += 1;
+        }
+        work
+    }
+
+    fn rebuild(&mut self) {
+        for b in 0..self.sums.len() { self.sums[b] = [0, 0]; }
+        for i in 0..self.rows.len() {
+            let entry = self.rows[i];
+            self.sums[i / INDEX_BLOCK][0] += abs(entry);
+            if entry < 0 { self.sums[i / INDEX_BLOCK][1] += 1; }
+        }
+        for i in 1..self.sums.len() + 1 {
+            let up = i + low_bit(i);
+            if up <= self.sums.len() {
+                self.sums[up - 1][0] += self.sums[i - 1][0];
+                self.sums[up - 1][1] += self.sums[i - 1][1];
+            }
+        }
+    }
+
+    fn append(&mut self, entry: i64) {
+        let row = self.rows.len();
+        assert(self.pixels <= MAX_PIXELS - abs(entry), "row heights exceed the layout range");
+        let mut rows = self.rows;
+        let mut sums = self.sums;
+        if row % INDEX_BLOCK == 0 {
+            let key = sums.len() + 1;
+            let start = key - low_bit(key);
+            sums.push([self.prefix_blocks(key - 1, 0) - self.prefix_blocks(start, 0),
+                self.prefix_blocks(key - 1, 1) - self.prefix_blocks(start, 1)]);
+        }
+        rows.push(entry);
+        self.rows = rows;
+        self.sums = sums;
+        self.add(row, abs(entry), value(entry, 1));
+        self.pixels += abs(entry);
+    }
+}
+
+impl Index {
+    fn new(count: i64, height: i64) -> Index {
+        let h = signed_height(height, false);
+        assert(count >= 0 && count <= MAX_PIXELS / h, "row heights exceed the layout range");
+        let rows: Vec<i64> = Vec { buf: buffer_filled(count, h), len: count, cap: count };
+        let blocks = (count + INDEX_BLOCK - 1) / INDEX_BLOCK;
+        let mut sums: Vec<[i64; 2]> = Vec { buf: buffer_filled(blocks, [0, 0]), len: blocks, cap: blocks };
+        for key in 1..blocks + 1 {
+            sums[key - 1][0] = (min(key * INDEX_BLOCK, count) - (key - low_bit(key)) * INDEX_BLOCK) * h;
+        }
+        let data = RowData { rows: rows, sums: sums, pixels: count * h };
+        Index { data: Vec { buf: buffer_filled(1, data), len: 1, cap: 1 } }
+    }
+
+    fn from_rows(heights: &Vec<i64>, headers: &Vec<bool>) -> Index {
+        assert(heights.len() == headers.len(), "row heights and headers must have the same length");
+        let mut out = Index::new(heights.len(), 1);
+        let mut pixels = 0;
+        for i in 0..heights.len() {
+            let entry = signed_height(heights[i], headers[i]);
+            assert(pixels <= MAX_PIXELS - abs(entry), "row heights exceed the layout range");
+            out.data[0].rows[i] = entry;
+            pixels += abs(entry);
+        }
+        out.data[0].pixels = pixels;
+        out.data[0].rebuild();
+        out
+    }
+
+    fn len(&self) -> i64 { self.data[0].rows.len() }
+    fn height(&self, row: i64) -> i64 { abs(self.data[0].rows[row]) }
+    fn is_header(&self, row: i64) -> bool { self.data[0].rows[row] < 0 }
+
+    fn top(&self, row: i64) -> i64 {
+        assert(row >= 0 && row <= self.len(), "row is outside the list");
+        if row == self.len() { self.data[0].pixels } else { self.data[0].prefix(row, 0) }
+    }
+
+    fn row_at(&self, pixel: i64) -> i64 { self.data[0].seek(pixel, 0) }
+
+    /// Returns the number of prefix entries updated. An unchanged row costs zero writes.
+    fn set(&mut self, row: i64, height: i64, header: bool) -> i64 {
+        let old = self.data[0].rows[row];
+        let entry = signed_height(height, header);
+        if old == entry { return 0; }
+        let change = height - abs(old);
+        let pixels = self.data[0].pixels + change;
+        assert(pixels <= MAX_PIXELS, "row heights exceed the layout range");
+        self.data[0].rows[row] = entry;
+        self.data[0].pixels = pixels;
+        self.data[0].add(row, change, value(entry, 1) - value(old, 1))
+    }
+
+    fn push(&mut self, height: i64, header: bool) { self.data[0].append(signed_height(height, header)); }
+
+    fn insert(&mut self, row: i64, height: i64, header: bool) {
+        let count = self.len();
+        assert(row >= 0 && row <= count, "row is outside the list");
+        let entry = signed_height(height, header);
+        self.data[0].append(entry);
+        if row == count { return; }
+        let mut i = count;
+        while i > row { self.data[0].rows[i] = self.data[0].rows[i - 1]; i -= 1; }
+        self.data[0].rows[row] = entry;
+        self.data[0].rebuild();
+    }
+
+    fn remove(&mut self, row: i64) {
+        let old = self.data[0].rows[row];
+        let last = self.len() - 1;
+        self.data[0].add(row, -abs(old), -value(old, 1));
+        self.data[0].rows.remove(row);
+        self.data[0].pixels -= abs(old);
+        if last % INDEX_BLOCK == 0 { self.data[0].sums.pop(); }
+        if row != last { self.data[0].rebuild(); }
+    }
+
+    fn move_row(&mut self, from: i64, to: i64) {
+        let entry = self.data[0].rows[from];
+        assert(to >= 0 && to < self.len(), "row is outside the list");
+        if from == to { return; }
+        let mut i = from;
+        while i < to { self.data[0].rows[i] = self.data[0].rows[i + 1]; i += 1; }
+        while i > to { self.data[0].rows[i] = self.data[0].rows[i - 1]; i -= 1; }
+        self.data[0].rows[to] = entry;
+        self.data[0].rebuild();
+    }
+
+    fn header_before(&self, row: i64) -> i64 {
+        let found = self.data[0].prefix(max(-1, min(row, self.len() - 1)) + 1, 1);
+        if found == 0 { -1 } else { self.data[0].seek(found - 1, 1) }
+    }
+
+    fn next_header(&self, row: i64) -> i64 {
+        let end = max(-1, min(row, self.len() - 1)) + 1;
+        self.data[0].seek(self.data[0].prefix(end, 1), 1)
+    }
+}
+
+/// So many rows are one block.
+const BLOCK: i64 = 256;
+
+/// A `list` with one of these functions. Heights are in pixels.
+struct Tall {
+    node: i64,
+    index: Index,
+    /// Of each row, or empty if all have the same.
+    high: Vec<i64>,
+    /// Where each block begins, and behind the last one how high all rows are.
+    starts: Vec<i64>,
+    /// How many rows there were when somebody asked which are headers, or -1, and those that are, in order.
+    asked: i64,
+    heads: Vec<i64>,
+    /// The header that is there although it is above the rows that can be seen, or -1.
+    lead: i64,
+    /// In a page, which alone knows it: where in the rows the part begins that no header above all rows covers.
+    line: i64,
+}
+
+/// `src/ui.rs` puts `false` here for a program in which no `list` has one of these functions. Then nothing of this is in it.
+fn is_used() -> bool { true }
+fn uses_index() -> bool { true }
+
+/// The place of `list` `n` in `talls`, or -1.
+fn at_of<M>(f: &Frame<M>, n: i64) -> i64 {
+    if !is_used() { return -1; }
+    for i in 0..f.talls.len() { if f.talls[i].node == n { return i; } }
+    -1
+}
+
+fn entry<M>(f: &mut Frame<M>, n: i64) -> i64 {
+    let i = at_of(f, n);
+    if i >= 0 { return i; }
+    f.talls.push(Tall { node: n, index: Index { data: Vec::new() }, high: Vec::new(), starts: Vec::new(), asked: -1, heads: Vec::new(), lead: -1, line: 0 });
+    f.talls.len() - 1
+}
+
+fn forget<M>(f: &mut Frame<M>, n: i64) {
+    let i = at_of(f, n);
+    if i >= 0 { f.talls.remove(i); }
+}
+
+/// A view may supply a different index with the same length. Bind it on every model update,
+/// also when the previous and new indexes have been edited the same number of times.
+fn set_index<M>(f: &mut Frame<M>, n: i64, total: i64, index: &Index) {
+    assert(index.len() == max(total, 0), "row_index length must match the number of list rows");
+    let t = entry(f, n);
+    if !f.is_same_model || f.talls[t].index.data.len() == 0 {
+        f.talls[t].index = index.clone();
+        f.mark_new(n, std::ui::NEW_ROWS);
+    }
+}
+
+/// The heights of the `total` rows of `n`. With the same model as the last time they are the same.
+fn set_heights<M>(f: &mut Frame<M>, n: i64, total: i64, of: fn(i64) -> i64) {
+    let count = max(total, 0);
+    let t = entry(f, n);
+    if f.is_same_model && f.talls[t].starts.len() > 0 && f.talls[t].high.len() == count { return; }
+    let mut high = f.talls[t].high;
+    let mut is_other = high.len() != count || f.talls[t].starts.len() == 0;
+    while high.len() > count { high.pop(); }
+    let shared = high.len();
+    let mut starts: Vec<i64> = Vec::new();
+    let mut at = 0;
+    for i in 0..count {
+        if i % BLOCK == 0 { starts.push(at); }
+        let h = of(i);
+        if h <= 0 { assert(false, format("`row_height` of a `list` is {} for row {}, and has to be more than 0", [int_to_str(h), int_to_str(i)])); }
+        if i >= shared { high.push(h); } else if high[i] != h { high[i] = h; is_other = true; }
+        at += h;
+    }
+    starts.push(at);
+    f.talls[t].high = high;
+    f.talls[t].starts = starts;
+    if is_other { f.mark_new(n, std::ui::NEW_ROWS); }
+}
+
+/// The same for which of them are headers.
+fn set_heads<M>(f: &mut Frame<M>, n: i64, total: i64, is: fn(i64) -> bool) {
+    let count = max(total, 0);
+    let t = entry(f, n);
+    if f.is_same_model && f.talls[t].asked == count { return; }
+    f.talls[t].asked = count;
+    let mut heads: Vec<i64> = Vec::new();
+    for i in 0..count { if is(i) { heads.push(i); } }
+    let mut is_same = heads.len() == f.talls[t].heads.len();
+    for i in 0..heads.len() { if !is_same { break; } is_same = heads[i] == f.talls[t].heads[i]; }
+    if is_same { return; }
+    f.talls[t].heads = heads;
+    f.mark_new(n, std::ui::NEW_ROWS);
+}
+
+fn high<M>(f: &Frame<M>, n: i64, row: i64) -> i64 {
+    let t = at_of(f, n);
+    if uses_index() && t >= 0 && f.talls[t].index.data.len() > 0 { return f.talls[t].index.height(row); }
+    if t < 0 || f.talls[t].high.len() == 0 { f.row_height[n] } else { f.talls[t].high[row] }
+}
+
+/// Where row `row` begins, or for the number of rows how high all of them are.
+fn top<M>(f: &Frame<M>, n: i64, row: i64) -> i64 {
+    let t = at_of(f, n);
+    if uses_index() && t >= 0 && f.talls[t].index.data.len() > 0 { return f.talls[t].index.top(row); }
+    if t < 0 || f.talls[t].high.len() == 0 { return row * f.row_height[n]; }
+    let block = row / BLOCK;
+    // Behind the last row, which can be where a block ends.
+    if row == f.talls[t].high.len() { return f.talls[t].starts[f.talls[t].starts.len() - 1]; }
+    let mut more = 0;
+    for i in block * BLOCK..row { more += f.talls[t].high[i]; }
+    f.talls[t].starts[block] + more
+}
+
+/// The row that `at` is in, both from 0 on. Behind the last one it is the number of rows or more.
+fn row_at<M>(f: &Frame<M>, n: i64, at: i64) -> i64 {
+    let t = at_of(f, n);
+    if uses_index() && t >= 0 && f.talls[t].index.data.len() > 0 { return f.talls[t].index.row_at(at); }
+    if t < 0 || f.talls[t].high.len() == 0 { return at / max(f.row_height[n], 1); }
+    let count = f.talls[t].high.len();
+    let blocks = f.talls[t].starts.len() - 1;
+    if at >= f.talls[t].starts[blocks] { return count; }
+    let mut low = 0;
+    let mut end = blocks;
+    while end - low > 1 {
+        let middle = low + (end - low) / 2;
+        if f.talls[t].starts[middle] <= at { low = middle; } else { end = middle; }
+    }
+    let mut row = low * BLOCK;
+    let mut next = f.talls[t].starts[low] + f.talls[t].high[row];
+    while next <= at { row += 1; next += f.talls[t].high[row]; }
+    row
+}
+
+/// The last header that is not after `row`, by its place among them, or -1.
+fn head_of(heads: &Vec<i64>, row: i64) -> i64 {
+    let mut low = -1;
+    let mut end = heads.len();
+    while end - low > 1 {
+        let middle = low + (end - low) / 2;
+        if heads[middle] <= row { low = middle; } else { end = middle; }
+    }
+    low
+}
+
+/// The header of the part that `row` is in, or -1.
+fn head_before<M>(f: &Frame<M>, n: i64, row: i64) -> i64 {
+    let t = at_of(f, n);
+    if uses_index() && t >= 0 && f.talls[t].index.data.len() > 0 { return f.talls[t].index.header_before(row); }
+    if t < 0 { return -1; }
+    let i = head_of(&f.talls[t].heads, row);
+    if i < 0 { -1 } else { f.talls[t].heads[i] }
+}
+
+/// The row where the part ends that `row` is in: the next header, or the number of rows.
+fn end_of<M>(f: &Frame<M>, n: i64, row: i64) -> i64 {
+    let t = at_of(f, n);
+    if uses_index() && t >= 0 && f.talls[t].index.data.len() > 0 { return f.talls[t].index.next_header(row); }
+    if t < 0 { return f.total[n]; }
+    let i = head_of(&f.talls[t].heads, row) + 1;
+    if i < f.talls[t].heads.len() { f.talls[t].heads[i] } else { f.total[n] }
+}
+
+fn is_head<M>(f: &Frame<M>, n: i64, row: i64) -> bool {
+    if uses_index() {
+        let t = at_of(f, n);
+        if t >= 0 && f.talls[t].index.data.len() > 0 { return f.talls[t].index.is_header(row); }
+    }
+    head_before(f, n, row) == row
+}
+
+/// The header that is there although the rows from `from` on are the first that can be seen. `line` is where in the rows they begin
+/// to be seen.
+fn lead_for<M>(f: &Frame<M>, n: i64, line: i64, from: i64) -> i64 {
+    let t = at_of(f, n);
+    if t < 0 || (f.talls[t].heads.len() == 0 && !(uses_index() && f.talls[t].index.data.len() > 0)) { return -1; }
+    let row = min(row_at(f, n, max(line, 0)), f.total[n] - 1);
+    let head = head_before(f, n, row);
+    if head < from { head } else { -1 }
+}
+
+fn lead_of<M>(f: &Frame<M>, n: i64) -> i64 { let t = at_of(f, n); if t < 0 { -1 } else { f.talls[t].lead } }
+
+/// The number of row `i` of those that are there.
+fn number<M>(f: &Frame<M>, n: i64, i: i64) -> i64 {
+    let lead = lead_of(f, n);
+    if lead < 0 { f.row_from[n] + i } else if i == 0 { lead } else { f.row_from[n] + i - 1 }
+}
+
+/// Tells the boxes of what is in these rows where they are. Returns whether something is somewhere else than before.
+fn place<M>(f: &mut Frame<M>, n: i64) -> bool {
+    let b = n + 1;
+    let total = f.total[n];
+    let all = top(f, n, total) * PIXEL;
+    let mut is_other = f.boxes.rows_high[b] != all || f.boxes.from[b] != f.row_from[n];
+    f.boxes.rows_high[b] = all;
+    f.boxes.from[b] = f.row_from[n];
+    let mut at = 0;
+    let mut before = -2;
+    for i in 0..f.row_count(n) {
+        let row = number(f, n, i);
+        if row != before + 1 { at = top(f, n, row) * PIXEL; }
+        before = row;
+        let h = high(f, n, row) * PIXEL;
+        let rank = if is_used() && is_head(f, n, row) { std::ui::layout::HEAD } else { std::ui::layout::PLAIN };
+        for c in f.row_at(n, i) {
+            let k = c + 1;
+            if f.boxes.row[k] == at && f.boxes.row_high[k] == h && f.boxes.rank[k] == rank { continue; }
+            f.boxes.row[k] = at;
+            f.boxes.row_high[k] = h;
+            f.boxes.rank[k] = rank;
+            is_other = true;
+        }
+        at += h;
+    }
+    for c in f.header_of(n) {
+        if f.boxes.rank[c + 1] != std::ui::layout::HEADER { f.boxes.rank[c + 1] = std::ui::layout::HEADER; is_other = true; }
+    }
+    is_other
+}

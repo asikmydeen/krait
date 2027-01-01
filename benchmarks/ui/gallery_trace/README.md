@@ -1,6 +1,6 @@
-# Replay Fieldnotes on Blood and Krait
+# Replay Fieldnotes on Blood and Saanru
 
-From the Krait checkout on a Mac with Metal, use the Blood 0.0.29 binary and source tree from the same release.
+From the Saanru checkout on a Mac with Metal, use the Blood 0.0.29 binary and source tree from the same release.
 
 ```sh
 cargo build --release --locked
@@ -10,7 +10,7 @@ python3 benchmarks/ui/gallery_trace/run.py \
 
 Both applications start with the same 10,000 numbered recordings and initial saved flags. The replay selects the second row, searches for `9999`, and saves the result. It checks the displayed count, the inspector's selected title and the save button label after each action.
 
-Krait runs the bundled Fieldnotes app and reads its macOS accessibility tree. Blood runs a smaller view of the same recording table, search field and inspector using `pkg/fuzzy`, `ui.VList`, host font measurement and a Metal offscreen window. The driver routes pointer and text inputs through the Blood scene. Different hosts and event drivers make this a functional comparison. The timing driver below opens separate onscreen windows.
+Saanru runs the bundled Fieldnotes app and reads its macOS accessibility tree. Blood runs a smaller view of the same recording table, search field and inspector using `pkg/fuzzy`, `ui.VList`, host font measurement and a Metal offscreen window. The driver routes pointer and text inputs through the Blood scene. Different hosts and event drivers make this a functional comparison. The timing driver below opens separate onscreen windows.
 
 The runner copies Blood's `std` and `pkg` trees to a temporary workspace with its own build cache. [Blood v0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29)
 
@@ -20,10 +20,10 @@ The runner copies Blood's `std` and `pkg` trees to a temporary workspace with it
 ```sh
 python3 -B benchmarks/ui/gallery_trace/timing.py \
   --blood /path/to/blood --blood-source /path/to/blood-0.0.29 \
-  --krait target/release/krait --rounds 6 --output /tmp/fieldnotes.json
+  --saanru target/release/saanru --rounds 6 --output /tmp/fieldnotes.json
 ```
 
-Both windows use a 900 × 560 point viewport, 38-point rows and system text rendering. Each run checks seven initially visible rows and all four count, selection and saved-label states. The Krait application includes its styled navigation sidebar, command palette and inspector. The smaller Blood view has the search field, table and save control. Text styles, fonts, horizontal layout and accessibility trees differ.
+Both windows use a 900 × 560 point viewport, 38-point rows and system text rendering. Each run checks seven initially visible rows and all four count, selection and saved-label states. The Saanru application includes its styled navigation sidebar, command palette and inspector. The smaller Blood view has the search field, table and save control. Text styles, fonts, horizontal layout and accessibility trees differ.
 
 Each application runs its normal model update functions for 64 repetitions of the same four operations: clear the query, select the second record, filter to `9999` and toggle the matched record. The benchmark checks the result on every repetition. Each measured process reports the average time per sequence and excludes construction of its initial recording model.
 
@@ -44,7 +44,7 @@ python3 -B benchmarks/ui/gallery_trace/edits.py --rounds 4 --output /tmp/fieldno
 ```
 
 This test edits a brand label in a temporary copy of the 10,000-record gallery. Each
-sample times `krait run` until the window settles, reports the new revision through
+sample times `saanru run` until the window settles, reports the new revision through
 macOS accessibility and quits. The two modes use separate, initially empty caches.
 Each sees exactly the same revisions, with launch order alternating across rounds.
 

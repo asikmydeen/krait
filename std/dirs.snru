@@ -1,0 +1,98 @@
+//! Where a program keeps what is its own, and where the user keeps things. The folders of a program are made when it asks
+//! for them, and only the user can look into them.
+//!
+//!   let covers = std::path::join(std::dirs::cache("Afterglow")?, "covers");
+
+use std::result::Result;
+use std::vec::Vec;
+
+/// Also `std::fs` has functions of these files: see `runtime/disk.c`.
+extern fn saanru_disk_is_mac() -> bool;
+
+/// What the user would miss: `~/Library/Application Support/APP`, on Linux `~/.local/share/APP`.
+fn data(app: str) -> Result<String, String> { made(place("Application Support", "XDG_DATA_HOME", ".local/share", app)?) }
+
+/// What the program can make again. The system may empty it: `~/Library/Caches/APP`, on Linux `~/.cache/APP`.
+fn cache(app: str) -> Result<String, String> { made(place("Caches", "XDG_CACHE_HOME", ".cache", app)?) }
+
+/// What the user has chosen: on a Mac the same as `data`, on Linux `~/.config/APP`.
+fn config(app: str) -> Result<String, String> { made(config_place(app)?) }
+
+/// The same without making it.
+fn config_place(app: str) -> Result<String, String> { place("Application Support", "XDG_CONFIG_HOME", ".config", app) }
+
+/// Where the user has music. It need not be there.
+fn music() -> Result<String, String> { of_user("XDG_MUSIC_DIR", "Music") }
+
+/// Where a browser puts files. It need not be there.
+fn downloads() -> Result<String, String> { of_user("XDG_DOWNLOAD_DIR", "Downloads") }
+
+fn made(path: String) -> Result<String, String> {
+    std::fs::create_private_dirs(path)?;
+    Result::Ok(path)
+}
+
+fn home() -> Result<String, String> {
+    let home = env("HOME");
+    if home.starts_with("/") { Result::Ok(home) } else { Result::Err(str_from("there is no home folder: HOME is not set")) }
+}
+
+/// A folder that the user has set, if it is a whole path, as the rules of these variables want it.
+fn chosen(variable: str) -> String {
+    let path = env(variable);
+    if path.starts_with("/") { path } else { str_new() }
+}
+
+fn place(library: str, variable: str, usual: str, app: str) -> Result<String, String> {
+    if app == "" || app == "." || app == ".." || app.contains("/") || app.contains("\0") { return Result::Err(format("`{}` is no name for a folder", [str_from(app)])); }
+    if saanru_disk_is_mac() { return Result::Ok(format("{}/Library/{}/{}", [home()?, str_from(library), str_from(app)])); }
+    let own = chosen(variable);
+    Result::Ok(format("{}/{}", [if own == "" { std::path::join(home()?, usual) } else { own }, str_from(app)]))
+}
+
+/// On Linux a file says where these are: a line such as `XDG_MUSIC_DIR="$HOME/Musik"`.
+fn of_user(variable: str, usual: str) -> Result<String, String> {
+    let home = home()?;
+    if !saanru_disk_is_mac() {
+        let own = chosen("XDG_CONFIG_HOME");
+        let list = format("{}/user-dirs.dirs", [if own == "" { std::path::join(home, ".config") } else { own }]);
+        if is_file(list) {
+            let found = in_list(file_read(list), variable, home);
+            if found != "" { return Result::Ok(found); }
+        }
+    }
+    Result::Ok(std::path::join(home, usual))
+}
+
+/// The last line about it counts, as for the shell that reads the file elsewhere.
+fn in_list(list: str, variable: str, home: str) -> String {
+    let mut found = str_new();
+    let start = format("{}=\"", [str_from(variable)]);
+    for l in list.lines() {
+        let line = l.trim();
+        if !line.starts_with(start) || !line.ends_with("\"") || line.len() <= start.len() { continue; }
+        let path = plain(line.slice(start.len(), line.len() - 1));
+        if path == "$HOME" || path == "$HOME/" {
+            found = str_from(home);
+        } else if path.starts_with("$HOME/") {
+            found = std::path::join(home, path.slice(6, path.len()));
+        } else if path.starts_with("/") {
+            found = path;
+        }
+    }
+    found
+}
+
+/// Without the `\` before signs that mean something to a shell.
+fn plain(text: str) -> String {
+    let mut out = str_new();
+    let mut start = 0;
+    let mut at = str_find(text, "\\");
+    while at >= 0 && at + 1 < text.len() {
+        str_push(out, text.slice(start, at));
+        start = at + 1;
+        at = str_find(text, "\\", at + 2);
+    }
+    str_push(out, text.slice(start, text.len()));
+    out
+}

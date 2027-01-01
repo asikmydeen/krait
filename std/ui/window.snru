@@ -1,0 +1,2751 @@
+//! The windows on the screen: what the user does goes to the view as an event, and what the view
+//! gives is laid out and drawn. There is one `App` for all windows, and one of them is meant at a time: that of
+//! the event, or the one that is drawn. The system part is `runtime/window.m`. Lengths are in 1/64 of a
+//! pixel, and places in a text are bytes.
+
+use std::result::Maybe;
+use std::ui::{Button, Clip, Frame, Inbox, Key, KeyCode, Options, Phase, Question, Ui};
+use std::ui::edit::Editing;
+use std::ui::layout::{Size, Style};
+use std::ui::select::Selection;
+use std::ui::space::Space;
+use std::ui::style::{Filter, Font, Gradient, Look, Shadow};
+use std::vec::Vec;
+
+/// Whether the elements are shown by a page, as in `web.snru`. `mod.snru` asks this.
+const IS_PAGE: bool = false;
+
+extern fn saanru_win_fonts(table: str);
+extern fn saanru_win_open(title: str, w: i64, h: i64);
+extern fn saanru_win_show();
+extern fn saanru_win_window(number: i64);
+extern fn saanru_win_window_open(number: i64, title: str, w: i64, h: i64, can_resize: bool, can_close: bool);
+extern fn saanru_win_window_close(number: i64);
+extern fn saanru_win_cancel_quit();
+extern fn saanru_win_window_title(title: str);
+extern fn saanru_win_event_window() -> i64;
+extern fn saanru_win_is_free() -> bool;
+extern fn saanru_win_next() -> i64;
+extern fn saanru_win_wait();
+extern fn saanru_win_call();
+extern fn saanru_win_pause();
+extern fn saanru_win_event_x() -> i64;
+extern fn saanru_win_event_y() -> i64;
+extern fn saanru_win_event_key() -> i64;
+extern fn saanru_win_event_mods() -> i64;
+extern fn saanru_win_event_clicks() -> i64;
+extern fn saanru_win_event_text() -> String;
+extern fn saanru_win_width() -> i64;
+extern fn saanru_win_height() -> i64;
+extern fn saanru_win_dark() -> bool;
+extern fn saanru_win_calm() -> bool;
+extern fn saanru_win_was_hidden() -> bool;
+extern fn saanru_win_begin();
+extern fn saanru_win_end(background: i64, last_attempt: bool) -> bool;
+extern fn saanru_win_radius(a: i64, b: i64, c: i64, d: i64);
+extern fn saanru_win_border(i: i64, width: i64, color: i64);
+extern fn saanru_win_stop(color: i64, part: f64, px: i64, how: i64);
+extern fn saanru_win_fill(x: i64, y: i64, w: i64, h: i64, color: i64, angle: f64);
+extern fn saanru_win_shadow(x: i64, y: i64, w: i64, h: i64, dx: i64, dy: i64, blur: i64, spread: i64, color: i64, is_inside: bool);
+extern fn saanru_win_ring(x: i64, y: i64, w: i64, h: i64, width: i64, offset: i64, color: i64);
+extern fn saanru_win_clip(x: i64, y: i64, w: i64, h: i64);
+extern fn saanru_win_unclip();
+extern fn saanru_win_fade(by: f64);
+extern fn saanru_win_font(size: i64, weight: i64, italic: i64, family: i64, spacing: i64, white_space: i64);
+extern fn saanru_win_caret_at(text: str, byte: i64) -> i64;
+extern fn saanru_win_byte_at(text: str, x: i64) -> i64;
+extern fn saanru_win_visual_step(text: str, byte: i64, by: i64, room: i64) -> i64;
+extern fn saanru_win_beside(text: str, from: i64, to: i64, is_last: bool, room: i64) -> i64;
+extern fn saanru_win_goes_back(text: str) -> bool;
+extern fn saanru_win_step(text: str, byte: i64, by: i64, is_word: bool) -> i64;
+extern fn saanru_win_text(text: str, x: i64, y: i64, w: i64, line_height: i64, color: i64, align: i64, under: i64, most: i64, has_ellipsis: bool);
+extern fn saanru_win_caret_is(x: i64, y: i64, w: i64, h: i64);
+extern fn saanru_win_cursor(c: i64);
+extern fn saanru_win_finger(what: i64);
+extern fn saanru_win_copy(text: str);
+extern fn saanru_win_is_read() -> bool;
+extern fn saanru_win_item(node: i64, id: i64, around: i64, kind: i64, state: i64);
+extern fn saanru_win_item_place(x: i64, y: i64, w: i64, h: i64);
+extern fn saanru_win_item_texts(name: str, value: str, placeholder: str);
+extern fn saanru_win_item_row(row: i64, rows: i64);
+extern fn saanru_win_item_tip(text: str);
+extern fn saanru_win_item_range(now: f64, least: f64, most: f64, step: f64, is_upright: bool);
+extern fn saanru_win_item_marks(anchor: i64, caret: i64);
+extern fn saanru_win_items_end(anchor: i64, caret: i64);
+extern fn saanru_win_where(is_known: bool, a: i64, b: i64, c: i64, d: i64);
+extern fn saanru_win_note(on: bool);
+extern fn saanru_win_noted(i: i64) -> i64;
+extern fn saanru_win_entry(node: i64, id: i64, around: i64, kind: i64, state: i64, key: i64, held: i64, title: str);
+extern fn saanru_win_entry_icon(icon: i64);
+extern fn saanru_win_bar();
+extern fn saanru_win_tray(node: i64, id: i64, name: str, icon: i64, is_pressed: bool);
+extern fn saanru_win_no_tray();
+extern fn saanru_win_known_as(id: str, is_bundled: bool, opens: bool, reopens: bool, given: str);
+extern fn saanru_win_notify(title: str, text: str) -> bool;
+extern fn saanru_win_badge(n: i64) -> bool;
+extern fn saanru_win_to_front();
+extern fn saanru_win_quit();
+extern fn saanru_win_pop(checked: i64, x: i64, y: i64, w: i64, size: i64, is_select: bool);
+extern fn saanru_win_line(x0: i64, y0: i64, x1: i64, y1: i64, width: i64, color: i64);
+extern fn saanru_win_paste() -> String;
+extern fn saanru_win_blink(on: bool);
+extern fn saanru_win_now() -> i64;
+extern fn saanru_win_hit(visits: i64);
+extern fn saanru_win_drag();
+extern fn saanru_win_options(least_w: i64, least_h: i64, glass: i64, has_bar: bool);
+extern fn saanru_win_ask(number: i64, kind: i64, title: str, text: str, yes: str, no: str);
+extern fn saanru_win_tick(on: bool);
+extern fn saanru_win_stop_light(l: i64, a: i64, b: i64);
+extern fn saanru_win_gradient(how: i64, x: i64, y: i64, wide: i64, high: i64);
+extern fn saanru_win_filter(kind: i64, amount: f64, x: i64, y: i64, color: i64);
+extern fn saanru_win_matrix(i: i64, x: f64);
+extern fn saanru_win_blend(mode: i64);
+extern fn saanru_win_layer(opacity: f64, scale: f64);
+extern fn saanru_win_layer_end();
+extern fn saanru_win_space(what: i64);
+extern fn saanru_win_glass(x: i64, y: i64, w: i64, h: i64, bend: i64);
+extern fn saanru_win_can(what: i64);
+extern fn saanru_win_place_in(text: str, byte: i64, room: i64, leans: bool) -> i64;
+extern fn saanru_win_place_line() -> i64;
+extern fn saanru_win_byte_in(text: str, line: i64, x: i64, room: i64) -> i64;
+extern fn saanru_win_leans() -> bool;
+extern fn saanru_win_select(text: str, from: i64, to: i64, goes_on: bool, is_mark: bool, x: i64, y: i64, w: i64, line_height: i64, color: i64);
+extern fn saanru_win_kind() -> i64;
+extern fn saanru_win_byte_under(text: str, line: i64, x: i64, w: i64, align: i64, most: i64, has_ellipsis: bool) -> i64;
+extern fn saanru_win_is_over() -> bool;
+extern fn saanru_win_select_text(text: str, from: i64, to: i64, x: i64, y: i64, w: i64, line_height: i64, color: i64, align: i64, most: i64, has_ellipsis: bool);
+extern fn saanru_win_primary(text: str);
+extern fn saanru_win_primary_text() -> String;
+extern fn saanru_win_icons(shapes: str);
+extern fn saanru_win_icon(icon: i64, x: i64, y: i64, w: i64, h: i64, color: i64);
+extern fn saanru_win_canvas_text(i: i64, text: str);
+extern fn saanru_win_canvas(calls: Ptr, count: i64, x: i64, y: i64, size: i64, weight: i64, italic: i64, family: i64, spacing: i64);
+extern fn saanru_win_picture_size(source: str, id: i64) -> i64;
+extern fn saanru_win_mask_number(x: f64);
+extern fn saanru_win_mask(kind: i64, is_odd: bool, x: i64, y: i64, is_layer: bool);
+extern fn saanru_win_tile(x: i64, y: i64, w: i64, h: i64, by_x: i64, by_y: i64);
+extern fn saanru_win_tiles(file: i64, x: i64, y: i64, w: i64, h: i64);
+extern fn saanru_win_picture(source: str, id: i64, x: i64, y: i64, w: i64, h: i64, left: i64, top: i64, wide: i64, high: i64);
+
+// What `saanru_win_next` gives.
+const MOVE: i64 = 1;
+const DOWN: i64 = 2;
+const UP: i64 = 3;
+const SCROLL: i64 = 4;
+const KEY: i64 = 5;
+const TEXT: i64 = 6;
+const MARK: i64 = 7;
+const SIZE: i64 = 8;
+const LOOK: i64 = 9;
+const CLOSE: i64 = 10;
+const LEAVE: i64 = 11;
+const FOCUS: i64 = 13;
+const READ: i64 = 14;
+const DO: i64 = 15;
+const PICTURE: i64 = 16;
+const BLINK: i64 = 17;
+const TICK: i64 = 18;
+const MENU: i64 = 19;
+const ANSWER: i64 = 20;
+const WHERE: i64 = 22;
+const QUIT: i64 = 23;
+/// Files are over the window, or no more, and files that were dropped.
+const CARRY: i64 = 24;
+const DROP: i64 = 25;
+/// A finger went down. The system waits for `saanru_win_finger` to know whether moving it scrolls.
+const FINGER: i64 = 40;
+/// Files and links that the user opens with the program, and the program itself once more.
+const OPEN: i64 = 26;
+const REOPEN: i64 = 27;
+
+/// The Insert key, which `KeyCode` does not have.
+const INSERT: i64 = 14;
+/// `cmd+a` as a shortcut.
+const SELECT_ALL: i64 = (1000 + 97) * 16 + 8;
+
+const PIXEL: i64 = 64;
+
+/// A bar at the side that is dragged: of which element, `id` of it, in which direction, and
+/// where in the bar the pointer has it.
+struct Bar { node: i64, id: i64, axis: i64, grab: i64 }
+
+fn no_bar() -> Bar { Bar { node: -1, id: -1, axis: 0, grab: 0 } }
+
+const FAR: i64 = 1000000000000;
+/// How wide the bar at the side is with the pointer on it, and how far from the edge.
+const BAR: i64 = 8 * PIXEL;
+const BAR_GAP: i64 = 2 * PIXEL;
+/// So many texts that had the focus keep what can be undone.
+const KEPT: i64 = 16;
+
+/// A text that is broken into lines, as it is drawn: `start` is its first byte in the whole text, `after` the bytes between it and the next
+/// one, and `lines` how many lines are above it. `x` and `y` are where it begins in the window.
+struct Piece { text: String, start: i64, after: i64, lines: i64, x: i64, y: i64, room: i64, high: i64, align: i64, most: i64, has_ellipsis: bool }
+
+impl Piece {
+    /// Whether anything of what is between two bytes is drawn, and the left, upper, right and lower edge of that.
+    fn letters(&self, from: i64, to: i64) -> (bool, [i64; 4]) {
+        saanru_win_note(true);
+        saanru_win_select_text(self.text, from, to, self.x, self.y, self.room, self.high, 0, self.align, self.most, self.has_ellipsis);
+        saanru_win_note(false);
+        let e = [saanru_win_noted(0), saanru_win_noted(1), saanru_win_noted(2), saanru_win_noted(3)];
+        (e[2] > e[0], e)
+    }
+
+    /// The same, but where nothing is drawn it is as narrow as a caret, and stands beside the next letter.
+    fn around(&self, from: i64, to: i64) -> [i64; 4] {
+        if to > from { let (is_there, e) = self.letters(from, to); if is_there { return e; } }
+        let (is_next, e) = self.letters(from, saanru_win_step(self.text, from, 1, false));
+        if is_next { return [e[0], e[1], e[0] + PIXEL, e[3]]; }
+        let (is_before, o) = self.letters(saanru_win_step(self.text, from, -1, false), from);
+        if is_before && (from == 0 || str_byte(self.text, from - 1) != 10) { return [o[2], o[1], o[2] + PIXEL, o[3]]; }
+        let x = self.x + saanru_win_place_in(self.text, from, self.room, false);
+        let y = self.y + saanru_win_place_line() * self.high;
+        [x, y, x + PIXEL, y + self.high]
+    }
+}
+
+/// The first byte of a line, whichever way it is read. Behind the last line that is the start of the last one.
+fn start_of_line(p: &Piece, line: i64) -> i64 { min(saanru_win_byte_in(p.text, line, -PIXEL, p.room), saanru_win_byte_in(p.text, line, 1000000000, p.room)) }
+
+/// What the user does with one window, as far as no element says it.
+struct Pane {
+    /// As the system and the `Frame` have it: 0 is the main one.
+    number: i64,
+    title: String,
+    /// Whether the system shows it: not before its first frame.
+    is_open: bool,
+    edit: Editing,
+    /// The same of those that had the focus before.
+    kept: Vec<Editing>,
+    /// Whether the caret can be seen now, as it blinks, and whether it has just moved.
+    is_lit: bool,
+    has_moved: bool,
+    /// Whether keys go to this window.
+    is_active: bool,
+    bar: Bar,
+    /// The element whose bar the pointer is on, twice, and one more for the lower one, or -1.
+    bar_under: i64,
+    /// The `dialog` that was open the last time, and what had the focus before it, by their numbers.
+    dialog: i64,
+    before: Vec<(i64, i64)>,
+    /// Behind everything: a color, or 0 for glass.
+    has_glass: bool,
+    has_bar: bool,
+    /// Where the pointer is, or -1 when it is not over the window.
+    x: i64,
+    y: i64,
+    /// What the button of the mouse went down on, or -1.
+    held: i64,
+    is_selecting: bool,
+    /// What is selected of the texts that nobody types in, and whether the pointer does that now: by letters (1),
+    /// words (2) or paragraphs (3), and else 0.
+    picked: Selection,
+    marks: i64,
+    /// What scrolls when the pointer leaves it then, and its number; whether it does, and since when.
+    puller: i64,
+    puller_id: i64,
+    is_pulling: bool,
+    pulled_at: i64,
+    /// The element whose `tip` is meant, with its number, or -1. Whether it is shown, whether the user has done something since, so that it does not come any more, when
+    /// it is due, and where the pointer was then, or -1 when the keyboard brought it.
+    tip: i64,
+    tip_id: i64,
+    is_tip: bool,
+    is_tip_over: bool,
+    tip_at: i64,
+    tip_x: i64,
+    tip_y: i64,
+    /// Whether the last thing that the user did was a key, and what had the focus before it.
+    is_by_key: bool,
+    was_focused: i64,
+    is_dirty: bool,
+}
+
+fn new_pane(number: i64, title: str, has_glass: bool, has_bar: bool) -> Pane {
+    Pane {
+        number: number, title: str_from(title), is_open: false, edit: std::ui::edit::editing(-1, ""), kept: Vec::new(), is_lit: true, has_moved: false, is_active: number == 0, bar: no_bar(), bar_under: -1, dialog: -1, before: Vec::new(), has_glass: has_glass, has_bar: has_bar,
+        x: -1, y: -1, held: -1, is_selecting: false, picked: std::ui::select::selection(), marks: 0, puller: -1, puller_id: -1, is_pulling: false, pulled_at: 0, tip: -1, tip_id: -1, is_tip: false, is_tip_over: false, tip_at: 0, tip_x: -1, tip_y: -1, is_by_key: false, was_focused: -1, is_dirty: true,
+    }
+}
+
+struct App<S, M> {
+    model: S,
+    frame: Frame<M>,
+    inbox: Inbox<M>,
+    update: fn(&mut S, M, &Inbox<M>),
+    view: fn(&S) -> Ui<M>,
+    before_quit: Maybe<fn(&mut S) -> bool>,
+    /// The window that is meant now, and all others.
+    pane: Pane,
+    others: Vec<Pane>,
+    /// Which window had the focus last, by its number.
+    front: i64,
+    /// What the system asks, and the number of each. When a window goes in which it asks something, that is a no.
+    asked: Vec<Question<M>>,
+    numbers: Vec<i64>,
+    count: i64,
+    /// What the system has in the menu bar for the program.
+    menus: String,
+    /// The same for the `tray`.
+    tray: String,
+    /// Whether the program has an item for `cmd+a` in there.
+    has_own_all: bool,
+    /// Whether a task waits until a `tip` is due, and whether it is done with that.
+    waits_for_tip: bool,
+    tip_bell: std::task::Shared<bool>,
+}
+
+fn run<S, M>(title: str, model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) {
+    run_with(title, model, Inbox::new<M>(), |m: &mut S, message: M, inbox: &Inbox<M>| { update(m, message); }, view);
+}
+
+fn run_with<S, M>(title: str, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) {
+    run_as(std::ui::options(title), model, inbox, update, view);
+}
+
+fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) {
+    run_windows(options, model, inbox, update, view, Maybe::No);
+}
+
+fn run_guarded<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>, before_quit: fn(&mut S) -> bool) {
+    run_windows(options, model, inbox, update, view, Maybe::Yes(before_quit));
+}
+
+fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>, before_quit: Maybe<fn(&mut S) -> bool>) {
+    let glass = std::ui::glass_number(&options.glass);
+    saanru_win_options(options.least_width, options.least_height, glass, options.has_title_bar);
+    saanru_win_fonts(std::ui::fonts::table());
+    let what = if let Maybe::Yes(_) = inbox.ties.opens.get() { std::ui::app::given() } else { Vec::new() };
+    let id = std::ui::app::id();
+    saanru_win_known_as(id, std::ui::app::is_bundled(), is_there(&inbox.ties.opens.get()), is_there(&inbox.ties.reopens.get()), std::ui::drop::listed(&what));
+    saanru_win_open(options.title, max(options.width, 1), max(options.height, 1));
+    inbox.call.set(|| { saanru_win_call(); });
+    inbox.ties.notify.set(|title: String, text: String| -> bool { saanru_win_notify(title, text) });
+    inbox.ties.badge.set(|n: i64| -> bool { saanru_win_badge(n) });
+    inbox.ties.act.set(|what: i64| { if what == std::ui::app::QUIT { saanru_win_quit(); } else { saanru_win_to_front(); } });
+    if what.len() > 0 { std::ui::app::opened(&inbox, what); }
+    let mut a = App<S, M> {
+        model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, before_quit: before_quit, pane: new_pane(0, options.title, glass > 0, options.has_title_bar), others: Vec::new(), front: 0,
+        asked: Vec::new(), numbers: Vec::new(), count: 0, menus: str_from(""), tray: str_from(""), has_own_all: false, waits_for_tip: false, tip_bell: std::task::Shared::new(false),
+    };
+    a.frame.boxes.is_measured = true;
+    a.frame.is_timed = true;
+    a.frame.is_linux = saanru_win_kind() == 1;
+    a.frame.now = saanru_win_now();
+    a.frame.then = a.frame.now;
+    saanru_win_icons(std::ui::pictures::icon_shapes());
+    a.frame.set_settings(system());
+    a.bring();
+    a.draw_all();
+    loop {
+        // Everything that came is handled before the next frame.
+        let kind = saanru_win_next();
+        a.frame.now = saanru_win_now();
+        if kind != 0 {
+            if !a.come(kind) { return; }
+        } else {
+            a.receive();
+            a.tell_scrolled();
+            if a.tip_bell.get() { a.tip_bell.set(false); a.waits_for_tip = false; a.mind_tips(); }
+            if a.draw_all() { saanru_win_pause(); } else { saanru_win_wait(); }
+        }
+    }
+}
+
+fn is_there<T>(x: &Maybe<T>) -> bool { if let Maybe::Yes(_) = x { true } else { false } }
+
+fn system() -> i64 { (if saanru_win_dark() { std::ui::style::DARK } else { 0 }) + (if saanru_win_calm() { std::ui::style::LESS_MOTION } else { 0 }) }
+
+impl<S, M> App<S, M> {
+    // The windows.
+
+    /// Handles an event of any window, and returns false when it ends the program.
+    fn come(&mut self, kind: i64) -> bool {
+        if kind == OPEN { std::ui::app::opened(&self.inbox, std::ui::drop::paths(saanru_win_event_text())); return true; }
+        if kind == REOPEN { std::ui::app::reopened(&self.inbox); return true; }
+        let number = saanru_win_event_window();
+        // Its window can be gone. Whoever waits for an answer gets one all the same.
+        if !self.turn_to(number) {
+            if kind == ANSWER { self.take_answer(saanru_win_event_key(), saanru_win_event_mods() == 1, saanru_win_event_text()); }
+            if kind == WHERE { saanru_win_where(false, 0, 0, 0, 0); }
+            return true;
+        }
+        if kind == QUIT || kind == CLOSE && number == 0 {
+            if self.may_quit() { return false; }
+            if kind == QUIT { saanru_win_cancel_quit(); }
+            return true;
+        }
+        if kind == DOWN || kind == KEY || kind == FOCUS && saanru_win_event_key() == 1 { self.front = number; }
+        self.handle(kind);
+        true
+    }
+
+    /// A model-wide decision can keep all windows open until every document is saved.
+    /// Without it, each secondary window that handles close must leave the view before quitting.
+    fn may_quit(&mut self) -> bool {
+        if let Maybe::Yes(decide) = self.before_quit {
+            if decide(&mut self.model) { return true; }
+            self.bring();
+            return false;
+        }
+        let numbers = self.all_numbers();
+        for id in numbers {
+            if id != 0 && self.turn_to(id) && self.frame.panes[self.frame.pane].can_close {
+                self.send(self.frame.window, std::ui::CLOSE, str_new(), false);
+                if self.turn_to(id) { return false; }
+            }
+        }
+        // A close handler can open another document.
+        for i in 1..self.frame.panes.len() { if self.frame.panes[i].can_close { return false; } }
+        true
+    }
+
+    /// From now on the window with this number is meant. False if there is none.
+    fn turn_to(&mut self, number: i64) -> bool {
+        if number == self.pane.number { return true; }
+        let i = self.place_of(number);
+        if i < 0 { return false; }
+        let next = self.others.remove(i);
+        self.others.push(self.pane);
+        self.pane = next;
+        for k in 0..self.frame.panes.len() { if self.frame.panes[k].id == number { self.frame.choose(k); } }
+        saanru_win_window(number);
+        true
+    }
+
+    /// Where it is among the others, or -1.
+    fn place_of(&self, number: i64) -> i64 {
+        for i in 0..self.others.len() { if self.others[i].number == number { return i; } }
+        -1
+    }
+
+    /// The numbers of all windows, the main one first.
+    fn all_numbers(&self) -> Vec<i64> {
+        let mut out: Vec<i64> = Vec::new();
+        for k in 0..self.frame.panes.len() { out.push(self.frame.panes[k].id); }
+        out
+    }
+
+    /// After the view has run: closes the windows that it does not have any more, opens those that are new, and gives them their titles.
+    fn meet_windows(&mut self) {
+        if self.others.len() == 0 && self.frame.panes.len() == 1 { return; }
+        let there = self.all_numbers();
+        let now = if there.contains(self.pane.number) { self.pane.number } else { 0 };
+        self.turn_to(now);
+        let mut i = 0;
+        while i < self.others.len() {
+            let number = self.others[i].number;
+            if there.contains(number) { i += 1; continue; }
+            let gone = self.others.remove(i);
+            saanru_win_window_close(number);
+            saanru_win_window(now);
+            if self.front == number { self.front = 0; }
+        }
+        for k in 1..there.len() {
+            let id = there[k];
+            let title = self.frame.text[self.frame.panes[k].node].clone();
+            let at = self.place_of(id);
+            if at >= 0 && self.others[at].title == title || id == self.pane.number && self.pane.title == title { continue; }
+            if self.turn_to(id) {
+                saanru_win_window_title(title);
+                self.pane.title = title;
+                continue;
+            }
+            let p = self.frame.panes[k].clone();
+            saanru_win_options(p.least[0], p.least[1], p.glass, p.has_bar);
+            saanru_win_window_open(id, title, max(p.size[0], p.least[0]), max(p.size[1], p.least[1]), p.can_resize, p.can_close);
+            self.others.push(self.pane);
+            self.pane = new_pane(id, title, p.glass > 0, p.has_bar);
+            self.frame.choose(k);
+        }
+        self.turn_to(now);
+    }
+
+    /// Draws all windows with something new that can be drawn now. Returns whether there was one.
+    fn draw_all(&mut self) -> bool {
+        if self.others.len() == 0 {
+            if self.pane.is_dirty { self.draw(); return true; }
+            return false;
+        }
+        let mut has_drawn = false;
+        for number in self.all_numbers() {
+            self.turn_to(number);
+            if self.pane.is_dirty && saanru_win_is_free() { self.draw(); has_drawn = true; }
+        }
+        has_drawn
+    }
+
+    /// Runs the view until each `list` has the rows that can be seen, and finds out what is
+    /// under the pointer now.
+    fn bring(&mut self) {
+        for i in 0..8 {
+            (self.view)(&mut self.frame, 0, &self.model);
+            self.frame.is_same_model = true;
+            self.meet_windows();
+            self.arrange();
+            if self.frame.ears.any != 0 && std::ui::pointer::follow(&mut self.frame) { self.dirty_all(); }
+            if !self.frame.wants_rows { break; }
+        }
+        self.frame.is_same_model = false;
+        if self.others.len() == 0 { self.look_around(); self.pane.is_dirty = true; return; }
+        let now = self.pane.number;
+        for number in self.all_numbers() { self.turn_to(number); self.look_around(); }
+        self.turn_to(now);
+    }
+
+    /// The same when the model is as it was: only other rows can be seen.
+    fn bring_rows(&mut self) { self.frame.is_same_model = true; self.bring(); }
+
+    fn look_around(&mut self) {
+        self.mind_dialogs();
+        self.point();
+        self.arrange();
+        self.pane.picked.is_known = false;
+        self.mind_tip();
+    }
+
+    /// A `dialog` that opens takes the focus, and gives it back when it goes.
+    fn mind_dialogs(&mut self) {
+        let m = self.frame.modal();
+        let id = if m < 0 { -1 } else { self.frame.id_of(m) };
+        if id == self.pane.dialog { return; }
+        let f = self.frame.focused;
+        let mut i = self.pane.before.len() - 1;
+        while i >= 0 { let (d, was) = self.pane.before[i]; if d == id { break; } i -= 1; }
+        if id >= 0 && i < 0 {
+            self.pane.before.push((id, if f < 0 { -1 } else { self.frame.id_of(f) }));
+            self.pane.dialog = id;
+            self.focus(self.next_control(1), false);
+            if self.is_typing() { self.select_all(); }
+            return;
+        }
+        // All that were above it are gone.
+        let mut back = -1;
+        while self.pane.before.len() > i + 1 { let (d, was) = self.pane.before.pop(); back = was; }
+        self.pane.dialog = id;
+        let n = self.node_of(back);
+        if n >= 0 && self.frame.is_usable(n) { self.focus(n, false); }
+    }
+
+    /// The control with this number, or -1.
+    fn node_of(&self, id: i64) -> i64 {
+        if id < 0 { return -1; }
+        for n in 0..self.frame.kind.len() { if self.frame.id_of(n) == id && std::ui::is_control(self.frame.kind[n]) && self.frame.is_shown(n) { return n; } }
+        -1
+    }
+
+    /// Lays out what is new, in all windows.
+    fn arrange(&mut self) { self.arrange_in(false); }
+
+    fn arrange_in(&mut self, all: bool) {
+        self.look_at_pictures(false);
+        if self.others.len() == 0 {
+            self.frame.arrange(saanru_win_width(), saanru_win_height());
+            self.frame.changed.clear();
+            return;
+        }
+        let now = self.pane.number;
+        let touched = self.frame.touched();
+        for k in 0..touched.len() {
+            let id = self.frame.panes[k].id;
+            if !touched[k] && !all && id != now { continue; }
+            self.turn_to(id);
+            self.frame.arrange(saanru_win_width(), saanru_win_height());
+            if touched[k] { self.pane.is_dirty = true; }
+        }
+        self.turn_to(now);
+        self.frame.settled();
+    }
+
+    /// After something that only the window knows of, such as what the pointer is on.
+    fn settle(&mut self) {
+        if self.frame.changed.len() > 0 { self.arrange(); self.pane.is_dirty = true; }
+        if self.frame.wants_rows { self.bring_rows(); }
+    }
+
+    /// Returns whether the program has a message for this.
+    fn send(&mut self, n: i64, event: i64, typed: String, checked: bool) -> bool {
+        self.frame.asked = n;
+        self.frame.event = event;
+        self.frame.typed_text = typed;
+        self.frame.checked_value = checked;
+        self.frame.answer = Maybe::No;
+        self.frame.is_same_model = true;
+        (self.view)(&mut self.frame, 0, &self.model);
+        self.frame.is_same_model = false;
+        self.frame.asked = -1;
+        self.frame.event = 0;
+        let mut has_message = false;
+        if let Maybe::Yes(message) = self.frame.answer {
+            self.frame.answer = Maybe::No;
+            (self.update)(&mut self.model, message, &self.inbox);
+            has_message = true;
+        }
+        self.bring();
+        has_message
+    }
+
+    /// Gives `update` the messages that tasks have sent. What it sends itself then is for after
+    /// the next frame.
+    fn receive(&mut self) {
+        self.hand_on_questions();
+        let mut has_some = self.mind_clips();
+        let all = self.inbox.take();
+        for i in 0..all.len() { (self.update)(&mut self.model, all[i], &self.inbox); has_some = true; }
+        while let Maybe::Yes(message) = self.inbox.take_tick() { (self.update)(&mut self.model, message, &self.inbox); has_some = true; }
+        if !has_some { return; }
+        self.bring();
+        self.tell_news();
+    }
+
+    /// Does what `update` wants of the clipboard. Returns whether it got a message.
+    fn mind_clips(&mut self) -> bool {
+        let mut has_some = false;
+        for c in self.inbox.take_clips() {
+            match c {
+                Clip::Copy(text) => { saanru_win_copy(text); }
+                Clip::Paste(then) => { (self.update)(&mut self.model, then(saanru_win_paste()), &self.inbox); has_some = true; }
+            }
+        }
+        has_some
+    }
+
+    fn hand_on_questions(&mut self) {
+        for q in self.inbox.take_questions() {
+            self.lose_pointer();
+            self.count += 1;
+            // It belongs to the window that the user works with.
+            saanru_win_window(self.front);
+            saanru_win_ask(self.count, q.kind, q.title, q.text, q.yes, q.no);
+            saanru_win_window(self.pane.number);
+            self.asked.push(q);
+            self.numbers.push(self.count);
+        }
+    }
+
+    fn take_answer(&mut self, number: i64, is_yes: bool, text: String) {
+        let i = self.numbers.index_of(number);
+        if i < 0 { return; }
+        self.numbers.remove(i);
+        let q = self.asked.remove(i);
+        (self.update)(&mut self.model, (q.then)(is_yes, text), &self.inbox);
+        self.bring();
+    }
+
+    // What the user does.
+
+    fn handle(&mut self, kind: i64) {
+        match kind {
+            // Of another window than the main one: what happens is up to the program.
+            10 => { self.send(self.frame.window, std::ui::CLOSE, str_from(""), false); }
+            1 => {
+                if self.pane.x != saanru_win_event_x() || self.pane.y != saanru_win_event_y() { self.pane.is_by_key = false; self.pane.tip_at = self.frame.now + std::ui::tip::DELAY; }
+                self.pane.x = saanru_win_event_x();
+                self.pane.y = saanru_win_event_y();
+                if self.has_pointer() { self.move_pointer(saanru_win_event_mods()); } else if std::ui::gauge::is_held(&self.frame) { self.slide_here(false); } else if self.pane.bar.node >= 0 { self.drag_bar(); } else if self.pane.is_selecting { self.pane.edit.caret = self.byte_under(); self.move_caret(); } else if self.pane.marks > 0 { self.mark(); } else { self.point(); }
+            }
+            2 => {
+                self.pane.x = saanru_win_event_x();
+                self.pane.y = saanru_win_event_y();
+                self.end_tip();
+                let button = saanru_win_event_key();
+                if self.has_pointer() || std::ui::gauge::is_held(&self.frame) {
+                    // Another button, while one is down.
+                } else if self.offer_pointer(button, saanru_win_event_mods(), saanru_win_event_clicks()) {
+                    // Some element has it now.
+                } else if button == 2 {
+                    if self.frame.is_linux { self.paste_here(); }
+                } else if button == 1 || !self.frame.is_linux && saanru_win_event_mods() / 2 % 2 == 1 {
+                    self.open_context();
+                } else {
+                    self.press(saanru_win_event_mods() % 2 == 1, saanru_win_event_clicks());
+                }
+            }
+            3 => {
+                self.pane.x = saanru_win_event_x();
+                self.pane.y = saanru_win_event_y();
+                // -1 clicks: the desktop took the pointer while a button was down.
+                let is_lost = saanru_win_event_clicks() == -1;
+                if !self.has_pointer() { if saanru_win_event_key() == 0 || is_lost { self.release(); } } else if is_lost { self.lose_pointer(); } else if saanru_win_event_key() == self.frame.ears.held { self.drop_pointer(saanru_win_event_mods()); }
+            }
+            4 => { self.end_tip(); self.scroll(saanru_win_event_x(), saanru_win_event_y(), saanru_win_event_key(), saanru_win_event_mods()); if self.pane.marks > 0 { self.mark(); } }
+            5 => { self.type_key(); self.key(saanru_win_event_key(), saanru_win_event_mods(), saanru_win_event_text()); }
+            6 => { self.type_key(); self.typed(saanru_win_event_text()); }
+            7 => {
+                self.pane.edit.marked = saanru_win_event_text();
+                // The next key can arrive before a frame. Its paragraph offsets must already
+                // describe the new composition, including a cancellation.
+                if self.is_area() { self.update_area_text(); }
+                self.move_caret();
+            }
+            8 => { self.bring(); }
+            13 => { self.pane.is_active = saanru_win_event_key() == 1; self.move_caret(); }
+            22 => { self.tell_where(saanru_win_event_key(), saanru_win_event_mods(), saanru_win_event_clicks()); }
+            20 => { self.take_answer(saanru_win_event_key(), saanru_win_event_mods() == 1, saanru_win_event_text()); }
+            18 => { self.arrange(); self.pane.is_dirty = true; if self.pane.is_pulling { self.pull(); } else { self.point(); } self.tell_frame(); }
+            17 => { if self.is_typing() { self.pane.is_lit = !self.pane.is_lit; self.pane.is_dirty = true; } }
+            9 => { self.look(); }
+            14 => { self.hand_out_all(); }
+            15 => { self.obey(saanru_win_event_key(), saanru_win_event_mods(), saanru_win_event_clicks()); }
+            19 => { self.choose(saanru_win_event_key(), saanru_win_event_mods()); }
+            40 => {
+                self.pane.x = saanru_win_event_x();
+                self.pane.y = saanru_win_event_y();
+                self.end_tip();
+                saanru_win_finger(self.meet_finger(saanru_win_event_mods(), saanru_win_event_clicks()));
+            }
+            11 => { if self.pane.marks == 0 && !self.has_pointer() && !std::ui::gauge::is_held(&self.frame) { self.pane.x = -1; self.pane.y = -1; self.point(); } }
+            16 => { self.look_at_pictures(true); self.dirty_all(); }
+            24 => { self.carry(saanru_win_event_key() == 1); }
+            25 => {
+                let n = self.carry(true);
+                self.carry(false);
+                if n >= 0 { self.send(n, std::ui::DROP, saanru_win_event_text(), false); }
+            }
+            _ => { self.pane.is_dirty = true; }
+        }
+        self.settle();
+        self.tell_news();
+        self.mind_tip();
+    }
+
+    // A slider: see `gauge.snru`.
+
+    /// Takes the slider that the pointer has to where that is. A press on the thumb moves nothing yet.
+    fn slide_here(&mut self, is_press: bool) {
+        let n = self.frame.sliding;
+        let (px, py) = std::ui::space::back(&self.frame, n, self.pane.x, self.pane.y);
+        let (x, y, w, h) = self.content(n);
+        if is_press && std::ui::gauge::is_on_thumb(&self.frame, n, px - x, py - y, w, h) { return; }
+        self.slide(n, std::ui::gauge::number_at(&self.frame, n, px - x, py - y, w, h));
+    }
+
+    /// The user has `n` at another number.
+    fn slide(&mut self, n: i64, to: f64) {
+        let id = self.frame.id_of(n);
+        if !std::ui::gauge::move_to(&mut self.frame, n, to) { return; }
+        let has_message = self.send(n, std::ui::INPUT_TEXT, str_from(""), false);
+        if has_message && std::ui::gauge::is_there(&self.frame, n, id) { std::ui::gauge::heard(&mut self.frame, n); }
+    }
+
+    /// And lets go of it.
+    fn end_slide(&mut self, n: i64, id: i64) { if std::ui::gauge::is_there(&self.frame, n, id) && std::ui::gauge::finish(&mut self.frame, n) { self.send(n, std::ui::CHANGE, str_from(""), false); } }
+
+    fn slide_once(&mut self, n: i64, to: f64) {
+        let id = self.frame.id_of(n);
+        self.slide(n, to);
+        self.end_slide(n, id);
+    }
+
+    /// The button went up, or something took the pointer away.
+    fn drop_slider(&mut self) {
+        let n = self.frame.sliding;
+        self.frame.sliding = -1;
+        self.frame.press_on(-1);
+        self.end_slide(n, self.frame.sliding_id);
+        self.point();
+    }
+
+    /// The same in whichever window that is.
+    fn lose_slider(&mut self) {
+        if self.frame.sliding < 0 { return; }
+        let now = self.pane.number;
+        for number in self.all_numbers() { self.turn_to(number); if std::ui::gauge::is_held(&self.frame) { self.drop_slider(); } }
+        self.turn_to(now);
+    }
+
+    // The words about an element: see `tip.snru`.
+
+    /// Finds out whose words are meant now, and shows them when it is time.
+    fn mind_tip(&mut self) {
+        if !std::ui::tip::is_used() { return; }
+        let f = self.frame.focused;
+        let is_held = self.pane.held >= 0 || self.pane.marks > 0 || self.pane.is_selecting || self.pane.bar.node >= 0 || self.has_pointer() || std::ui::gauge::is_held(&self.frame);
+        // After a click they do not come back while the pointer stays there.
+        if is_held { return; }
+        let n = if !self.pane.is_by_key { std::ui::tip::owner(&self.frame, self.frame.hovered) } else if f >= 0 && self.pane.is_active && self.frame.states[f] / std::ui::style::FOCUS_VISIBLE % 2 == 1 && self.frame.tips.contains(f) { f } else { -1 };
+        let id = if n < 0 { -1 } else { self.frame.id_of(n) };
+        if id != self.pane.tip_id {
+            if self.pane.is_tip { self.pane.is_tip = false; self.pane.is_dirty = true; }
+            self.pane.tip_id = id;
+            // A key that is for what had the focus already shows nothing.
+            self.pane.is_tip_over = self.pane.is_by_key && f == self.pane.was_focused;
+            self.pane.tip_at = self.frame.now + std::ui::tip::DELAY;
+        }
+        self.pane.tip = n;
+        if n < 0 || self.pane.is_tip || self.pane.is_tip_over { return; }
+        if self.frame.now >= self.pane.tip_at {
+            self.pane.is_tip = true;
+            self.pane.tip_x = if self.pane.is_by_key { -1 } else { self.pane.x };
+            self.pane.tip_y = if self.pane.is_by_key { -1 } else { self.pane.y };
+            self.pane.is_dirty = true;
+        } else if !self.waits_for_tip {
+            // While the pointer moves it is later each time, and then this waits once more.
+            self.waits_for_tip = true;
+            let bell = self.tip_bell.clone();
+            let ms = (self.pane.tip_at - self.frame.now) / 1000 + 1;
+            async { sleep_ms(ms); bell.set(true); saanru_win_call(); };
+        }
+    }
+
+    fn mind_tips(&mut self) {
+        let now = self.pane.number;
+        for number in self.all_numbers() { self.turn_to(number); self.mind_tip(); }
+        self.turn_to(now);
+    }
+
+    fn type_key(&mut self) {
+        self.pane.is_by_key = true;
+        self.pane.was_focused = self.frame.focused;
+        self.end_tip();
+    }
+
+    /// The user does something else, so the words go until the pointer or the focus comes to another element.
+    fn end_tip(&mut self) {
+        if self.pane.is_tip { self.pane.is_dirty = true; }
+        self.pane.is_tip = false;
+        self.pane.is_tip_over = true;
+    }
+
+    fn paint_tip(&self) {
+        let n = self.pane.tip;
+        let text = std::ui::tip::of(&self.frame, n);
+        let wide = saanru_win_width() * PIXEL;
+        let high = saanru_win_height() * PIXEL;
+        let mut s = std::ui::layout::style();
+        s.font_size = std::ui::tip::LETTERS;
+        s.weight = 400;
+        s.white_space = std::ui::layout::KEEP_SPACES;
+        let most = max(min(std::ui::tip::WIDEST, wide - 2 * std::ui::tip::EDGE - 2 * std::ui::tip::BESIDE), PIXEL);
+        let (count, narrow, whole) = std::ui::layout::measured(text, &s, true, -1);
+        let lines = if whole <= most { count } else { let (broken, a, b) = std::ui::layout::measured(text, &s, true, most); broken };
+        // Whole pixels, so that its edges are sharp.
+        let room = min((whole + PIXEL - 1) / PIXEL * PIXEL, most);
+        let w = room + 2 * std::ui::tip::BESIDE;
+        let h = lines * std::ui::tip::LINE + 2 * std::ui::tip::ABOVE;
+        let (left, top) = std::ui::tip::place(&std::ui::space::seen(&self.frame, n), self.pane.tip_x, self.pane.tip_y, w, h, wide, high);
+        let x = left / PIXEL * PIXEL;
+        let y = top / PIXEL * PIXEL;
+        let round = 6 * PIXEL;
+        saanru_win_fade(1.0);
+        saanru_win_radius(round, round, round, round);
+        saanru_win_shadow(x, y, w, h, 0, 2 * PIXEL, 8 * PIXEL, 0, 0x00000040, false);
+        saanru_win_radius(round, round, round, round);
+        saanru_win_fill(x, y, w, h, if self.frame.is_dark() { 0x475569ff } else { 0x1e293bff }, 0.0);
+        saanru_win_font(std::ui::tip::LETTERS, 400, 0, 0, 0, std::ui::layout::KEEP_SPACES);
+        saanru_win_text(text, x + std::ui::tip::BESIDE, y + std::ui::tip::ABOVE, room, std::ui::tip::LINE, 0xf8fafcff, 1, 0, 0, false);
+    }
+
+    /// What a finger is for that went down here: 1 if an element has taken it as the pointer, 2 if moving it to the side is for a slider, 3 if that is so up and down,
+    /// and 0 if it scrolls, or stands for a click when it goes up again.
+    fn meet_finger(&mut self, mods: i64, clicks: i64) -> i64 {
+        if self.offer_pointer(0, mods, clicks) { return 1; }
+        self.point();
+        let c = self.control(self.frame.hovered);
+        if c < 0 || self.frame.kind[c] != std::ui::SLIDER { return 0; }
+        let (x, y, w, h) = self.content(c);
+        if h > w { 3 } else { 2 }
+    }
+
+    // What elements hear of: see `pointer.snru`.
+
+    /// Whether an element of this window has the pointer until the button goes up.
+    fn has_pointer(&self) -> bool { self.frame.ears.holder >= 0 && self.frame.is_here(self.frame.ears.holder) }
+
+    /// A button went down. Returns whether an element there takes the pointer. The bars at the side come first.
+    fn offer_pointer(&mut self, held: i64, mods: i64, clicks: i64) -> bool {
+        if self.frame.ears.any & std::ui::POINTER == 0 { return false; }
+        self.point();
+        let n = self.frame.hovered;
+        if n < 0 || held == 0 && self.bar_at().node >= 0 { return false; }
+        // With Control it is the right one on a Mac, as everywhere there.
+        let button = if held == 2 { Button::Middle } else if held == 1 || !self.frame.is_linux && mods / 2 % 2 == 1 { Button::Right } else { Button::Left };
+        if !std::ui::pointer::begin(&mut self.frame, n, self.pane.x, self.pane.y, held, button, clicks, mods) { return false; }
+        let id = self.frame.id_of(n);
+        let has_message = self.send(n, std::ui::POINTER, str_from(""), false);
+        self.frame.key_path.clear();
+        // What it opens may lie over it by now.
+        if !has_message || !self.has_pointer() || std::ui::pointer::is_lost(&self.frame) { return has_message; }
+        // As for every press the focus goes to what can have it there, or away.
+        let m = if self.frame.id_of(n) == id { n } else { self.frame.ears.holder };
+        self.frame.press_on(m);
+        let c = self.control(m);
+        if c != self.frame.focused { self.focus(c, c >= 0 && std::ui::is_typed_in(self.frame.kind[c])); }
+        true
+    }
+
+    fn move_pointer(&mut self, mods: i64) {
+        // Some desktops say the same place once more before the button goes up.
+        if self.pane.x == self.frame.ears.x && self.pane.y == self.frame.ears.y { return; }
+        let n = std::ui::pointer::move_to(&mut self.frame, self.pane.x, self.pane.y, mods);
+        self.tell_pointer(n);
+    }
+
+    fn drop_pointer(&mut self, mods: i64) {
+        std::ui::pointer::go_to(&mut self.frame, self.pane.x, self.pane.y, mods);
+        self.end_pointer(Phase::Up);
+    }
+
+    /// Something took the pointer away from the element that had it, in whichever window that is.
+    fn lose_pointer(&mut self) {
+        if std::ui::gauge::is_used() { self.lose_slider(); }
+        if self.frame.ears.holder < 0 { return; }
+        let now = self.pane.number;
+        for number in self.all_numbers() { self.turn_to(number); if self.has_pointer() { self.end_pointer(Phase::Cancel); } }
+        self.turn_to(now);
+    }
+
+    fn end_pointer(&mut self, phase: Phase) {
+        let n = std::ui::pointer::end(&mut self.frame, phase);
+        self.frame.press_on(-1);
+        self.tell_pointer(n);
+        self.point();
+        self.settle();
+    }
+
+    fn tell_pointer(&mut self, n: i64) {
+        if n < 0 { return; }
+        self.send(n, std::ui::POINTER, str_from(""), false);
+        self.frame.key_path.clear();
+    }
+
+    /// Tells elements what is new for them: that the pointer was taken away, or that it or the focus came or went. What they make of it can be new for
+    /// others. When that does not end, the rest has to wait for the next event.
+    fn tell_news(&mut self) {
+        if std::ui::gauge::is_used() && std::ui::gauge::is_lost(&self.frame) { self.lose_slider(); }
+        if !std::ui::pointer::is_used() { return; }
+        if std::ui::pointer::is_lost(&self.frame) { self.lose_pointer(); }
+        let now = self.pane.number;
+        for number in self.all_numbers() {
+            if !self.turn_to(number) { continue; }
+            for i in 0..32 {
+                let (n, event) = std::ui::pointer::next(&mut self.frame);
+                if n < 0 { break; }
+                self.send(n, event, str_from(""), false);
+                if self.pane.number != number { break; }
+            }
+        }
+        self.turn_to(now);
+    }
+
+    /// Before the next frame, so that there is one message for all that was scrolled since the last one.
+    fn tell_scrolled(&mut self) {
+        if self.frame.ears.any & std::ui::SCROLLED == 0 { return; }
+        let now = self.pane.number;
+        for number in self.all_numbers() {
+            if !self.turn_to(number) { continue; }
+            for i in 0..32 {
+                let n = std::ui::pointer::next_scrolled(&mut self.frame);
+                if n < 0 { break; }
+                self.send(n, std::ui::SCROLLED, str_from(""), false);
+                if self.pane.number != number { break; }
+            }
+        }
+        self.turn_to(now);
+        self.tell_news();
+    }
+
+    /// The screen has shown a frame of this window.
+    fn tell_frame(&mut self) {
+        if self.frame.ears.any & std::ui::FRAME == 0 { return; }
+        // While nobody sees it, no time passes for it.
+        if saanru_win_was_hidden() { std::ui::pointer::watch(&mut self.frame, true); return; }
+        let number = self.pane.number;
+        loop {
+            let n = std::ui::pointer::next_frame(&mut self.frame);
+            if n < 0 { return; }
+            self.send(n, std::ui::FRAME, str_from(""), false);
+            if self.pane.number != number { return; }
+        }
+    }
+
+    /// The user has files over this window, or no more. Returns who would get them, or -1, and tells the system whether
+    /// somebody does.
+    fn carry(&mut self, is_over: bool) -> i64 {
+        let n = if is_over { self.frame.taker(self.at(saanru_win_event_x(), saanru_win_event_y())) } else { -1 };
+        self.frame.carry_over(n);
+        saanru_win_takes(n >= 0);
+        n
+    }
+
+    /// Each window shows something else for the same elements.
+    fn dirty_all(&mut self) {
+        self.pane.is_dirty = true;
+        for i in 0..self.others.len() { self.others[i].is_dirty = true; }
+    }
+
+    /// The system is dark now, or wants less motion, or no more.
+    fn look(&mut self) {
+        self.frame.set_settings(system());
+        self.arrange_in(true);
+        // It can ask this.
+        self.bring();
+        self.dirty_all();
+    }
+
+    /// Notes what is under the pointer.
+    fn point(&mut self) {
+        // As long as an element has the pointer it is over that, wherever it is.
+        if self.has_pointer() || std::ui::gauge::is_held(&self.frame) {
+            let holder = if std::ui::gauge::is_held(&self.frame) { self.frame.sliding } else { self.frame.ears.holder };
+            if !std::ui::pointer::chain(&self.frame, self.frame.hovered).contains(holder) { self.frame.point_at(holder); }
+            return;
+        }
+        let n = if self.pane.x < 0 || self.pane.y < 0 { -1 } else { self.at(self.pane.x, self.pane.y) };
+        if n != self.frame.hovered { self.frame.point_at(n); }
+        let bar = self.bar_at();
+        let under = if bar.node < 0 { -1 } else { bar.node * 2 + bar.axis };
+        if under != self.pane.bar_under { self.pane.bar_under = under; self.pane.is_dirty = true; }
+        if under >= 0 { saanru_win_cursor(0); return; }
+        if self.pane.marks > 0 { saanru_win_cursor(2); return; }
+        if n < 0 { saanru_win_cursor(0); return; }
+        let c = self.frame.fonts[self.frame.font_of[n]].cursor;
+        saanru_win_cursor(if c > 0 { c } else if self.control(n) >= 0 && std::ui::is_typed_in(self.frame.kind[n]) || self.is_on_letters(n) { 2 } else { 0 });
+    }
+
+    /// The innermost element at a place, or -1. Of several the one that is drawn last.
+    fn at(&self, x: i64, y: i64) -> i64 {
+        let mut found = -1;
+        let modal = self.frame.modal();
+        let mut visits = 0;
+        if modal >= 0 {
+            found = self.inside_at(modal, 0, 0, x, y, &std::ui::space::same(), &mut visits);
+        } else {
+            for n in self.frame.on_top() {
+                let m = self.inside_at(n, 0, 0, x, y, &std::ui::space::same(), &mut visits);
+                if m >= 0 { found = m; }
+            }
+        }
+        saanru_win_hit(visits);
+        found
+    }
+
+    /// The same in `n`, whose place is from `left` and `top` on. `around` says where that is seen, and
+    /// `x` and `y` are there.
+    fn inside_at(&self, n: i64, left: i64, top: i64, x: i64, y: i64, around: &Space, visits: &mut i64) -> i64 {
+        visits += 1;
+        let b = n + 1;
+        if self.frame.boxes.is_gone[b] { return -1; }
+        let x0 = left + self.frame.boxes.x[b];
+        let y0 = top + self.frame.boxes.y[b];
+        let own = if self.frame.has_moves { std::ui::space::of(&self.frame, n, x0, y0, around) } else { std::ui::space::same() };
+        let l = self.frame.shown[n];
+        if !own.is_same && self.frame.looks[l].hides_back && std::ui::matrix::shows_back(&own.m) { return -1; }
+        let (u, v) = if own.is_same { (x, y) } else { std::ui::space::back_in(&own, x, y) };
+        let is_in = u >= x0 && v >= y0 && u < x0 + self.frame.boxes.w[b] && v < y0 + self.frame.boxes.h[b];
+        if !is_in && self.frame.boxes.styles[self.frame.boxes.style[b]].clips { return -1; }
+        // What is cut off is not there, with all that is in it.
+        if std::ui::clip::has_clip(&self.frame.looks[l]) && !std::ui::clip::holds(&std::ui::clip::shape(&self.frame.looks[l].clip, self.frame.boxes.w[b], self.frame.boxes.h[b]), (u - x0) as f64, (v - y0) as f64) { return -1; }
+        let f = self.frame.font_of[n];
+        let me = if is_in && !self.frame.fonts[f].is_invisible && !self.frame.fonts[f].takes_no_pointer { n } else { -1 };
+        let mut found = me;
+        let mut c = self.frame.boxes.first[b];
+        if c < 0 { return found; }
+        if self.frame.has_moves && std::ui::space::is_deep(&self.frame, n) {
+            let mut nearest = (-1, 0.0);
+            self.nearest_at(n, left, top, x, y, around, &mut nearest, visits);
+            let (m, z) = nearest;
+            return m;
+        }
+        let depth = if self.frame.has_moves { std::ui::space::depth_in(&self.frame, n, x0, y0) } else { std::ui::space::same() };
+        let mut level = std::ui::space::next_level(&self.frame, n, -std::ui::space::NO_LEVEL);
+        while level < std::ui::space::NO_LEVEL {
+            c = self.frame.boxes.first[b];
+            while c >= 0 {
+                if std::ui::space::level_of(&self.frame, c) == level {
+                    let m = self.inside_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], u, v, &depth, visits);
+                    if m >= 0 { found = m; }
+                }
+                c = self.frame.boxes.next[c];
+            }
+            level = std::ui::space::next_level(&self.frame, n, level);
+        }
+        found
+    }
+
+    /// Of the planes that are in one space with `n`, which is deep, what the one has that is nearest at `x`, `y`, and how near
+    /// that is. Of two that are as near it is the later one. So the pointer finds what `draw.c` shows there, also where planes cut each other.
+    fn nearest_at(&self, n: i64, left: i64, top: i64, x: i64, y: i64, around: &Space, best: &mut (i64, f64), visits: &mut i64) {
+        visits += 1;
+        let b = n + 1;
+        if self.frame.boxes.is_gone[b] { return; }
+        let x0 = left + self.frame.boxes.x[b];
+        let y0 = top + self.frame.boxes.y[b];
+        let own = std::ui::space::of(&self.frame, n, x0, y0, around);
+        let l = self.frame.shown[n];
+        // As in `paint`, one that shows its back is not there, with all that is in it.
+        if !own.is_same && self.frame.looks[l].hides_back && std::ui::matrix::shows_back(&own.m) { return; }
+        let has_space = std::ui::space::is_deep(&self.frame, n) && self.frame.boxes.first[b] >= 0;
+        let f = self.frame.font_of[n];
+        let (u, v) = if own.is_same { (x, y) } else { std::ui::space::back_in(&own, x, y) };
+        let is_in = u >= x0 && v >= y0 && u < x0 + self.frame.boxes.w[b] && v < y0 + self.frame.boxes.h[b];
+        let m = if !has_space { self.inside_at(n, left, top, x, y, around, visits) } else if is_in && !self.frame.fonts[f].is_invisible && !self.frame.fonts[f].takes_no_pointer { n } else { -1 };
+        if m >= 0 {
+            let mut z = 0.0;
+            if !own.is_same { let (a, b, c) = std::ui::matrix::point(&own.m, std::ui::space::px(u), std::ui::space::px(v)); z = c; }
+            let (was, near) = best;
+            if was < 0 || z >= near - 0.01 { best = (m, z); }
+        }
+        if !has_space { return; }
+        let inside = std::ui::space::then(&own, &std::ui::space::depth_in(&self.frame, n, x0, y0));
+        let mut level = std::ui::space::next_level(&self.frame, n, -std::ui::space::NO_LEVEL);
+        while level < std::ui::space::NO_LEVEL {
+            let mut c = self.frame.boxes.first[b];
+            while c >= 0 {
+                if std::ui::space::level_of(&self.frame, c) == level { self.nearest_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], x, y, &inside, best, visits); }
+                c = self.frame.boxes.next[c];
+            }
+            level = std::ui::space::next_level(&self.frame, n, level);
+        }
+    }
+
+    /// The button, checkbox or input that `n` is or is in, or -1.
+    fn control(&self, n: i64) -> i64 {
+        let mut at = n;
+        while at >= 0 {
+            if std::ui::is_control(self.frame.kind[at]) { return if self.frame.is_disabled[at] { -1 } else { at }; }
+            at = self.frame.around(at);
+        }
+        -1
+    }
+
+    fn press(&mut self, has_shift: bool, clicks: i64) {
+        self.point();
+        self.pane.bar = self.bar_at();
+        if self.pane.bar.node >= 0 { self.drag_bar(); return; }
+        let n = self.frame.hovered;
+        let c = self.control(n);
+        self.frame.press_on(n);
+        self.pane.held = c;
+        // Beside what is in a `dialog`, that is closed. Below the upper edge without a bar, the window goes with the pointer.
+        if n >= 0 && n == self.frame.modal() { self.send(n, std::ui::CLOSE, str_from(""), false); return; }
+        let is_handle = c < 0 && !self.pane.has_bar && self.pane.y < 40 * PIXEL;
+        if is_handle { saanru_win_drag(); }
+        let is_input = c >= 0 && std::ui::is_typed_in(self.frame.kind[c]);
+        let was = self.frame.focused;
+        if c != was { self.focus(c, is_input); }
+        if c >= 0 && self.frame.kind[c] == std::ui::SELECT { self.activate(c); return; }
+        if std::ui::gauge::is_used() && c >= 0 && self.frame.kind[c] == std::ui::SLIDER {
+            self.pane.held = -1;
+            self.frame.sliding = c;
+            self.frame.sliding_id = self.frame.id_of(c);
+            self.slide_here(true);
+            return;
+        }
+        if c < 0 { if is_handle { self.forget_picked(); } else { self.start_marks(has_shift, clicks); } }
+        if !is_input { return; }
+        let at = self.byte_under();
+        let leans = self.pane.edit.leans;
+        self.pane.edit.go(at, has_shift && c == was);
+        self.pane.edit.leans = leans;
+        self.pane.is_selecting = clicks < 2;
+        if clicks == 2 {
+            let text = self.frame.text[c].clone();
+            self.pane.edit.anchor = saanru_win_step(text, min(self.pane.edit.caret + 1, text.len()), -1, true);
+            self.pane.edit.caret = saanru_win_step(text, self.pane.edit.anchor, 1, true);
+        }
+        if clicks > 2 { self.select_line(); }
+        self.move_caret();
+    }
+
+    fn release(&mut self) {
+        if std::ui::gauge::is_held(&self.frame) { self.drop_slider(); return; }
+        if self.pane.is_selecting || self.pane.marks > 0 { self.offer(); }
+        self.pane.is_selecting = false;
+        self.pane.marks = 0;
+        self.pane.is_pulling = false;
+        if self.pane.bar.node >= 0 { self.pane.bar = no_bar(); self.point(); return; }
+        let c = self.pane.held;
+        self.pane.held = -1;
+        self.frame.press_on(-1);
+        self.point();
+        if c >= 0 && self.control(self.frame.hovered) == c { self.activate(c); }
+    }
+
+    fn activate(&mut self, c: i64) {
+        if self.frame.kind[c] == std::ui::BUTTON || self.frame.kind[c] == std::ui::TAB { self.send(c, std::ui::CLICK, str_from(""), false); }
+        if self.frame.kind[c] == std::ui::SELECT { self.open_select(c); }
+        if self.frame.kind[c] == std::ui::CHECKBOX { self.send(c, std::ui::CHANGE, str_from(""), !self.frame.is_checked[c]); }
+    }
+
+    // Texts that nobody types in, which can be selected.
+
+    fn forget_picked(&mut self) { if self.pane.picked.is_begun() { self.pane.picked.clear(); self.pane.is_dirty = true; } }
+
+    /// The byte of text `n` that is nearest to the pointer. `saanru_win_is_over` is right for it then.
+    fn byte_of(&self, n: i64) -> i64 {
+        let (px, py) = std::ui::space::back(&self.frame, n, self.pane.x, self.pane.y);
+        let (left, top, w, h) = self.content(n);
+        self.set_font(n);
+        let line = if py < top { -1 } else { (py - top) / max(self.frame.fonts[self.frame.font_of[n]].line_height(), 1) };
+        saanru_win_byte_under(self.frame.text[n], line, px - left, w, self.frame.fonts[self.frame.font_of[n]].align, self.frame.boxes.styles[self.frame.boxes.style[n + 1]].most_lines, self.frame.looks[self.frame.shown[n]].has_ellipsis)
+    }
+
+    /// Whether the pointer is on letters of `n` that can be selected.
+    fn is_on_letters(&self, n: i64) -> bool {
+        if !std::ui::select::can_select(&self.frame, n) { return false; }
+        let at = self.byte_of(n);
+        saanru_win_is_over()
+    }
+
+    /// The button went down where nothing else wants it: a selection begins there, or with the Shift key the one that
+    /// is there goes on to there.
+    fn start_marks(&mut self, has_shift: bool, clicks: i64) {
+        let n = self.frame.hovered;
+        self.pane.is_dirty = true;
+        self.pane.picked.learn(&self.frame);
+        let is_text = n >= 0 && std::ui::select::can_select(&self.frame, n);
+        if n >= 0 && (!std::ui::select::allows(&self.frame, n) || std::ui::select::is_in_control(&self.frame, n) || self.frame.kind[n] == std::ui::TEXT && !is_text) { self.pane.picked.clear(); return; }
+        let r = self.pane.picked.near(&self.frame, n, self.pane.x, self.pane.y);
+        if r < 0 { self.pane.picked.clear(); return; }
+        let byte = self.byte_of(self.pane.picked.texts[r].node);
+        // Words and paragraphs only where some are.
+        self.pane.marks = if is_text && saanru_win_is_over() { in_between(clicks, 1, 3) } else { 1 };
+        self.pick(r, byte, has_shift && self.pane.picked.is_begun() && !self.pane.picked.is_all);
+        // Not the text itself: that can be in a row which goes out of sight.
+        let mut around = n;
+        while around >= 0 && !self.frame.can_scroll(around) { around = self.frame.around(around); }
+        self.pane.puller = around;
+        self.pane.puller_id = if around < 0 { -1 } else { self.frame.id_of(around) };
+        saanru_win_cursor(2);
+    }
+
+    /// The selection goes to where the pointer is now.
+    fn mark(&mut self) {
+        self.pane.picked.learn(&self.frame);
+        let (n, axis, by) = self.pulled();
+        // What scrolls keeps the end in it. Outside of the window it is the nearest place in there.
+        let under = if n >= 0 { n } else { self.at(in_between(self.pane.x, 0, saanru_win_width() * PIXEL - 1), in_between(self.pane.y, 0, saanru_win_height() * PIXEL - 1)) };
+        let r = self.pane.picked.near(&self.frame, under, self.pane.x, self.pane.y);
+        if r >= 0 { let byte = self.byte_of(self.pane.picked.texts[r].node); self.pick(r, byte, true); }
+        self.pane.is_dirty = true;
+        if n >= 0 && !self.pane.is_pulling { self.pane.pulled_at = self.frame.now; }
+        self.pane.is_pulling = n >= 0;
+    }
+
+    /// Selects what is at this byte of text `r`: a place, its word or its paragraph, or all of an element with `user-select: all`.
+    fn pick(&mut self, r: i64, byte: i64, goes_on: bool) {
+        let n = self.pane.picked.texts[r].node;
+        let all = std::ui::select::unit_of(&self.frame, n);
+        if all >= 0 {
+            let (a, b) = self.pane.picked.within(&self.frame, all, r);
+            self.pane.picked.select(&self.frame, a, 0, b, self.frame.text[self.pane.picked.texts[b].node].len(), goes_on);
+            return;
+        }
+        let mut from = byte;
+        let mut to = byte;
+        let text = std::ui::select::shown(&self.frame, n);
+        if self.pane.marks == 2 {
+            from = saanru_win_step(text, saanru_win_step(text, byte, 1, false), -1, true);
+            to = saanru_win_step(text, from, 1, true);
+            // Between two words it is that room.
+            if to <= byte && byte < text.len() { from = to; to = saanru_win_step(text, saanru_win_step(text, to, 1, true), -1, true); }
+        }
+        if self.pane.marks == 3 {
+            while from > 0 && str_byte(text, from - 1) != 10 { from -= 1; }
+            while to < text.len() && str_byte(text, to) != 10 { to += 1; }
+        }
+        self.pane.picked.select(&self.frame, r, from, r, to, goes_on);
+    }
+
+    /// The innermost thing around where the selection began that the pointer has left and that can go on that way: which, in which
+    /// direction, and how far the pointer is from it. At the edge of the screen it cannot get out, so the last pixel counts.
+    fn pulled(&self) -> (i64, i64, i64) {
+        let mut n = self.pane.puller;
+        if n < 0 || self.frame.id_of(n) != self.pane.puller_id { return (-1, 0, 0); }
+        while n >= 0 {
+            if self.frame.can_scroll(n) {
+                let e = self.frame.edges(n);
+                let (px, py) = std::ui::space::back(&self.frame, n, self.pane.x, self.pane.y);
+                for axis in [1, 0] {
+                    let at = if axis == 0 { px } else { py };
+                    let by = if at < e[axis] + PIXEL { at - e[axis] - PIXEL } else if at >= e[axis + 2] - PIXEL { at - e[axis + 2] + 2 * PIXEL } else { 0 };
+                    let is = if axis == 0 { self.frame.left[n] } else { self.frame.top[n] };
+                    let most = if axis == 0 { self.frame.most_left(n) } else { self.frame.most_top(n) };
+                    if by < 0 && is > 0 || by > 0 && is < most { return (n, axis, by); }
+                }
+            }
+            n = self.frame.around(n);
+        }
+        (-1, 0, 0)
+    }
+
+    /// Scrolls while the pointer is held outside, the faster the farther away it is.
+    fn pull(&mut self) {
+        let (n, axis, by) = self.pulled();
+        let passed = min(self.frame.now - self.pane.pulled_at, 100000);
+        self.pane.pulled_at = self.frame.now;
+        if n >= 0 && self.scroll_by(n, axis, in_between(by * 12 + (if by < 0 { -100 } else { 100 }) * PIXEL, -4000 * PIXEL, 4000 * PIXEL) * passed / 1000000) { self.after_scroll(); }
+        self.mark();
+    }
+
+    fn copy_picked(&mut self) {
+        self.pane.picked.learn(&self.frame);
+        let text = self.picked_text();
+        if text != "" { saanru_win_copy(text); }
+    }
+
+    fn picked_text(&self) -> String { std::ui::select::copied(&self.frame, &self.pane.picked, |f: &mut Frame<M>| { (self.view)(f, 0, &self.model); }) }
+
+    /// On Linux what is selected can be pasted with the middle button at once.
+    fn offer(&mut self) {
+        if !self.frame.is_linux { return; }
+        let text = if self.is_typing() { str_from(self.frame.text[self.frame.focused].slice(self.pane.edit.from(), self.pane.edit.to())) } else { self.pane.picked.learn(&self.frame); self.picked_text() };
+        if text != "" { saanru_win_primary(text); }
+    }
+
+    /// The middle button.
+    fn paste_here(&mut self) {
+        self.point();
+        let c = self.control(self.frame.hovered);
+        if c < 0 || !std::ui::is_typed_in(self.frame.kind[c]) { return; }
+        if self.frame.focused != c { self.focus(c, true); }
+        let at = self.byte_under();
+        self.pane.edit.go(at, false);
+        let text = saanru_win_primary_text();
+        if text != "" { self.replace(text); }
+        self.move_caret();
+    }
+
+    // Menus. The system shows them, and says what the user chose.
+
+    /// Opens a dropdown, with the item that is checked over the text that shows it.
+    fn open_select(&mut self, c: i64) {
+        // The system takes the pointer until the menu is closed.
+        self.lose_pointer();
+        self.pane.held = -1;
+        self.frame.press_on(-1);
+        self.arrange();
+        let all = std::ui::menu::choices(&self.frame, c);
+        if all.len() == 0 { return; }
+        let (x, y, w, h) = self.content(c);
+        let e = self.frame.edges(c);
+        let s = std::ui::space::upto(&self.frame, c);
+        let mut left = x;
+        let mut middle = y + h / 2;
+        if !s.is_same {
+            let (u, v, z) = std::ui::matrix::point(&s.m, std::ui::space::px(left), std::ui::space::px(middle));
+            left = std::ui::space::whole(u);
+            middle = std::ui::space::whole(v);
+        }
+        hand_entries(&all);
+        saanru_win_pop(std::ui::menu::checked(&all), left, middle, e[2] - e[0], self.frame.fonts[self.frame.font_of[c]].size, true);
+    }
+
+    /// Opens the innermost context menu under the pointer. On a text that is typed in the caret goes there first, unless
+    /// that is in what is selected.
+    fn open_context(&mut self) {
+        self.point();
+        let n = self.frame.hovered;
+        let c = self.control(n);
+        if c >= 0 && std::ui::is_typed_in(self.frame.kind[c]) {
+            if self.frame.focused != c { self.focus(c, true); }
+            let at = self.byte_under();
+            let leans = self.pane.edit.leans;
+            if !self.pane.edit.has_selection() || at < self.pane.edit.from() || at > self.pane.edit.to() { self.pane.edit.go(at, false); self.pane.edit.leans = leans; self.move_caret(); }
+        }
+        let mut is_picked = false;
+        if c < 0 && n >= 0 && self.frame.kind[n] == std::ui::TEXT && self.pane.picked.is_begun() {
+            self.pane.picked.learn(&self.frame);
+            let (from, to) = self.pane.picked.part(&self.frame, n);
+            let at = self.byte_of(n);
+            is_picked = to > from && saanru_win_is_over() && at >= from && at <= to;
+        }
+        self.open_menu_of(n, is_picked, self.pane.x, self.pane.y);
+    }
+
+    /// The menu around `n`, and under it what the system has for a text: for `n` when that has the focus and is typed in, or for what is
+    /// selected.
+    fn open_menu_of(&mut self, n: i64, is_picked: bool, x: i64, y: i64) {
+        let owner = std::ui::menu::owner(&self.frame, n);
+        let mut all: Vec<std::ui::menu::Entry> = if owner < 0 { Vec::new() } else { std::ui::menu::context(&self.frame, owner) };
+        let mut more: Vec<std::ui::menu::Entry> = Vec::new();
+        if n >= 0 && n == self.frame.focused && self.is_typing() { more = std::ui::menu::of_text(self.can(), self.frame.id_of(n)); }
+        if is_picked { more.push(std::ui::menu::own_entry(std::ui::menu::COPY, 0, true)); }
+        if all.len() > 0 && more.len() > 0 { all.push(std::ui::menu::line_between(-1)); }
+        all.extend(&more);
+        if all.len() == 0 { return; }
+        self.lose_pointer();
+        hand_entries(&all);
+        saanru_win_pop(-1, x, y, 0, 0, false);
+    }
+
+    /// What the system has in the menu of a text was chosen, for the element with this number.
+    fn choose_own(&mut self, what: i64, id: i64) {
+        if id == 0 { self.copy_picked(); return; }
+        if !self.is_typing() || self.frame.id_of(self.frame.focused) != id { return; }
+        let i = std::ui::menu::UNDO - what;
+        if i < 0 || i > 5 { return; }
+        let was = self.edits(0, if what == std::ui::menu::REDO { 9 } else { 8 }, str_from(["z", "z", "x", "c", "v", "a"][i]));
+    }
+
+    /// An item was chosen, or its shortcut pressed. It may be gone or disabled since.
+    fn choose(&mut self, n: i64, id: i64) {
+        if n < -1 { self.choose_own(n, id); return; }
+        if n < 0 || n >= self.frame.kind.len() || self.frame.id_of(n) != id || self.frame.is_disabled[n] { return; }
+        self.send(n, std::ui::CLICK, str_from(""), false);
+    }
+
+    /// Gives the system the menus of the program for the menu bar, if they are others than before.
+    fn hand_menus(&mut self) {
+        self.frame.has_new_menus = false;
+        if !self.frame.has_menus { return; }
+        let all = std::ui::menu::bar(&self.frame);
+        self.has_own_all = std::ui::menu::among(&all, SELECT_ALL) >= 0;
+        let said = numbered(&all);
+        if said == self.menus { self.hand_tray(); return; }
+        self.menus = said;
+        hand_entries(&all);
+        saanru_win_window(0);
+        saanru_win_bar();
+        saanru_win_window(self.pane.number);
+        self.hand_tray();
+    }
+
+    /// The same for the `tray`, which can also be gone.
+    fn hand_tray(&mut self) {
+        let n = std::ui::menu::tray(&self.frame);
+        if n < 0 {
+            if self.tray != "" { self.tray = str_from(""); saanru_win_no_tray(); }
+            return;
+        }
+        let all = std::ui::menu::choices(&self.frame, n);
+        let own = std::ui::menu::entry(&self.frame, n, -1);
+        let mut said = format("{} {} {}\n", [std::ui::menu::line(&own), int_to_str(own.id), str_from(if self.frame.is_checked[n] { "pressed" } else { "" })]);
+        str_push(said, numbered(&all));
+        if said == self.tray { return; }
+        self.tray = said;
+        saanru_win_window(0);
+        hand_entries(&all);
+        saanru_win_tray(n, own.id, own.title, own.icon - 1, self.frame.is_checked[n]);
+        saanru_win_window(self.pane.number);
+    }
+
+    fn focus(&mut self, n: i64, is_visible: bool) {
+        self.frame.focus_on(n, is_visible);
+        if self.pane.edit.past.len() + self.pane.edit.future.len() > 0 || self.pane.edit.caret != 0 || self.pane.edit.anchor != 0 {
+            self.pane.edit.marked = str_new();
+            self.pane.edit.is_open = false;
+            self.pane.kept.push(self.pane.edit.clone());
+            if self.pane.kept.len() > KEPT { self.pane.kept.remove(0); }
+        }
+        let id = if n < 0 { -1 } else { self.frame.id_of(n) };
+        self.pane.edit = if n < 0 { std::ui::edit::editing(-1, "") } else { std::ui::edit::editing(id, self.frame.text[n]) };
+        for i in 0..self.pane.kept.len() {
+            if self.pane.kept[i].id == id {
+                self.pane.edit = self.pane.kept.remove(i);
+                self.pane.edit.fit(self.frame.text[n]);
+                break;
+            }
+        }
+        if n >= 0 { self.show(n); }
+        // Only one text has a selection.
+        if self.is_typing() { self.forget_picked(); }
+        self.move_caret();
+    }
+
+    /// Scrolls what is around `n` until it can be seen.
+    fn show(&mut self, n: i64) {
+        self.arrange();
+        let mut at = self.frame.around(n);
+        while at >= 0 && self.frame.kind[at] != std::ui::DIALOG {
+            if self.frame.can_scroll(at) {
+                let e = self.frame.edges(n);
+                let o = self.frame.edges(at);
+                self.frame.scroll_to(at, self.frame.top[at] + into_sight(e[1], e[3], o[1] + std::ui::stuck::cover_for(&self.frame, at, n), o[3]));
+                self.frame.scroll_aside(at, self.frame.left[at] + into_sight(e[0], e[2], o[0], o[2]));
+            }
+            at = self.frame.around(at);
+        }
+    }
+
+    /// For each direction the innermost thing that can still go that way is scrolled.
+    fn scroll(&mut self, x: i64, y: i64, aside: i64, by: i64) {
+        let under = self.at(x, y);
+        let mut has_moved = false;
+        for axis in 0..2 {
+            let far = if axis == 0 { aside } else { by };
+            let mut n = under;
+            while n >= 0 && far != 0 {
+                if self.frame.can_scroll(n) && self.scroll_by(n, axis, far) { has_moved = true; break; }
+                n = self.frame.around(n);
+            }
+        }
+        if has_moved { self.after_scroll(); }
+    }
+
+    fn scroll_by(&mut self, n: i64, axis: i64, by: i64) -> bool {
+        let before = self.frame.top[n] + self.frame.left[n];
+        if axis == 0 { self.frame.scroll_aside(n, self.frame.left[n] + by); } else { self.frame.scroll_to(n, self.frame.top[n] + by); }
+        self.frame.top[n] + self.frame.left[n] != before
+    }
+
+    fn after_scroll(&mut self) {
+        self.pane.is_dirty = true;
+        if self.frame.wants_rows { self.bring_rows(); } else if self.pane.bar.node < 0 { self.point(); }
+    }
+
+    /// A key that nobody wants scrolls what is around the focus or the pointer.
+    fn scroll_with(&mut self, code: i64, mods: i64) {
+        if mods != 0 && mods != 8 || code < 6 || code > 13 { return; }
+        // There it is only for the Home and the End key.
+        if self.frame.is_linux && mods == 8 && code != 10 && code != 11 { return; }
+        let mut n = if self.frame.focused >= 0 { self.frame.focused } else { self.frame.hovered };
+        let axis = if code == 8 || code == 9 { 0 } else { 1 };
+        while n >= 0 && (if axis == 0 { self.frame.most_left(n) } else { self.frame.most_top(n) }) == 0 { n = self.frame.around(n); }
+        if n < 0 { return; }
+        let page = max(self.frame.boxes.h[n + 1] - self.frame.boxes.header_high(n + 1) - 40 * PIXEL, 20 * PIXEL);
+        let far = 1000000000000;
+        let by = match code { 6 | 8 => if mods == 8 { -far } else { -40 * PIXEL }, 7 | 9 => if mods == 8 { far } else { 40 * PIXEL }, 10 => -far, 11 => far, 12 => -page, _ => page };
+        if self.scroll_by(n, axis, by) { self.after_scroll(); }
+    }
+
+    // The bars at the side and below of what can be scrolled.
+
+    /// The part of the bar that moves, for `n` with these edges: `x y width height`, or nothing.
+    fn thumb(&self, n: i64, axis: i64, e: [i64; 4]) -> [i64; 4] {
+        let most = if axis == 0 { self.frame.most_left(n) } else { self.frame.most_top(n) };
+        let s = self.frame.boxes.style[n + 1];
+        let x = e[0] + self.frame.boxes.styles[s].border_before[0];
+        let y = e[1] + self.frame.boxes.styles[s].border_before[1];
+        let w = e[2] - self.frame.boxes.styles[s].border_after[0] - x;
+        let h = e[3] - self.frame.boxes.styles[s].border_after[1] - y;
+        let length = if axis == 0 { w } else { h };
+        if most <= 0 || length < 24 * PIXEL || (if axis == 0 { h } else { w }) < BAR + 2 * BAR_GAP { return [0; 4]; }
+        // Where both are, they leave the corner free.
+        let corner = if (if axis == 0 { self.frame.most_top(n) } else { self.frame.most_left(n) }) > 0 { BAR } else { 0 };
+        let room = length - 2 * BAR_GAP - corner;
+        let size = min(max(room * length / (length + most), 24 * PIXEL), room);
+        let at = (room - size) * (if axis == 0 { self.frame.left[n] } else { self.frame.top[n] }) / most;
+        if axis == 0 { [x + BAR_GAP + at, y + h - BAR - BAR_GAP, size, BAR] } else { [x + w - BAR - BAR_GAP, y + BAR_GAP + at, BAR, size] }
+    }
+
+    /// The bar under the pointer.
+    fn bar_at(&self) -> Bar {
+        let mut n = self.frame.hovered;
+        while n >= 0 {
+            if self.frame.can_scroll(n) {
+                let e = self.frame.edges(n);
+                let (px, py) = std::ui::space::back(&self.frame, n, self.pane.x, self.pane.y);
+                for axis in 0..2 {
+                    let t = self.thumb(n, axis, e);
+                    let is_beside = if axis == 0 { py >= t[1] && py < t[1] + BAR + BAR_GAP } else { px >= t[0] && px < t[0] + BAR + BAR_GAP };
+                    if t[2] > 0 && is_beside {
+                        let at = if axis == 0 { px - t[0] } else { py - t[1] };
+                        let size = if axis == 0 { t[2] } else { t[3] };
+                        // Beside it, the bar comes to the pointer.
+                        return Bar { node: n, id: self.frame.id_of(n), axis: axis, grab: if at >= 0 && at < size { at } else { size / 2 } };
+                    }
+                }
+            }
+            n = self.frame.around(n);
+        }
+        no_bar()
+    }
+
+    fn drag_bar(&mut self) {
+        let n = self.pane.bar.node;
+        if self.frame.id_of(n) != self.pane.bar.id || !self.frame.can_scroll(n) { self.pane.bar = no_bar(); return; }
+        let e = self.frame.edges(n);
+        let axis = self.pane.bar.axis;
+        let t = self.thumb(n, axis, e);
+        let most = if axis == 0 { self.frame.most_left(n) } else { self.frame.most_top(n) };
+        let size = if axis == 0 { t[2] } else { t[3] };
+        let was = if axis == 0 { self.frame.left[n] } else { self.frame.top[n] };
+        let s = self.frame.boxes.style[n + 1];
+        let length = if axis == 0 { e[2] - e[0] } else { e[3] - e[1] };
+        let corner = if (if axis == 0 { self.frame.most_top(n) } else { self.frame.most_left(n) }) > 0 { BAR } else { 0 };
+        let room = length - self.frame.boxes.styles[s].border_before[axis] - self.frame.boxes.styles[s].border_after[axis] - 2 * BAR_GAP - corner - size;
+        if size == 0 || room <= 0 { return; }
+        let start = e[axis] + self.frame.boxes.styles[s].border_before[axis] + BAR_GAP;
+        let (px, py) = std::ui::space::back(&self.frame, n, self.pane.x, self.pane.y);
+        let to = in_between((if axis == 0 { px } else { py }) - self.pane.bar.grab - start, 0, room) * most / room;
+        if self.scroll_by(n, axis, to - was) { self.after_scroll(); }
+    }
+
+    /// The next control after the one with the focus, or the one before it.
+    fn next_control(&self, by: i64) -> i64 {
+        let mut all: Vec<i64> = Vec::new();
+        let modal = self.frame.modal();
+        if modal >= 0 { self.controls(modal, &mut all); } else { for n in self.frame.roots() { self.controls(n, &mut all); } }
+        if all.len() == 0 { return -1; }
+        let at = all.index_of(self.frame.focused);
+        if at < 0 { return if by > 0 { all[0] } else { all[all.len() - 1] }; }
+        all[(at + by + all.len()) % all.len()]
+    }
+
+    fn controls(&self, n: i64, out: &mut Vec<i64>) {
+        if self.frame.boxes.is_gone[n + 1] { return; }
+        if std::ui::is_control(self.frame.kind[n]) {
+            if !self.frame.is_disabled[n] && !self.frame.fonts[self.frame.font_of[n]].is_invisible && !(std::ui::tabs::is_used() && self.frame.kind[n] == std::ui::TAB && !std::ui::tabs::is_stop(&self.frame, n)) { out.push(n); }
+            return;
+        }
+        for c in self.frame.inside(n) { if self.frame.kind[c] != std::ui::DIALOG { self.controls(c, out); } }
+    }
+
+    fn is_typing(&self) -> bool { self.frame.focused >= 0 && std::ui::is_typed_in(self.frame.kind[self.frame.focused]) }
+
+    /// A key that is no text, or one with Control or Command.
+    fn key(&mut self, code: i64, mods: i64, text: String) {
+        // The same key of a Mac, where the text wants it.
+        let (own, held, sign) = if self.frame.is_linux { std::ui::edit::from_linux(code, mods, text) } else { (code, mods, text.clone()) };
+        if !self.is_typing() && own == 0 && held == 8 && sign == "c" && self.has_picked() { self.copy_picked(); return; }
+        let item = std::ui::menu::with_shortcut(&self.frame, &pressed(key_code(code, text.clone()), mods), self.frame.focused);
+        if item >= 0 { self.choose(item, self.frame.id_of(item)); return; }
+        if self.is_typing() && own >= 0 {
+            if self.frame.kind[self.frame.focused] == std::ui::INPUT && mods == 0 && (code == 6 || code == 7) {
+                if self.tell(key_code(code, text.clone()), mods, true) { return; }
+            }
+            let (caret, anchor) = (self.pane.edit.caret, self.pane.edit.anchor);
+            if self.edits(own, held, sign.clone()) {
+                if self.pane.edit.has_selection() && (caret != self.pane.edit.caret || anchor != self.pane.edit.anchor) { self.offer(); }
+                return;
+            }
+        }
+        if code == INSERT { return; }
+        let f = self.frame.focused;
+        if code == 3 && mods / 2 == 0 {
+            self.focus(self.next_control(if mods % 2 == 1 { -1 } else { 1 }), true);
+            if self.is_typing() { self.select_all(); }
+            return;
+        }
+        if code == 1 && mods == 0 && f >= 0 && (self.frame.kind[f] == std::ui::BUTTON || self.frame.kind[f] == std::ui::TAB) { self.activate(f); return; }
+        if std::ui::gauge::is_used() && mods < 2 && f >= 0 && self.frame.kind[f] == std::ui::SLIDER {
+            if let Maybe::Yes(to) = self.frame.gauges[self.frame.total[f]].by_key(code) { self.slide_once(f, to); return; }
+        }
+        if std::ui::tabs::is_used() && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::TAB {
+            let next = std::ui::tabs::by_key(&self.frame, f, code);
+            if next >= 0 { if next != f { self.focus(next, true); self.activate(next); } return; }
+        }
+        if (code == 1 || code == 6 || code == 7) && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::SELECT { self.activate(f); return; }
+        let text_low = text.to_lower();
+        if self.tell(key_code(code, text), mods, false) { return; }
+        if !self.is_typing() && own == 0 && held == 8 && sign == "a" { self.pane.picked.learn(&self.frame); self.pane.picked.select_all(&self.frame); self.pane.is_dirty = true; self.offer(); return; }
+        // On a Mac the menu bar has this one.
+        if self.frame.window >= 0 && code == 0 && mods == 8 && text_low == "w" { if self.frame.panes[self.frame.pane].can_close { self.send(self.frame.window, std::ui::CLOSE, str_from(""), false); } return; }
+        let modal = self.frame.modal();
+        if code == 2 && modal >= 0 { self.send(modal, std::ui::CLOSE, str_from(""), false); return; }
+        self.scroll_with(code, mods);
+    }
+
+    /// Gives a key to `on_key` of what has the focus and of all around it.
+    fn tell(&mut self, code: KeyCode, mods: i64, field_only: bool) -> bool {
+        self.frame.key_path.clear();
+        if self.frame.focused < 0 {
+            for n in self.frame.roots() { if !self.frame.is_hidden[n] { self.frame.key_path.push(n); } }
+        }
+        let mut n = self.frame.focused;
+        while n >= 0 {
+            self.frame.key_path.push(n);
+            if field_only { break; }
+            n = self.frame.around(n);
+        }
+        self.frame.key = pressed(code, mods);
+        let has_message = self.send(-1, std::ui::KEY, str_from(""), false);
+        self.frame.key_path.clear();
+        has_message
+    }
+
+    fn typed(&mut self, text: String) {
+        self.pane.edit.marked = str_from("");
+        self.pane.is_dirty = true;
+        if self.is_typing() { self.replace(text); return; }
+        let f = self.frame.focused;
+        if f >= 0 && text == " " { self.activate(f); return; }
+        self.tell(KeyCode::Text(text), 0, false);
+    }
+
+    // Screen readers and others that use the window for its user.
+
+    fn hand_out_all(&mut self) {
+        let now = self.pane.number;
+        for number in self.all_numbers() { self.turn_to(number); self.hand_out(); }
+        self.turn_to(now);
+    }
+
+    /// Tells the system what is in the window now.
+    fn hand_out(&mut self) {
+        if self.frame.rows_more == 0 { self.frame.rows_more = std::ui::ROWS_AT_ONCE; self.bring(); }
+        let all = std::ui::reader::items(&self.frame);
+        let has_picked = self.has_picked();
+        for i in 0..all.len() {
+            let n = all[i].node;
+            saanru_win_item(n, all[i].id, all[i].around, all[i].kind, (if all[i].is_checked { 1 } else { 0 }) + (if all[i].is_disabled { 2 } else { 0 }) + (if all[i].has_focus { 4 } else { 0 }) + (if all[i].has_menu { 8 } else { 0 }) + (if all[i].has_words { 16 } else { 0 }) + (if all[i].can_select { 32 } else { 0 }));
+            let e = std::ui::space::seen(&self.frame, n);
+            saanru_win_item_place(e[0], e[1], e[2] - e[0], e[3] - e[1]);
+            saanru_win_item_texts(all[i].name, all[i].value, all[i].placeholder);
+            if all[i].rows > 0 { saanru_win_item_row(all[i].row, all[i].rows); }
+            if all[i].tip != "" { saanru_win_item_tip(all[i].tip); }
+            if all[i].range[2] > all[i].range[1] { saanru_win_item_range(all[i].range[0], all[i].range[1], all[i].range[2], all[i].range[3], all[i].is_upright); }
+            if has_picked && all[i].can_select {
+                let (from, end) = self.pane.picked.part(&self.frame, n);
+                let to = min(end, all[i].name.len());
+                if to > from { saanru_win_item_marks(if self.pane.picked.is_back() { to } else { from }, if self.pane.picked.is_back() { from } else { to }); }
+            }
+        }
+        saanru_win_items_end(self.pane.edit.anchor, self.pane.edit.caret);
+    }
+
+    /// Does what one of these wants of an element, if that is still there.
+    fn obey(&mut self, n: i64, id: i64, what: i64) {
+        if n < 0 || n >= self.frame.kind.len() || self.frame.id_of(n) != id || !self.frame.is_shown(n) { return; }
+        if what == 4 { self.show(n); self.pane.is_dirty = true; return; }
+        if what == 7 {
+            let e = std::ui::space::seen(&self.frame, n);
+            if self.control(n) == n && std::ui::is_typed_in(self.frame.kind[n]) && self.frame.focused != n { self.focus(n, true); }
+            self.open_menu_of(n, false, (e[0] + e[2]) / 2, (e[1] + e[3]) / 2);
+            return;
+        }
+        if what == 6 && self.frame.kind[n] == std::ui::TEXT { self.pick_words(n, saanru_win_event_x(), saanru_win_event_y()); return; }
+        if self.control(n) != n { return; }
+        match what {
+            1 => self.activate(n),
+            2 => { if self.frame.focused != n { self.focus(n, true); } }
+            3 => { if self.frame.focused == n { self.focus(-1, false); } }
+            // A slider goes on by a step, or back, or to a number.
+            8 | 9 => {
+                if std::ui::gauge::is_used() && self.frame.kind[n] == std::ui::SLIDER { if let Maybe::Yes(to) = self.frame.gauges[self.frame.total[n]].by_key(if what == 8 { 6 } else { 7 }) { self.slide_once(n, to); } }
+            }
+            _ => {
+                if std::ui::gauge::is_used() && what == 5 && self.frame.kind[n] == std::ui::SLIDER { self.slide_once(n, saanru_win_event_text().to_float()); return; }
+                if !std::ui::is_typed_in(self.frame.kind[n]) { return; }
+                self.pane.is_dirty = true;
+                if what == 5 {
+                    self.send(n, std::ui::INPUT_TEXT, if self.frame.kind[n] == std::ui::INPUT { one_line(saanru_win_event_text()) } else { saanru_win_event_text() }, false);
+                    if self.frame.focused == n { self.pane.edit.fit(self.frame.text[n]); self.pane.edit.go(self.length(), false); self.move_caret(); }
+                } else {
+                    if self.frame.focused != n { self.focus(n, true); }
+                    // Places in a text are what an event else has as the place of the pointer.
+                    self.pane.edit.anchor = max(min(saanru_win_event_x(), self.length()), 0);
+                    self.pane.edit.caret = max(min(saanru_win_event_y(), self.length()), 0);
+                    self.move_caret();
+                }
+            }
+        }
+    }
+
+    /// Selects from one byte to another in a text that nobody types in, or nothing any more.
+    fn pick_words(&mut self, n: i64, from: i64, to: i64) {
+        if !std::ui::select::can_select(&self.frame, n) { return; }
+        if self.is_typing() { self.focus(-1, false); }
+        self.pane.picked.learn(&self.frame);
+        let r = self.pane.picked.rank[n];
+        if r < 0 || from == to { self.forget_picked(); return; }
+        self.pane.marks = 1;
+        self.pick(r, from, false);
+        self.pick(r, to, true);
+        self.pane.marks = 0;
+        self.pane.is_dirty = true;
+        self.offer();
+    }
+
+    /// Answers a question about places in the text of `n`: which bytes the line has that one is in, and which line that is (1), or the line with
+    /// a number (4), what is around the letters between two bytes (2), and the byte whose letter is at a place in the window (3). The other
+    /// thread waits for it, and only this one knows where letters are.
+    fn tell_where(&mut self, n: i64, id: i64, what: i64) {
+        let a = saanru_win_event_x();
+        let b = saanru_win_event_y();
+        if n < 0 || n >= self.frame.kind.len() || self.frame.id_of(n) != id || !self.frame.is_shown(n) || self.frame.kind[n] != std::ui::TEXT && !std::ui::is_typed_in(self.frame.kind[n]) { saanru_win_where(false, 0, 0, 0, 0); return; }
+        self.set_font(n);
+        if what == 1 || what == 4 {
+            let p = if what == 1 { self.piece(n, a) } else { self.piece_of_line(n, a) };
+            let mut line = a - p.lines;
+            if what == 1 { let x = saanru_win_place_in(p.text, a - p.start, p.room, false); line = saanru_win_place_line(); }
+            let from = start_of_line(&p, line);
+            if what == 4 { let x = saanru_win_place_in(p.text, from, p.room, false); if saanru_win_place_line() != line { saanru_win_where(false, 0, 0, 0, 0); return; } }
+            let next = start_of_line(&p, line + 1);
+            // The last line of a paragraph has the sign in it that ends that.
+            saanru_win_where(true, p.start + from, if next > from { p.start + next } else { p.start + p.text.len() + p.after }, p.lines + line, 0);
+            return;
+        }
+        if what == 3 {
+            let (x, y) = std::ui::space::back(&self.frame, n, a, b);
+            let byte = self.letter_at(n, x, y);
+            saanru_win_where(byte >= 0, byte, 0, 0, 0);
+            return;
+        }
+        let first = self.piece(n, min(a, b));
+        let last = self.piece(n, max(a, b));
+        let mut e = first.around(min(a, b) - first.start, min(max(a, b) - first.start, first.text.len()));
+        if last.start > first.start {
+            let o = last.around(0, max(a, b) - last.start);
+            e = [first.x, e[1], first.x + first.room, o[3]];
+        }
+        let s = std::ui::space::upto(&self.frame, n);
+        if !s.is_same { e = std::ui::space::moved(&s, &e); }
+        saanru_win_where(true, e[0], e[1], e[2] - e[0], e[3] - e[1]);
+    }
+
+    /// The part of the text of `n` with this byte that is broken into lines by itself, and how it is drawn: a paragraph of a `textarea`,
+    /// or else all.
+    fn piece(&self, n: i64, byte: i64) -> Piece {
+        let (x, y, w, h) = self.content(n);
+        let f = self.frame.font_of[n];
+        let high = self.frame.fonts[f].line_height();
+        if self.frame.kind[n] == std::ui::AREA {
+            let i = self.frame.paper_of(n);
+            let p = self.frame.papers[i].at(max(byte, 0));
+            let start = self.frame.papers[i].starts[p];
+            let end = self.frame.papers[i].end(p);
+            let row = self.frame.papers[i].rows[p];
+            return Piece { text: str_from(self.frame.papers[i].text.slice(start, end)), start: start, after: if p + 1 < self.frame.papers[i].count() { 1 } else { 0 }, lines: row, x: x, y: y - self.frame.top[n] + row * high, room: self.frame.papers[i].room, high: high, align: 1, most: 0, has_ellipsis: false };
+        }
+        if self.frame.kind[n] == std::ui::INPUT {
+            let left = if self.frame.focused == n { x - self.pane.edit.shift } else { x };
+            return Piece { text: self.frame.text[n].clone(), start: 0, after: 0, lines: 0, x: left, y: y + (h - high) / 2, room: w + 1000000 * PIXEL, high: high, align: 1, most: 1, has_ellipsis: false };
+        }
+        Piece { text: std::ui::select::shown(&self.frame, n), start: 0, after: 0, lines: 0, x: x, y: y, room: w, high: high, align: self.frame.fonts[f].align, most: self.frame.boxes.styles[self.frame.boxes.style[n + 1]].most_lines, has_ellipsis: self.frame.looks[self.frame.shown[n]].has_ellipsis }
+    }
+
+    fn piece_of_line(&self, n: i64, line: i64) -> Piece {
+        if self.frame.kind[n] != std::ui::AREA { return self.piece(n, 0); }
+        let i = self.frame.paper_of(n);
+        self.piece(n, self.frame.papers[i].starts[self.frame.papers[i].of_row(max(line, 0))])
+    }
+
+    /// The byte where the letter begins that is at a place, or -1.
+    fn letter_at(&self, n: i64, x: i64, y: i64) -> i64 {
+        let e = self.frame.edges(n);
+        if x < e[0] || x >= e[2] || y < e[1] || y >= e[3] { return -1; }
+        let whole = self.piece(n, 0);
+        let p = self.piece_of_line(n, (y - whole.y) / max(whole.high, 1));
+        if y < p.y { return -1; }
+        let at = saanru_win_byte_under(p.text, (y - p.y) / max(p.high, 1), x - p.x, p.room, p.align, p.most, p.has_ellipsis);
+        // That is the nearest place for a caret, so the letter is on one of its sides.
+        for byte in [at, saanru_win_step(p.text, at, -1, false)] {
+            let end = saanru_win_step(p.text, byte, 1, false);
+            if end <= byte { continue; }
+            let (is_there, o) = p.letters(byte, end);
+            if is_there && x >= o[0] && x < o[2] && y >= o[1] && y < o[3] { return p.start + byte; }
+        }
+        -1
+    }
+
+    // The text that has the focus.
+
+    /// The caret stops blinking for a moment, and has to be in sight.
+    fn move_caret(&mut self) {
+        self.pane.is_lit = true;
+        self.pane.has_moved = true;
+        self.pane.is_dirty = true;
+        saanru_win_blink(self.is_typing() && self.pane.is_active);
+    }
+
+    fn is_area(&self) -> bool { self.is_typing() && self.frame.kind[self.frame.focused] == std::ui::AREA }
+
+    fn select_all(&mut self) { self.pane.edit.go(0, false); self.pane.edit.caret = self.length(); self.move_caret(); }
+
+    /// All of an `input`, and a paragraph of a `textarea`.
+    fn select_line(&mut self) {
+        if !self.is_area() { self.select_all(); return; }
+        let i = self.frame.paper_of(self.frame.focused);
+        let p = self.frame.papers[i].at(self.pane.edit.caret);
+        self.pane.edit.go(self.frame.papers[i].starts[p], false);
+        self.pane.edit.caret = min(self.frame.papers[i].end(p) + 1, self.length());
+    }
+
+    /// What is selected gives way to `text`. The model decides what is shown then.
+    fn replace(&mut self, text: String) {
+        let n = self.frame.focused;
+        let old = self.frame.text[n].clone();
+        let new = self.pane.edit.replace(old, if self.frame.kind[n] == std::ui::INPUT { one_line(text) } else { text.replace("\r\n", "\n").replace("\r", "\n") });
+        self.write(new);
+    }
+
+    fn write(&mut self, text: String) {
+        self.send(self.frame.focused, std::ui::INPUT_TEXT, text, false);
+        if self.is_typing() { self.pane.edit.fit(self.frame.text[self.frame.focused]); }
+        self.move_caret();
+    }
+
+    /// Whether the key does something in a text.
+    fn edits(&mut self, code: i64, mods: i64, text: String) -> bool {
+        let n = self.frame.focused;
+        let all = self.frame.text[n].clone();
+        let has_shift = mods % 2 == 1;
+        let has_control = mods / 2 % 2 == 1;
+        let has_command = mods / 8 % 2 == 1;
+        let is_word = mods / 4 % 2 == 1;
+        let is_area = self.is_area();
+        self.pane.edit.fit(all);
+        match code {
+            1 => {
+                if is_area && !has_command {
+                    self.replace(str_from("\n"));
+                } else {
+                    self.send(n, std::ui::SUBMIT, str_from(""), false);
+                    if self.is_typing() { self.pane.edit.fit(self.frame.text[self.frame.focused]); }
+                }
+            }
+            4 | 5 => {
+                if !self.pane.edit.has_selection() {
+                    let is_open = self.pane.edit.is_open;
+                    self.pane.edit.anchor = if has_command { self.edge_of_line(code == 5, self.pane.edit.caret, self.pane.edit.leans) } else { self.step(all, if code == 4 { -1 } else { 1 }, is_word) };
+                    self.pane.edit.is_open = is_open && !is_word && !has_command;
+                }
+                if self.pane.edit.has_selection() { self.replace(str_from("")); }
+            }
+            6 | 7 => {
+                if is_area && is_word && !has_command { self.pane.edit.go(self.edge_of_paragraph(code == 7), has_shift); } else if is_area && !has_command { self.go_lines(if code == 6 { -1 } else { 1 }, has_shift); } else { self.pane.edit.go(if code == 6 { 0 } else { all.len() }, has_shift); }
+            }
+            8 | 9 => {
+                let is_back = code == 8;
+                if has_command {
+                    // To the left or the right end, whichever way the text is read.
+                    let at = if has_shift { self.pane.edit.caret } else { self.pane.edit.from() };
+                    self.go_to_edge(is_back == self.reads_back(at), has_shift);
+                } else if !is_word {
+                    self.go_sideways(all, if is_back { -1 } else { 1 }, has_shift);
+                } else {
+                    self.pane.edit.go(if self.pane.edit.has_selection() && !has_shift { if is_back { self.pane.edit.from() } else { self.pane.edit.to() } } else { self.step(all, if is_back { -1 } else { 1 }, is_word) }, has_shift);
+                }
+            }
+            10 | 11 => self.go_to_edge(code == 11, has_shift),
+            12 | 13 => {
+                if !is_area { return false; }
+                let (x, y, w, h) = self.content(n);
+                let page = max(h / max(self.frame.fonts[self.frame.font_of[n]].line_height(), 1) - 1, 1);
+                self.go_lines(if code == 12 { -page } else { page }, has_shift);
+            }
+            0 => {
+                if has_control && !has_command && !is_word { return self.edits_as_emacs(text, all, has_shift); }
+                if !has_command || has_control || is_word { return false; }
+                if text == "a" && !has_shift {
+                    self.select_all();
+                } else if (text == "c" || text == "x") && !has_shift {
+                    if self.pane.edit.has_selection() { saanru_win_copy(all.slice(self.pane.edit.from(), self.pane.edit.to())); if text == "x" { self.replace(str_from("")); } }
+                } else if text == "v" && !has_shift {
+                    self.replace(saanru_win_paste());
+                } else if text == "z" && !has_shift {
+                    if self.pane.edit.can_undo(all) { let new = self.pane.edit.undo(all); self.write(new); }
+                } else if text == "z" || text == "Z" {
+                    if self.pane.edit.can_redo(all) { let new = self.pane.edit.redo(all); self.write(new); }
+                } else {
+                    return false;
+                }
+            }
+            _ => { return false; }
+        }
+        self.move_caret();
+        true
+    }
+
+    /// The keys that work in every text on a Mac, with Control.
+    fn edits_as_emacs(&mut self, text: String, all: String, has_shift: bool) -> bool {
+        let low = text.to_lower();
+        // To the next sign as the text is read, which in Hebrew is not the way of the arrow.
+        if low == "b" || low == "f" {
+            let is_back = low == "b";
+            self.pane.edit.go(if self.pane.edit.has_selection() && !has_shift { if is_back { self.pane.edit.from() } else { self.pane.edit.to() } } else { self.step(all, if is_back { -1 } else { 1 }, false) }, has_shift);
+            self.move_caret();
+            return true;
+        }
+        // Those of the paragraph, not of the line as Home and End.
+        if low == "a" || low == "e" {
+            let is_end = low == "e";
+            let at = if has_shift { self.pane.edit.caret } else if is_end { self.pane.edit.to() } else { self.pane.edit.from() };
+            let to = if self.is_area() {
+                let i = self.frame.paper_of(self.frame.focused);
+                let p = self.frame.papers[i].at(at);
+                if is_end { self.frame.papers[i].end(p) } else { self.frame.papers[i].starts[p] }
+            } else if is_end {
+                all.len()
+            } else {
+                0
+            };
+            self.pane.edit.go(to, has_shift);
+            self.move_caret();
+            return true;
+        }
+        let code = match low { "p" => 6, "n" => 7, "h" => 4, "d" => 5, _ => 0 };
+        if code > 0 { return self.edits(code, if has_shift { 1 } else { 0 }, str_from("")); }
+        if text != "k" { return false; }
+        // To the end of the paragraph, or that end itself.
+        let end = if self.is_area() { let i = self.frame.paper_of(self.frame.focused); self.frame.papers[i].end(self.frame.papers[i].at(self.pane.edit.caret)) } else { all.len() };
+        self.pane.edit.go(self.pane.edit.caret, false);
+        self.pane.edit.anchor = if end == self.pane.edit.caret { min(end + 1, all.len()) } else { end };
+        if self.pane.edit.has_selection() { self.replace(str_from("")); }
+        true
+    }
+
+    /// The end of the sign or word before or after the caret.
+    fn step(&self, all: str, by: i64, is_word: bool) -> i64 {
+        let at = self.pane.edit.caret;
+        if !self.is_area() { return saanru_win_step(all, at, by, is_word); }
+        let i = self.frame.paper_of(self.frame.focused);
+        let p = self.frame.papers[i].at(at);
+        let start = self.frame.papers[i].starts[p];
+        let end = self.frame.papers[i].end(p);
+        if by < 0 && at == start { return max(at - 1, 0); }
+        if by > 0 && at == end { return min(at + 1, all.len()); }
+        start + saanru_win_step(all.slice(start, end), at - start, by, is_word)
+    }
+
+    /// The arrows go from place to place as they are seen, `runtime/window/caret.c` has the way. Deletion goes by signs as they are read.
+    fn go_sideways(&mut self, all: String, by: i64, extend: bool) {
+        self.set_font(self.frame.focused);
+        let caret = self.pane.edit.caret;
+        if self.pane.edit.has_selection() && !extend { self.pane.edit.go(self.beside_selection(all, by), false); return; }
+        if !self.is_area() {
+            let at = saanru_win_visual_step(all, caret, by, -1);
+            if at >= 0 { self.pane.edit.go(at, extend); }
+            return;
+        }
+        let i = self.frame.paper_of(self.frame.focused);
+        let p = self.frame.papers[i].at(caret);
+        let base = self.frame.papers[i].starts[p];
+        let at = saanru_win_visual_step(all.slice(base, self.frame.papers[i].end(p)), caret - base, by, self.frame.papers[i].room);
+        if at >= 0 {
+            self.pane.edit.go(base + at, extend);
+        } else if at == -1 && p > 0 {
+            self.pane.edit.go(self.frame.papers[i].end(p - 1), extend);
+        } else if at == -2 && p + 1 < self.frame.papers[i].count() {
+            self.pane.edit.go(self.frame.papers[i].starts[p + 1], extend);
+        }
+    }
+
+    /// The place on the left or on the right of what is selected. Of several paragraphs the first one says on which side the text goes on.
+    fn beside_selection(&self, all: str, by: i64) -> i64 {
+        let from = self.pane.edit.from();
+        let to = self.pane.edit.to();
+        let is_last = by > 0 != self.reads_back(from);
+        if !self.is_area() { return saanru_win_beside(all, from, to, is_last, -1); }
+        let i = self.frame.paper_of(self.frame.focused);
+        let p = self.frame.papers[i].at(if is_last { to } else { from });
+        let base = self.frame.papers[i].starts[p];
+        let end = self.frame.papers[i].end(p);
+        base + saanru_win_beside(all.slice(base, end), max(from, base) - base, min(to, end) - base, is_last, self.frame.papers[i].room)
+    }
+
+    /// Where the caret is in a `textarea`: how far from the left, and in which line.
+    fn place(&self) -> (i64, i64) {
+        self.place_of_byte(self.pane.edit.caret + self.pane.edit.marked.len(), self.pane.edit.leans)
+    }
+
+    fn place_of_byte(&self, byte: i64, leans: bool) -> (i64, i64) {
+        let n = self.frame.focused;
+        self.set_font(n);
+        if !self.is_area() { return (saanru_win_caret_at(self.frame.text[n], byte), 0); }
+        let i = self.frame.paper_of(n);
+        let at = min(byte, self.frame.papers[i].text.len());
+        let p = self.frame.papers[i].at(at);
+        let start = self.frame.papers[i].starts[p];
+        let x = saanru_win_place_in(self.frame.papers[i].text.slice(start, self.frame.papers[i].end(p)), at - start, self.frame.papers[i].room, leans);
+        (x, self.frame.papers[i].rows[p] + saanru_win_place_line())
+    }
+
+    /// The byte at `x` in a line of a `textarea`. `leans` is right for it then.
+    fn byte_in(&mut self, row: i64, x: i64) -> i64 {
+        let n = self.frame.focused;
+        let i = self.frame.paper_of(n);
+        self.set_font(n);
+        let p = self.frame.papers[i].of_row(row);
+        let start = self.frame.papers[i].starts[p];
+        let at = saanru_win_byte_in(self.frame.papers[i].text.slice(start, self.frame.papers[i].end(p)), row - self.frame.papers[i].rows[p], x, self.frame.papers[i].room);
+        self.pane.edit.leans = saanru_win_leans();
+        start + at
+    }
+
+    fn go_lines(&mut self, by: i64, has_shift: bool) {
+        let i = self.frame.paper_of(self.frame.focused);
+        let (x, row) = self.place();
+        let goal = if self.pane.edit.goal < 0 { x } else { self.pane.edit.goal };
+        let last = self.frame.papers[i].lines() - 1;
+        let to = row + by;
+        if to < 0 && row == 0 || to > last && row == last {
+            self.pane.edit.go(if by < 0 { 0 } else { self.length() }, has_shift);
+        } else {
+            let at = self.byte_in(in_between(to, 0, last), goal);
+            let leans = self.pane.edit.leans;
+            self.pane.edit.go(at, has_shift);
+            self.pane.edit.leans = leans;
+        }
+        self.pane.edit.goal = goal;
+    }
+
+    /// Whether the paragraph around a place is read from right to left.
+    fn reads_back(&self, byte: i64) -> bool {
+        self.set_font(self.frame.focused);
+        if !self.is_area() { return saanru_win_goes_back(self.frame.text[self.frame.focused]); }
+        let i = self.frame.paper_of(self.frame.focused);
+        let p = self.frame.papers[i].at(byte);
+        saanru_win_goes_back(self.frame.papers[i].text.slice(self.frame.papers[i].starts[p], self.frame.papers[i].end(p)))
+    }
+
+    /// Where the line with a place in it starts or ends as it is read. `leans` is right for it then.
+    fn edge_of_line(&mut self, is_end: bool, byte: i64, leans: bool) -> i64 {
+        if !self.is_area() { return if is_end { self.length() } else { 0 }; }
+        let (_, row) = self.place_of_byte(byte, leans);
+        let far = 1000000000;
+        self.byte_in(row, if is_end != self.reads_back(byte) { far } else { -far })
+    }
+
+    /// What is selected is left at its start or its end, and the line goes on from there.
+    fn go_to_edge(&mut self, is_end: bool, has_shift: bool) {
+        let caret = self.pane.edit.caret;
+        let at = if has_shift { caret } else if is_end { self.pane.edit.to() } else { self.pane.edit.from() };
+        let to = self.edge_of_line(is_end, at, at == caret && self.pane.edit.leans);
+        let leans = is_end && self.pane.edit.leans;
+        self.pane.edit.go(to, has_shift);
+        self.pane.edit.leans = leans;
+    }
+
+    /// The start or the end of the paragraph, or of the next one when the caret is there.
+    fn edge_of_paragraph(&self, is_end: bool) -> i64 {
+        let i = self.frame.paper_of(self.frame.focused);
+        let at = self.pane.edit.caret;
+        let p = self.frame.papers[i].at(at);
+        if is_end { return if at < self.frame.papers[i].end(p) || p + 1 == self.frame.papers[i].count() { self.frame.papers[i].end(p) } else { self.frame.papers[i].end(p + 1) }; }
+        if at > self.frame.papers[i].starts[p] || p == 0 { self.frame.papers[i].starts[p] } else { self.frame.papers[i].starts[p - 1] }
+    }
+
+    fn length(&self) -> i64 { if self.is_typing() { self.frame.text[self.frame.focused].len() } else { 0 } }
+
+    fn byte_under(&mut self) -> i64 {
+        let n = self.frame.focused;
+        self.set_font(n);
+        let (px, py) = std::ui::space::back(&self.frame, n, self.pane.x, self.pane.y);
+        let (left, top, w, h) = self.content(n);
+        if self.is_area() {
+            let i = self.frame.paper_of(n);
+            let row = in_between((py - top + self.frame.top[n]) / max(self.frame.fonts[self.frame.font_of[n]].line_height(), 1), 0, self.frame.papers[i].lines() - 1);
+            return self.byte_in(row, px - left);
+        }
+        saanru_win_byte_at(self.frame.text[n], px - left + self.pane.edit.shift)
+    }
+
+    /// Where what is in `n` is in the window, without its border and padding.
+    fn content(&self, n: i64) -> (i64, i64, i64, i64) {
+        let e = self.frame.edges(n);
+        self.content_at(n, e[0], e[1])
+    }
+
+    fn content_at(&self, n: i64, left: i64, top: i64) -> (i64, i64, i64, i64) {
+        let b = n + 1;
+        let whole = self.whole(n);
+        (left + self.frame.boxes.edge(b, 0, whole), top + self.frame.boxes.edge(b, 1, whole), max(self.frame.boxes.w[b] - self.frame.boxes.edges(b, 0, whole), 0), max(self.frame.boxes.h[b] - self.frame.boxes.edges(b, 1, whole), 0))
+    }
+
+    /// What percentages of its padding are of.
+    fn whole(&self, n: i64) -> i64 {
+        let around = self.frame.boxes.parent[n + 1];
+        if around < 0 { 0 } else { max(self.frame.boxes.w[around] - self.frame.boxes.edges(around, 0, 0), 0) }
+    }
+
+    fn set_font(&self, n: i64) {
+        let white_space = self.frame.fonts[self.frame.font_of[n]].white_space;
+        use_font(&self.frame.fonts[self.frame.font_of[n]], if std::ui::is_typed_in(self.frame.kind[n]) { std::ui::layout::KEEP_SPACES } else { white_space });
+    }
+
+    // Drawing.
+
+    fn draw(&mut self) {
+        self.pane.is_dirty = false;
+        if self.is_typing() { self.keep_caret_in_sight(); }
+        self.pane.has_moved = false;
+        if !self.pane.picked.is_empty { self.pane.picked.learn(&self.frame); }
+        if self.frame.has_new_menus { self.hand_menus(); }
+        saanru_win_can(self.can());
+        // Retry with a fresh atlas before presenting what fits.
+        for i in 0..2 {
+            saanru_win_begin();
+            let high = saanru_win_height() * PIXEL;
+            for n in self.frame.on_top() { self.paint(n, 0, 0, 0, high, 1.0, &std::ui::space::same(), (-1, 0)); }
+            if std::ui::tip::is_used() && self.pane.is_tip && self.frame.tips.contains(self.pane.tip) { self.paint_tip(); }
+            if saanru_win_end(if self.pane.has_glass { 0 } else if saanru_win_dark() { 0x0f172aff } else { 0xffffffff }, i == 1) { break; }
+        }
+        if !self.pane.is_open { self.pane.is_open = true; saanru_win_show(); }
+        let sees_frames = self.frame.ears.any & std::ui::FRAME != 0 && std::ui::pointer::watch(&mut self.frame, false);
+        saanru_win_tick(self.frame.is_moving || self.pane.is_pulling || sees_frames || std::ui::gauge::is_used() && std::ui::gauge::is_moving(&self.frame));
+        if saanru_win_is_read() { self.hand_out(); }
+    }
+
+    fn has_picked(&mut self) -> bool {
+        if !self.pane.picked.is_begun() { return false; }
+        self.pane.picked.learn(&self.frame);
+        !self.pane.picked.is_empty
+    }
+
+    /// What the menu can offer: 1 undo, 2 redo, 4 copy and cut, 8 paste and select all. While nobody types: 16 copy, 32 select all.
+    fn can(&self) -> i64 {
+        if !self.is_typing() { return (if self.pane.picked.is_empty { 0 } else { 16 }) + (if self.has_own_all { 0 } else { 32 }); }
+        let n = self.frame.focused;
+        8 + (if self.pane.edit.can_undo(self.frame.text[n]) { 1 } else { 0 }) + (if self.pane.edit.can_redo(self.frame.text[n]) { 2 } else { 0 }) + (if self.pane.edit.has_selection() { 4 } else { 0 })
+    }
+
+    fn update_area_text(&mut self) {
+        let n = self.frame.focused;
+        let at = min(self.pane.edit.caret, self.length());
+        self.frame.write_area(n, if self.pane.edit.marked == "" { self.frame.text[n].clone() } else { std::ui::edit::joined(self.frame.text[n].slice(0, at), self.pane.edit.marked, self.frame.text[n].slice(at, self.length())) });
+    }
+
+    fn keep_caret_in_sight(&mut self) {
+        let n = self.frame.focused;
+        self.set_font(n);
+        let (x, y, w, h) = self.content(n);
+        if self.is_area() {
+            self.update_area_text();
+            let high = self.frame.fonts[self.frame.font_of[n]].line_height();
+            let (left, row) = self.place();
+            if self.pane.has_moved { self.frame.scroll_to(n, self.frame.top[n] + into_sight(row * high, (row + 1) * high, self.frame.top[n], self.frame.top[n] + h)); }
+            self.tell_caret(n, x + left, y + row * high - self.frame.top[n], high);
+            return;
+        }
+        let at = saanru_win_caret_at(self.frame.text[n], self.pane.edit.caret);
+        let end = saanru_win_caret_at(self.frame.text[n], self.frame.text[n].len());
+        self.pane.edit.shift = max(min(min(self.pane.edit.shift, at), end - w + PIXEL), max(at - w + PIXEL, 0));
+        self.tell_caret(n, x + at - self.pane.edit.shift, y, h);
+    }
+
+    /// Input methods show their choices below the caret.
+    fn tell_caret(&self, n: i64, x: i64, y: i64, h: i64) {
+        let s = std::ui::space::upto(&self.frame, n);
+        if s.is_same { saanru_win_caret_is(x, y, PIXEL, h); return; }
+        let (u, v, z) = std::ui::matrix::point(&s.m, std::ui::space::px(x), std::ui::space::px(y));
+        saanru_win_caret_is(std::ui::space::whole(u), std::ui::space::whole(v), PIXEL, h);
+    }
+
+    /// Draws `n` and all in it. `above` and `below` are the edges of what can be seen. `around` says
+    /// where all that is seen, when something around it gives it depth. Of `tint`, the first is a color
+    /// of texts that is the second for now.
+    fn paint(&self, n: i64, left: i64, top: i64, above: i64, below: i64, faded: f64, around: &Space, tint: (i64, i64)) {
+        let b = n + 1;
+        if self.frame.boxes.is_gone[b] { return; }
+        let mut x = left + self.frame.boxes.x[b];
+        let mut y = top + self.frame.boxes.y[b];
+        let w = self.frame.boxes.w[b];
+        let h = self.frame.boxes.h[b];
+        let l = self.frame.shown[n];
+        let mut own = if self.frame.has_moves { std::ui::space::of(&self.frame, n, x, y, around) } else { std::ui::space::same() };
+        if !own.is_same && std::ui::matrix::is_only_moved(&own.m) {
+            x += std::ui::space::whole(own.m[3]);
+            y += std::ui::space::whole(own.m[7]);
+            own = std::ui::space::same();
+        }
+        let is_turned = !own.is_same;
+        // What is far away cannot be seen, with its shadow either.
+        if !is_turned && (y > below + 200 * PIXEL || y + h < above - 200 * PIXEL) { return; }
+        let opacity = self.frame.looks[l].opacity as f64 / 1000.0;
+        if opacity <= 0.0 || is_turned && self.frame.looks[l].hides_back && std::ui::matrix::shows_back(&own.m) { return; }
+        let i = if l == self.frame.look_of[n] { -1 } else { std::ui::moving::mover_of(&self.frame, n) };
+        let color = self.frame.fonts[self.frame.font_of[n]].color;
+        let paints = if i < 0 { tint } else { (color, self.frame.movers[i].color) };
+        // An element whose parts lie on each other is faded as one, and so is one with filters, one that is mixed with what is behind it, and
+        // one that something in it is mixed with.
+        let is_group = is_turned || std::ui::clip::has_clip(&self.frame.looks[l]) || self.frame.looks[l].filters.len() > 0 || self.frame.has_blends && (self.frame.looks[l].blend > 0 || std::ui::space::is_context(&self.frame, n) && std::ui::space::has_blend_in(&self.frame, n)) || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.looks[l].background_blend.len() > 0 || self.frame.kind[n] == std::ui::TEXT || self.frame.kind[n] == std::ui::SELECT || self.frame.kind[n] == std::ui::CANVAS || std::ui::is_typed_in(self.frame.kind[n]) || std::ui::gauge::is_gauge(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
+        let is_seen = !self.frame.fonts[self.frame.font_of[n]].is_invisible;
+        let has_space = self.frame.has_moves && self.frame.boxes.first[b] >= 0 && std::ui::space::is_deep(&self.frame, n);
+        // One that is in such a space itself has its planes there too.
+        let begins = has_space && !std::ui::space::is_in_space(&self.frame, n);
+        if begins { saanru_win_space(1); }
+        if has_space { saanru_win_space(if is_turned { 2 } else { 3 }); }
+        if is_seen && (self.frame.looks[l].backdrop.len() > 0 || self.frame.looks[l].refraction > 0) { self.paint_glass(n, x, y, faded * opacity, &own); }
+        if has_space {
+            let inside = std::ui::space::then(&own, &std::ui::space::depth_in(&self.frame, n, x, y));
+            if is_turned { self.start_layer(n, x, y, &own, faded); }
+            saanru_win_fade(if is_turned { 1.0 } else { faded });
+            self.paint_own(n, x, y, is_seen, paints);
+            if is_seen { paint_outline(&self.frame.looks[l], x, y, w, h); }
+            if is_turned { saanru_win_layer_end(); }
+            let mut level = std::ui::space::next_level(&self.frame, n, -std::ui::space::NO_LEVEL);
+            while level < std::ui::space::NO_LEVEL {
+                let mut c = self.frame.boxes.first[b];
+                while c >= 0 {
+                    if std::ui::space::level_of(&self.frame, c) == level {
+                        saanru_win_space(if std::ui::space::is_flat_in(&self.frame, c - 1, x - self.frame.left[n], y - self.frame.top[n], &inside) { 3 } else { 2 });
+                        self.paint(c - 1, x - self.frame.left[n], y - self.frame.top[n], -FAR, FAR, faded, &inside, paints);
+                    }
+                    c = self.frame.boxes.next[c];
+                }
+                level = std::ui::space::next_level(&self.frame, n, level);
+            }
+            if begins { saanru_win_space(0); }
+            return;
+        }
+        let shown = if is_group { 1.0 } else { faded * opacity };
+        if is_group { self.start_layer(n, x, y, &own, faded * opacity); }
+        if std::ui::clip::has_clip(&self.frame.looks[l]) { self.say_mask(n, x, y, true); }
+        saanru_win_fade(shown);
+        self.paint_own(n, x, y, is_seen, paints);
+        if is_seen && std::ui::gauge::is_gauge(self.frame.kind[n]) { self.paint_gauge(n, x, y, shown); }
+        let s = self.frame.boxes.style[b];
+        let clips = self.frame.boxes.styles[s].clips;
+        let mut from = if is_turned { -FAR } else { above };
+        let mut to = if is_turned { FAR } else { below };
+        if self.frame.kind[n] == std::ui::AREA {
+            if is_seen { self.paint_area(n, x, y, from, to, paints); self.paint_bars(n, x, y, w, h); }
+        } else if self.frame.boxes.first[b] >= 0 {
+            if clips {
+                let (y0, high) = clip_box(&self.frame.looks[l], &self.frame.boxes.styles[s], x, y, w, h);
+                from = max(from, y0);
+                to = min(to, y0 + high);
+            }
+            let depth = if self.frame.has_moves { std::ui::space::depth_in(&self.frame, n, x, y) } else { std::ui::space::same() };
+            if !depth.is_same { from = -FAR; to = FAR; }
+            let mut level = std::ui::space::next_level(&self.frame, n, -std::ui::space::NO_LEVEL);
+            while level < std::ui::space::NO_LEVEL {
+                let mut c = self.frame.boxes.first[b];
+                while c >= 0 {
+                    if std::ui::space::level_of(&self.frame, c) == level { self.paint(c - 1, x - self.frame.left[n], y - self.frame.top[n], from, to, shown, &depth, paints); }
+                    c = self.frame.boxes.next[c];
+                }
+                level = std::ui::space::next_level(&self.frame, n, level);
+            }
+            saanru_win_fade(shown);
+            if self.frame.can_scroll(n) { self.paint_bars(n, x, y, w, h); }
+            if clips { saanru_win_unclip(); }
+        }
+        if is_seen { paint_outline(&self.frame.looks[l], x, y, w, h); }
+        if is_group { saanru_win_layer_end(); }
+    }
+
+    /// `n` is drawn into a picture of its own, with its filters, as it is turned.
+    fn start_layer(&self, n: i64, x: i64, y: i64, own: &Space, opacity: f64) {
+        let l = self.frame.shown[n];
+        for i in 0..self.frame.looks[l].filters.len() { say_filter(&self.frame.looks[l].filters[i]); }
+        let mut scale = 1.0;
+        if !own.is_same {
+            for i in 0..16 { saanru_win_matrix(i, own.m[i]); }
+            scale = std::ui::space::growth(&own.m, std::ui::space::px(x + self.frame.boxes.w[n + 1] / 2), std::ui::space::px(y + self.frame.boxes.h[n + 1] / 2));
+            // While it moves, letters are not drawn anew for each size.
+            if self.frame.is_moving { scale = if scale > 1.05 { 2.0 } else { 1.0 }; }
+        }
+        if self.frame.looks[l].blend > 0 { saanru_win_blend(self.frame.looks[l].blend); }
+        saanru_win_layer(opacity, scale);
+    }
+
+    /// Only what is in its shape is shown of the layer that has just begun, or of the next glass.
+    fn say_mask(&self, n: i64, x: i64, y: i64, is_layer: bool) {
+        let s = std::ui::clip::shape(&self.frame.looks[self.frame.shown[n]].clip, self.frame.boxes.w[n + 1], self.frame.boxes.h[n + 1]);
+        for a in s.at { saanru_win_mask_number(a); }
+        saanru_win_mask(s.kind, s.is_odd, x, y, is_layer);
+    }
+
+    /// What is behind `n`, as one sees it through it.
+    fn paint_glass(&self, n: i64, x: i64, y: i64, opacity: f64, own: &Space) {
+        let l = self.frame.shown[n];
+        let w = self.frame.boxes.w[n + 1];
+        if !own.is_same { for i in 0..16 { saanru_win_matrix(i, own.m[i]); } }
+        for i in 0..self.frame.looks[l].backdrop.len() { say_filter(&self.frame.looks[l].backdrop[i]); }
+        if opacity < 1.0 { saanru_win_filter(std::ui::style::SEE_THROUGH, opacity, 0, 0, 0); }
+        set_corners(&self.frame.looks[l], w, 0, 0, 0, 0);
+        if std::ui::clip::has_clip(&self.frame.looks[l]) { self.say_mask(n, x, y, false); }
+        saanru_win_glass(x, y, w, self.frame.boxes.h[n + 1], self.frame.looks[l].refraction);
+    }
+
+    /// The box of `n`, and its text if it has one.
+    fn paint_own(&self, n: i64, x: i64, y: i64, is_seen: bool, tint: (i64, i64)) {
+        if !is_seen { return; }
+        let b = n + 1;
+        let w = self.frame.boxes.w[b];
+        let h = self.frame.boxes.h[b];
+        let l = self.frame.shown[n];
+        paint_box(&self.frame.looks[l], &self.frame.boxes.styles[self.frame.boxes.style[b]], x, y, w, h);
+        let kind = self.frame.kind[n];
+        if kind == std::ui::TEXT { self.paint_text(n, x, y, w, self.frame.looks[l].has_ellipsis, tint); }
+        if kind == std::ui::INPUT { self.paint_input(n, x, y, tint); }
+        if kind == std::ui::ICON || kind == std::ui::IMAGE { self.paint_picture(n, x, y, w, h, tint); }
+        if kind == std::ui::SELECT { self.paint_select(n, x, y, tint); }
+        if std::ui::canvas::is_used() && kind == std::ui::CANVAS { self.paint_canvas(n, x, y, w); }
+        if kind == std::ui::CHECKBOX && self.frame.is_checked[n] {
+            saanru_win_font(h * 3 / 4, 800, 0, 0, 0, 1);
+            saanru_win_text("✓", x, y, w, h, if self.frame.looks[l].background % 256 > 127 { 0xffffffff } else { self.color_of(n, tint) }, 2, 0, 0, false);
+        }
+    }
+
+    /// The color of the text in `n` for now.
+    fn color_of(&self, n: i64, tint: (i64, i64)) -> i64 {
+        let color = self.frame.fonts[self.frame.font_of[n]].color;
+        let (from, to) = tint;
+        if color == from { to } else { color }
+    }
+
+    fn paint_text(&self, n: i64, x: i64, y: i64, w: i64, has_ellipsis: bool, tint: (i64, i64)) {
+        let b = n + 1;
+        let whole = self.whole(n);
+        self.set_font(n);
+        let left = x + self.frame.boxes.edge(b, 0, whole);
+        let top = y + self.frame.boxes.edge(b, 1, whole);
+        let room = max(w - self.frame.boxes.edges(b, 0, whole), 0);
+        let most = self.frame.boxes.styles[self.frame.boxes.style[b]].most_lines;
+        let i = self.frame.font_of[n];
+        if !self.pane.picked.is_empty {
+            let (from, to) = self.pane.picked.part(&self.frame, n);
+            if to > from { saanru_win_select_text(self.frame.text[n], from, to, left, top, room, self.frame.fonts[i].line_height(), self.selection(), self.frame.fonts[i].align, most, has_ellipsis); }
+        }
+        write(self.frame.text[n], &self.frame.fonts[i], self.color_of(n, tint), left, top, room, most, has_ellipsis);
+    }
+
+    /// The parts of a `slider` or a `progress`, each a box.
+    fn paint_gauge(&self, n: i64, left: i64, top: i64, faded: f64) {
+        let (x, y, w, h) = self.content_at(n, left, top);
+        let i = self.frame.total[n];
+        let all = std::ui::gauge::places(&self.frame, n, w, h);
+        for part in 0..(if self.frame.kind[n] == std::ui::SLIDER { 3 } else { 2 }) {
+            let e = all[part];
+            let l = self.frame.gauges[i].looks[part];
+            let s = self.frame.gauges[i].styles[part];
+            if !self.frame.is_there[s] || e[2] <= 0 || e[3] <= 0 || self.frame.looks[l].opacity <= 0 { continue; }
+            saanru_win_fade(faded * self.frame.looks[l].opacity as f64 / 1000.0);
+            paint_box(&self.frame.looks[l], &self.frame.boxes.styles[s], x + e[0], y + e[1], e[2], e[3]);
+            paint_outline(&self.frame.looks[l], x + e[0], y + e[1], e[2], e[3]);
+        }
+        saanru_win_fade(faded);
+    }
+
+    /// The chosen item, and two arrows in the room behind it.
+    fn paint_select(&self, n: i64, left: i64, top: i64, tint: (i64, i64)) {
+        let color = self.color_of(n, tint);
+        let f = self.frame.font_of[n];
+        let (x, y, w, h) = self.content_at(n, left, top);
+        let high = self.frame.fonts[f].line_height();
+        self.set_font(n);
+        let em = self.frame.fonts[f].size;
+        let room = if self.frame.columns[n] == std::ui::menu::WITH_ICONS { std::ui::menu::icon_room(em) } else { 0 };
+        let icon = self.frame.drawing[n];
+        if icon > 0 { saanru_win_icon(icon - 1, x - room, y + (h - em * 5 / 4) / 2, em * 5 / 4, em * 5 / 4, color); }
+        // Without an icon it begins where the others have one.
+        let before = if icon > 0 { 0 } else { room };
+        write(self.frame.text[n], &self.frame.fonts[f], color, x - before, y + (h - high) / 2, w + before, 1, true);
+        let right = x + w + em;
+        let middle = y + h / 2;
+        for way in [-1, 1] {
+            let tip = middle + way * em * 3 / 8;
+            let base = middle + way * em / 8;
+            saanru_win_line(right - em / 2, base, right - em / 4, tip, em / 10, color);
+            saanru_win_line(right - em / 4, tip, right, base, em / 10, color);
+        }
+    }
+
+    fn paint_input(&self, n: i64, left: i64, top: i64, tint: (i64, i64)) {
+        let color = self.color_of(n, tint);
+        let high = self.frame.fonts[self.frame.font_of[n]].line_height();
+        let (x, y0, w, h) = self.content_at(n, left, top);
+        let y = y0 + (h - high) / 2;
+        let text = self.frame.text[n].clone();
+        let has_focus = self.frame.focused == n;
+        let has_mark = has_focus && self.pane.edit.marked != "";
+        saanru_win_radius(0, 0, 0, 0);
+        saanru_win_clip(x - PIXEL, y0, w + 2 * PIXEL, h);
+        self.set_font(n);
+        let start = x - (if has_focus { self.pane.edit.shift } else { 0 });
+        let wide = w + 1000000 * PIXEL;
+        if text.len() == 0 && !has_mark { saanru_win_text(self.frame.placeholder[n], x, y, wide, high, color / 256 * 256 + color % 256 / 2, 1, 0, 1, false); }
+        if has_focus && self.pane.edit.caret != self.pane.edit.anchor && !has_mark {
+            saanru_win_select(text, self.pane.edit.from(), self.pane.edit.to(), false, false, start, y, wide, high, self.selection());
+        }
+        if has_mark {
+            let at = min(self.pane.edit.caret, text.len());
+            let shown = std::ui::edit::joined(text.slice(0, at), self.pane.edit.marked, text.slice(at, text.len()));
+            saanru_win_text(shown, start, y, wide, high, color, 1, 0, 1, false);
+            let b = saanru_win_caret_at(shown, at + self.pane.edit.marked.len());
+            saanru_win_select(shown, at, at + self.pane.edit.marked.len(), false, true, start, y, wide, high, color);
+            paint_caret(start + b, y, high, color);
+        } else {
+            saanru_win_text(text, start, y, wide, high, color, 1, 0, 1, false);
+            if has_focus && self.shows_caret() { paint_caret(start + saanru_win_caret_at(text, self.pane.edit.caret), y, high, color); }
+        }
+        saanru_win_unclip();
+    }
+
+    fn selection(&self) -> i64 { if self.pane.is_active { 0x3b82f666 } else { 0x94a3b84d } }
+
+    fn shows_caret(&self) -> bool { self.pane.is_lit && self.pane.is_active && !self.pane.edit.has_selection() }
+
+    /// The lines of a `textarea` between `above` and `below`.
+    fn paint_area(&self, n: i64, left: i64, top: i64, above: i64, below: i64, tint: (i64, i64)) {
+        let i = self.frame.paper_of(n);
+        let f = self.frame.font_of[n];
+        let color = self.color_of(n, tint);
+        let high = self.frame.fonts[f].line_height();
+        let (x, y0, w, h) = self.content_at(n, left, top);
+        let has_focus = self.frame.focused == n;
+        let has_mark = has_focus && self.pane.edit.marked != "";
+        saanru_win_radius(0, 0, 0, 0);
+        saanru_win_clip(x - PIXEL, y0, w + 2 * PIXEL, h);
+        self.set_font(n);
+        let start = y0 - self.frame.top[n];
+        if self.frame.papers[i].text == "" { saanru_win_text(self.frame.placeholder[n], x, y0, w, high, color / 256 * 256 + color % 256 / 2, 1, 0, 0, false); }
+        let end = min(below, y0 + h);
+        for p in self.frame.papers[i].of_row(max(max(above, y0) - start, 0) / max(high, 1))..self.frame.papers[i].count() {
+            let y = start + self.frame.papers[i].rows[p] * high;
+            if y >= end { break; }
+            let from = self.frame.papers[i].starts[p];
+            let to = self.frame.papers[i].end(p);
+            let text = self.frame.papers[i].text.slice(from, to);
+            if has_mark {
+                let a = self.pane.edit.caret;
+                let b = a + self.pane.edit.marked.len();
+                if a <= to && b > from { saanru_win_select(text, max(a - from, 0), min(b, to) - from, false, true, x, y, w, high, color); }
+            } else if has_focus && self.pane.edit.from() <= to && self.pane.edit.to() > from {
+                saanru_win_select(text, max(self.pane.edit.from() - from, 0), min(self.pane.edit.to(), to) - from, self.pane.edit.to() > to, false, x, y, w, high, self.selection());
+            }
+            saanru_win_text(text, x, y, w, high, color, 1, 0, 0, false);
+        }
+        if has_focus && (has_mark || self.shows_caret()) {
+            let (left, row) = self.place();
+            paint_caret(x + min(left, w), start + row * high, high, color);
+        }
+        saanru_win_unclip();
+    }
+
+    /// An icon or an image, within its padding.
+    fn paint_picture(&self, n: i64, x: i64, y: i64, w: i64, h: i64, tint: (i64, i64)) {
+        let b = n + 1;
+        let whole = self.whole(n);
+        let (before, above) = (self.frame.boxes.edge(b, 0, whole), self.frame.boxes.edge(b, 1, whole));
+        let wide = max(w - self.frame.boxes.edges(b, 0, whole), 0);
+        let high = max(h - self.frame.boxes.edges(b, 1, whole), 0);
+        if self.frame.kind[n] == std::ui::ICON {
+            saanru_win_icon(self.frame.drawing[n], x + before, y + above, wide, high, self.color_of(n, tint));
+            return;
+        }
+        let l = self.frame.shown[n];
+        let own = self.frame.natural[n];
+        let at = std::ui::pictures::fitted(self.frame.looks[l].fit, &self.frame.looks[l].fit_at, [wide, high], [own[0] * PIXEL, own[1] * PIXEL]);
+        let after = w - wide - before;
+        set_corners(&self.frame.looks[l], w, before, after, after, before);
+        saanru_win_picture(self.frame.text[n], self.frame.drawing[n], x + before, y + above, wide, high, x + before + at[0], y + above + at[1], at[2], at[3]);
+    }
+
+    /// What the program draws, as far as it is within the padding and the corners.
+    fn paint_canvas(&self, n: i64, left: i64, top: i64, w: i64) {
+        let i = std::ui::canvas::of(&self.frame, n);
+        let count = self.frame.canvases[i].calls.len();
+        if count == 0 { return; }
+        let (x, y, wide, high) = self.content_at(n, left, top);
+        let before = x - left;
+        let after = w - wide - before;
+        set_corners(&self.frame.looks[self.frame.shown[n]], w, before, after, after, before);
+        saanru_win_clip(x, y, wide, high);
+        for k in 0..self.frame.canvases[i].texts.len() { saanru_win_canvas_text(k, self.frame.canvases[i].texts[k]); }
+        let f = self.frame.font_of[n];
+        saanru_win_canvas(buffer_ptr(self.frame.canvases[i].calls.buf), count, x, y, self.frame.fonts[f].size, self.frame.fonts[f].weight, if self.frame.fonts[f].is_italic { 1 } else { 0 }, self.frame.fonts[f].family, self.frame.fonts[f].letter_spacing());
+        saanru_win_unclip();
+    }
+
+    /// Asks how large the pictures are that are new, or all of them. The system knows it once it has
+    /// read what they begin with, and then sends an event.
+    fn look_at_pictures(&mut self, all: bool) {
+        for n in self.frame.images(all) {
+            let mut size = if self.frame.drawing[n] == 0 { (0, 0) } else { std::ui::pictures::size_of(self.frame.text[n]) };
+            if size.0 == 0 {
+                let both = saanru_win_picture_size(self.frame.text[n], self.frame.drawing[n]);
+                size = (both / 4294967296, both % 4294967296);
+            }
+            self.frame.set_natural(n, size.0, size.1);
+        }
+    }
+
+    /// How far it is scrolled, if there is more than can be seen.
+    fn paint_bars(&self, n: i64, x: i64, y: i64, w: i64, h: i64) {
+        for axis in 0..2 {
+            let mut t = self.thumb(n, axis, [x, y, x + w, y + h]);
+            if t[2] == 0 { continue; }
+            let is_used = self.pane.bar_under == n * 2 + axis || self.pane.bar.node == n && self.pane.bar.axis == axis;
+            if !is_used { t[1 - axis] += 2 * PIXEL; t[3 - axis] -= 2 * PIXEL; }
+            let round = t[3 - axis] / 2;
+            saanru_win_radius(round, round, round, round);
+            saanru_win_fill(t[0], t[1], t[2], t[3], if is_used { 0x64748bcc } else { 0x94a3b899 }, 0.0);
+        }
+    }
+}
+
+/// All that the system knows of a menu.
+fn numbered(all: &Vec<std::ui::menu::Entry>) -> String {
+    let mut said = std::ui::menu::written(all);
+    for e in all { str_push(said, format(" {}", [int_to_str(e.id)])); }
+    said
+}
+
+/// Hands the lines of a menu to the system, for what is called next.
+fn hand_entries(all: &Vec<std::ui::menu::Entry>) {
+    for e in all {
+        saanru_win_entry(e.node, e.id, e.around, e.kind, (if e.is_checked { 1 } else { 0 }) + (if e.is_disabled { 2 } else { 0 }), e.shortcut / 16, e.shortcut % 16, e.title);
+        if e.icon > 0 { saanru_win_entry_icon(e.icon - 1); }
+    }
+}
+
+fn pressed(code: KeyCode, mods: i64) -> Key { Key { code: code, shift: mods % 2 == 1, control: mods / 2 % 2 == 1, alt: mods / 4 % 2 == 1, command: mods / 8 % 2 == 1 } }
+
+fn in_between(x: i64, least: i64, most: i64) -> i64 { max(min(x, most), least) }
+
+/// How far to scroll until what is from `a` to `b` is between `from` and `to`, or its start.
+fn into_sight(a: i64, b: i64, from: i64, to: i64) -> i64 { if a < from { a - from } else if b > to { min(b - to, a - from) } else { 0 } }
+
+/// An input has one line.
+fn one_line(text: String) -> String { text.replace("\r", "").replace("\n", " ") }
+
+fn use_font(f: &Font, white_space: i64) { saanru_win_font(f.size, f.weight, if f.is_italic { 1 } else { 0 }, f.family, f.letter_spacing(), white_space); }
+
+fn write(text: str, f: &Font, color: i64, x: i64, y: i64, w: i64, most: i64, has_ellipsis: bool) { saanru_win_text(text, x, y, w, f.line_height(), color, f.align, f.lines, most, has_ellipsis); }
+
+fn paint_caret(x: i64, y: i64, high: i64, color: i64) { saanru_win_fill(x, y + 2 * PIXEL, PIXEL, max(high - 4 * PIXEL, PIXEL), color, 0.0); }
+
+/// Everything of a box but what is in it: shadows, background and border.
+fn paint_box(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
+    set_corners(l, w, 0, 0, 0, 0);
+    // The first shadow is above the others.
+    for i in 0..l.shadows.len() { paint_shadow(&l.shadows[l.shadows.len() - 1 - i], false, x, y, w, h); }
+    let has_border = z.border_before[0] + z.border_before[1] + z.border_after[0] + z.border_after[1] > 0;
+    // The last gradient is below the others, with the color behind it, and the first one has the border.
+    let count = l.gradients.len();
+    if count > 0 && (l.background_blend.len() > 0 || std::ui::tiles::has_tiles(l)) {
+        if l.background_blend.len() > 0 { paint_blended(l, z, x, y, w, h); } else { paint_layers(l, z, x, y, w, h); }
+        if has_border { say_border(z, l.border_color.clone()); saanru_win_fill(x, y, w, h, 0, 0.0); }
+        paint_insets(l, z, x, y, w, h);
+        return;
+    }
+    for i in 0..count {
+        let last = i == count - 1;
+        if has_border { say_border(z, if last { l.border_color.clone() } else { [0; 4] }); }
+        say_gradient(&l.gradients[count - 1 - i], w - z.border_before[0] - z.border_after[0], h - z.border_before[1] - z.border_after[1]);
+        saanru_win_fill(x, y, w, h, if i == 0 { l.background } else { 0 }, l.gradients[count - 1 - i].angle as f64 / 64.0);
+    }
+    if count == 0 && (has_border || l.background % 256 > 0) {
+        if has_border { say_border(z, l.border_color.clone()); }
+        saanru_win_fill(x, y, w, h, l.background, 0.0);
+    }
+    paint_insets(l, z, x, y, w, h);
+}
+
+fn paint_insets(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
+    for i in 0..l.shadows.len() { paint_shadow(&l.shadows[l.shadows.len() - 1 - i], true, x + z.border_before[0], y + z.border_before[1], w - z.border_before[0] - z.border_after[0], h - z.border_before[1] - z.border_after[1]); }
+}
+
+/// The background as a picture of its own, in which each gradient is one that is mixed with those below it.
+fn paint_blended(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
+    let count = l.gradients.len();
+    saanru_win_layer(1.0, 1.0);
+    if l.background % 256 > 0 { saanru_win_fill(x, y, w, h, l.background, 0.0); }
+    for i in 0..count {
+        let k = count - 1 - i;
+        saanru_win_blend(l.background_blend[k % l.background_blend.len()]);
+        saanru_win_layer(1.0, 1.0);
+        paint_layer(l, k, z, x, y, w, h);
+        saanru_win_layer_end();
+    }
+    saanru_win_layer_end();
+}
+
+/// The same without mixing.
+fn paint_layers(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
+    if l.background % 256 > 0 { saanru_win_fill(x, y, w, h, l.background, 0.0); }
+    let count = l.gradients.len();
+    for i in 0..count { paint_layer(l, count - 1 - i, z, x, y, w, h); }
+}
+
+/// One gradient or picture of a background. It counts from within the border, and goes on under that.
+fn paint_layer(l: &Look, k: i64, z: &Style, x: i64, y: i64, w: i64, h: i64) {
+    let wide = w - z.border_before[0] - z.border_after[0];
+    let high = h - z.border_before[1] - z.border_after[1];
+    let angle = l.gradients[k].angle;
+    if !std::ui::tiles::has_tiles(l) {
+        say_border(z, [0; 4]);
+        say_gradient(&l.gradients[k], wide, high);
+        saanru_win_fill(x, y, w, h, 0, angle as f64 / 64.0);
+        return;
+    }
+    let finer = std::ui::tiles::FINER;
+    let t = std::ui::tiles::tile(l, k, wide, high);
+    if t.size[0] <= 0 || t.size[1] <= 0 { return; }
+    saanru_win_tile((x + z.border_before[0]) * finer + t.at[0], (y + z.border_before[1]) * finer + t.at[1], t.size[0], t.size[1], t.by[0], t.by[1]);
+    if l.gradients[k].kind == std::ui::style::PICTURE { saanru_win_tiles(angle, x, y, w, h); return; }
+    say_gradient(&l.gradients[k], t.size[0] / finer, t.size[1] / finer);
+    saanru_win_fill(x, y, w, h, 0, angle as f64 / 64.0);
+}
+
+fn say_filter(f: &Filter) { saanru_win_filter(f.kind, f.amount, f.x, f.y, f.color); }
+
+fn say_border(z: &Style, colors: [i64; 4]) {
+    saanru_win_border(0, z.border_before[1], colors[1]);
+    saanru_win_border(1, z.border_after[0], colors[2]);
+    saanru_win_border(2, z.border_after[1], colors[3]);
+    saanru_win_border(3, z.border_before[0], colors[0]);
+}
+
+/// The colors of the next box, and what `draw.c` cannot know: where the middle of a gradient is within the border,
+/// and how far a radial one goes, by the rules of CSS.
+fn say_gradient(g: &Gradient, w: i64, h: i64) {
+    for i in 0..g.stops.len() {
+        let is_free = g.stops[i].at.kind == std::ui::layout::AUTO;
+        saanru_win_stop(g.stops[i].color, g.stops[i].at.part as f64 / 100000000.0, g.stops[i].at.px, if g.stops[i].is_hint { 2 } else if is_free { 0 } else { 1 });
+        if g.stops[i].light[0] > 0 { saanru_win_stop_light(g.stops[i].light[0], g.stops[i].light[1], g.stops[i].light[2]); }
+    }
+    let x = std::ui::layout::given(&g.at[0], w);
+    let y = std::ui::layout::given(&g.at[1], h);
+    let mut wide = std::ui::layout::given(&g.size[0], w);
+    let mut high = std::ui::layout::given(&g.size[1], h);
+    if g.kind == std::ui::style::RADIAL && g.size[0].kind == std::ui::layout::AUTO {
+        let is_far = g.extent == std::ui::style::FARTHEST_CORNER || g.extent == std::ui::style::FARTHEST_SIDE;
+        let has_corner = g.extent == std::ui::style::FARTHEST_CORNER || g.extent == std::ui::style::CLOSEST_CORNER;
+        wide = if is_far { max(abs(x), abs(w - x)) } else { min(abs(x), abs(w - x)) };
+        high = if is_far { max(abs(y), abs(h - y)) } else { min(abs(y), abs(h - y)) };
+        let a = wide as f64;
+        let b = high as f64;
+        if g.how / std::ui::style::CIRCLE % 2 == 1 {
+            wide = if has_corner { sqrt(a * a + b * b) as i64 } else if is_far { max(wide, high) } else { min(wide, high) };
+            high = wide;
+        } else if has_corner {
+            wide = (a * 1.4142135623730951) as i64;
+            high = (b * 1.4142135623730951) as i64;
+        }
+    }
+    saanru_win_gradient(g.kind + g.how * 4, x, y, max(wide, 1), max(high, 1));
+}
+
+fn paint_shadow(s: &Shadow, is_inside: bool, x: i64, y: i64, w: i64, h: i64) {
+    if s.is_inside == is_inside && s.color % 256 > 0 { saanru_win_shadow(x, y, w, h, s.x, s.y, s.blur, s.spread, s.color, is_inside); }
+}
+
+fn paint_outline(l: &Look, x: i64, y: i64, w: i64, h: i64) {
+    if l.outline <= 0 { return; }
+    set_corners(l, w, 0, 0, 0, 0);
+    saanru_win_ring(x, y, w, h, l.outline, l.outline_offset, l.outline_color);
+}
+
+/// From here on only what is within its border can be seen. Returns where that begins and how high it is.
+fn clip_box(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) -> (i64, i64) {
+    let y0 = y + z.border_before[1];
+    let high = max(h - z.border_before[1] - z.border_after[1], 0);
+    set_corners(l, w, z.border_before[0], z.border_after[0], z.border_after[0], z.border_before[0]);
+    saanru_win_clip(x + z.border_before[0], y0, max(w - z.border_before[0] - z.border_after[0], 0), high);
+    (y0, high)
+}
+
+fn set_corners(l: &Look, w: i64, a: i64, b: i64, c: i64, d: i64) {
+    saanru_win_radius(max(corner(&l.radius[0], w) - a, 0), max(corner(&l.radius[1], w) - b, 0), max(corner(&l.radius[2], w) - c, 0), max(corner(&l.radius[3], w) - d, 0));
+}
+
+fn corner(s: &Size, w: i64) -> i64 { max(std::ui::layout::given(s, w), 0) }
+
+fn key_code(code: i64, text: String) -> KeyCode {
+    match code {
+        1 => KeyCode::Enter,
+        2 => KeyCode::Escape,
+        3 => KeyCode::Tab,
+        4 => KeyCode::Backspace,
+        5 => KeyCode::Delete,
+        6 => KeyCode::Up,
+        7 => KeyCode::Down,
+        8 => KeyCode::Left,
+        9 => KeyCode::Right,
+        10 => KeyCode::Home,
+        11 => KeyCode::End,
+        12 => KeyCode::PageUp,
+        13 => KeyCode::PageDown,
+        _ => if code > 100 { KeyCode::Function(code - 100) } else { KeyCode::Text(text) },
+    }
+}
+
+extern fn saanru_win_takes(on: bool);
+extern fn saanru_win_remade(bytes: str, w: i64, h: i64, quality: i64) -> String;
+extern fn saanru_win_remade_why() -> String;
+
+/// A picture as another file, or why there is none: see `Picture::resized`. A `quality` below 0 is for a PNG.
+fn remade(bytes: str, w: i64, h: i64, quality: i64) -> std::result::Result<String, String> {
+    let made = saanru_win_remade(bytes, w, h, quality);
+    let why = saanru_win_remade_why();
+    if why == "" { std::result::Result::Ok(made) } else { std::result::Result::Err(why) }
+}

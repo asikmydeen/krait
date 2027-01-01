@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-KRAIT = os.path.abspath("target/release/krait")
+SAANRU = os.path.abspath("target/release/saanru")
 
 
 def f32(x):
@@ -82,11 +82,11 @@ def main():
             "fn show(x: f32) {\n    println(x as f64 * 1048576.0, x);\n}\n"
             "fn main() {\n    let mut keep = Keep { last: 0, all: [0, 0] };\n" + "\n".join(lets + lines) + "\n}\n"
         )
-        with tempfile.NamedTemporaryFile("w", suffix=".kr") as f:
+        with tempfile.NamedTemporaryFile("w", suffix=".snru") as f:
             f.write(text)
             f.flush()
             for how in ([], ["--interp"]):
-                r = subprocess.run([KRAIT, "run", *how, f.name], capture_output=True, text=True)
+                r = subprocess.run([SAANRU, "run", *how, f.name], capture_output=True, text=True)
                 got = r.stdout.splitlines()
                 if r.returncode or got != want:
                     print(text, file=sys.stderr)

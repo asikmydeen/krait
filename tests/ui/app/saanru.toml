@@ -1,0 +1,6 @@
+[package]
+name = "app"
+entry = "main.snru"
+
+[ui]
+styles = ["../tailwind.css", "own.css"]

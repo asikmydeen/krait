@@ -1,0 +1,126 @@
+//! One revisioned UTF-8 text shared by a document's panes. Positions are byte offsets.
+mod std;
+use std::vec::Vec;
+
+struct Session { anchor: i64, caret: i64, marked: String }
+struct Change { at: i64, removed: String, inserted: String }
+struct Document {
+    text: String, revision: i64, panes: Vec<Session>,
+    past: Vec<Change>, future: Vec<Change>, history_bytes: i64,
+}
+
+const HISTORY_STEPS: i64 = 500;
+const HISTORY_BYTES: i64 = 4000000;
+
+fn open(text: str, panes: i64) -> Document {
+    assert(text.valid_up_to() == text.len(), "a document requires UTF-8");
+    assert(panes >= 0, "negative pane count");
+    let mut sessions: Vec<Session> = Vec::new();
+    for i in 0..panes { sessions.push(Session { anchor: 0, caret: 0, marked: str_new() }); }
+    Document { text: str_from(text), revision: 0, panes: sessions, past: Vec::new(), future: Vec::new(), history_bytes: 0 }
+}
+
+fn boundary(text: str, pos: i64) -> bool {
+    pos >= 0 && pos <= text.len() && (pos == text.len() || text.byte(pos) < 128 || text.byte(pos) >= 192)
+}
+
+// An inactive caret at the start stays before an insertion. A caret in a replaced range lands at its end.
+fn mapped(pos: i64, at: i64, end: i64, length: i64) -> i64 {
+    if pos <= at { pos } else if pos >= end { pos - (end - at) + length } else { at + length }
+}
+
+impl Document {
+    fn attach(&mut self) -> i64 {
+        let id = self.panes.len();
+        self.panes.push(Session { anchor: 0, caret: 0, marked: str_new() });
+        id
+    }
+
+    fn select(&mut self, pane: i64, anchor: i64, caret: i64) -> bool {
+        if !boundary(self.text, anchor) || !boundary(self.text, caret) { return false; }
+        self.panes[pane].anchor = anchor;
+        self.panes[pane].caret = caret;
+        self.panes[pane].marked = str_new();
+        true
+    }
+
+    // A host can send preedit updates without changing what other sessions see or adding history.
+    fn preedit(&mut self, pane: i64, text: str) {
+        assert(text.valid_up_to() == text.len(), "preedit requires UTF-8");
+        self.panes[pane].marked = str_from(text);
+    }
+
+    fn splice(&mut self, pane: i64, at: i64, end: i64, inserted: str) {
+        for i in 0..self.panes.len() {
+            let a = self.panes[i].anchor;
+            let b = self.panes[i].caret;
+            if i == pane {
+                self.panes[i].anchor = at + inserted.len();
+                self.panes[i].caret = self.panes[i].anchor;
+                self.panes[i].marked = str_new();
+            } else {
+                if at < max(a, b) && end > min(a, b) { self.panes[i].marked = str_new(); }
+                self.panes[i].anchor = mapped(a, at, end, inserted.len());
+                self.panes[i].caret = mapped(b, at, end, inserted.len());
+            }
+        }
+        self.text = self.text.slice(0, at) + inserted + self.text.slice(end, self.text.len());
+        self.revision += 1;
+    }
+
+    // Ignore an event from a stale render. This also protects queued edits from another pane.
+    fn replace(&mut self, pane: i64, revision: i64, at: i64, end: i64, inserted: str) -> bool {
+        if revision != self.revision || end < at || !boundary(self.text, at) || !boundary(self.text, end)
+            || inserted.valid_up_to() != inserted.len() { return false; }
+        let old = self.text.slice(at, end);
+        if old == inserted { self.select(pane, at + inserted.len(), at + inserted.len()); return true; }
+        self.splice(pane, at, end, inserted);
+        self.future.clear();
+        self.history_bytes += old.len() + inserted.len();
+        self.past.push(Change { at: at, removed: old, inserted: str_from(inserted) });
+        while self.past.len() > 0 && (self.past.len() > HISTORY_STEPS || self.history_bytes > HISTORY_BYTES) {
+            let first = self.past.remove(0);
+            self.history_bytes -= first.removed.len() + first.inserted.len();
+        }
+        true
+    }
+
+    fn commit(&mut self, pane: i64, revision: i64, text: str) -> bool {
+        let a = self.panes[pane].anchor;
+        let b = self.panes[pane].caret;
+        self.replace(pane, revision, min(a, b), max(a, b), text)
+    }
+
+    // A textarea reports its new full value. Find one replacement on UTF-8 boundaries.
+    fn edited(&mut self, pane: i64, revision: i64, text: str) -> bool {
+        if revision != self.revision || text.valid_up_to() != text.len() { return false; }
+        if text == self.text { return true; }
+        let mut start = 0;
+        let limit = min(text.len(), self.text.len());
+        while start < limit && self.text.byte(start) == text.byte(start) { start += 1; }
+        while !boundary(self.text, start) || !boundary(text, start) { start -= 1; }
+        let mut suffix = 0;
+        while suffix < limit - start && self.text.byte(self.text.len() - suffix - 1) == text.byte(text.len() - suffix - 1) { suffix += 1; }
+        while !boundary(self.text, self.text.len() - suffix) || !boundary(text, text.len() - suffix) { suffix -= 1; }
+        let inserted = text.slice(start, text.len() - suffix);
+        self.replace(pane, revision, start, self.text.len() - suffix, inserted)
+    }
+
+    fn undo(&mut self, pane: i64) -> bool {
+        if self.past.len() == 0 { return false; }
+        let c = self.past.pop();
+        self.history_bytes -= c.removed.len() + c.inserted.len();
+        self.splice(pane, c.at, c.at + c.inserted.len(), c.removed);
+        self.future.push(c);
+        true
+    }
+
+    fn redo(&mut self, pane: i64) -> bool {
+        if self.future.len() == 0 { return false; }
+        let c = self.future.pop();
+        self.splice(pane, c.at, c.at + c.removed.len(), c.inserted);
+        self.history_bytes += c.removed.len() + c.inserted.len();
+        self.past.push(c);
+        true
+    }
+}

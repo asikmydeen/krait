@@ -1,0 +1,21 @@
+// Saanru checks narrow left shifts. Widen before shifting and mask to request wrapping.
+fn lanes(seed: i64, shift: i64) -> i64 {
+    let mut bytes = [0 as u8; 32];
+    let mut words = [0 as u16; 32];
+    for i in 0..32 {
+        bytes[i] = ((seed + 37 * i) & 255) as u8;
+        words[i] = ((seed * 211 + 401 * i) & 65535) as u16;
+    }
+    for i in 0..32 {
+        bytes[i] = (((bytes[i] as u32) << (shift as u32)) & 255) as u8;
+        words[i] = (((words[i] as u32) << (shift as u32)) & 65535) as u16;
+    }
+    let mut total = 0;
+    for i in 0..32 { total += (i + 1) * (bytes[i] as i64 + words[i] as i64); }
+    total
+}
+
+fn main() {
+    let seed = if arg_count() > 1 { str_parse_int(arg(1)) } else { 13 };
+    for shift in [0, 1, 5, 7, 8, 15] { println(lanes(seed, shift)); }
+}

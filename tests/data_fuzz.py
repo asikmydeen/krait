@@ -7,7 +7,7 @@ proved are taken out until all that are left count as proved. Then everything ru
 the interpreter, which checks each claim, on many trees. A claim that fails was
 proved wrongly. The evidence must hold on its own as well.
 
-usage: python3 tests/data_fuzz.py [--runs N] [--seed S] [--bin krait] [--keep]
+usage: python3 tests/data_fuzz.py [--runs N] [--seed S] [--bin saanru] [--keep]
 """
 import argparse
 import json
@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "target/release/krait"
+BIN = ROOT / "target/release/saanru"
 sys.path.insert(0, str(ROOT / "tools"))
 import check_evidence  # noqa: E402
 
@@ -299,7 +299,7 @@ def with_messages(lines):
 def one(seed, tmp, binary):
     r = random.Random(seed)
     lines = Gen(r).program().split("\n")
-    src, out = Path(tmp) / f"d{seed}.kr", Path(tmp) / f"d{seed}.json"
+    src, out = Path(tmp) / f"d{seed}.snru", Path(tmp) / f"d{seed}.json"
     run = lambda *a: subprocess.run([str(binary), *map(str, a)], capture_output=True, text=True, timeout=120)
     for _ in range(12):
         src.write_text(with_messages(lines))

@@ -1,19 +1,19 @@
-/* Included by connect_candidates.py after the generated Krait runtime. The public
+/* Included by connect_candidates.py after the generated Saanru runtime. The public
    connect function runs normally, with a simulated address list, clock and transport. An address
    refuses at once if `after` is -1, or so many ns after each start if it is lower, and else it answers then. */
 #include <assert.h>
 enum { ANSWERS = 100 };
 static struct addrinfo answers[ANSWERS];
 static struct sockaddr_in addresses[ANSWERS];
-static krait_net fake[ANSWERS];
+static saanru_net fake[ANSWERS];
 static int64_t now, after[ANSWERS], ready_at[ANSWERS], cancel_at;
 static int tried, starts, open_count, peak, answer_count;
 
-static int index_of(krait_watch* w) {
+static int index_of(saanru_watch* w) {
     return w->fd - 100;
 }
 static int64_t sim_now(void) { return now; }
-static bool sim_find(krait_net_place* p, const char* doing) {
+static bool sim_find(saanru_net_place* p, const char* doing) {
     (void)doing;
     p->all = answers;
     return true;
@@ -21,7 +21,7 @@ static bool sim_find(krait_net_place* p, const char* doing) {
 static void sim_freeaddrinfo(struct addrinfo* addresses) {
     assert(addresses == answers);
 }
-static krait_net* sim_start(const struct sockaddr* to, socklen_t size, int* error) {
+static saanru_net* sim_start(const struct sockaddr* to, socklen_t size, int* error) {
     (void)size;
     int i = ((const struct sockaddr_in*)to)->sin_port;
     assert(i <= tried && i < answer_count && fake[i].watch.fd < 0);
@@ -35,25 +35,25 @@ static krait_net* sim_start(const struct sockaddr* to, socklen_t size, int* erro
     *error = after[i] ? EINPROGRESS : 0;
     return &fake[i];
 }
-static int sim_connected(krait_net* s) {
+static int sim_connected(saanru_net* s) {
     int i = index_of(&s->watch);
     assert(ready_at[i] <= now);
     return after[i] < 0 ? ECONNREFUSED : 0;
 }
-static void sim_register(krait_loop* l, krait_watch* w, bool write) {
+static void sim_register(saanru_loop* l, saanru_watch* w, bool write) {
     assert(l && write && index_of(w) >= 0 && index_of(w) < tried);
 }
-static void sim_free(krait_net* s) {
+static void sim_free(saanru_net* s) {
     assert(s->watch.fd >= 100 && !s->watch.connecting);
     s->watch.fd = -1;
     open_count--;
 }
-static void sim_timer(krait_loop* l, krait_task* t, int64_t until) {
+static void sim_timer(saanru_loop* l, saanru_task* t, int64_t until) {
     assert(t == l->now);
     t->until = until;
 }
-static void sim_park(krait_loop* l) {
-    krait_task* me = l->now;
+static void sim_park(saanru_loop* l) {
+    saanru_task* me = l->now;
     assert(l->watching == 1);
     int64_t due = me->until ? me->until : INT64_MAX;
     for (int i = 0; i < tried; i++)
@@ -71,8 +71,8 @@ static void sim_park(krait_loop* l) {
 }
 static bool cancelled;
 static void sim_mind(void) {
-    cancelled = krait_loop_get()->now->doomed;
-    krait_loop_get()->now->doomed = false;
+    cancelled = saanru_loop_get()->now->doomed;
+    saanru_loop_get()->now->doomed = false;
 }
 
 static void reset(int count) {
@@ -83,7 +83,7 @@ static void reset(int count) {
     now = 1000000;
     assert(!open_count);
     for (int i = 0; i < count; i++) {
-        fake[i] = (krait_net){0};
+        fake[i] = (saanru_net){0};
         fake[i].watch.fd = -1;
         addresses[i].sin_port = i;
         answers[i].ai_addr = (struct sockaddr*)&addresses[i];
@@ -93,7 +93,7 @@ static void reset(int count) {
     }
 }
 static void try(int winner, int attempts, int64_t elapsed, int64_t ms) {
-    krait_net* s = krait_net_connect((krait_str){"example:1",9}, ms);
+    saanru_net* s = saanru_net_connect((saanru_str){"example:1",9}, ms);
     assert(tried == attempts && tried <= answer_count);
     assert(now == 1000000 + elapsed && peak <= 4);
     assert(open_count == (winner >= 0));
@@ -117,13 +117,13 @@ static void random_case(unsigned seed) {
         default: after[i] = INT64_C(4000000000000000000); silent = true;
         }
     }
-    if (silent && soonest == INT64_MAX) ms = krait_max_i(ms, 20);     /* or it would never end */
-    krait_net* s = krait_net_connect((krait_str){"example:1",9}, ms);
+    if (silent && soonest == INT64_MAX) ms = saanru_max_i(ms, 20);     /* or it would never end */
+    saanru_net* s = saanru_net_connect((saanru_str){"example:1",9}, ms);
     int64_t took = now - 1000000, most = ms * 1000000;
     assert(peak <= 4 && open_count == (s != NULL) && (ms < 0 || took <= most));
     if (s) { assert(after[s - fake] >= 0 && fake[s - fake].watch.fd >= 0 && ready_at[s - fake] == now); sim_free(s); }
     /* The first round, and then others of which each is twice as long as the one before. */
-    int64_t enough = count * INT64_C(250000000) + 2 * ((count + 2) / 3 + 1) * krait_max_i(soonest == INT64_MAX ? 0 : soonest, 750000000);
+    int64_t enough = count * INT64_C(250000000) + 2 * ((count + 2) / 3 + 1) * saanru_max_i(soonest == INT64_MAX ? 0 : soonest, 750000000);
     if (soonest != INT64_MAX && (ms < 0 || most >= enough)) {
         if (!s) printf("seed %u: %d addresses, one answers after %lld ms, %lld ms are not enough\n", seed, count, (long long)(soonest / 1000000), (long long)ms);
         assert(s);
@@ -168,7 +168,7 @@ int main(void) {
     /* So does one that needs longer than any has in the first round, among others that say nothing. */
     reset(9);
     after[6] = INT64_C(3000000000);
-    krait_net* s = krait_net_connect((krait_str){"example:1",9}, 60000);
+    saanru_net* s = saanru_net_connect((saanru_str){"example:1",9}, 60000);
     assert(s == &fake[6] && now < 1000000 + INT64_C(20000000000) && peak == 4);
     sim_free(s);
     for (unsigned seed = 0; seed < 200000; seed++) random_case(seed);

@@ -1,0 +1,15 @@
+[package]
+name = "split-editor"
+version = "0.1.0"
+entry = "src/main.snru"
+
+[app]
+id = "com.example.saanru.split-editor"
+name = "Split editor"
+category = "productivity"
+
+[dependencies]
+editor = "../../../registry-saanru/editor/0.2.0"
+
+[ui]
+styles = ["src/app.css"]

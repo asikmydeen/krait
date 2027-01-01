@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Runs the packages json, csv, args, dates and sqlite against libraries of other languages.
 
-Each task is the same program in Krait, Python, Node.js and Rust, written the way one would
+Each task is the same program in Saanru, Python, Node.js and Rust, written the way one would
 write it there. All of them have to print the same, byte for byte, before anything is timed.
 Times are medians of whole processes, with the start of the process in them. They run one after
 the other, in another order in each round.
 Memory is the most that the process had.
 
 usage: python3 benchmarks/packages/bench.py [json] [csv] [args] [dates] [sqlite]
-           [--runs N] [--scale X] [--json PATH] [--krait PATH] [--keep DIR]
+           [--runs N] [--scale X] [--json PATH] [--saanru PATH] [--keep DIR]
 """
 import argparse
 import hashlib
@@ -42,40 +42,40 @@ serde_json = "1"
 # For each task its programs, and what they use. The first one of each language is the usual way.
 TASKS = {
     "json": {
-        "krait": ("json_orders.kr", "json"),
-        "krait_structs": ("json_structs.kr", "json, structs"),
+        "saanru": ("json_orders.snru", "json"),
+        "saanru_structs": ("json_structs.snru", "json, structs"),
         "rust": ("json_orders.rs", "serde_json"),
         "rust_structs": ("json_structs.rs", "serde_json, structs"),
         "node": ("json_orders.mjs", "JSON"),
         "python": ("json_orders.py", "json"),
     },
     "csv": {
-        "krait": ("csv_filter.kr", "csv"),
-        "krait_fields": ("csv_fields.kr", "csv, each field"),
+        "saanru": ("csv_filter.snru", "csv"),
+        "saanru_fields": ("csv_fields.snru", "csv, each field"),
         "rust": ("csv_filter.rs", "csv"),
         "node": ("csv_filter.mjs", "papaparse"),
         "python": ("csv_filter.py", "csv"),
     },
     "args": {
-        "krait": ("args_start.kr", "args"),
+        "saanru": ("args_start.snru", "args"),
         "rust": ("args_start.rs", "clap"),
         "node": ("args_start.mjs", "parseArgs"),
         "python": ("args_start.py", "argparse"),
     },
     "dates": {
-        "krait": ("dates_log.kr", "dates"),
+        "saanru": ("dates_log.snru", "dates"),
         "rust": ("dates_log.rs", "chrono"),
         "node": ("dates_log.mjs", "dayjs"),
         "python": ("dates_log.py", "datetime"),
     },
     "sqlite": {
-        "krait": ("sqlite_rows.kr", "sqlite"),
+        "saanru": ("sqlite_rows.snru", "sqlite"),
         "rust": ("sqlite_rows.rs", "rusqlite"),
         "node": ("sqlite_rows.mjs", "node:sqlite"),
         "python": ("sqlite_rows.py", "sqlite3"),
     },
 }
-LANGUAGES = {".kr": "Krait", ".rs": "Rust", ".mjs": "Node.js", ".py": "Python"}
+LANGUAGES = {".snru": "Saanru", ".rs": "Rust", ".mjs": "Node.js", ".py": "Python"}
 # Linux counts for a new process what the one had that starts it. So this small one does, and says
 # how many nanoseconds and kilobytes the program took.
 STARTER = r"""
@@ -161,13 +161,13 @@ def renew(file):
     return [file]
 
 
-def build(names, krait, tmp):
+def build(names, saanru, tmp):
     """The programs that can run here, as {task: {program: command}}, and the versions of the libraries."""
     commands, libraries = {}, {}
     programs = [(name, program, HERE / file) for name in names for program, (file, _) in TASKS[name].items()]
     of = lambda suffix: [p for p in programs if p[2].suffix == suffix]
-    for name, program, file in of(".kr"):
-        run([krait, "build", file, "-o", tmp / file.stem])
+    for name, program, file in of(".snru"):
+        run([saanru, "build", file, "-o", tmp / file.stem])
         commands[name, program] = renew(tmp / file.stem)
     for name, program, file in of(".py"):
         commands[name, program] = [sys.executable, file]
@@ -259,24 +259,24 @@ def main():
     ap.add_argument("--runs", type=int, default=11)
     ap.add_argument("--scale", type=float, default=1, help="more or less data")
     ap.add_argument("--json", default=str(HERE / "results.json"))
-    ap.add_argument("--krait", default="krait", help="the compiler to use")
+    ap.add_argument("--saanru", default="saanru", help="the compiler to use")
     ap.add_argument("--keep", help="folder for what is built, to build it only once")
     args = ap.parse_args()
     names = args.tasks or list(TASKS)
-    args.krait = shutil.which(args.krait) or sys.exit(f"error: there is no {args.krait}; name the compiler with --krait")
+    args.saanru = shutil.which(args.saanru) or sys.exit(f"error: there is no {args.saanru}; name the compiler with --saanru")
     if wrong := [n for n in names if n not in TASKS]:
         ap.error(f"no task {wrong[0]}; there are {', '.join(TASKS)}")
     chip = version("sysctl", "-n", "machdep.cpu.brand_string") if sys.platform == "darwin" else platform.processor() or platform.machine()
     result = {
         "machine": f"{chip}, {os.cpu_count()} cores, {platform.system()} {platform.release()}",
-        "versions": {k: v for k, v in {"krait": version(args.krait, "version"), "c": version("cc", "--version"), "rust": version("rustc", "--version"), "node": version("node", "--version"), "python": platform.python_version()}.items() if v},
+        "versions": {k: v for k, v in {"saanru": version(args.saanru, "version"), "c": version("cc", "--version"), "rust": version("rustc", "--version"), "node": version("node", "--version"), "python": platform.python_version()}.items() if v},
         "runs": args.runs,
         "tasks": {},
     }
-    with tempfile.TemporaryDirectory(prefix="krait-packages-") as folder:
+    with tempfile.TemporaryDirectory(prefix="saanru-packages-") as folder:
         tmp = Path(args.keep or folder)
         tmp.mkdir(parents=True, exist_ok=True)
-        made, result["libraries"] = build(names, args.krait, tmp)
+        made, result["libraries"] = build(names, args.saanru, tmp)
         starter = None
         if sys.platform != "darwin":
             starter = tmp / "starter"

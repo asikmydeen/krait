@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """The client of `std::http` in a page: requests, streams and WebSockets do the same as in a native program.
 
-`net.kr` asks a server of Krait, `tests/net/app.kr`: as a native program, in Node.js and as a page in Chrome. What it prints
+`net.snru` asks a server of Saanru, `tests/net/app.snru`: as a native program, in Node.js and as a page in Chrome. What it prints
 has to be the same. Lines that start with `own` are about what a browser does not allow, and are listed here.
 Then come programs that are no page, what caches can do to a page that was built again, and `examples/web/notes`.
 
-usage: python3 -B tests/web/net.py KRAIT [--browser FILE] [--node] [--measure]
+usage: python3 -B tests/web/net.py SAANRU [--browser FILE] [--node] [--measure]
 
 --node leaves the browser out. --measure compares requests with those of plain JavaScript, and says how large the client is and
 how long a server takes for the files.
@@ -90,15 +90,15 @@ class App:
         self.log.close()
 
 
-def native(krait, source, out):
-    p = subprocess.run([krait, "build", source, "-o", out], cwd=ROOT, capture_output=True, text=True)
+def native(saanru, source, out):
+    p = subprocess.run([saanru, "build", source, "-o", out], cwd=ROOT, capture_output=True, text=True)
     if p.returncode:
         sys.exit(f"error: {source} does not build\n{p.stdout}{p.stderr}")
     return out
 
 
-def page(krait, source, folder):
-    module, why = node.build(krait, source, folder)
+def page(saanru, source, folder):
+    module, why = node.build(saanru, source, folder)
     if why:
         sys.exit(f"error: {source} does not build for the web\n{why}")
     return module
@@ -119,11 +119,11 @@ def compare(name, got, want):
     check(name, same == want, "\n".join(difflib.unified_diff(want, same, "native", name, lineterm="")))
 
 
-def client(krait, tmp, args):
-    server = native(krait, "tests/net/app.kr", tmp / "app")
-    program = native(krait, "tests/web/net.kr", tmp / "client")
+def client(saanru, tmp, args):
+    server = native(saanru, "tests/net/app.snru", tmp / "app")
+    program = native(saanru, "tests/web/net.snru", tmp / "client")
     dist = tmp / "client-page"
-    module = page(krait, "tests/web/net.kr", dist)
+    module = page(saanru, "tests/web/net.snru", dist)
     # Each has a server of its own, which counts.
     runs = [("Node.js", None)] + ([] if args.node else [("Chrome", Chrome(args.browser))])
     with App(server) as other:
@@ -155,7 +155,7 @@ def client(krait, tmp, args):
 
 
 def run_node(module, url):
-    p = subprocess.run(["node", *node.flags(), node.RUN, module], capture_output=True, text=True, timeout=120, env={**os.environ, "KRAIT_PAGE": url + "/files/"})
+    p = subprocess.run(["node", *node.flags(), node.RUN, module], capture_output=True, text=True, timeout=120, env={**os.environ, "SAANRU_PAGE": url + "/files/"})
     return p.returncode, p.stdout, p.stderr
 
 
@@ -171,16 +171,16 @@ def in_page(chrome, url, end="the end", seconds=60):
     return said
 
 
-def refused(krait, tmp):
+def refused(saanru, tmp):
     for i, (line, part) in enumerate(REFUSED):
-        source = tmp / f"refused{i}.kr"
+        source = tmp / f"refused{i}.snru"
         source.write_text(f"mod std;\nfn never() {{ {line} }}\nfn main() {{\n    println(1);\n    {line}\n}}\n")
-        p = subprocess.run([krait, "build", source, "--target", "web", "-o", tmp / f"refused{i}"], capture_output=True, text=True)
+        p = subprocess.run([saanru, "build", source, "--target", "web", "-o", tmp / f"refused{i}"], capture_output=True, text=True)
         check(f"refused: {line}", p.returncode == 1 and part in p.stderr and f"{source}:5:" in p.stderr and f"{source}:2:" not in p.stderr, p.stdout + p.stderr)
     # What a server and its page share may have both in it.
-    source = tmp / "shared.kr"
+    source = tmp / "shared.snru"
     source.write_text("mod std;\nfn on_the_server() {\n" + "\n".join(f"    if true {{ {line} }}" for line, _ in REFUSED) + "\n}\nfn main() { println(\"fine\"); }\n")
-    module, why = node.build(krait, source, tmp / "shared")
+    module, why = node.build(saanru, source, tmp / "shared")
     check("a file that a server and its page share", why is None and node.run(module)[:2] == (0, "fine\n"), why)
 
 
@@ -196,16 +196,16 @@ class Plain(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def caches(krait, tmp, args):
+def caches(saanru, tmp, args):
     """A page that was built again never mixes files of the two builds."""
-    source, dist = tmp / "twice.kr", tmp / "twice"
-    (tmp / "krait.toml").write_text('[package]\nname = "twice"\n\n[ui]\nstyles = ["twice.css"]\n')
+    source, dist = tmp / "twice.snru", tmp / "twice"
+    (tmp / "saanru.toml").write_text('[package]\nname = "twice"\n\n[ui]\nstyles = ["twice.css"]\n')
     text = "mod std;\nuse std::ui::Ui;\nenum Msg { No }\nfn view(m: &i64) -> Ui<Msg> { ui { text(\"NAME\", class = \"own\") } }\nfn main() { println(\"NAME\"); std::ui::run(\"t\", 0, |m: &mut i64, msg: Msg| {}, view); }\n"
 
     def build(name, size):
         source.write_text(text.replace("NAME", name))
         (tmp / "twice.css").write_text(f".own {{ font-size: {size}px }}\n")
-        page(krait, source, dist)
+        page(saanru, source, dist)
         # As if it had been there for long, which makes the guess of a browser a long time.
         for f in dist.iterdir():
             os.utime(f, (time.time() - 1e7, time.time() - 1e7))
@@ -213,7 +213,7 @@ def caches(krait, tmp, args):
     build("first", 11)
     names = sorted(f.name for f in dist.iterdir())
     before = {f.name: f.stat().st_ino for f in dist.iterdir()}
-    page(krait, source, dist)
+    page(saanru, source, dist)
     check("a build without a change leaves the files", {f.name: f.stat().st_ino for f in dist.iterdir()} == before)
     (dist / "app.wasm.gz").write_bytes(b"old")
     (dist / "app.js.br").write_bytes(b"old")
@@ -257,12 +257,12 @@ def caches(krait, tmp, args):
         server.shutdown()
 
 
-def example(krait, tmp, args):
+def example(saanru, tmp, args):
     """`examples/web/notes`: a server and its page out of one project."""
     folder = tmp / "notes"
     shutil.copytree(ROOT / "examples/web/notes", folder, ignore=shutil.ignore_patterns("dist", "notes.jsonl"))
-    server = native(krait, folder / "src/server.kr", tmp / "notes-server")
-    page(krait, folder / "src/page.kr", folder / "dist")
+    server = native(saanru, folder / "src/server.snru", tmp / "notes-server")
+    page(saanru, folder / "src/page.snru", folder / "dist")
     kept = lambda: [json.loads(line)["text"] for line in (folder / "notes.jsonl").read_text().splitlines()]
     chrome = Chrome(args.browser)
     has = lambda text: f"!!document.body?.innerText.includes({json.dumps(text)})"
@@ -298,12 +298,12 @@ def example(krait, tmp, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("krait", nargs="?", default=ROOT / "target/release/krait")
+    parser.add_argument("saanru", nargs="?", default=ROOT / "target/release/saanru")
     parser.add_argument("--browser")
     parser.add_argument("--node", action="store_true")
     parser.add_argument("--measure", action="store_true")
     args = parser.parse_args()
-    krait = Path(args.krait).resolve()
+    saanru = Path(args.saanru).resolve()
     if node.missing():
         print(f"skipped: needs {node.missing()}")
         return 0
@@ -311,12 +311,12 @@ def main():
         tmp = Path(tmp).resolve()
         if args.measure:
             import net_speed
-            return net_speed.measure(krait, tmp, args)
-        client(krait, tmp, args)
-        refused(krait, tmp)
+            return net_speed.measure(saanru, tmp, args)
+        client(saanru, tmp, args)
+        refused(saanru, tmp)
         if not args.node:
-            caches(krait, tmp, args)
-            example(krait, tmp, args)
+            caches(saanru, tmp, args)
+            example(saanru, tmp, args)
     print("network of a page: " + (f"{failures} failed" if failures else "all as in a native program"))
     return failures > 0
 

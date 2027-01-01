@@ -1,0 +1,7 @@
+[dependencies]
+media = "../.."
+
+[link.macos]
+frameworks = ["Foundation", "AppKit", "MediaPlayer"]
+sources = ["center.m"]
+flags = ["-fobjc-arc"]

@@ -1,0 +1,93 @@
+// A window with three songs. The keys of the keyboard and the panel of the system do what its buttons do.
+// It makes no sound: where `// sound` stands, a player starts or stops it.
+mod std;
+mod media;
+use media::{Command, Key, Session, Track};
+use std::result::Result;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Model { system: Session, songs: Vec<Track>, at: i64, is_playing: bool, position: f64, since: i64 }
+
+enum Msg { Toggle, Go(i64), Pressed(Command), Tick }
+
+/// Where the song is now, in seconds.
+fn now(m: &Model) -> f64 { if m.is_playing { m.position + ((clock_ms() - m.since) as f64) / 1000.0 } else { m.position } }
+
+fn play(m: &mut Model, position: f64) {
+    m.is_playing = true;                                // sound
+    m.position = position;
+    m.since = clock_ms();
+    m.system.playing(position, 1.0);
+}
+
+fn pause(m: &mut Model, position: f64) {
+    m.is_playing = false;                               // sound
+    m.position = position;
+    m.system.paused(position);
+}
+
+/// Another song, which plays if the last one did.
+fn go(m: &mut Model, to: i64) {
+    if to < 0 || to >= m.songs.len() { return; }
+    m.at = to;
+    if m.system.now_playing(&m.songs[to]).is_err() { println("a song without its cover"); }
+    m.system.take(Key::Previous, to > 0);
+    m.system.take(Key::Next, to + 1 < m.songs.len());
+    if m.is_playing { play(m, 0.0); } else { pause(m, 0.0); }
+}
+
+fn update(m: &mut Model, msg: Msg) {
+    let position = now(m);
+    let next = if m.at + 1 < m.songs.len() { m.at + 1 } else { 0 };
+    match msg {
+        Msg::Toggle => { if m.is_playing { pause(m, position); } else { play(m, position); } }
+        Msg::Go(i) => { go(m, i); }
+        Msg::Tick => { if m.is_playing && position >= m.songs[m.at].length { go(m, next); } }
+        Msg::Pressed(command) => { press(m, command, position); }
+    }
+}
+
+fn press(m: &mut Model, command: Command, position: f64) {
+    let at = m.at;
+    match command {
+        Command::Play => { play(m, position); }
+        Command::Pause => { pause(m, position); }
+        Command::Toggle => { update(m, Msg::Toggle); }
+        Command::Stop => { pause(m, 0.0); }
+        Command::Next => { go(m, at + 1); }
+        Command::Previous => { go(m, if position > 3.0 { at } else { at - 1 }); }
+        Command::SeekTo(x) => { if m.is_playing { play(m, x); } else { pause(m, x); } }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(padding = 16, gap = 8) {
+            for i in 0..m.songs.len() key i {
+                button(on_click = Msg::Go(i)) { text(format(if i == m.at { "> {}" } else { "{}" }, [m.songs[i].title.clone()])) }
+            }
+            button(on_click = Msg::Toggle) { text(if m.is_playing { "Pause" } else { "Play" }) }
+        }
+    }
+}
+
+fn main() {
+    // Without a desktop that knows players the window works all the same.
+    let system = match media::open("com.example.player", "Three songs") {
+        Result::Ok(s) => s,
+        Result::Err(e) => { println(e); media::nothing() }
+    };
+    system.take_all();
+    let mut songs = Vec::new();
+    songs.push(Track::new("So What").with_artist("Miles Davis").with_album("Kind of Blue").with_length(562.0));
+    songs.push(Track::new("Naima").with_artist("John Coltrane").with_album("Giant Steps").with_length(261.0));
+    songs.push(Track::new("Epistrophy").with_artist("Thelonious Monk").with_length(187.0));
+
+    let inbox: Inbox<Msg> = Inbox::new();
+    inbox.send_later_all(system.port(), |n: i64| -> Msg { Msg::Pressed(media::command(n)) });
+    inbox.every(500, || -> Msg { Msg::Tick });
+    let mut m = Model { system: system, songs: songs, at: 0, is_playing: false, position: 0.0, since: 0 };
+    go(&mut m, 0);
+    std::ui::run_with("Three songs", m, inbox, |m: &mut Model, msg: Msg, _: &Inbox<Msg>| { update(m, msg); }, view);
+}

@@ -2,9 +2,9 @@
 
 A concrete free function can constrain a parameter using its own value and
 earlier parameters. The return constraint names the returned value `result`.
-See [index.kr](../examples/refinements/index.kr).
+See [index.snru](../examples/refinements/index.snru).
 
-```krait
+```saanru
 fn at(length: i64 where { length > 0 }, index: i64 where { 0 <= index && index < length }) -> i64 where { result > 0 && result <= length } {
     return length - index;
 }
@@ -18,7 +18,7 @@ feature leaves the underlying scalar representation and ABI unchanged.
 
 ## Universal checks over finite ranges
 
-[forall.kr](../examples/refinements/forall.kr) uses
+[forall.snru](../examples/refinements/forall.snru) uses
 `forall i in 0..4 { n > i }` to require all four comparisons. The endpoints
 are nonnegative integer literals. The upper endpoint is excluded. The
 range must contain 1 through 256 values. Use a scalar predicate without

@@ -1,0 +1,176 @@
+//! Case-smart word queries over candidate lines. Returned indices refer to the original list.
+mod std;
+use std::vec::Vec;
+
+const MISS: i64 = -1152921504606846976;
+struct Term { units: Vec<i64>, fold: bool, inverse: bool, exact: bool, head: Buffer<i64>, previous: Vec<i64> }
+struct Hit { index: i64, score: i64, bytes: i64 }
+
+/// Decode one unit. An invalid byte has an identity outside the Unicode range.
+fn unit(s: str, at: i64) -> (i64, i64) {
+    let b = s.byte(at) as i64;
+    if b < 128 { return (b, 1); }
+    let n = if b >= 194 && b <= 223 { 2 } else if b >= 224 && b <= 239 { 3 } else if b >= 240 && b <= 244 { 4 } else { 0 };
+    if n == 0 || s.len() - at < n { return (0x110000 + b, 1); }
+    let mut c = b & (127 >> n);
+    for i in 1..n {
+        let d = s.byte(at + i) as i64;
+        if d < 128 || d > 191 { return (0x110000 + b, 1); }
+        c = c * 64 + (d & 63);
+    }
+    if (n == 3 && c < 2048) || (n == 4 && c < 65536) || (c >= 55296 && c <= 57343) || c > 1114111 { return (0x110000 + b, 1); }
+    (c, n)
+}
+
+fn upper(c: i64) -> bool { c >= 65 && c <= 90 }
+fn folded(c: i64) -> i64 { if upper(c) { c + 32 } else { c } }
+fn equal(a: i64, b: i64, fold: bool) -> bool { a == b || (fold && folded(a) == folded(b)) }
+
+fn terms(query: str, exact: bool) -> Vec<Term> {
+    let mut out: Vec<Term> = Vec::new();
+    let mut i = 0;
+    while i < query.len() {
+        if std::str::is_space(query.byte(i)) { i += 1; continue; }
+        let mut from = i;
+        while i < query.len() && !std::str::is_space(query.byte(i)) { i += 1; }
+        let inverse = query.byte(from) == b'!' && i - from > 1;
+        if inverse { from += 1; }
+        let mut t = Term { units: Vec::new(), fold: true, inverse: inverse, exact: exact || inverse, head: buffer_empty(), previous: Vec::new() };
+        while from < i {
+            let (c, step) = unit(query, from);
+            t.units.push(c);
+            if upper(c) { t.fold = false; }
+            from += step;
+        }
+        if !t.exact {
+            t.head = buffer_filled(128, -1);
+            for j in 0..t.units.len() {
+                let c = if t.fold { folded(t.units[j]) } else { t.units[j] };
+                if c < 128 {
+                    t.previous.push(buffer_get(t.head, c));
+                    buffer_set(t.head, c, j);
+                } else { t.previous.push(-1); }
+            }
+        }
+        out.push(t);
+    }
+    out
+}
+
+fn bonus(prev: i64, c: i64) -> i64 {
+    if prev == -1 { return 16; }
+    if prev == 47 || prev == 92 { return 10; }
+    if prev == 32 || prev == 9 || prev == 95 || prev == 45 || prev == 46 || prev == 58 { return 8; }
+    if prev >= 97 && prev <= 122 && upper(c) { return 9; }
+    0
+}
+
+fn substring(t: &Term, line: str) -> i64 {
+    let mut prev = -1;
+    let mut at = 0;
+    while at < line.len() {
+        let (first, width) = unit(line, at);
+        let mut j = 0;
+        let mut p = at;
+        let mut penalty = 0;
+        while p < line.len() && j < t.units.len() {
+            let (c, step) = unit(line, p);
+            if !equal(t.units[j], c, t.fold) { break; }
+            if t.units[j] != c { penalty += 1; }
+            p += step;
+            j += 1;
+        }
+        if j == t.units.len() { return 32 + j * 16 + (j - 1) * 12 + bonus(prev, first) - penalty; }
+        prev = first;
+        at += width;
+    }
+    MISS
+}
+
+struct Scratch { last: Vec<i64>, at: Vec<i64>, best_at: Vec<i64> }
+
+/// For a previous prefix ending at p and a new match at r after a gap, its
+/// contribution before the boundary bonus is score + p - r - 1. Keep the best
+/// score + p per prefix. This can also include the immediately preceding
+/// character. Its gap score would add at most 8 (after a slash); the separate
+/// consecutive score adds 12 and always wins.
+fn subsequence(t: &Term, line: str, s: &mut Scratch) -> i64 {
+    let n = t.units.len();
+    if n > line.len() { return MISS; }
+    let mut matched = 0;
+    let mut p = 0;
+    let mut from = 0;
+    let mut prior = -1;
+    let mut prev = -1;
+    while p < line.len() && matched < n {
+        let (c, step) = unit(line, p);
+        if equal(c, t.units[matched], t.fold) {
+            if matched == 0 { from = p; prior = prev; }
+            matched += 1;
+        }
+        prev = c;
+        p += step;
+    }
+    if matched < n { return MISS; }
+    while s.at.len() < n { s.at.push(-2); s.last.push(MISS); s.best_at.push(MISS); }
+    for i in 0..n { s.at[i] = -2; s.best_at[i] = MISS; }
+    let mut best = MISS;
+    let mut at = from;
+    let mut pos = 0;
+    prev = prior;
+    while at < line.len() {
+        let (c, step) = unit(line, at);
+        let key = if t.fold { folded(c) } else { c };
+        let mut j = if key < 128 { buffer_get(t.head, key) } else { n - 1 };
+        if j >= 0 {
+            let border = bonus(prev, c);
+            while j >= 0 {
+                if key < 128 || c == t.units[j] {
+                    let mut before = border;
+                    if j > 0 {
+                        before = s.best_at[j - 1] - pos - 1 + border;
+                        if s.at[j - 1] == pos - 1 { before = max(before, s.last[j - 1] + 12); }
+                    }
+                    if before > MISS / 2 {
+                        let score = before + if c == t.units[j] { 16 } else { 15 };
+                        s.at[j] = pos;
+                        s.last[j] = score;
+                        s.best_at[j] = max(s.best_at[j], score + pos);
+                        if j == n - 1 { best = max(best, score); }
+                    }
+                }
+                // Descending indices always read the previous character's state.
+                j = if key < 128 { t.previous[j] } else { j - 1 };
+            }
+        }
+        prev = c;
+        at += step;
+        pos += 1;
+    }
+    best
+}
+
+fn filter(query: str, lines: &Vec<String>, exact: bool, sorted: bool) -> Vec<i64> {
+    let words = terms(query, exact);
+    let mut hits: Vec<Hit> = Vec::new();
+    let mut out: Vec<i64> = Vec::new();
+    let mut scratch = Scratch { last: Vec::new(), at: Vec::new(), best_at: Vec::new() };
+    for i in 0..lines.len() {
+        let mut score = 0;
+        let mut ok = true;
+        for w in 0..words.len() {
+            let value = if words[w].exact { substring(&words[w], lines[i]) } else { subsequence(&words[w], lines[i], &mut scratch) };
+            if (value == MISS) != words[w].inverse { ok = false; break; }
+            if !words[w].inverse { score += value; }
+        }
+        if ok {
+            if sorted && words.len() > 0 { hits.push(Hit { index: i, bytes: lines[i].len(), score: score }); }
+            else { out.push(i); }
+        }
+    }
+    hits.sort_by(|a: &Hit, b: &Hit| -> bool { a.score > b.score || (a.score == b.score && a.bytes < b.bytes) });
+    for h in hits { out.push(h.index); }
+    out
+}
+
+fn rank(query: str, lines: &Vec<String>) -> Vec<i64> { filter(query, lines, false, true) }

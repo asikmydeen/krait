@@ -8,13 +8,13 @@
 @@ -4 +4 @@
 -    row.len() >= 2 && row[0] == 111u8 && row[1] == 107u8
 +    row.len() == 2 && row[0] == 111u8 && row[1] == 107u8
---- krait/main.kr
-+++ krait/main.kr
+--- saanru/main.snru
++++ saanru/main.snru
 @@ -16 +16 @@
 -            if streak > best { best = streak; start = row - streak + 1; }
 +            if streak >= best { best = streak; start = row - streak + 1; }
---- krait/status.kr
-+++ krait/status.kr
+--- saanru/status.snru
++++ saanru/status.snru
 @@ -2 +2 @@
 -    row.len() >= 2 && row.byte(0) == b'o' && row.byte(1) == b'k'
 +    row.len() == 2 && row.byte(0) == b'o' && row.byte(1) == b'k'

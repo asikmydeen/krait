@@ -8,11 +8,11 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 compiler = Path(sys.argv[1]).resolve()
-src = (root / 'examples/compute/local.kr').read_text()
+src = (root / 'examples/compute/local.snru').read_text()
 values = array('I', [0, 1, 255, 256, 2**32 - 1] + [(i * 4321987) & 0xffffffff for i in range(4097)])
 want = array('I', (v ^ (2 * (v & 255)) for v in values))
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / 'program.kr'
+    path = Path(tmp) / 'program.snru'
     path.write_text(src + '\nfn main() {\n' + ''.join(f'println(local({n}));\n' for n in values[:10]) + '}')
     assert list(map(int, subprocess.check_output([compiler, 'run', path, '--interp']).split())) == list(want[:10])
     cmd = [compiler, 'compute', path, '--map', 'local']

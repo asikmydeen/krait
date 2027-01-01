@@ -1,4 +1,4 @@
-//! Krait command line.
+//! Saanru command line.
 
 // First, for its `println!` and the like.
 #[macro_use]
@@ -70,39 +70,39 @@ use std::process::ExitCode;
 use std::time::Instant;
 use timings::{Stage, Timings};
 
-const VERSION: &str = concat!("krait ", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("saanru ", env!("CARGO_PKG_VERSION"));
 
 const USAGE: &str = "\
-Krait - a fast-compiling systems language with checkable contracts
+Saanru - a fast-compiling systems language with checkable contracts
 
 usage:
-  krait help                              show this message
-  krait guide [<topic>...]                print the language on one page, or more on a topic:
+  saanru help                              show this message
+  saanru guide [<topic>...]                print the language on one page, or more on a topic:
                                           vec string map set io async ui app ffi lib registry
                                           packages contracts gpu compute
-  krait compute FILE --map FN -o OUTPUT   compile a typed map (see compute --help)
-  krait laws FILE --require NAME          check named project laws
-  krait agent symbols|symbol|edit|api|api-diff    inspect functions, apply edits and compare package APIs
-  krait schema generate|check             derive JSON record bindings or check wire compatibility
-  krait lock [FILE] [--verify]            record or verify offline build inputs
-  krait version                           print the version
-  krait new <dir> [--ui]                create a package or a desktop and web app
-  krait install [<package>...] [--offline]   install what krait.toml and interop/ ask for, or
+  saanru compute FILE --map FN -o OUTPUT   compile a typed map (see compute --help)
+  saanru laws FILE --require NAME          check named project laws
+  saanru agent symbols|symbol|edit|api|api-diff    inspect functions, apply edits and compare package APIs
+  saanru schema generate|check             derive JSON record bindings or check wire compatibility
+  saanru lock [FILE] [--verify]            record or verify offline build inputs
+  saanru version                           print the version
+  saanru new <dir> [--ui]                create a package or a desktop and web app
+  saanru install [<package>...] [--offline]   install what saanru.toml and interop/ ask for, or
                     add router, router@1.2, ../folder or https://host/x.git#tag
-  krait install npm|pypi|rust [<package>] [--offline]   only packages of JavaScript, Python or
+  saanru install npm|pypi|rust [<package>] [--offline]   only packages of JavaScript, Python or
                     Rust; for a crate also [--features <a,b>] [--no-default-features]
-  krait remove <package>... [--offline]      take a package out of krait.toml
-  krait update [<package>...] [--offline]    take the newest versions that krait.toml allows
-  krait why <package> [--json]              show a shortest dependency path in the installed project
-  krait workspace list|grants|check|test|install   operate on explicit workspace members
-  krait toolchain exec <command> [arguments]   run with the installed project compiler
-  krait search [<text>] [--json] [--offline]   list the packages in the registry
-  krait publish [--dry-run] [--registry <location>] [--offline]
+  saanru remove <package>... [--offline]      take a package out of saanru.toml
+  saanru update [<package>...] [--offline]    take the newest versions that saanru.toml allows
+  saanru why <package> [--json]              show a shortest dependency path in the installed project
+  saanru workspace list|grants|check|test|install   operate on explicit workspace members
+  saanru toolchain exec <command> [arguments]   run with the installed project compiler
+  saanru search [<text>] [--json] [--offline]   list the packages in the registry
+  saanru publish [--dry-run] [--registry <location>] [--offline]
                     add this package to a registry: a folder or a git repository
-  krait run [<file.kr>] [--no-check] [--json] [--link <lib>] [--cc-flags \"<flags>\"]
+  saanru run [<file.snru>] [--no-check] [--json] [--link <lib>] [--cc-flags \"<flags>\"]
                     [--interp] [--stats]   (either one uses the interpreter)
                     [<argument>...] [-- <argument>...]   (for the program; after -- also flags)
-  krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
+  saanru build <file.snru> [-o <output>] [--no-check] [--emit-c <path>]
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
                     [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>]
                     [--lib]   (shared library with a C header and a Python module)
@@ -110,25 +110,25 @@ usage:
                     [--target <triple>] [--wasm-imports <name,name>] [--static] [--json]
                     [--require-proved] [--require-contracts] [--no-traps]
                     [--allow-effects <none|print,files,...>]
-  krait bundle [<file.kr>] [-o <folder>] [--target <platform>] [--universal] [--sign <identity>] [--notarize <profile>]
+  saanru bundle [<file.snru>] [-o <folder>] [--target <platform>] [--universal] [--sign <identity>] [--notarize <profile>]
                     [--cc-flags \"<flags>\"] [--json]   (what users install: a signed .app, or a .tar.gz on Linux)
-  krait ui css [--watch]                let Tailwind write the classes in the .kr files as CSS
-  krait lsp [--stdio]                   start the language server on stdio
-  krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags \"<flags>\"]
+  saanru ui css [--watch]                let Tailwind write the classes in the .snru files as CSS
+  saanru lsp [--stdio]                   start the language server on stdio
+  saanru bind <header.h> [--only a,b] [--out file.snru] [--cc-flags \"<flags>\"]
                     declare the functions of a C header, also of one such as zlib.h
-  krait doc <file.kr> [--out <dir>]     render documentation from /// and //! comments
-  krait fmt <file.kr> [--write]
-  krait test [<file.kr>] [--json] [--interp]   run zero-argument `test_*` functions
+  saanru doc <file.snru> [--out <dir>]     render documentation from /// and //! comments
+  saanru fmt <file.snru> [--write]
+  saanru test [<file.snru>] [--json] [--interp]   run zero-argument `test_*` functions
                     [--list] [--filter <text>] [--exact] [--reuse]
                     [--link <lib>] [--cc-flags \"<flags>\"]
-  krait check <file.kr> [--json] [--timings] [--incremental] [--require-proved] [--require-contracts]
+  saanru check <file.snru> [--json] [--timings] [--incremental] [--require-proved] [--require-contracts]
                     [--no-traps] [--allow-effects <none|print,files,...>]
                     [--watch] [--max-checks <n>]   (check again after every change)
                     [--lib]   (here and below: the file has no `main`)
-  krait audit <file.kr> [--json] [--lib]        where it may stop with an error, and its effects
-  krait contracts <file.kr> [--json] [--lib]    each contract, and whether it is proved
-  krait proofs <file.kr> [--json] [--lib] [-o <evidence.json>]   what each proof rests on
-  krait proofs <file.kr> --verify <evidence.json>        check it again, from the file alone
+  saanru audit <file.snru> [--json] [--lib]        where it may stop with an error, and its effects
+  saanru contracts <file.snru> [--json] [--lib]    each contract, and whether it is proved
+  saanru proofs <file.snru> [--json] [--lib] [-o <evidence.json>]   what each proof rests on
+  saanru proofs <file.snru> --verify <evidence.json>        check it again, from the file alone
 ";
 
 fn main() -> ExitCode {
@@ -153,7 +153,7 @@ fn main() -> ExitCode {
         "agent" => Some(agent::run),
         "laws" => Some(laws::run),
         "lock" => Some(lock::run),
-        // For another `krait`, which may start a program.
+        // For another `saanru`, which may start a program.
         "toolchain" => return workspace::toolchain(args),
         _ => None,
     };
@@ -217,7 +217,7 @@ fn main() -> ExitCode {
     }
     if cmd == "ui" {
         if line.files.first().map(String::as_str) != Some("css") {
-            return refuse(json, "`krait ui` needs to know what to do; write `krait ui css`");
+            return refuse(json, "`saanru ui` needs to know what to do; write `saanru ui css`");
         }
         return match packages::tailwind::run(line.has("--watch")) {
             Ok(done) => {
@@ -238,7 +238,7 @@ fn main() -> ExitCode {
             line.value("--only").map(|v| v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect());
         let out_path = line.value("--out");
         let Some(header) = line.files.first() else {
-            eprintln!("error: `krait bind` needs a C header\n\n{}", USAGE);
+            eprintln!("error: `saanru bind` needs a C header\n\n{}", USAGE);
             return ExitCode::from(2);
         };
         let flags: Vec<String> = line.value("--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect();
@@ -264,7 +264,7 @@ fn main() -> ExitCode {
     }
     if cmd == "new" {
         let Some(dir) = line.files.first() else {
-            eprintln!("error: `krait new` needs a directory\n\n{}", USAGE);
+            eprintln!("error: `saanru new` needs a directory\n\n{}", USAGE);
             return ExitCode::from(2);
         };
         return new_package(dir, line.has("--ui"));
@@ -295,7 +295,7 @@ fn main() -> ExitCode {
 
     let mut timings = Timings::new(cmd == "check" && line.has("--timings"));
     // Without a file, fall back to the package manifest in this directory tree. In a
-    // package `krait run -- x` has no file either: `x` is for the program.
+    // package `saanru run -- x` has no file either: `x` is for the program.
     let starts_program = matches!(cmd, "run" | "test");
     let here = || manifest::find(std::path::Path::new("."));
     let package = match line.files.is_empty().then(here).flatten().map(|p| manifest::load_own(&p)) {
@@ -310,12 +310,12 @@ fn main() -> ExitCode {
     let file = match (&package, line.files.first()) {
         (Some(m), _) => m.entry_path().display().to_string(),
         (None, Some(f)) => f.clone(),
-        // As in `krait run -- f.kr x`.
+        // As in `saanru run -- f.snru x`.
         (None, None) => match for_program.next().map(|f| flags::text(f)) {
             Some(Ok(f)) => f.to_string(),
             Some(Err(e)) => return refuse(json, &e),
             None => {
-                eprintln!("error: no input file and no krait.toml found\n\n{}", USAGE);
+                eprintln!("error: no input file and no saanru.toml found\n\n{}", USAGE);
                 return ExitCode::from(2);
             }
         },
@@ -328,8 +328,8 @@ fn main() -> ExitCode {
         // The loader reports this one as JSON.
         Err(_) if json && cmd == "check" => String::new(),
         Err(e) => {
-            let is_argument = starts_program && !file.ends_with(".kr") && here().is_some();
-            let hint = if is_argument { format!("; what the program of this package gets goes after `--`: `krait {} -- {}`", cmd, file) } else { String::new() };
+            let is_argument = starts_program && !file.ends_with(".snru") && here().is_some();
+            let hint = if is_argument { format!("; what the program of this package gets goes after `--`: `saanru {} -- {}`", cmd, file) } else { String::new() };
             eprintln!("error: cannot read {}: {}{}", file, e, hint);
             return ExitCode::from(1);
         }
@@ -683,7 +683,7 @@ fn main() -> ExitCode {
             if for_page && !line.has("-o") { out_path = "dist".to_string(); } else if wasi && !line.has("-o") { out_path.push_str(".wasm"); }
             let mut side_files: Vec<(std::path::PathBuf, String)> = Vec::new();
             let mut exports_c = None;
-            let mut roots = vec!["krait_main".to_string()];
+            let mut roots = vec!["saanru_main".to_string()];
             if library {
                 // `-o dir/name` gives dir/name.dylib, .h and .py. On Linux the library
                 // is dir/libname.so: Python would import a name.so instead of name.py.
@@ -1008,8 +1008,8 @@ fn refuse(json: bool, msg: &str) -> ExitCode {
 fn new_package(dir: &str, ui: bool) -> ExitCode {
     use std::io::Write;
     let root = std::path::Path::new(dir);
-    if root.join("krait.toml").exists() {
-        eprintln!("error: {} already has a krait.toml", dir);
+    if root.join(manifest::MANIFEST_FILE).exists() {
+        eprintln!("error: {} already has a saanru.toml", dir);
         return ExitCode::from(1);
     }
     let name = root
@@ -1021,18 +1021,18 @@ fn new_package(dir: &str, ui: bool) -> ExitCode {
         let slug = name.split(|c: char| !c.is_ascii_alphanumeric()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
         if slug.is_empty() { "app".to_string() } else { slug }
     } else { name };
-    let mut manifest = format!("[package]\nname = {}\nversion = \"0.1.0\"\nentry = \"src/main.kr\"\n", toml::quote(&name));
-    let main_kr;
+    let mut manifest = format!("[package]\nname = {}\nversion = \"0.1.0\"\nentry = \"src/main.snru\"\n", toml::quote(&name));
+    let main_source;
     let mut files = Vec::new();
     if ui {
         manifest.push_str(&format!("\n[app]\nid = \"com.example.{name}\"\ncategory = \"productivity\"\n\n[ui]\nstyles = [\"src/app.css\"]\n"));
-        main_kr = include_str!("../examples/ui/starter/src/main.kr").to_string();
+        main_source = include_str!("../examples/ui/starter/src/main.snru").to_string();
         files.push(("src/app.css", include_str!("../examples/ui/starter/src/app.css")));
     } else {
-        main_kr = format!("fn main() {{\n    println({});\n}}\n", toml::quote(&format!("hello from {name}")));
+        main_source = format!("fn main() {{\n    println({});\n}}\n", toml::quote(&format!("hello from {name}")));
     }
-    files.push(("src/main.kr", &main_kr));
-    files.push(("krait.toml", &manifest));
+    files.push(("src/main.snru", &main_source));
+    files.push((manifest::MANIFEST_FILE, &manifest));
     if let Err(e) = std::fs::create_dir_all(root.join("src")) {
         eprintln!("error: cannot create {}: {}", root.join("src").display(), e);
         return ExitCode::from(1);
@@ -1070,13 +1070,13 @@ pub struct Scratch(pub std::path::PathBuf);
 
 impl Scratch {
     pub fn beside(out: &std::path::Path, what: &str) -> Result<Scratch, String> {
-        let dir = out.with_file_name(format!(".krait-{}-{}", what, std::process::id()));
+        let dir = out.with_file_name(format!(".saanru-{}-{}", what, std::process::id()));
         std::fs::create_dir(&dir).map_err(|e| format!("cannot write {}: {}", dir.display(), e))?;
         Ok(Scratch(dir))
     }
 
     pub fn temporary(what: &str) -> Result<Scratch, String> {
-        let prefix = format!("krait-{what}-{}", std::process::id());
+        let prefix = format!("saanru-{what}-{}", std::process::id());
         let base = std::env::temp_dir();
         for n in 0u64.. {
             let dir = base.join(format!("{prefix}-{n}"));
@@ -1165,7 +1165,7 @@ fn run_native(
     };
     let keeps_results = !opts.test_records.is_empty();
     let mut c = codegen_c::generate(program, checked, opts);
-    let roots = ["krait_main".to_string()];
+    let roots = ["saanru_main".to_string()];
     let packages = match &mut c {
         Ok(c) => match packages::native(file, program, checked, c, &roots, None, false) {
             Ok(p) => {
@@ -1206,7 +1206,7 @@ fn run_native(
     None
 }
 
-/// What `check` and `build` demand of a program beyond being correct Krait.
+/// What `check` and `build` demand of a program beyond being correct Saanru.
 struct Policies {
     require_proved: bool,
     require_contracts: bool,
@@ -1384,7 +1384,7 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
         return "E_CODEGEN";
     }
     // The manifest is right, and a package or the compiler for it is missing.
-    if phase == "load" && (msg.ends_with("; run `krait install`") || msg.starts_with("this project requires Krait ")) {
+    if phase == "load" && (msg.ends_with("; run `saanru install`") || msg.starts_with("this project requires Saanru ")) {
         return "E_LOAD";
     }
     if msg.starts_with("use of moved value") {
@@ -1492,12 +1492,12 @@ fn emit_as(code: &str, json: bool, file: &str, line: usize, col: usize, phase: &
     }
 }
 
-/// The first `--> file.kr:line:col` in a message.
+/// The first `--> file.snru:line:col` in a message.
 fn place_in(msg: &str) -> Option<(&str, usize, usize)> {
     msg.lines().filter_map(|l| l.trim_start().strip_prefix("--> ")).find_map(|place| {
         let mut parts = place.trim_end().rsplitn(3, ':');
         let (col, line, file) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?);
-        file.ends_with(".kr").then_some((file, line, col))
+        file.ends_with(".snru").then_some((file, line, col))
     })
 }
 
@@ -1595,7 +1595,7 @@ pub fn analyze(file: &str, source: Option<&str>) -> Result<Compiled, Vec<Diag>> 
     analyze_inner(file, source, true)
 }
 
-/// `need_main` is false for `krait test`, where test files need no `main`.
+/// `need_main` is false for `saanru test`, where test files need no `main`.
 fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Compiled, Vec<Diag>> {
     analyze_overlay(file, source, need_main, None)
 }
@@ -1619,7 +1619,7 @@ fn analyze_timed(file: &str, source: Option<&str>, need_main: bool, overlay: Opt
     range::reset_solver();
     let mut diags: Vec<Diag> = Vec::new();
 
-    // Dependencies come from the nearest krait.toml.
+    // Dependencies come from the nearest saanru.toml.
     let graph = match registry::graph::of(std::path::Path::new(file)) {
         Ok(g) => g,
         Err(p) => {
@@ -1709,7 +1709,7 @@ fn check_lowered(file: &str, mut program: ast::Program, need_main: bool, graph: 
     let compiled = finish(file, used, timings).or_else(|errors| {
         timings.stage(Some(Stage::LoadResolve));
         // For a program without errors this is a mistake in `prune`, which only takes time.
-        if std::env::var_os("KRAIT_DEBUG").is_some() {
+        if std::env::var_os("SAANRU_DEBUG").is_some() {
             errors.iter().for_each(|e| eprintln!("debug: again with all of the library, {}:{}: {}", e.file, e.line, e.msg));
         }
         loader::drop_modules(&mut program);
@@ -1873,7 +1873,7 @@ fn compile_as(file: &str, json: bool, need_main: bool, timings: &mut Timings) ->
     }
 }
 
-/// `krait check`: reports every error and everything that breaks a policy, then
+/// `saanru check`: reports every error and everything that breaks a policy, then
 /// the summary. This is the only place that decides whether a check passed.
 fn check_once(file: &str, json: bool, need_main: bool, policies: &Policies, timings: &mut Timings, cache: Option<&check_cache::Entry>) -> bool {
     let Ok(Compiled { program, checked }) = compile_as(file, json, need_main, timings) else { return false };
@@ -1905,7 +1905,7 @@ fn check_once(file: &str, json: bool, need_main: bool, policies: &Policies, timi
 fn check_entry(file: Option<&str>) -> Result<String, ExitCode> {
     if let Some(file) = file { return Ok(file.to_string()); }
     let Some(path) = manifest::find(std::path::Path::new(".")) else {
-        eprintln!("error: no input file and no krait.toml found\n\n{}", USAGE);
+        eprintln!("error: no input file and no saanru.toml found\n\n{}", USAGE);
         return Err(ExitCode::from(2));
     };
     manifest::load_own(&path).map(|m| m.entry_path().display().to_string()).map_err(|e| {
@@ -1939,14 +1939,14 @@ fn watch_check(explicit: Option<&str>, json: bool, need_main: bool, policies: &P
                 (file, if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
             }
             Err(code) if checks == 0 => return code,
-            Err(code) => (String::from("krait.toml"), code),
+            Err(code) => (String::from(manifest::MANIFEST_FILE), code),
         };
         drop(timings);
         if let Some(d) = changed.and_then(|at| at.elapsed().ok()) {
-            eprintln!("[krait watch] edit-to-diagnostic: {:.2} ms", d.as_secs_f64() * 1000.0);
+            eprintln!("[saanru watch] edit-to-diagnostic: {:.2} ms", d.as_secs_f64() * 1000.0);
         }
         eprintln!(
-            "[krait watch] checked {} in {:.2} ms ({})",
+            "[saanru watch] checked {} in {:.2} ms ({})",
             file,
             t0.elapsed().as_secs_f64() * 1000.0,
             if code == ExitCode::SUCCESS { "ok" } else { "errors" }

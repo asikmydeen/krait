@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "target/release/krait"
+BIN = ROOT / "target/release/saanru"
 sys.path.append(str(ROOT / "tests/web"))
 import node
 
@@ -449,7 +449,7 @@ class Maker:
 
 
 def run(src, how, tmp):
-    env = dict(os.environ, KRAIT_CACHE=str(Path(tmp) / "cache"), KRAIT_TEST_CLOCK="1")
+    env = dict(os.environ, SAANRU_CACHE=str(Path(tmp) / "cache"), SAANRU_TEST_CLOCK="1")
     try:
         p = subprocess.run([BIN, "run", *how, src], capture_output=True, text=True, timeout=120, env=env)
     except subprocess.TimeoutExpired:
@@ -464,7 +464,7 @@ WEB = ["--opt-level", "1", "--cc-flags", f"-include {ROOT / 'tests/test_clock.h'
 
 def one(seed, tmp, web):
     text = Maker(random.Random(seed), not web).program()
-    src = Path(tmp) / f"p{seed}.kr"
+    src = Path(tmp) / f"p{seed}.snru"
     src.write_text(text)
     want = run(src, ["--interp"], tmp)
     if want[0] == 1:
@@ -493,9 +493,9 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--keep", help="where to put the programs that fail")
     ap.add_argument("--web", action="store_true")
-    ap.add_argument("--krait", type=Path, default=BIN, help="the compiler to test")
+    ap.add_argument("--saanru", type=Path, default=BIN, help="the compiler to test")
     args = ap.parse_args()
-    globals()["BIN"] = args.krait
+    globals()["BIN"] = args.saanru
     if args.web and node.missing():
         print(f"task fuzz: not for the web, which needs {node.missing()}")
         args.web = False
@@ -509,7 +509,7 @@ def main():
                 if bad <= 3:
                     print(f"FAIL (seed {seed}): {text}")
                 if args.keep:
-                    Path(args.keep, f"t{seed}.kr").write_text(text.split("\nmod std;", 1)[1].join(["mod std;", ""]))
+                    Path(args.keep, f"t{seed}.snru").write_text(text.split("\nmod std;", 1)[1].join(["mod std;", ""]))
             if what == "rejected" and not first:
                 first = f"(seed {seed}) {text}"
     print(f"task fuzz: {args.runs} programs; {seen}")

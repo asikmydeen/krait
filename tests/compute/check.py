@@ -14,13 +14,13 @@ parser.add_argument('--metal', action='store_true')
 parser.add_argument('--cuda', action='store_true')
 args = parser.parse_args()
 compiler = args.compiler.resolve()
-source = ROOT / 'examples/compute/pixels.kr'
+source = ROOT / 'examples/compute/pixels.snru'
 
 
 def check(cmd, data=b'', success=True, report=False):
     env = dict(os.environ)
     if report:
-        env['KRAIT_COMPUTE_REPORT'] = '1'
+        env['SAANRU_COMPUTE_REPORT'] = '1'
     result = subprocess.run(cmd, input=data, capture_output=True, env=env, timeout=60)
     assert (result.returncode == 0 if success else result.returncode > 0), (cmd, result.stderr)
     return result
@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
     plan = json.loads(build('--explain').stdout)
     assert plan['effects'] == []
     assert plan['values'][plan['result']]['max'] == 255
-    assert b'kernel void kr_map' in build('--emit-metal').stdout
+    assert b'kernel void saanru_compute_map' in build('--emit-metal').stdout
     for v in values[:8]:
         assert int(build('--eval', str(v)).stdout) == 255 - ((v >> 8) & 255)
     cases = [('serial', []), ('cpu', ['--adaptive']), ('cpu', ['--fork-join']), ('auto', [])]
@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as tmp:
         print(f'{backend} {extra}: map, sum, inclusive scan and zip passed')
     assert int(build('--op','zip','--eval','255','--right','1',name='blend').stdout) == 128
     if args.metal:
-        wide = directory / 'wide.kr'
+        wide = directory / 'wide.snru'
         wide.write_text('fn identity(x: u32) -> u32 { return x; }\n')
         for op in ('sum', 'scan'):
             build('--backend', 'metal', '--op', op, '-o', exe, file=wide, name='identity')
@@ -97,14 +97,14 @@ with tempfile.TemporaryDirectory() as tmp:
             counts = [len(raw)] if op == 'sum' else range(1, len(raw) + 1)
             assert result.stdout == array.array('Q', (i * 0xffffffff for i in counts)).tobytes()
     # Compare ordinary execution with lowered computations on the same source.
-    comparison = directory / 'comparison.kr'
+    comparison = directory / 'comparison.snru'
     comparison.write_text(source.read_text() + '\nfn main() {\n' +
                           ''.join(f'println(invert_byte(green({x})));\n' for x in values[:32]) + '}')
     text = ''.join(f'{x}\n' for x in expected[:32]).encode()
     assert check([compiler, 'run', comparison, '--interp']).stdout == text
     check([compiler, 'build', comparison, '-o', exe])
     assert check([exe]).stdout == text
-    bad = directory / 'bad.kr'
+    bad = directory / 'bad.snru'
     for body in ['x + 1', 'x / x', 'x << 32', 'x - 1', 'x * x', 'println(x); x']:
         bad.write_text('fn f(x: u32) -> u32 { ' + body + ' }')
         build('--explain', file=bad, name='f', success=False)

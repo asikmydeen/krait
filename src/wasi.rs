@@ -37,8 +37,8 @@ pub fn imports(program: &Program, line: &Line) -> Result<Vec<String>, String> {
 pub fn build(line: &Line, source: &str, output: &str, c: &str) -> Result<(), String> {
     // What of the runtime is in the program. Objects of JavaScript need tasks as well. These are
     // whole lines, or beginnings of them, which no text of the program can have in C.
-    let parts = [("\nstatic const char krait_py_help[]", "Python"), ("\nstatic void* krait_js_help(", "JavaScript"), ("\nvoid* krait_rust_alloc(", "Rust"),
-        ("\nstatic krait_string krait_exec(", "`exec`"), ("\nstatic krait_loop* krait_loop_get(void)", "a task or a connection"), ("\n#define KRAIT_ATOMIC_RC 1\n", "a thread")];
+    let parts = [("\nstatic const char saanru_py_help[]", "Python"), ("\nstatic void* saanru_js_help(", "JavaScript"), ("\nvoid* saanru_rust_alloc(", "Rust"),
+        ("\nstatic saanru_string saanru_exec(", "`exec`"), ("\nstatic saanru_loop* saanru_loop_get(void)", "a task or a connection"), ("\n#define SAANRU_ATOMIC_RC 1\n", "a thread")];
     // A page keeps the stacks of tasks. No other host does.
     let web = line.value("--target") == Some("web");
     if let Some((_, what)) = parts.iter().find(|(part, what)| c.contains(part) && !(web && what.starts_with("a task"))) {
@@ -89,7 +89,7 @@ pub fn build(line: &Line, source: &str, output: &str, c: &str) -> Result<(), Str
         if line.has("--no-check") { first.arg("-fwrapv"); }
         // Other files that somebody links are not for this step.
         first.args(more.iter().filter(|f| f.starts_with('-') || !Path::new(f).extension().is_some_and(|x| ["c", "o", "a", "s"].iter().any(|k| x == *k))));
-        run(first.args(["-S", "-DKRAIT_WEB", "-D_WASI_EMULATED_GETPID", "-Wno-unused-command-line-argument"]).arg(&input).arg("-o").arg(&assembly))?;
+        run(first.args(["-S", "-DSAANRU_WEB", "-D_WASI_EMULATED_GETPID", "-Wno-unused-command-line-argument"]).arg(&input).arg("-o").arg(&assembly))?;
         let text = fs::read_to_string(&assembly).map_err(|e| e.to_string())?;
         fs::write(&assembly, guarded(&text)).map_err(|e| e.to_string())?;
         // Nobody needs the names of functions, which take a third of the module.
@@ -132,11 +132,11 @@ fn guarded(text: &str) -> String {
         };
         // Less than the margin cannot have gone past the beginning of the memory. More can.
         out.push_str(if small {
-            "\tglobal.get\t__stack_pointer\n\tglobal.get\tkrait_web_floor\n\ti32.lt_u\n"
+            "\tglobal.get\t__stack_pointer\n\tglobal.get\tsaanru_web_floor\n\ti32.lt_u\n"
         } else {
-            "\tglobal.get\t__stack_pointer\n\tglobal.get\tkrait_web_floor\n\ti32.sub\n\tglobal.get\tkrait_web_room\n\ti32.gt_u\n"
+            "\tglobal.get\t__stack_pointer\n\tglobal.get\tsaanru_web_floor\n\ti32.sub\n\tglobal.get\tsaanru_web_room\n\ti32.gt_u\n"
         });
-        out.push_str("\tif\n\tcall\tkrait_web_over\n\tunreachable\n\tend_if\n");
+        out.push_str("\tif\n\tcall\tsaanru_web_over\n\tunreachable\n\tend_if\n");
     }
     out
 }

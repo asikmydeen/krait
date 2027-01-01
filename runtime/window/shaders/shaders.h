@@ -1,7 +1,7 @@
 /* Made by make.py from the shaders in this folder, so do not edit it.
    sources: 33cc678ab158f4af9bd94d2b14b9a3b60885b92c053e513f51f1cadc5039eaf6 */
-#ifndef KRAIT_WINDOW_SHADERS
-#define KRAIT_WINDOW_SHADERS
+#ifndef SAANRU_WINDOW_SHADERS
+#define SAANRU_WINDOW_SHADERS
 #include <stdint.h>
 static const uint32_t kw_spv_shapes_vert[] = {
 0x7230203,0x10000,0x8000b,0x89,0x0,0x20011,0x1,0x6000b,0x1,0x4c534c47,0x6474732e,0x3035342e,0x0,0x3000e,0x0,0x1,0xb000f,0x0,0x4,0x6e69616d,0x0,0xc,0x21,0x57,

@@ -16,8 +16,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "target/release/krait"
-# `krait build` takes the same one.
+BIN = ROOT / "target/release/saanru"
+# `saanru build` takes the same one.
 CC = os.environ.get("CC", "cc")
 # The C type of an argument, one that is wider if there is one, and what the result is
 # for `__builtin_classify_type` (an integer, a pointer, a real number) and `sizeof`.
@@ -89,14 +89,14 @@ def main():
     functions = table()
     with tempfile.TemporaryDirectory() as tmp:
         bad = against_headers(functions, tmp)
-        src = Path(tmp) / "wrong.kr"
+        src = Path(tmp) / "wrong.snru"
         no = lambda kind: "f64" if kind in "pv" else "Ptr"
         src.write_text("\n".join(f"extern fn {n}({', '.join(f'p{i}: {no(p)}' for i, p in enumerate(params))}) -> {no(result)};" for n, (_, params, result) in functions.items()) + "\nfn main() {}\n")
         said = subprocess.run([str(BIN), "check", str(src)], capture_output=True, text=True)
         right = re.findall(r"write `(extern fn (\w+)\((.*?)\)(?: -> \w+)?;)`", said.stdout + said.stderr)
         missing = set(functions) - {name for _, name, _ in right}
         bad += [f"{n}: a wrong declaration is accepted" for n in sorted(missing)]
-        src = Path(tmp) / "right.kr"
+        src = Path(tmp) / "right.snru"
         # Neither that the calls never run nor what `p` is can be known to the C compiler.
         calls = [f"        {name}({', '.join(VALUES[p.split(': ')[1]] for p in params.split(', ') if p)});" for _, name, params in right]
         src.write_text("\n".join(["mod std;", *(d for d, _, _ in right), "fn main() {", "    let p = ptr_offset(null_ptr(), arg_count());", "    if arg_count() > 1000 {", *calls, "    }", '    println("fine");', "}"]) + "\n")

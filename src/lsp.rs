@@ -347,7 +347,7 @@ pub fn run() -> std::process::ExitCode {
             Ok(Some(b)) => b,
             Ok(None) => break,
             Err(e) => {
-                eprintln!("krait lsp: {}", e);
+                eprintln!("saanru lsp: {}", e);
                 break;
             }
         };
@@ -383,7 +383,7 @@ pub fn run() -> std::process::ExitCode {
                     ),
                     (
                         "serverInfo",
-                        Json::obj(vec![("name", Json::str("krait")), ("version", Json::str("0.1"))]),
+                        Json::obj(vec![("name", Json::str("saanru")), ("version", Json::str("0.1"))]),
                     ),
                 ]);
                 respond(&mut writer, id, caps);
@@ -477,7 +477,7 @@ pub fn run() -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
-/// Krait counts scalars, LSP counts UTF-16 units. Only supplementary characters
+/// Saanru counts scalars, LSP counts UTF-16 units. Only supplementary characters
 /// add a unit. Index them once so looking up every symbol on a long line stays cheap.
 struct Line {
     len: usize,
@@ -598,7 +598,7 @@ fn publish_diagnostics(w: &mut impl Write, uri: &str, text: &str) {
             diagnostics.push(Json::obj(vec![
                 ("range", lines.range(span, 1)),
                 ("severity", Json::Num(1.0)),
-                ("source", Json::str("krait")),
+                ("source", Json::str("saanru")),
                 ("code", Json::str(d.phase)),
                 ("message", Json::str(msg)),
             ]));
@@ -658,7 +658,7 @@ fn hover_or_definition(params: &Json, docs: &HashMap<String, String>, want_defin
             "contents",
             Json::obj(vec![
                 ("kind", Json::str("markdown")),
-                ("value", Json::str(format!("```krait\n{}\n```", signature))),
+                ("value", Json::str(format!("```saanru\n{}\n```", signature))),
             ]),
         )])
     }

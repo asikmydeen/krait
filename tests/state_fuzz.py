@@ -19,7 +19,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, "target", "release", "krait")
+BIN = os.path.join(ROOT, "target", "release", "saanru")
 TYPES = ["i64", "i64", "i64", "i32", "u8", "i8", "u16", "u64"]
 
 
@@ -268,7 +268,7 @@ class Gen:
 def one(seed, tmp):
     """None when fine, "rejected" when it did not compile, else a report."""
     text = Gen(random.Random(seed)).program()
-    src = os.path.join(tmp, "s%d.kr" % seed)
+    src = os.path.join(tmp, "s%d.snru" % seed)
     out = os.path.join(tmp, "s%d" % seed)
     with open(src, "w") as f:
         f.write(text)
@@ -293,7 +293,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--keep", help="directory for the programs (kept on failure)")
     args = ap.parse_args()
-    tmp = args.keep or tempfile.mkdtemp(prefix="krait-state-")
+    tmp = args.keep or tempfile.mkdtemp(prefix="saanru-state-")
     os.makedirs(tmp, exist_ok=True)
     counts = {}
     with ThreadPoolExecutor(os.cpu_count()) as pool:

@@ -36,7 +36,7 @@ color -> expected one of `Red`, `Green`, found red
 none ok
 plain -> python in `fails`: ValueError: a plain one
 bare -> python in `fails`: KeyError
-quiet -> python in `fails`: _krait.python_5f_errors.Quiet
+quiet -> python in `fails`: _saanru.python_5f_errors.Quiet
 odd -> python in `fails`: an exception that has no text
 nul -> python in `fails`: ValueError: a\0b
 long -> python in `fails`: ValueError: xxxxxxxxx... of 5031
@@ -74,7 +74,7 @@ for some -> python in `main`: RuntimeError: in the middle
 chain -> IndexError: list index out of range
 before
 last -> AttributeError: 'int' object has no attribute 'nothing'
-module -> ModuleNotFoundError: No module named 'no_such_module'; `krait install pypi no_such_module` adds a package
+module -> ModuleNotFoundError: No module named 'no_such_module'; `saanru install pypi no_such_module` adds a package
 name -> AttributeError: module 'math' has no attribute 'no_such_name'
 argument -> Value
 operator -> TypeError: unsupported operand type(s) for +: 'int' and 'str'

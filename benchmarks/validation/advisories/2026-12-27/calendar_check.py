@@ -9,12 +9,12 @@ import tempfile
 
 p = argparse.ArgumentParser()
 p.add_argument('app', type=Path, help='Dispatch app/ after installing its Rust packages')
-p.add_argument('--krait', default='krait')
+p.add_argument('--saanru', default='saanru')
 args = p.parse_args()
 app = args.app.resolve()
-krait = shutil.which(args.krait)
-if not krait:
-    p.error('Krait executable is missing')
+saanru = shutil.which(args.saanru)
+if not saanru:
+    p.error('Saanru executable is missing')
 
 cases = {}
 for year in [*range(400), 1900, 2000, 2001, 2024, 2025, 9999]:
@@ -34,12 +34,12 @@ with tempfile.TemporaryDirectory(prefix='dispatch-calendar-') as tmp:
     work = Path(tmp)
     (work/'src').mkdir()
     (work/'interop').mkdir()
-    (work/'.krait').mkdir()
-    (work/'krait.toml').write_text('[package]\nname = "calendar_check"\nversion = "0.1.0"\n')
+    (work/'.saanru').mkdir()
+    (work/'saanru.toml').write_text('[package]\nname = "calendar_check"\nversion = "0.1.0"\n')
     (work/'interop/rust').symlink_to(app/'interop/rust', target_is_directory=True)
-    (work/'.krait/rust').symlink_to(app/'.krait/rust', target_is_directory=True)
-    shutil.copyfile(app/'src/calendar.kr', work/'src/calendar.kr')
-    (work/'src/main.kr').write_text('''mod std;
+    (work/'.saanru/rust').symlink_to(app/'.saanru/rust', target_is_directory=True)
+    shutil.copyfile(app/'src/calendar.snru', work/'src/calendar.snru')
+    (work/'src/main.snru').write_text('''mod std;
 mod calendar;
 use std::result::Result;
 fn main() {
@@ -53,7 +53,7 @@ fn main() {
     }
 }
 ''')
-    subprocess.run([krait, 'build', 'src/main.kr', '-o', work/'check'], cwd=work, check=True)
+    subprocess.run([saanru, 'build', 'src/main.snru', '-o', work/'check'], cwd=work, check=True)
     actual = subprocess.check_output([work/'check'], input=data, timeout=60)
 if actual != expected:
     for date, want, have in zip(cases, cases.values(), actual.decode().splitlines()):

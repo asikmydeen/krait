@@ -15,6 +15,6 @@ Shape::Dot
 2 7 4
 std::result::Maybe<i64>::Yes(4) std::result::Maybe<i64>::No std::result::Result<i64, String>::Ok(12) std::result::Result<i64, String>::Err(invalid digit found in string) std::result::Result<(), String>::Ok(()) std::result::Result<(), String>::Err(negative) [7.000000, 9.000000]
 294 294 425
-krait, rust says hello
+saanru, rust says hello
 and
 done

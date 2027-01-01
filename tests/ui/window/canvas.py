@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Whether the pictures of `canvas.kr` look right: `canvas.py SHOT1.png SHOT2.png`."""
+"""Whether the pictures of `canvas.snru` look right: `canvas.py SHOT1.png SHOT2.png`."""
 
 import os
 import sys

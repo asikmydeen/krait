@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Random trees of boxes: `std/ui/layout.kr` against a browser.
+"""Random trees of boxes: `std/ui/layout.snru` against a browser.
 
-Each box gets random properties of CSS. A browser (Chrome or Chromium) and `places.kr` lay out
+Each box gets random properties of CSS. A browser (Chrome or Chromium) and `places.snru` lay out
 the same trees, with the same font, which `font.py` makes: every letter is half as wide as the
 font is high. Then each edge of each box has to be at the same place in the box around it, but
 for `--allowed` units of 1/64 of a pixel, and one more for each box before it. A tree that differs is made smaller as long as it
@@ -16,7 +16,7 @@ These go through `ui { }` and `std::ui::test`, since layout alone knows nothing 
 With `--shapes` they are boxes with random shapes of `clip-path`, and random places in them: both have to say the same about whether
 the pointer finds the box there. A place at the edge of the shape does not count.
 
-usage: python3 tests/ui/css_compare.py [--runs N] [--seed S] [--allowed N] [--pictures | --sticky | --shapes] [--krait FILE]
+usage: python3 tests/ui/css_compare.py [--runs N] [--seed S] [--allowed N] [--pictures | --sticky | --shapes] [--saanru FILE]
        [--browser FILE] [--save]
 """
 
@@ -226,7 +226,7 @@ HAS_PICTURES = False
 def make(r, depth, top=False, known=True, around="row"):
     """A random box. `known` says whether the width of the one around it is not up to what is in it.
     What browsers do else with percentages in margins is a matter of the order in which they look,
-    and `std/ui/layout.kr` does not do the same. A box with a ratio is empty and has one size:
+    and `std/ui/layout.snru` does not do the same. A box with a ratio is empty and has one size:
     around a text and around a box with that text, Chrome makes it differently high. In a row that
     is as high as what is in it, it is not stretched."""
     p = {}
@@ -382,12 +382,12 @@ def as_text(trees):
     return "\n".join(lines) + "\n"
 
 
-def in_krait(trees, args):
+def in_saanru(trees, args):
     p = subprocess.run([args.exe], input=as_text(trees), stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
     out = [[[int(v) for v in b.split()] for b in line.split(";") if b] for line in p.stdout.splitlines()]
     if p.returncode or len(out) != len(trees):
         t, size = trees[min(len(out), len(trees) - 1)]
-        sys.exit("places.kr stopped: %s\n%s" % (p.stderr, t.html()))
+        sys.exit("places.snru stopped: %s\n%s" % (p.stderr, t.html()))
     return out
 
 
@@ -404,7 +404,7 @@ def wrong(tree, a, b, allowed):
 
 
 def compare(trees, args, tmp, number):
-    theirs, ours = in_browser(trees, args, tmp, number), in_krait(trees, args)
+    theirs, ours = in_browser(trees, args, tmp, number), in_saanru(trees, args)
     return [(wrong(t, a, b, args.allowed), a, b) for (t, _), a, b in zip(trees, ours, theirs)]
 
 
@@ -469,12 +469,12 @@ class Part:
         to = ' data-to="%d %d"' % self.to if self.to else ""
         return '<div%s style="%s">%s</div>' % (to, ";".join("%s:%s" % x for x in css.items()), "".join(c.html() for c in self.children))
 
-    def krait(self, names):
+    def saanru(self, names):
         said = ["%s = %s" % (k.replace("-", "_"), json.dumps(v)) for k, v in self.css.items()]
         if self.to:
             names.append(self.to)
             said.append('label = "s%d"' % (len(names) - 1))
-        return "%s(%s) { %s }" % (self.element, ", ".join(said), " ".join(c.krait(names) for c in self.children))
+        return "%s(%s) { %s }" % (self.element, ", ".join(said), " ".join(c.saanru(names) for c in self.children))
 
 
 def sticky_box(r, depth, is_scroller=False):
@@ -535,16 +535,16 @@ def compare_sticky(args, tmp):
         views, steps = [], []
         for i, t in enumerate(trees):
             names = []
-            views.append("fn t%d() -> Ui<i64> { ui { column(width = 800, height = 600, align_items = \"flex-start\") { %s } } }" % (i, t.krait(names)))
+            views.append("fn t%d() -> Ui<i64> { ui { column(width = 800, height = 600, align_items = \"flex-start\") { %s } } }" % (i, t.saanru(names)))
             steps.append("    w.model = %d;\n    w.refresh();\n%s    println(w.places(), \"==\");\n" % (i, "".join("    to(&mut w, \"s%d\", %d, %d);\n" % (k, *n) for k, n in enumerate(names))))
-        with open(os.path.join(folder, "main.kr"), "w") as f:
+        with open(os.path.join(folder, "main.snru"), "w") as f:
             f.write("mod std;\nuse std::ui::Ui;\n\n%s\n\nfn view(m: &i64) -> Ui<i64> {\n    match m {\n%s\n        _ => ui {},\n    }\n}\n\n" % ("\n".join(views), "\n".join("        %d => t%d()," % (i, i) for i in range(len(trees)))))
             f.write("fn to(w: &mut std::ui::test::Window<i64, i64>, name: str, x: i64, y: i64) {\n    for n in w.visible() { if w.frame.label[n] == name { w.frame.scroll_to(n, y * 64); w.frame.scroll_aside(n, x * 64); } }\n    w.refresh();\n}\n\n")
             f.write("fn main() {\n    let mut w = std::ui::test::open(-1, |m: &mut i64, n: i64| {}, view);\n%s}\n" % "".join(steps))
         with open(os.path.join(folder, "p.html"), "w") as f:
             f.write(STUCK % "".join("<section>%s</section>" % t.html() for t in trees))
         exe = os.path.join(folder, "main")
-        built = subprocess.run([args.krait, "build", "main.kr", "-o", exe], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        built = subprocess.run([args.saanru, "build", "main.snru", "-o", exe], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if built.returncode:
             sys.exit(built.stdout.decode()[:4000])
         said = subprocess.run([exe], stdout=subprocess.PIPE, check=True).stdout.decode().split("==\n")[:-1]
@@ -632,7 +632,7 @@ def compare_shapes(args, tmp):
     if boxes[-1][3] != wedge[1:]:
         sys.exit("the polygon edge check must keep the places just inside and outside the wedge")
     exe = os.path.join(tmp, "main")
-    with open(os.path.join(tmp, "main.kr"), "w") as f:
+    with open(os.path.join(tmp, "main.snru"), "w") as f:
         f.write("mod std;\nuse std::ui::Ui;\n\nfn view(m: &i64) -> Ui<i64> {\n    ui {\n%s    }\n}\n" % "".join("        column(clip_path = \"%s\", width = %d, height = %d, flex_shrink = 0.0)\n" % b[:3] for b in boxes))
         # For curves, 2 means a surrounding probe finds an edge. Polygon edges were measured above.
         f.write("""
@@ -661,7 +661,7 @@ fn main() {
         f.write("\n".join(" ".join("%g %g" % at for at in b[3]) for b in boxes))
     with open(os.path.join(tmp, "p.html"), "w") as f:
         f.write(FOUND % json.dumps(boxes))
-    built = subprocess.run([args.krait, "build", "main.kr", "-o", exe], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    built = subprocess.run([args.saanru, "build", "main.snru", "-o", exe], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if built.returncode:
         sys.exit(built.stdout.decode()[:4000])
     ours = subprocess.run([exe, os.path.join(tmp, "places")], stdout=subprocess.PIPE, check=True).stdout.decode().splitlines()
@@ -694,7 +694,7 @@ def main():
     p.add_argument("--sticky", action="store_true")
     p.add_argument("--shapes", action="store_true")
     p.add_argument("--show", type=int, default=5)
-    p.add_argument("--krait", default=os.path.join(ROOT, "target", "release", "krait"))
+    p.add_argument("--saanru", default=os.path.join(ROOT, "target", "release", "saanru"))
     p.add_argument("--browser", default=next((shutil.which(b) for b in BROWSERS if shutil.which(b)), None))
     args = p.parse_args()
     global HAS_PICTURES
@@ -707,7 +707,7 @@ def main():
         if args.sticky:
             return compare_sticky(args, tmp)
         args.exe = os.path.join(tmp, "places")
-        built = subprocess.run([args.krait, "build", os.path.join(HERE, "places.kr"), "-o", args.exe], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        built = subprocess.run([args.saanru, "build", os.path.join(HERE, "places.snru"), "-o", args.exe], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if built.returncode:
             sys.exit(built.stdout.decode()[:6000])
         seeds = range(args.seed, args.seed + args.runs)

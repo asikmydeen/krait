@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a Krait emitted-C guard inventory, its expressions and the arithmetic of its evidence."""
+"""Check a Saanru emitted-C guard inventory, its expressions and the arithmetic of its evidence."""
 import hashlib
 import json
 import re
@@ -13,9 +13,9 @@ from check_evidence import Wrong, check_file
 TOKENS = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/', re.S)
 ID = r"(?:bounds|arithmetic)-[0-9a-f]{16}"
 HASH = r"[0-9a-f]{64}"
-MARK = re.compile(rf"/\* krait elided ({ID}) ({HASH}) \*/")
+MARK = re.compile(rf"/\* saanru elided ({ID}) ({HASH}) \*/")
 ROW = re.compile(rf"({ID}) ({HASH}) ([1-9][0-9]*)")
-INVENTORY = "/* krait lowering inventory v1\n"
+INVENTORY = "/* saanru lowering inventory v1\n"
 
 
 def structure(source):
@@ -31,12 +31,12 @@ def structure(source):
         previous = start
         comment = token.group()
         clean[start:end] = " " * (end - start)
-        if comment.startswith("/* krait elided "):
+        if comment.startswith("/* saanru elided "):
             match = MARK.fullmatch(comment)
             if not match:
                 raise Wrong("malformed generated guard identity")
             notes.append((start, end, *match.groups(), byte_at))
-        elif comment.startswith("/* krait lowering inventory"):
+        elif comment.startswith("/* saanru lowering inventory"):
             if counts is not None or not comment.startswith(INVENTORY):
                 raise Wrong("ambiguous lowering inventory")
             counts = set()
@@ -83,11 +83,11 @@ def same_operation(op, code, prefix):
         return re.search(r"\.data\[\(int64_t\)\(", code) and code.endswith("]")
     if op in ("buffer_get", "buffer_set"):
         helper = "read" if op == "buffer_get" else "write"
-        return re.match(rf"krait_buf_{helper}_[a-zA-Z0-9_]+\(", code)
+        return re.match(rf"saanru_buf_{helper}_[a-zA-Z0-9_]+\(", code)
     if op == "str_byte":
-        return code.startswith("krait_str_read(")
+        return code.startswith("saanru_str_read(")
     if op == "buffer_filled":
-        return re.search(r"krait_buf_filled_\w+\($", prefix)
+        return re.search(r"saanru_buf_filled_\w+\($", prefix)
     if op == "shift":
         return code.startswith("(int64_t)(") and re.search(r"(?:<<|>>)\s*$", prefix)
     if op == "fit":
@@ -157,7 +157,7 @@ def verify(c_path, evidence):
         previous_end = end
         # The annotation has parentheses of its own, or is inside of those that the expression has.
         for before, after in ("", ""), ("(", ")"):
-            if not before and source.startswith("/* krait elided ", end + 1):
+            if not before and source.startswith("/* saanru elided ", end + 1):
                 continue  # An annotated operand already had parentheses when it was hashed.
             code = before + source[end + 1:stop] + after
             if hashlib.sha256(code.encode()).hexdigest() == digest:

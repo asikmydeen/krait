@@ -1,0 +1,4 @@
+// Without `[app]` in a saanru.toml there is no such file.
+mod std;
+
+fn main() { println(std::ui::app::resource("covers/a.png")); }

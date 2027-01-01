@@ -1,0 +1,18 @@
+// Two tones at once, shown as bars of a spectrum.
+mod std;
+mod dsp;
+use std::vec::Vec;
+
+fn main() {
+    let rate = 44100;
+    let mut samples: Vec<f64> = Vec::new();
+    for i in 0..4096 {
+        let t = 2.0 * dsp::PI * (i as f64) / (rate as f64);
+        samples.push(0.6 * sin(t * 220.0) + 0.2 * sin(t * 3520.0));
+    }
+    let loud = dsp::Spectrum::new(4096).of(&samples);
+    for x in dsp::bands(&loud, rate, 16, 50.0, 12800.0) {
+        let height = (dsp::decibels(x, -60.0) + 60.0) as i64;
+        println("|", "#".repeat(height / 2));
+    }
+}

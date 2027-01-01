@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The pictures for `remake.kr`, and what is in those that it makes: read here, and on a Mac by `sips` as well.
+"""The pictures for `remake.snru`, and what is in those that it makes: read here, and on a Mac by `sips` as well.
 
 usage: python3 remake.py make FOLDER | python3 remake.py check FOLDER
 """

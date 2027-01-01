@@ -2,7 +2,7 @@
 
 `Vec<T>` grows and owns its elements. In every file: `use std::vec::Vec;`.
 
-```krait
+```saanru
 mod std;
 use std::result::Maybe;
 use std::vec::Vec;

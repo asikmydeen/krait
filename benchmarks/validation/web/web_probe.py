@@ -16,7 +16,7 @@ import tempfile
 
 p = argparse.ArgumentParser()
 p.add_argument('--project', type=Path, required=True, help='Temporary copy of the prepared Dispatch example')
-p.add_argument('--exe', type=Path, required=True, help='Krait Dispatch executable built in that copy')
+p.add_argument('--exe', type=Path, required=True, help='Saanru Dispatch executable built in that copy')
 p.add_argument('--k6', type=Path, required=True)
 p.add_argument('--output', type=Path, required=True)
 p.add_argument('--phase', choices=['check', 'measure'], required=True)
@@ -51,11 +51,11 @@ summary = {
         'k6': subprocess.check_output([k6, 'version'], text=True).strip(),
         'node': subprocess.check_output(['node', '-v'], text=True).strip(),
         'node_sqlite': subprocess.check_output(['node', '-p', 'process.versions.sqlite'], text=True).strip(),
-        'python': subprocess.check_output([project/'app/.krait/python/bin/python', '-V'], text=True).strip(),
+        'python': subprocess.check_output([project/'app/.saanru/python/bin/python', '-V'], text=True).strip(),
     }, 'clients': 8, 'duration_seconds': 3, 'processes': [], 'trials': [],
     'driver_sha256': hashlib.sha256((base/'web_probe.js').read_bytes()).hexdigest(),
     'app_file_sha256': {f: hashlib.sha256((project/f).read_bytes()).hexdigest() for f in (
-        'app/src/server.kr', 'benchmarks/parity.py', 'benchmarks/run.py',
+        'app/src/server.snru', 'benchmarks/parity.py', 'benchmarks/run.py',
         'benchmarks/node_server.cjs', 'benchmarks/python_server.py', 'web/dist/index.html')},
 }
 
@@ -117,14 +117,14 @@ with tempfile.TemporaryDirectory(prefix='dispatch-k6-') as tmp:
     work = Path(tmp)
     if args.phase == 'check':
         with ExitStack() as stack:
-            ports = {name: stack.enter_context(owned(name, work / (name + '.db'))) for name in ('krait','node','python')}
-            summary['parity_cases'] = check_parity(ports['krait'], ports['python'], ports['node'])
+            ports = {name: stack.enter_context(owned(name, work / (name + '.db'))) for name in ('saanru','node','python')}
+            summary['parity_cases'] = check_parity(ports['saanru'], ports['python'], ports['node'])
     template = work/'fixture.db'
-    with owned('krait', template):
+    with owned('saanru', template):
         pass
     fill_fixture(template)
     validate_seed(template)
-    orders = [('krait','node','python'), ('node','python','krait'), ('python','krait','node')]
+    orders = [('saanru','node','python'), ('node','python','saanru'), ('python','saanru','node')]
     rounds = orders[:1] if args.phase == 'check' else orders
     for ix, names in enumerate(rounds):
         for name in names:
@@ -137,7 +137,7 @@ with tempfile.TemporaryDirectory(prefix='dispatch-k6-') as tmp:
             validate_seed(db)
 if args.phase == 'measure':
     summary['median'] = {}
-    for name in ('krait','node','python'):
+    for name in ('saanru','node','python'):
         rows = [r for r in summary['trials'] if r['stage']=='timed' and r['engine']==name]
         summary['median'][name] = {key: statistics.median([r[key] for r in rows]) for key in ('req_per_s','p95_ms','p99_ms')}
 summary['machine']['load_end'] = os.getloadavg()

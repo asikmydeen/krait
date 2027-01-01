@@ -1,13 +1,13 @@
-# Packages of Krait
+# Packages of Saanru
 
-JSON, CSV, options on the command line, dates and SQLite are packages. In a project (`krait new demo`):
+JSON, CSV, options on the command line, dates and SQLite are packages. In a project (`saanru new demo`):
 
-    krait install json csv args dates sqlite        `krait search` lists all there are
+    saanru install json csv args dates sqlite        `saanru search` lists all there are
 
 Then `mod json;` next to `mod std;`. Each package has a page with all it can do:
-`.krait/packages/json-*/README.md`.
+`.saanru/packages/json-*/README.md`.
 
-```krait
+```saanru
 mod std;
 mod args;
 mod csv;
@@ -56,4 +56,4 @@ fn main() -> Result<(), String> {
   `let n = r.column("n")?;`, `while r.read()? { sum += r.int_at(n)?; }`, `r.at(i)` for text.
 - For unique names use `json::parse_strict(text)`.
 - Large JSON into structs: `json::reader(text)`, `json::writer()`.
-- Your own package: `src/lib.kr`, then `krait publish`. See `docs/PACKAGES.md`.
+- Your own package: `src/lib.snru`, then `saanru publish`. See `docs/PACKAGES.md`.

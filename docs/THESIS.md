@@ -1,4 +1,4 @@
-# Thesis: what "better than Rattle" means for Krait
+# Thesis: what "better than Rattle" means for Saanru
 
 [Rattle](https://github.com/anthropics/rattle) is Anthropic's research-preview
 language: Rust-like and dependently typed, with contracts written in the AnTT
@@ -17,36 +17,36 @@ comparison is against its own claims rather than a caricature:
 - Its strengths are real: end-to-end verification, verified `unsafe`,
   a verified zlib and a verified compiler example.
 
-Krait does not try to out-verify Rattle in v0 - a proof assistant plus a
+Saanru does not try to out-verify Rattle in v0 - a proof assistant plus a
 formal processor model is a multi-year research effort, and claiming it
-would be dishonest. Instead Krait competes on the axes where a language is
+would be dishonest. Instead Saanru competes on the axes where a language is
 adopted in practice, each of which is measurable:
 
-| Axis | Rattle (per its README) | Krait target | How it is measured |
+| Axis | Rattle (per its README) | Saanru target | How it is measured |
 |---|---|---|---|
-| Time to first program | 4-6 h bootstrap | `cargo build --release` (seconds) + `krait run f.kr` | wall clock, recorded below |
-| Compile latency | Bazel + proof checking | < 100 ms check on real programs | `krait check` timing in `benchmarks/bench.py` |
+| Time to first program | 4-6 h bootstrap | `cargo build --release` (seconds) + `saanru run f.snru` | wall clock, recorded below |
+| Compile latency | Bazel + proof checking | < 100 ms check on real programs | `saanru check` timing in `benchmarks/bench.py` |
 | Platform | x86-64 Linux | macOS arm64, Linux x86-64, any C target | runs in CI on both |
-| Contract ergonomics | Contracts in AnTT, a proof assistant | Contracts in Krait itself; compiler reports *proved* vs *runtime-checked* | `krait contracts` output |
+| Contract ergonomics | Contracts in AnTT, a proof assistant | Contracts in Saanru itself; compiler reports *proved* vs *runtime-checked* | `saanru contracts` output |
 | Runtime performance | LLVM-competitive O3 backend | native backend competitive with C -O2 | `benchmarks/results.json` |
 | Incremental adoption | Monorepo, Bazel | single binary, single file, no build system | CLI surface |
 
 ## Honest limits of the comparison
 
-- Rattle's verification guarantees are far stronger than anything Krait has
-  in v0. Krait's checker catches type, ownership and bounds errors and
+- Rattle's verification guarantees are far stronger than anything Saanru has
+  in v0. Saanru's checker catches type, ownership and bounds errors and
   classifies contracts; it does not *prove* programs correct.
 - Rattle cannot be built or benchmarked in this environment (x86-64 Linux +
   Bazel + 32 GiB + hours of bootstrapping), so every Rattle number above is
-  quoted from its README, not measured here. Krait's numbers are measured on
-  this machine and stored with the platform string in `benchmarks/results.json`.
+  quoted from its README, not measured here. The Krait measurements on
+  this machine are stored with the platform string in `benchmarks/results.json`.
 - Comparing a research preview to a young compiler is not a fair fight in
   either direction. The useful question is which properties we can hold
   ourselves to, and keep holding as the language grows.
 
 ## Where the numbers stand now
 
-Measured on this machine (macOS arm64, Apple M5 Max, 6 performance + 12
+Measured before the rename on macOS arm64 (Apple M5 Max, 6 performance + 12
 efficiency cores) by `python3 benchmarks/bench.py --runs 9`, every run
 printing the same result (`benchmarks/results.json`):
 
@@ -61,7 +61,7 @@ sieve            993.4 ms 103.6x       8.8 ms   0.9x       9.2 ms   1.0x       8
 compile latency (krait check benchmarks/sieve.kr): 2.2 ms
 ```
 
-`checked` is what `krait build` gives, `unchecked` adds `--no-check`,
+`checked` is what `saanru build` gives, `unchecked` adds `--no-check`,
 `rewritten` is checked with `--memoize --parallel`, which no longer runs the
 same algorithm, and `c` is the hand-written C program at `cc -O2`.
 
@@ -76,7 +76,7 @@ Measured, then kept or rejected:
   same. The flags are in the CLI (`--opt-level`, `--native`, `--lto`,
   `--cc-flags`) but the default stays portable `-O2`.
 - **Semantic optimization is where the win is.** C compilers cannot reason
-  about Krait's semantics, but Krait's compiler can:
+  about Saanru's semantics, but Saanru's compiler can:
 
   - `--memoize` caches pure, self-recursive functions. Purity is provable
     because the language has no global mutable state: a function that never

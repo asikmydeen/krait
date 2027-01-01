@@ -1,0 +1,178 @@
+//! What is playing, for the system to show, and the media keys of the user.
+//!
+//!     let session = media::open("com.example.player", "Player")?;
+//!     session.take_all();
+//!     session.now_playing(&media::Track::new("So What").with_artist("Miles Davis").with_length(562.0))?;
+//!     session.playing(0.0, 1.0);
+//!     while let Maybe::Yes(command) = session.next() { println(command); }
+//!
+//! On macOS this is Now Playing in the menu bar, and on Linux what `playerctl` and the desktops
+//! read (MPRIS). It plays nothing itself. All times are seconds.
+mod std;
+use std::result::{Maybe, Result};
+use std::task::Port;
+
+extern type Handle { drop: krmedia_close }
+
+extern fn krmedia_open(id: CStr, name: CStr, to: &Port<i64>, why: Ptr, room: i64) -> Handle;
+extern fn krmedia_take(h: &Handle, key: i32, on: bool);
+extern fn krmedia_show(h: &Handle, title: CStr, artist: CStr, album: CStr, length: f64, cover: CStr, size: i64) -> bool;
+extern fn krmedia_play(h: &Handle, position: f64, rate: f64);
+extern fn krmedia_clear(h: &Handle);
+extern fn krmedia_turn(h: &Handle) -> bool;
+
+/// More than a user can press before the program looks. What does not fit is dropped.
+const ROOM: i64 = 64;
+
+/// How often a program without a window on macOS looks for a key, in milliseconds.
+const LOOK: i64 = 50;
+
+/// What the user wants the program to do.
+enum Command {
+    Play,
+    Pause,
+    /// Pause, or go on: what the key on most keyboards and the button on headphones send.
+    Toggle,
+    Stop,
+    Next,
+    Previous,
+    /// Go to this position in the track, in seconds.
+    SeekTo(f64),
+}
+
+/// The same without a position, to say what the program takes.
+enum Key { Play, Pause, Toggle, Stop, Next, Previous, Seek }
+
+fn number(key: Key) -> i32 {
+    match key {
+        Key::Play => 0,
+        Key::Pause => 1,
+        Key::Toggle => 2,
+        Key::Stop => 3,
+        Key::Next => 4,
+        Key::Previous => 5,
+        Key::Seek => 6,
+    }
+}
+
+/// What a number from `Session::port` means.
+fn command(code: i64) -> Command {
+    // A position comes as microseconds, and the others are negative.
+    if code >= 0 { return Command::SeekTo((code as f64) / 1000000.0); }
+    match code {
+        -1 => Command::Play,
+        -2 => Command::Pause,
+        -3 => Command::Toggle,
+        -4 => Command::Stop,
+        -5 => Command::Next,
+        _ => Command::Previous,
+    }
+}
+
+/// What the system shows. Only the title has to be there.
+struct Track {
+    title: String,
+    artist: String,
+    album: String,
+    /// In seconds, or 0 if nobody knows, as for a radio.
+    length: f64,
+    /// The bytes of a JPEG or PNG file, or nothing.
+    cover: String,
+}
+
+impl Track {
+    fn new(title: str) -> Track {
+        Track { title: str_from(title), artist: str_new(), album: str_new(), length: 0.0, cover: str_new() }
+    }
+
+    fn with_artist(self, artist: str) -> Track { Track { title: self.title, artist: str_from(artist), album: self.album, length: self.length, cover: self.cover } }
+
+    fn with_album(self, album: str) -> Track { Track { title: self.title, artist: self.artist, album: str_from(album), length: self.length, cover: self.cover } }
+
+    fn with_length(self, seconds: f64) -> Track { Track { title: self.title, artist: self.artist, album: self.album, length: seconds, cover: self.cover } }
+
+    /// `std::fs::read("cover.jpg")?` gives such bytes.
+    fn with_cover(self, cover: String) -> Track { Track { title: self.title, artist: self.artist, album: self.album, length: self.length, cover: cover } }
+}
+
+/// Whether these are the first bytes of a JPEG or PNG file.
+fn is_picture(data: str) -> bool {
+    if data.len() < 4 { return false; }
+    let (a, b, c, d) = (data.byte(0), data.byte(1), data.byte(2), data.byte(3));
+    a == 0xFF && b == 0xD8 && c == 0xFF || a == 0x89 && b == b'P' && c == b'N' && d == b'G'
+}
+
+/// Whether D-Bus and a `.desktop` file can have this as a name: `com.example.player`.
+fn is_id(id: str) -> bool {
+    if id == "" || id.len() > 200 { return false; }
+    for part in id.split(".") {
+        if part == "" || part.byte(0) >= b'0' && part.byte(0) <= b'9' { return false; }
+        for i in 0..part.len() {
+            let c = part.byte(i);
+            if !(c >= b'a' && c <= b'z' || c >= b'A' && c <= b'Z' || c >= b'0' && c <= b'9' || c == b'_' || c == b'-') { return false; }
+        }
+    }
+    true
+}
+
+/// The place of the program among the players of the system, until this is dropped.
+struct Session { handle: Handle, keys: Port<i64> }
+
+/// Tells the system about this program. `id` is its name for other programs, such as `com.example.player`, and
+/// `name` the one that people read. There can be one session at a time.
+fn open(id: str, name: str) -> Result<Session, String> {
+    if !is_id(id) { return Result::Err(format("`{}` cannot be the id of a program; write one such as `com.example.player`", [str_from(id)])); }
+    let keys: Port<i64> = Port::new(ROOM);
+    let why: Buffer<u8> = buffer_filled(256, 0);
+    let handle = krmedia_open(cstr_from(id), cstr_from(name), &keys, buffer_ptr(why), buffer_len(why));
+    if ptr_is_null(handle as Ptr) { return Result::Err(str_from(ptr_read_str(buffer_ptr(why)))); }
+    Result::Ok(Session { handle: handle, keys: keys })
+}
+
+/// A session that shows nothing and has no commands, for a program that goes on when `open` fails.
+fn nothing() -> Session {
+    let keys: Port<i64> = Port::new(1);
+    keys.close();
+    Session { handle: null_ptr() as Handle, keys: keys }
+}
+
+impl Session {
+    /// Says whether the program does what this key asks for. At first it takes none. The system
+    /// greys out the others, so switch `Key::Next` off for the last track.
+    fn take(&self, key: Key, on: bool) { krmedia_take(&self.handle, number(key), on); }
+
+    fn take_all(&self) { for key in 0..7 { krmedia_take(&self.handle, key as i32, true); } }
+
+    /// Shows another track, from its beginning. It is playing if the last one was. An error is about the cover,
+    /// and then the rest is shown.
+    fn now_playing(&self, track: &Track) -> Result<(), String> {
+        let good = track.cover == "" || is_picture(track.cover);
+        let size = if good { track.cover.len() } else { 0 };
+        let shown = krmedia_show(&self.handle, cstr_from(track.title), cstr_from(track.artist), cstr_from(track.album), track.length, cstr_from(track.cover), size);
+        if !good || !shown { return Result::Err(str_from(if good { "the cover cannot be shown" } else { "the cover is neither a JPEG nor a PNG" })); }
+        Result::Ok(())
+    }
+
+    /// The track plays from `position` on, `rate` times as fast as normal. Say it when that begins, after each seek,
+    /// and when the rate changes. In between the system counts by itself.
+    fn playing(&self, position: f64, rate: f64)
+        requires { rate > 0.0 && rate <= 100.0 }
+    { krmedia_play(&self.handle, position, rate); }
+
+    /// The track stands still at `position`.
+    fn paused(&self, position: f64) { krmedia_play(&self.handle, position, 0.0); }
+
+    /// Nothing is playing any more, and nothing is shown.
+    fn clear(&self) { krmedia_clear(&self.handle); }
+
+    /// The next command, once the user gives one. Other tasks go on meanwhile.
+    fn next(&self) -> Maybe<Command> {
+        // macOS gives keys to the event loop of a program. Without a window nobody else runs it.
+        while !self.keys.is_closed() && self.keys.len() == 0 && krmedia_turn(&self.handle) { sleep_ms(LOOK); }
+        match self.keys.receive() { Maybe::Yes(code) => Maybe::Yes(command(code)), Maybe::No => Maybe::No }
+    }
+
+    /// The commands as numbers, for a window: `inbox.send_later_all(session.port(), |n: i64| -> Msg {
+    /// Msg::Media(media::command(n)) })`.
+    fn port(&self) -> Port<i64> { self.keys.clone() }
+}

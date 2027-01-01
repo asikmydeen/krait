@@ -1,11 +1,11 @@
 # CSV filter
 
-A library in Krait that keeps the rows of a CSV file whose column matches a
+A library in Saanru that keeps the rows of a CSV file whose column matches a
 value. It reads the file in pieces, so a file of any size takes a few
 megabytes, and it is called from Python and C:
 
 ```sh
-krait build csvfilter.kr --lib -o build/csvfilter
+saanru build csvfilter.snru --lib -o build/csvfilter
 python3 filter.py build/csvfilter.py people.csv --column city --equals Oslo
 ```
 
@@ -26,7 +26,7 @@ complete rows of `input`:
 - `test` is 0 for equal, 1 for not equal, 2 for contains, 3 for starts with.
 
 The caller owns all memory; the library allocates none and does no input or
-output (`krait check csvfilter.kr --lib --allow-effects none`). Input and output
+output (`saanru check csvfilter.snru --lib --allow-effects none`). Input and output
 must not overlap.
 
 ## Format

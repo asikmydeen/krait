@@ -1,0 +1,7 @@
+[package]
+name = "levels"
+version = "0.1.0"
+entry = "main.snru"
+
+[link]
+sources = ["interop/levels.c"]

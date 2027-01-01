@@ -182,9 +182,9 @@ impl Waits {
     fn find(program: &Program, checked: &Checked, native: bool) -> Waits {
         let fns = || program.items.iter().filter_map(|item| if let Item::Fn(f) = item { Some(f) } else { None });
         let is = |f: &FnDecl, what: &dyn Fn(&str) -> bool| f.is_extern && f.c_symbol.as_deref().is_some_and(what);
-        let of_tasks = |f: &FnDecl| is(f, &|s| s.starts_with("krait_task_"));
+        let of_tasks = |f: &FnDecl| is(f, &|s| s.starts_with("saanru_task_"));
         let tasks = fns().any(|f| of_tasks(f) || f.name.starts_with(TASK_START)) || program.items.iter().any(|i| matches!(i, Item::Struct(s) if s.name == PORT_END));
-        if !tasks && !fns().any(|f| is(f, &|s| s.starts_with("krait_input_"))) {
+        if !tasks && !fns().any(|f| is(f, &|s| s.starts_with("saanru_input_"))) {
             return Waits::default();
         }
         let mut takes = Takes { checked, types: None, keepers: HashSet::new(), kept: HashSet::new(), inside: false, found: Waits::default() };
@@ -193,7 +193,7 @@ impl Waits {
         if !tasks {
             return waits;
         }
-        let switches = |f: &FnDecl| of_tasks(f) || is(f, &|s| matches!(s, "krait_input_line" | "krait_input_chunk")) || native && f.is_extern;
+        let switches = |f: &FnDecl| of_tasks(f) || is(f, &|s| matches!(s, "saanru_input_line" | "saanru_input_chunk")) || native && f.is_extern;
         let mut finder = Finder {
             checked,
             native,
@@ -1145,32 +1145,32 @@ impl<'a> Walk<'_, '_, 'a> {
     async fn task_fn(&self, decl: &'a FnDecl, args: Vec<Value>, at: Span) -> Result<Value, RuntimeError> {
         let args: Vec<Value> = args.into_iter().map(deref_value).collect();
         Ok(match (decl.c_symbol.as_deref().unwrap_or(&decl.name), args.as_slice()) {
-            ("krait_task_join" | "krait_task_join_for", [Value::Task(t), Value::Int(ms)]) => Value::Bool(self.join(&t.task, *ms).await?),
-            ("krait_task_cancel_input", [Value::Task(t)]) => {
+            ("saanru_task_join" | "saanru_task_join_for", [Value::Task(t), Value::Int(ms)]) => Value::Bool(self.join(&t.task, *ms).await?),
+            ("saanru_task_cancel_input", [Value::Task(t)]) => {
                 self.turns.cancel_input(&t.task);
                 Value::Unit
             }
-            ("krait_task_done", [Value::Task(t)]) => Value::Bool(t.task.done.get()),
+            ("saanru_task_done", [Value::Task(t)]) => Value::Bool(t.task.done.get()),
             // Whoever wants the value of a task that failed fails in the same way.
-            ("krait_task_check", [Value::Task(t)]) => match &*t.task.error.borrow() {
+            ("saanru_task_check", [Value::Task(t)]) => match &*t.task.error.borrow() {
                 Some(e) => return Err(e.clone()),
                 None => Value::Unit,
             },
-            ("krait_task_pause", []) => {
+            ("saanru_task_pause", []) => {
                 self.sleep(0).await?;
                 Value::Unit
             }
-            ("krait_task_line_new", []) => Value::Line(Queue::default()),
-            ("krait_task_line_wait", [Value::Line(line)]) => {
+            ("saanru_task_line_new", []) => Value::Line(Queue::default()),
+            ("saanru_task_line_wait", [Value::Line(line)]) => {
                 self.wait_in(line).await?;
                 Value::Unit
             }
-            ("krait_task_line_call", [Value::Line(line), Value::Bool(all)]) => {
+            ("saanru_task_line_call", [Value::Line(line), Value::Bool(all)]) => {
                 if *all { self.turns.wake_all(line) } else { self.turns.call(line) }
                 Value::Unit
             }
-            ("krait_input_line", [Value::Input(from)]) => self.read(from, Ask::Line).await?,
-            ("krait_input_chunk", [Value::Input(from), Value::Int(most)]) => self.read(from, Ask::Chunk((*most).max(1) as usize)).await?,
+            ("saanru_input_line", [Value::Input(from)]) => self.read(from, Ask::Line).await?,
+            ("saanru_input_chunk", [Value::Input(from), Value::Int(most)]) => self.read(from, Ask::Chunk((*most).max(1) as usize)).await?,
             _ => return self.with(|it| it.call_decl(decl, args, at)),
         })
     }

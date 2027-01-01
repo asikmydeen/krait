@@ -1,21 +1,22 @@
-# Performance: how Krait is fast, and the numbers
+# Performance: how Saanru is fast, and the numbers
 
-Krait is fast in two different places: compiling, and running.
+Saanru is designed for fast compilation and native execution. The timings on this page
+were recorded before the rename with Krait. The commands use the current Saanru spelling.
 
 For measured comparisons with Blood, C++, Node and Python, including the cost of foreign calls and a database-backed web application, see [External validation of Krait 0.2.3](EXTERNAL_VALIDATION.md).
 
 ## 1. Compile speed
 
 - **Single small binary, no build system.** The compiler is a Rust program with
-  no third-party dependencies. `krait check file.kr` runs the whole Krait
+  no third-party dependencies. `saanru check file.snru` runs the whole Saanru
   pipeline in one process. Foreign package installation is a separate CLI command.
 - **Pipeline order**: lex -> parse -> module load and name resolution ->
   `impl` desugaring -> monomorphization -> checking -> (interpreter or C codegen).
   Each stage is a straightforward pass over the AST.
-- **Measured**: `krait check benchmarks/sieve.kr` takes **~2.5 ms** end to end
+- **Measured**: `saanru check benchmarks/sieve.snru` takes **~2.5 ms** end to end
   (process start included), as reported by `benchmarks/bench.py`:
   `compile_check_seconds`.
-- **Watch mode for edit loops**: `krait check --watch file.kr` re-checks on change and
+- **Watch mode for edit loops**: `saanru check --watch file.snru` re-checks on change and
   reports edit-to-diagnostic latency; measured on this machine at **~7.6 ms**
   (dominated by the 20 ms poll interval; the check itself is 0.08-0.2 ms for a
   small file).
@@ -23,16 +24,16 @@ For measured comparisons with Blood, C++, Node and Python, including the cost of
 For comparison, Rattle's published README says bootstrapping its compiler takes
 4-6 hours on 12 cores / 32 GiB and its incremental target is under 100 ms.
 These numbers are not measured against each other here (Rattle only runs on
-x86-64 Linux), but the order of magnitude of Krait's compile step is
+x86-64 Linux), but the order of magnitude of Saanru's compile step is
 milliseconds.
 
 ## 2. Run-time speed
 
 ### The backend
 
-`krait build` emits C11 and hands it to the system C compiler at `-O2` by
-default. That means Krait inherits the C compiler's optimizations (inlining,
-register allocation, vectorization) for free, and the generated C maps Krait
+`saanru build` emits C11 and hands it to the system C compiler at `-O2` by
+default. That means Saanru inherits the C compiler's optimizations (inlining,
+register allocation, vectorization) for free, and the generated C maps Saanru
 values directly to C values:
 
 - integers and floats -> `int64_t`/`uint64_t`/`float`/`double` (no boxing)
@@ -57,13 +58,13 @@ The default build keeps bounds checks, overflow checks and contract checks. The
 range analysis (`src/range.rs`) removes the checks it can prove unnecessary:
 
 - **Bounds-check elimination**: if an index's interval lies inside the array's
-  static length, no bounds check is emitted. `tests/pass/bounds.kr` compiles to
+  static length, no bounds check is emitted. `tests/pass/bounds.snru` compiles to
   zero bounds checks; an unprovable index keeps its check. An index into a `Buffer` or
   a text goes without when it is proved to be below the length. A `requires` helps
   there: it is checked once per call, and no longer in the loop.
 - **Overflow-check elimination**: if an arithmetic operation's result interval is
   exact and bounded, plain C arithmetic is emitted instead of the checked
-  helper. `tests/pass/checked_arith.kr` compiles to zero overflow or bounds
+  helper. `tests/pass/checked_arith.snru` compiles to zero overflow or bounds
   helpers.
 - **Loop invariants** (`while c invariant { P }`) let the analysis prove
   properties about loops, and therefore about contracts on loop results.
@@ -86,18 +87,18 @@ would not be found where it happens.
 
 ### Semantic optimizations a C compiler cannot do
 
-Krait knows its own semantics - no global mutable state, no pointer aliasing,
+Saanru knows its own semantics - no global mutable state, no pointer aliasing,
 functions that do not print are deterministic - so the native build can do
 things a C compiler cannot:
 
 **Purity-driven memoization (`--memoize`)**. A function is memoized when it is
 pure (never prints, reads files or env, calls an impure function), self-recursive,
 takes 1-4 integer/bool parameters, returns an integer/bool, and has no
-contracts. Purity is provable because Krait has no global mutable state. Each
+contracts. Purity is provable because Saanru has no global mutable state. Each
 memoized function gets a 4096-entry direct-mapped cache keyed by all parameters
 (exact key comparison, so collisions recompute, never return a wrong value).
 
-```krait
+```saanru
 fn fib(n: i64) -> i64 {
     if n < 2 {
         return n;
@@ -129,7 +130,7 @@ the analysis proves it independent:
   owning values captured.
 
 Anything the analysis cannot prove runs serially. The thread count is
-`KRAIT_THREADS` or the online CPU count (max 64). Loops with fewer than 64
+`SAANRU_THREADS` or the online CPU count (max 64). Loops with fewer than 64
 iterations run serially.
 
 Measured scaling on a 4096x4096 mandelbrot (512x512 is the benchmark), best of 5:
@@ -149,23 +150,23 @@ than 16x.
 **Contract proving** does not make programs faster by itself, but proved
 clauses are exactly the checks that can be removed.
 
-### `krait run`
+### `saanru run`
 
-`krait run` compiles a program once and then starts the cached binary. Median
+`saanru run` compiles a program once and then starts the cached binary. Median
 wall time on the machine of the table below:
 
 | Program | interpreter | first run | later runs |
 |---|---|---|---|
-| `examples/hello.kr` | 2.3 ms | 87 ms | 3.4 ms |
-| `examples/json.kr` | 6.9 ms | 172 ms | 9.2 ms |
-| `benchmarks/fib.kr` | 2050 ms | 111 ms | 25 ms |
-| `benchmarks/loop_sum.kr` | 1002 ms | 152 ms | 65 ms |
-| `benchmarks/mandelbrot.kr` | 794 ms | 95 ms | 8.2 ms |
-| `benchmarks/sieve.kr` | 945 ms | 99 ms | 10.4 ms |
+| `examples/hello.snru` | 2.3 ms | 87 ms | 3.4 ms |
+| `examples/json.snru` | 6.9 ms | 172 ms | 9.2 ms |
+| `benchmarks/fib.snru` | 2050 ms | 111 ms | 25 ms |
+| `benchmarks/loop_sum.snru` | 1002 ms | 152 ms | 65 ms |
+| `benchmarks/mandelbrot.snru` | 794 ms | 95 ms | 8.2 ms |
+| `benchmarks/sieve.snru` | 945 ms | 99 ms | 10.4 ms |
 
 ### Interpreter speed
 
-The tree-walking interpreter (`krait run --interp`) is the reference semantics, used
+The tree-walking interpreter (`saanru run --interp`) is the reference semantics, used
 for testing and fast iteration. It is roughly 19-153x slower than C: `fib(35)`
 takes about 2.4 s, `loop_sum` about 1.3 s. It has had modest optimization work
 (flat slot-stack environments with borrowed names, no per-call allocation for
@@ -186,7 +187,7 @@ programs: a JSON API with SQLite, a gzip decompressor, and statistics over 50 mi
 ### Methodology
 
 `benchmarks/bench.py` runs each benchmark in equal-algorithm implementations in
-Krait (interpreter, checked native, fast native, optimized native), Python 3 and
+Saanru (interpreter, checked native, fast native, optimized native), Python 3 and
 C:
 
 - every implementation must print **the same result** - a benchmark that
@@ -237,7 +238,7 @@ python3 benchmarks/bench.py --runs 5 --json /tmp/results.json
 python3 benchmarks/bench.py fib sieve
 ```
 
-To add a benchmark, create `benchmarks/<name>.kr`, `<name>.py` and `<name>.c`
+To add a benchmark, create `benchmarks/<name>.snru`, `<name>.py` and `<name>.c`
 that implement the same algorithm and print the same value, add `<name>` to
 `BENCHES` in `benchmarks/bench.py`, and run it.
 Keep the workload long enough that process startup is negligible, and
@@ -266,9 +267,9 @@ rounds of 5,000,000, and of three runs. The runs were up to 1.7 times apart.
 
 - The C backend inherits the C compiler's quality; it is not a novel code
   generator.
-- Optimized results rely on `--memoize --parallel`; plain Krait is at C parity
+- Optimized results rely on `--memoize --parallel`; plain Saanru is at C parity
   (checked) or better only on `fib` with memoization.
 - Rattle's own README claims a verified O3 backend "competitive with LLVM O3".
-That has not been measured against Krait here, because Rattle requires
+That has not been measured against Saanru here, because Rattle requires
 x86-64 Linux and a multi-hour bootstrap to build.
 - The interpreter is not fast; it is the semantics oracle.

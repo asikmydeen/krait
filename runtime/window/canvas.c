@@ -1,8 +1,8 @@
-/* What a program draws in a `canvas`: goes through the numbers that `std/ui/canvas.kr` keeps, and adds shapes to the frame. Boxes, circles and
+/* What a program draws in a `canvas`: goes through the numbers that `std/ui/canvas.snru` keeps, and adds shapes to the frame. Boxes, circles and
    lines are shapes of the GPU. A path, and what is stretched so that it is none of these any more, is drawn once by the system as an icon is,
    as a mask, and that stays as long as frames need it. Nothing here is of one system. */
 
-/* The numbers of the calls, and how many numbers belong to each: as in `canvas.kr`. */
+/* The numbers of the calls, and how many numbers belong to each: as in `canvas.snru`. */
 enum { CV_RECT = 1, CV_ROUND, CV_CIRCLE, CV_LINE, CV_BEGIN, CV_MOVE, CV_LINE_TO, CV_CURVE_TO, CV_CLOSE, CV_FILL, CV_STROKE, CV_TEXT, CV_FONT, CV_ALIGN, CV_ENDS, CV_CLIP, CV_SAVE, CV_RESTORE, CV_TRANSLATE, CV_ROTATE, CV_SCALE, CV_LINEAR, CV_RADIAL, CV_STOP };
 static const uint8_t cv_counts[] = { 0, 5, 6, 4, 6, 2, 2, 2, 6, 0, 1, 2, 4, 2, 1, 1, 5, 0, 0, 2, 1, 2, 6, 5, 3 };
 

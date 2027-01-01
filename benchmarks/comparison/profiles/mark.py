@@ -1,4 +1,4 @@
-"""Profile Krait CommonMark on sixteen copies of the official cmark 0.31.2 spec."""
+"""Profile Saanru CommonMark on sixteen copies of the official cmark 0.31.2 spec."""
 import argparse
 import hashlib
 import json
@@ -33,69 +33,69 @@ def instrument(source):
         after(marker, "#ifdef COUNT_WORK\n" + code + "\n#endif")
 
     after("#include <time.h>", (HERE / "mark_probe.h").read_text())
-    after(" krait_f_main() {", 'snapshot("entry");')
-    before("        if (((int64_t)(krait_f_String_3a__3a_valid_5f_up_5f_to((&v_input)))",
+    after(" saanru_f_main() {", 'snapshot("entry");')
+    before("        if (((int64_t)(saanru_f_String_3a__3a_valid_5f_up_5f_to((&v_input)))",
            'snapshot("read_and_args");')
-    normalize = re.findall(r"^ +krait_string \w+ = krait_f_text_3a__3a_normalize_5f_input", source, re.MULTILINE)
+    normalize = re.findall(r"^ +saanru_string \w+ = saanru_f_text_3a__3a_normalize_5f_input", source, re.MULTILINE)
     if len(normalize) != 1:
         raise ValueError("expected one input normalization")
     before(normalize[0], 'snapshot("validate");')
-    batched = "krait_f_blocks_3a__3a_write(" in source
-    parse = ("        krait_s_blocks_3a__3a_Document v_doc = krait_f_blocks_3a__3a_parse"
-             if batched else "            krait_string __t_7 = krait_f_blocks_3a__3a_render")
+    batched = "saanru_f_blocks_3a__3a_write(" in source
+    parse = ("        saanru_s_blocks_3a__3a_Document v_doc = saanru_f_blocks_3a__3a_parse"
+             if batched else "            saanru_string __t_7 = saanru_f_blocks_3a__3a_render")
     before(parse,
            'snapshot("normalize");')
-    after("        (void)(krait_f_blocks_3a__3a_close_5f_to((&v_doc), INT64_C(1)));",
+    after("        (void)(saanru_f_blocks_3a__3a_close_5f_to((&v_doc), INT64_C(1)));",
           'snapshot("parse_blocks");')
     tree_ready = ("        return v_doc;" if batched else
-                  "        int64_t v_id = ((*krait_at_std_3a__3a_vec_3a__3a_Vec_3c_blocks_3a__3a_Node_3e_(&((v_doc).v_nodes)")
+                  "        int64_t v_id = ((*saanru_at_std_3a__3a_vec_3a__3a_Vec_3c_blocks_3a__3a_Node_3e_(&((v_doc).v_nodes)")
     before(tree_ready, r"""
 snapshot("list_tightness");
 #ifdef COUNT_WORK
 long long content = 0, info = 0, content_cap = 0, info_cap = 0;
 for (int64_t i = 0; i < v_doc.v_nodes.v_len; i++) {
-    krait_s_blocks_3a__3a_Node node = v_doc.v_nodes.v_buf.data[i];
+    saanru_s_blocks_3a__3a_Node node = v_doc.v_nodes.v_buf.data[i];
     content += node.v_content.len;
     info += node.v_info.len;
-    content_cap += krait_string_own(node.v_content.ptr);
-    info_cap += krait_string_own(node.v_info.ptr);
+    content_cap += saanru_string_own(node.v_content.ptr);
+    info_cap += saanru_string_own(node.v_info.ptr);
 }
 fprintf(stderr, "counts lines %lld nodes %lld cap %lld node_size %zu ref_entries %lld "
                 "content_bytes %lld info_bytes %lld unique_content_cap %lld unique_info_cap %lld open_stack_bytes %zu\n",
         (long long)v_line, (long long)v_doc.v_nodes.v_len, (long long)v_doc.v_nodes.v_cap,
-        sizeof(krait_s_blocks_3a__3a_Node), (long long)v_doc.v_refs.v_keys.v_len,
+        sizeof(saanru_s_blocks_3a__3a_Node), (long long)v_doc.v_refs.v_keys.v_len,
         content, info, content_cap, info_cap, (size_t)v_doc.v_open.v_cap * sizeof(*v_doc.v_open.v_buf.data));
 #endif
 """)
     if batched:
-        count("static inline void krait_put(krait_str s) {", "written += s.len;")
-        before("        krait_drop_blocks_3a__3a_Document(&v_tree);", r"""
+        count("static inline void saanru_put(saanru_str s) {", "written += s.len;")
+        before("        saanru_drop_blocks_3a__3a_Document(&v_tree);", r"""
 snapshot("render_and_write");
 #ifdef COUNT_WORK
 fprintf(stderr, "counts inline_calls %lld inline_input_bytes %lld piece_calls %lld output_bytes %lld\n",
         inlines, inline_bytes, pieces, written);
 #endif
 """)
-        after("        krait_drop_blocks_3a__3a_Document(&v_tree);", 'snapshot("doc_drop");\nreport();')
+        after("        saanru_drop_blocks_3a__3a_Document(&v_tree);", 'snapshot("doc_drop");\nreport();')
     else:
-        before("            krait_drop_blocks_3a__3a_Document(&v_doc);", r"""
+        before("            saanru_drop_blocks_3a__3a_Document(&v_doc);", r"""
 snapshot("render_inlines_and_blocks");
 #ifdef COUNT_WORK
 fprintf(stderr, "counts inline_calls %lld inline_input_bytes %lld piece_calls %lld "
                 "output_bytes %lld unique_out_cap %lld\n",
-        inlines, inline_bytes, pieces, (long long)v_out.len, (long long)krait_string_own(v_out.ptr));
+        inlines, inline_bytes, pieces, (long long)v_out.len, (long long)saanru_string_own(v_out.ptr));
 #endif
 """)
-        before("        (void)(((krait_put(((krait_str){ (__t_7).ptr, (__t_7).len })), (krait_unit)0)));",
+        before("        (void)(((saanru_put(((saanru_str){ (__t_7).ptr, (__t_7).len })), (saanru_unit)0)));",
                'snapshot("doc_drop");')
-        before("            krait_drop_String(&__t_7);", 'snapshot("write");\nreport();')
-    count("static inline krait_string krait_string_alloc(int64_t n) {", "allocations[current]++;")
-    count("static char* krait_string_room(char* ptr, int64_t len, int64_t n) {", "growths[current]++;")
-    count("static inline void krait_string_add(krait_string* s, const char* p, int64_t n) {",
+        before("            saanru_drop_String(&__t_7);", 'snapshot("write");\nreport();')
+    count("static inline saanru_string saanru_string_alloc(int64_t n) {", "allocations[current]++;")
+    count("static char* saanru_string_room(char* ptr, int64_t len, int64_t n) {", "growths[current]++;")
+    count("static inline void saanru_string_add(saanru_string* s, const char* p, int64_t n) {",
           "if (n > 0) { adds[current]++; appended[current] += n; }")
-    count("static inline krait_s_inlines_3a__3a_Piece krait_f_inlines_3a__3a_piece(krait_string v_body, krait_string v_alt) {",
+    count("static inline saanru_s_inlines_3a__3a_Piece saanru_f_inlines_3a__3a_piece(saanru_string v_body, saanru_string v_alt) {",
           "pieces++;")
-    count("const krait_s_std_3a__3a_map_3a__3a_Map_3c_String_2c__20_syntax_3a__3a_Target_3e_* v_refs, bool v_raw) {",
+    count("const saanru_s_std_3a__3a_map_3a__3a_Map_3c_String_2c__20_syntax_3a__3a_Target_3e_* v_refs, bool v_raw) {",
           "inlines++; inline_bytes += v_s.len;")
     for index, inserted in sorted(result, reverse=True):
         source = source[:index] + inserted + source[index:]
@@ -113,7 +113,7 @@ def run(exe, fixture, dest, reference):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("krait", "cmark", "spec-text"):
+    for flag in ("saanru", "cmark", "spec-text"):
         parser.add_argument("--" + flag, type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=5)
     args = parser.parse_args()
@@ -121,7 +121,7 @@ def main():
         parser.error("--rounds must be positive")
     if platform.system() not in ("Darwin", "Linux"):
         parser.error("getrusage units are defined here for macOS and Linux")
-    compiler = args.krait.resolve(strict=True)
+    compiler = args.saanru.resolve(strict=True)
     spec = b"\n\n".join([args.spec_text.read_bytes()] * 16)
     if hashlib.sha256(spec).hexdigest() != INPUT:
         raise ValueError("expected cmark 0.31.2 test/spec.txt")
@@ -138,16 +138,16 @@ def main():
         # Use the compiler's bundled std. A local copy can load unrelated modules with native hosts.
         project = tmp / "renderer"
         project.mkdir()
-        for module in (ROOT / "examples/commonmark").glob("*.kr"):
+        for module in (ROOT / "examples/commonmark").glob("*.snru"):
             shutil.copyfile(module, project / module.name)
-        subprocess.run([compiler, "build", project / "main.kr", "-o", control,
+        subprocess.run([compiler, "build", project / "main.snru", "-o", control,
                         "--emit-c", c], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
         if run(control, fixture, dest, reference):
             raise ValueError("unexpected stderr from control binary")
         c.write_text(instrument(c.read_text()))
         print(json.dumps(dict(host=platform.platform(), input_sha256=INPUT, html_sha256=HTML,
                               input_bytes=len(spec), output_bytes=len(reference),
-                              krait=subprocess.check_output([compiler, "version"], text=True).strip(),
+                              saanru=subprocess.check_output([compiler, "version"], text=True).strip(),
                               cc=subprocess.check_output([cc, "--version"], text=True).splitlines()[0])))
         for name, flags, rounds in (("clock", [], args.rounds), ("work", ["-DCOUNT_WORK"], 1)):
             exe = tmp / name

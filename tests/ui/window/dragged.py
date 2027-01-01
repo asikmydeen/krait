@@ -2,7 +2,7 @@
 """Files that a program of GTK drags over a window on Linux: with the pointer of a real desktop, under X11 (Xvfb and openbox) and under
 Wayland (sway without a screen). `drop/events.txt` has the same without either.
 
-usage: python3 -B tests/ui/window/dragged.py [KRAIT] [--only x11|wayland]
+usage: python3 -B tests/ui/window/dragged.py [SAANRU] [--only x11|wayland]
 It needs Xvfb, openbox, xdotool, sway and libgtk-3.so.0, and says which of them is missing.
 """
 import argparse
@@ -34,7 +34,7 @@ class Desk:
 
     def __init__(self, tmp, env):
         self.tmp, self.all = tmp, []
-        self.env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "KRAIT_UI_PLAY")} | env
+        self.env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "SAANRU_UI_PLAY")} | env
 
     def start(self, name, *command):
         log = open(self.tmp / f"{name}.log", "w")
@@ -221,12 +221,12 @@ def one(what, make, program, tmp):
 
 def main():
     ask = argparse.ArgumentParser()
-    ask.add_argument("krait", nargs="?", default="target/release/krait")
+    ask.add_argument("saanru", nargs="?", default="target/release/saanru")
     ask.add_argument("--only")
     args = ask.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         program = os.path.join(folder, "drop")
-        built = subprocess.run([args.krait, "build", HERE / "drop/main.kr", "-o", program], capture_output=True, text=True)
+        built = subprocess.run([args.saanru, "build", HERE / "drop/main.snru", "-o", program], capture_output=True, text=True)
         if built.returncode:
             sys.exit(built.stderr)
         for what, make in (("x11", X11), ("wayland", Wayland)):

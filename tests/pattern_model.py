@@ -4,7 +4,7 @@ patterns for them in `match`, `if let` and `let`, by value and by reference.
 
 - The arm that runs, what its names stand for and which guards are asked must be what the
   model says, in both backends and under the sanitizers.
-- An arm that `krait check` calls unreachable must take none of the values.
+- An arm that `saanru check` calls unreachable must take none of the values.
 - What it calls missing goes in as more arms, which must then be all that is missing, and
   must take the values that no other arm takes.
 
@@ -16,7 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-BIN = Path(__file__).resolve().parent.parent / "target/release/krait"
+BIN = Path(__file__).resolve().parent.parent / "target/release/saanru"
 VALUES = 16
 YES = 'fn yes(k: i64) -> bool { println("ask", k); k % 2 == 0 }\n'
 WORDS = ["", "a", "b", "yes", "ïé"]
@@ -333,7 +333,7 @@ def main():
     first = int(sys.argv[2]) if len(sys.argv) > 2 else 0
     arms = 0
     with tempfile.TemporaryDirectory() as tmp:
-        path, exe = Path(tmp) / "case.kr", Path(tmp) / "case"
+        path, exe = Path(tmp) / "case.snru", Path(tmp) / "case"
         for seed in range(first, first + runs):
             case = Case(seed)
             choices = [Choice(case, f"f{i}") for i in range(5)]

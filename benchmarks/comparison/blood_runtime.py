@@ -1,7 +1,7 @@
 """Build two native reservoir simulations and compare repeated runs.
 
-Run python3 -B benchmarks/comparison/blood_runtime.py --krait /path/to/krait --blood /path/to/blood.
-Requires only the two installed toolchains, a C compiler for Krait and Python 3.
+Run python3 -B benchmarks/comparison/blood_runtime.py --saanru /path/to/saanru --blood /path/to/blood.
+Requires only the two installed toolchains, a C compiler for Saanru and Python 3.
 """
 import argparse
 import json
@@ -58,9 +58,9 @@ def describe(values):
 def benchmark(args, work):
     (work / "package.blood").write_text('Package { name: "reservoir", entry: "reservoir.main" }\n')
     shutil.copyfile(SOURCES / "blood_runtime.blood", work / "main.blood")
-    shutil.copyfile(SOURCES / "blood_runtime.kr", work / "main.kr")
-    programs = {lang: work / ("reservoir-" + lang) for lang in ("krait", "blood")}
-    subprocess.run([args.krait, "build", "main.kr", "--opt-level", "3", "-o", programs["krait"]],
+    shutil.copyfile(SOURCES / "blood_runtime.snru", work / "main.snru")
+    programs = {lang: work / ("reservoir-" + lang) for lang in ("saanru", "blood")}
+    subprocess.run([args.saanru, "build", "main.snru", "--opt-level", "3", "-o", programs["saanru"]],
                    cwd=work, check=True, stdout=subprocess.DEVNULL)
     subprocess.run([args.blood, "build", "--release", "--opt", "3", "-o", programs["blood"],
                     "--db", work / "db"], cwd=work, check=True, stdout=subprocess.DEVNULL)
@@ -88,13 +88,13 @@ def benchmark(args, work):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--krait", type=Path, default=Path("target/release/krait"))
+    ap.add_argument("--saanru", type=Path, default=Path("target/release/saanru"))
     ap.add_argument("--blood", type=Path, required=True)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--steps", type=int, default=30000000)
     ap.add_argument("--rounds", type=int, default=8)
     args = ap.parse_args()
-    args.krait = args.krait.resolve()
+    args.saanru = args.saanru.resolve()
     args.blood = args.blood.resolve()
     if not (0 <= args.seed < 65536 and 0 < args.steps <= 1000000000 and args.rounds > 0):
         ap.error("seed must be 0..65535, steps must be 1..1000000000 and rounds must be positive")

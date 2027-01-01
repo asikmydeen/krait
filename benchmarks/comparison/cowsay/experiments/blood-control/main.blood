@@ -1,6 +1,6 @@
 namespace cowcontrol
 
-// Direct translation of the Krait width-40, single-paragraph benchmark.
+// Direct translation of the Saanru width-40, single-paragraph benchmark.
 fn line_end(text: [u8], start: u64, end: u64) -> u64 {
     if end - start <= 39 { return end }
     let limit = start + 39

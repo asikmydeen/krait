@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drives `krait lsp` over stdio and checks the protocol subset we support."""
+"""Drives `saanru lsp` over stdio and checks the protocol subset we support."""
 
 import io
 import json
@@ -10,7 +10,7 @@ import tempfile
 import sys
 
 BIN = str(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else
-          Path(__file__).resolve().parents[1] / "target/release/krait")
+          Path(__file__).resolve().parents[1] / "target/release/saanru")
 
 
 def frame(obj):
@@ -52,23 +52,23 @@ def check(name, cond, detail=""):
         failures.append("%s: %s" % (name, detail))
 
 
-scratch = tempfile.TemporaryDirectory(prefix="krait-lsp-")
-disk = Path(scratch.name) / "not saved.kr"
+scratch = tempfile.TemporaryDirectory(prefix="saanru-lsp-")
+disk = Path(scratch.name) / "not saved.snru"
 disk.write_text("fn disk_only() {}\n")
 uri = disk.as_uri()
 bad = "fn add(a: i64) -> i64 {\n    return a + true;\n}\n\nfn main() {\n    println(add(1));\n}\n"
 good = "fn add(a: i64) -> i64 {\n    return a + 1;\n}\n\nfn main() {\n    println(add(1));\n}\n"
 
 root = Path(scratch.name)
-outside = tempfile.TemporaryDirectory(prefix="krait-lsp-outside-")
+outside = tempfile.TemporaryDirectory(prefix="saanru-lsp-outside-")
 away = Path(outside.name)
-other = root / "other é %.kr"
+other = root / "other é %.snru"
 other.write_text("fn disk_function() {}\n")
-(away / "external.kr").write_text("fn outside_boundary() {}\n")
+(away / "external.snru").write_text("fn outside_boundary() {}\n")
 if hasattr(os, "symlink") and os.name == "posix":
     (root / "linked").symlink_to(away, target_is_directory=True)
 (root / "target").mkdir()
-(root / "target" / "generated.kr").write_text("fn hidden_generated() {}\n")
+(root / "target" / "generated.snru").write_text("fn hidden_generated() {}\n")
 send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
       "params": {"workspaceFolders": [{"uri": root.as_uri(), "name":"root"}], "rootUri": away.as_uri(),
                  "capabilities": {"workspace":{"workspaceEdit":{"documentChanges":True}}}}})
@@ -82,7 +82,7 @@ check("document capabilities", caps.get("positionEncoding") == "utf-16" and
 send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
 send({"jsonrpc": "2.0", "method": "textDocument/didOpen",
-      "params": {"textDocument": {"uri": uri, "languageId": "krait", "version": 1, "text": bad}}})
+      "params": {"textDocument": {"uri": uri, "languageId": "saanru", "version": 1, "text": bad}}})
 r = recv()
 check("diagnostics on open",
       r and r.get("method") == "textDocument/publishDiagnostics" and len(r["params"]["diagnostics"]) >= 1, r)
@@ -203,20 +203,20 @@ check("source boundaries", names("hidden_generated") == [] and names("outside_bo
 check("invalid query gets protocol error", workspace(None)["error"]["code"] == -32602)
 other.write_text("fn edit_function() {}\n")
 check("changed file refreshed", names("function") == ["edit_function"])
-moved = other.with_name("renamed.kr")
+moved = other.with_name("renamed.snru")
 other.rename(moved)
 check("workspace moves location on rename", workspace("function")["result"][0]["location"]["uri"] == moved.as_uri())
 moved.unlink()
 check("workspace forgets deleted file", names("function") == [])
-unsaved = (root/"draft.kr").as_uri()
+unsaved = (root/"draft.snru").as_uri()
 def open_doc(target, contents):
     send({"jsonrpc":"2.0", "method":"textDocument/didOpen",
-          "params":{"textDocument":{"uri":target,"languageId":"krait","version":1,"text":contents}}})
+          "params":{"textDocument":{"uri":target,"languageId":"saanru","version":1,"text":contents}}})
     recv()
 
 open_doc(unsaved,"fn brand_new() {}")
 open_doc(uri,"fn in_buffer() {}")
-open_doc((away/"draft.kr").as_uri(),"fn outside_buffer() {}")
+open_doc((away/"draft.snru").as_uri(),"fn outside_buffer() {}")
 check("editors override disk and supply new files", names("") == ["brand_new","in_buffer"])
 def folders(added, removed):
     data = lambda paths: [{"uri":p.as_uri(),"name":p.name} for p in paths]
@@ -229,16 +229,16 @@ check("empty workspace folders", names("") == [])
 folders([root], [])
 send({"jsonrpc":"2.0", "method":"textDocument/didClose", "params":{"textDocument":{"uri":uri}}})
 recv()
-(root/"many.kr").write_text("".join(f"fn f_{n:03d}() {{}}\n" for n in reversed(range(220))))
+(root/"many.snru").write_text("".join(f"fn f_{n:03d}() {{}}\n" for n in reversed(range(220))))
 check("deterministic limit", names("f_") == [f"f_{n:03d}" for n in range(200)])
 # The entry and a child both have unsaved changes. A third module exists only in the editor.
 project = root / "order app"
 src = project / "src"
 src.mkdir(parents=True)
-(project / "krait.toml").write_text('[package]\nname = "orders"\n')
-entry = src / "main.kr"
-rates = src / "rates.kr"
-other_rates = src / "other.kr"
+(project / "saanru.toml").write_text('[package]\nname = "orders"\n')
+entry = src / "main.snru"
+rates = src / "rates.snru"
+other_rates = src / "other.snru"
 entry.write_text("fn main() {}\n")
 rates.write_text("fn removed_on_disk() {}\n")
 entry_text = """mod rates;
@@ -307,7 +307,7 @@ for line, needle in [(4, "return |price"), (7, "|amount("), (7, '🥝 |price'), 
     refused = rename_at(entry, entry_text, line, needle, "prepareRename")
     check("unsupported rename refused " + needle, refused.get("result") is None, refused)
 foreign = rename_at(other_rates, other_text, 1, "fn |raw_amount", "prepareRename")
-check("refuse a foreign declaration with a generated Krait body", foreign.get("result") is None, foreign)
+check("refuse a foreign declaration with a generated Saanru body", foreign.get("result") is None, foreign)
 collision = rename_at(rates, rates_text, 1, "fn |price", "rename", "twice")
 check("refuse an existing declaration", "error" in collision, collision)
 invalid = rename_at(rates, rates_text, 1, "fn |price", "rename", "fn")
@@ -353,7 +353,7 @@ def talk(init, messages, cwd=None):
 
 
 def opening(uri, text):
-    return {"method":"textDocument/didOpen", "params":{"textDocument":{"uri":uri, "languageId":"krait", "version":1, "text":text}}}
+    return {"method":"textDocument/didOpen", "params":{"textDocument":{"uri":uri, "languageId":"saanru", "version":1, "text":text}}}
 
 
 def asking(method, uri, line, character, **more):
@@ -367,7 +367,7 @@ def write_files(base, files):
         (base / name).write_text(text)
 
 
-def rename_f(base, files, at="util.kr", new="gg", init=None, buffers=None):
+def rename_f(base, files, at="util.snru", new="gg", init=None, buffers=None):
     """Renames the `f` that `at` starts with. Gives the files that change, or the message."""
     write_files(base, files)
     buffers = {at:files[at], **(buffers or {})}
@@ -388,80 +388,80 @@ def checks(path, *flags):
 UTIL = "fn f(x: i64) -> i64 { return x + 1; }\n"
 MAIN = "mod util;\nfn main() { println(util::f(1)); }\n"
 LIB = "mod util;\nfn api(x: i64) -> i64 { return util::f(x); }\n"
-with tempfile.TemporaryDirectory(prefix="krait-roots-") as d:
+with tempfile.TemporaryDirectory(prefix="saanru-roots-") as d:
     d = Path(d).resolve()
     renamed = lambda files: {n:t.replace("fn f(", "fn gg(").replace("::f(", "::gg(") for n, t in files.items()}
 
     # Without a manifest the document is a root, and so is what loads it.
-    plain = {"main.kr":MAIN, "util.kr":UTIL}
+    plain = {"main.snru":MAIN, "util.snru":UTIL}
     got = rename_f(d / "plain", plain)
     check("rename from inside a module edits what loads it", got == renamed(plain), got)
     write_files(d / "plain", got if isinstance(got, dict) else {})
-    checks(d / "plain" / "main.kr")
+    checks(d / "plain" / "main.snru")
     for name, init in [("null", {"workspaceFolders":None}), ("empty", {"workspaceFolders":[]}),
                        ("empty list and root", {"workspaceFolders":[], "rootUri":(d / "empty list and root").as_uri()})]:
         got = rename_f(d / name, plain, init=init)
         check("rename with folders: " + name, got == renamed(plain), got)
-    got = rename_f(d / "unsaved", {"util.kr":UTIL}, buffers={"main.kr":MAIN})
+    got = rename_f(d / "unsaved", {"util.snru":UTIL}, buffers={"main.snru":MAIN})
     check("an unsaved program is a root", got == renamed(plain), got)
-    # `part.kr` only checks inside the program, which has the module that it names.
-    inside = {"main.kr":"mod part;\nmod util;\nfn main() { println(part::f(1)); }\n",
-              "part.kr":"fn f(x: i64) -> i64 { return util::one(x); }\n", "util.kr":"fn one(x: i64) -> i64 { return x; }\n"}
-    got = rename_f(d / "inside", inside, at="part.kr")
-    check("rename from a module that is no program", got == {n:t for n, t in renamed(inside).items() if n != "util.kr"}, got)
+    # `part.snru` only checks inside the program, which has the module that it names.
+    inside = {"main.snru":"mod part;\nmod util;\nfn main() { println(part::f(1)); }\n",
+              "part.snru":"fn f(x: i64) -> i64 { return util::one(x); }\n", "util.snru":"fn one(x: i64) -> i64 { return x; }\n"}
+    got = rename_f(d / "inside", inside, at="part.snru")
+    check("rename from a module that is no program", got == {n:t for n, t in renamed(inside).items() if n != "util.snru"}, got)
     # The name of a builtin: the compiler has the function as `self::min`.
     builtin = {n:t.replace("f(", "min(") for n, t in plain.items()}
     got = rename_f(d / "builtin", builtin)
     check("rename away from the name of a builtin",
           got == {n:t.replace("fn min(", "fn gg(").replace("::min(", "::gg(") for n, t in builtin.items()}, got)
 
-    # An entry, a library, and a test in a file of its own. `part.kr` is a module of the test,
+    # An entry, a library, and a test in a file of its own. `part.snru` is a module of the test,
     # and in the program of the test the function has a longer path.
-    package = {"krait.toml":'[package]\nname = "p"\n', "src/main.kr":MAIN, "src/lib.kr":LIB, "src/util.kr":UTIL,
-               "src/t.kr":"mod part;\nfn test_f() { assert(part::twice(1) == 3, \"twice\"); }\n",
-               "src/part.kr":"mod util;\nfn twice(x: i64) -> i64 { return util::f(x) + 1; }\n",
-               "target/old.kr":MAIN}
-    got = rename_f(d / "package", package, at="src/util.kr")
-    edited = {n:t for n, t in renamed(package).items() if n in ("src/main.kr", "src/lib.kr", "src/util.kr", "src/part.kr")}
+    package = {"saanru.toml":'[package]\nname = "p"\n', "src/main.snru":MAIN, "src/lib.snru":LIB, "src/util.snru":UTIL,
+               "src/t.snru":"mod part;\nfn test_f() { assert(part::twice(1) == 3, \"twice\"); }\n",
+               "src/part.snru":"mod util;\nfn twice(x: i64) -> i64 { return util::f(x) + 1; }\n",
+               "target/old.snru":MAIN}
+    got = rename_f(d / "package", package, at="src/util.snru")
+    edited = {n:t for n, t in renamed(package).items() if n in ("src/main.snru", "src/lib.snru", "src/util.snru", "src/part.snru")}
     check("rename edits every program of a package", got == edited, got)
     write_files(d / "package", got if isinstance(got, dict) else {})
-    checks(d / "package" / "src/main.kr")
-    checks(d / "package" / "src/lib.kr", "--lib")
-    checks(d / "package" / "src/t.kr", "--lib")
+    checks(d / "package" / "src/main.snru")
+    checks(d / "package" / "src/lib.snru", "--lib")
+    checks(d / "package" / "src/t.snru", "--lib")
 
     # A broken program counts if it has the name.
     for name, text in [("type error", "mod util;\nfn test_f() { let y: bool = util::f(1); }\n"),
                        ("no module", "mod nowhere;\nfn test_f() { util::f(1); }\n"),
                        ("no syntax", "mod util;\nfn test_f() { util::f(1);\n"),
                        ("no tokens", 'mod util;\nfn test_f() { util::f(1); "\n')]:
-        got = rename_f(d / ("broken " + name), {**package, "src/t.kr":text}, at="src/util.kr")
+        got = rename_f(d / ("broken " + name), {**package, "src/t.snru":text}, at="src/util.snru")
         check("refuse for a broken program: " + name,
-              got == "`src/t.kr` also has `f` and does not check; fix it first, or rename by hand", got)
-    got = rename_f(d / "broken elsewhere", {**package, "src/t.kr":"mod util;\nfn test_g() { let y: bool = 1; }\n",
-                                            "src/part.kr":"fn twice() {}\n"}, at="src/util.kr")
+              got == "`src/t.snru` also has `f` and does not check; fix it first, or rename by hand", got)
+    got = rename_f(d / "broken elsewhere", {**package, "src/t.snru":"mod util;\nfn test_g() { let y: bool = 1; }\n",
+                                            "src/part.snru":"fn twice() {}\n"}, at="src/util.snru")
     check("a broken program without the name does not matter",
-          got == {n:t for n, t in edited.items() if n != "src/part.kr"}, got)
-    got = rename_f(d / "broken module", {**package, "src/t.kr":"mod util;\nmod part;\nfn test_g() { let y: bool = 1; }\n",
-                                         "src/part.kr":"fn twice(x: i64) -> i64 { return util::f(x); }\n"}, at="src/util.kr")
-    check("refuse for a module that only a broken program loads", isinstance(got, str) and "`src/part.kr`" in got and "`src/t.kr`" in got, got)
-    got = rename_f(d / "broken library", {**package, "src/lib.kr":"fn api() -> i64 { return true; }\n"}, at="src/util.kr")
+          got == {n:t for n, t in edited.items() if n != "src/part.snru"}, got)
+    got = rename_f(d / "broken module", {**package, "src/t.snru":"mod util;\nmod part;\nfn test_g() { let y: bool = 1; }\n",
+                                         "src/part.snru":"fn twice(x: i64) -> i64 { return util::f(x); }\n"}, at="src/util.snru")
+    check("refuse for a module that only a broken program loads", isinstance(got, str) and "`src/part.snru`" in got and "`src/t.snru`" in got, got)
+    got = rename_f(d / "broken library", {**package, "src/lib.snru":"fn api() -> i64 { return true; }\n"}, at="src/util.snru")
     check("a broken library refuses", isinstance(got, str) and "return" in got, got)
 
     # `gg` is free in the entry and the library, and taken in the test.
-    got = rename_f(d / "capture", {**package, "src/t.kr":"mod util;\nuse util::f;\nfn gg(x: i64) -> i64 { return x; }\nfn test_f() { assert(f(1) == gg(2), \"f\"); }\n"},
-                   at="src/util.kr")
+    got = rename_f(d / "capture", {**package, "src/t.snru":"mod util;\nuse util::f;\nfn gg(x: i64) -> i64 { return x; }\nfn test_f() { assert(f(1) == gg(2), \"f\"); }\n"},
+                   at="src/util.snru")
     check("a conflict in another root refuses", isinstance(got, str) and "does not check" not in got, got)
     # In each program `f` is that of its own first file.
-    shared = {"krait.toml":package["krait.toml"], "src/shared.kr":"fn g() -> i64 { return f(); }\n",
-              "src/main.kr":"fn f() -> i64 { return 1; }\nmod shared;\nfn main() { println(shared::g()); }\n",
-              "src/lib.kr":"fn f() -> i64 { return 2; }\nmod shared;\n"}
-    got = rename_f(d / "shared", shared, at="src/main.kr")
+    shared = {"saanru.toml":package["saanru.toml"], "src/shared.snru":"fn g() -> i64 { return f(); }\n",
+              "src/main.snru":"fn f() -> i64 { return 1; }\nmod shared;\nfn main() { println(shared::g()); }\n",
+              "src/lib.snru":"fn f() -> i64 { return 2; }\nmod shared;\n"}
+    got = rename_f(d / "shared", shared, at="src/main.snru")
     check("refuse a reference with two meanings", isinstance(got, str) and "disagree" in got, got)
 
     # Paths that are not escaped as they should be. The module has to be found.
-    for folder, shape in [("sub", "file://{0}/sub/../sub/main.kr"), ("a#b", "file://{0}/a#b/main.kr"),
-                          ("a?b", "file://{0}/a?b/main.kr"), ("a%x é", "file://{0}/a%x %C3%A9/main.kr"),
-                          ("four", "file:///{0}/four/main.kr")]:
+    for folder, shape in [("sub", "file://{0}/sub/../sub/main.snru"), ("a#b", "file://{0}/a#b/main.snru"),
+                          ("a?b", "file://{0}/a?b/main.snru"), ("a%x é", "file://{0}/a%x %C3%A9/main.snru"),
+                          ("four", "file:///{0}/four/main.snru")]:
         write_files(d / folder, plain)
         odd = shape.format(d)
         answers, published = talk({}, [opening(odd, MAIN), asking("hover", odd, 1, 27)])
@@ -470,8 +470,8 @@ with tempfile.TemporaryDirectory(prefix="krait-roots-") as d:
     # The place of a function is in its own file, with the columns of that file.
     where = d / "definition"
     unicode_util = 'fn first() { println("🥝"); } fn f(x: i64) -> i64 { return x; }\n'
-    write_files(where, {"main.kr":MAIN, "util.kr":unicode_util})
-    main_uri, util_uri = (where / "main.kr").as_uri(), (where / "util.kr").as_uri()
+    write_files(where, {"main.snru":MAIN, "util.snru":unicode_util})
+    main_uri, util_uri = (where / "main.snru").as_uri(), (where / "util.snru").as_uri()
     column = utf16(unicode_util[:unicode_util.index("fn f(")])
     for name, buffers in [("disk", []), ("buffer", [opening(util_uri, unicode_util)])]:
         got = talk({}, [opening(main_uri, MAIN), *buffers, asking("definition", main_uri, 1, 27)])[0][1]["result"]
@@ -487,8 +487,8 @@ with tempfile.TemporaryDirectory(prefix="krait-roots-") as d:
     where = d / "classes"
     view = 'mod std;\nuse std::ui::Ui;\nfn view() -> Ui<i64> { ui { text("é a", class = "p-4 hover:bg-red") } }\nfn main() {}\n'
     sheet = "/* one\n   two */\n.p-4 {\n  padding: 16px;\n  margin: 0;\n}\n.hover\\:bg-red:hover { background: red }\n"
-    write_files(where, {"krait.toml":'[package]\nname = "p"\n[ui]\nstyles = ["src/a.css"]\n', "src/a.css":sheet, "src/main.kr":view})
-    view_uri = (where / "src/main.kr").as_uri()
+    write_files(where, {"saanru.toml":'[package]\nname = "p"\n[ui]\nstyles = ["src/a.css"]\n', "src/a.css":sheet, "src/main.snru":view})
+    view_uri = (where / "src/main.snru").as_uri()
     line = view.splitlines()[2]
     at = {name: utf16(line[:line.index(name)]) for name in ("p-4", "hover:", "é", "class")}
     answers, published = talk({}, [opening(view_uri, view), asking("hover", view_uri, 2, at["p-4"] + 1), {**asking("definition", view_uri, 2, at["p-4"]), "id":2},

@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "krait_rustlib"
+name = "saanru_rustlib"
 version = "0.1.0"

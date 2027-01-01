@@ -1,0 +1,155 @@
+// Filesystem conveniences over the IO builtins.
+
+fn read_lines(path: str) -> std::vec::Vec<String> {
+    return file_read(path).lines();
+}
+
+fn write_lines(path: str, lines: &std::vec::Vec<String>) -> bool {
+    let mut text = lines.join("\n");
+    if len(lines) > 0 {
+        str_push(text, "\n");
+    }
+    return file_write(path, text);
+}
+
+extern fn saanru_dir_entries(path: str) -> String;
+
+/// Sorted entry names, including embedded newlines and non-UTF-8 bytes on Unix.
+fn read_dir(path: str) -> std::result::Result<std::vec::Vec<String>, String> {
+    let packed = saanru_dir_entries(path);
+    if packed.len() == 0 {
+        return std::result::Result::Err(format("cannot read directory {}", [str_from(path)]));
+    }
+    if packed.len() == 1 { return std::result::Result::Ok(std::vec::Vec::new()); }
+    let mut entries = packed.split("\0");
+    entries.pop();
+    std::result::Result::Ok(entries)
+}
+
+extern fn saanru_disk_create_dirs(path: str, is_own: bool) -> String;
+extern fn saanru_disk_rename(from: str, to: str) -> String;
+extern fn saanru_disk_copy(from: str, to: str) -> String;
+extern fn saanru_disk_replace(path: str, bytes: str, is_own: bool) -> String;
+extern fn saanru_disk_modified(path: str) -> i64;
+extern fn saanru_disk_read(path: str) -> String;
+extern fn saanru_disk_why() -> String;
+
+/// Nothing, or what did not work with the reason that the system gives.
+fn outcome(why: String, what: str) -> std::result::Result<(), String> {
+    if why == "" { std::result::Result::Ok(()) } else { std::result::Result::Err(format("cannot {}: {}", [str_from(what), why])) }
+}
+
+/// All of a file that may be missing or not for everybody, where `file_read` would stop the program.
+fn read(path: str) -> std::result::Result<String, String> {
+    let bytes = saanru_disk_read(path);
+    let why = saanru_disk_why();
+    if why == "" { std::result::Result::Ok(bytes) } else { std::result::Result::Err(format("cannot read {}: {}", [str_from(path), why])) }
+}
+
+/// Makes the folder and all around it that are not there. One that is there is fine.
+fn create_dirs(path: str) -> std::result::Result<(), String> {
+    outcome(saanru_disk_create_dirs(path, false), format("make the folder {}", [str_from(path)]))
+}
+
+/// The same, but nobody else can look into the folders that it makes.
+fn create_private_dirs(path: str) -> std::result::Result<(), String> {
+    outcome(saanru_disk_create_dirs(path, true), format("make the folder {}", [str_from(path)]))
+}
+
+/// Gives a file or a folder another name, also in another folder of the same disk. A file with that name is gone then.
+fn rename(from: str, to: str) -> std::result::Result<(), String> {
+    outcome(saanru_disk_rename(from, to), format("rename {} to {}", [str_from(from), str_from(to)]))
+}
+
+/// Copies a file of any size. The other name never has half of it.
+fn copy(from: str, to: str) -> std::result::Result<(), String> {
+    outcome(saanru_disk_copy(from, to), format("copy {} to {}", [str_from(from), str_from(to)]))
+}
+
+/// Writes a file so that it has either all of `bytes` or what was in it before, whatever ends the program or the
+/// computer: into a new file in the same folder, which takes its place once it is on the disk.
+fn replace(path: str, bytes: str) -> std::result::Result<(), String> {
+    outcome(saanru_disk_replace(path, bytes, false), format("write {}", [str_from(path)]))
+}
+
+/// The same for a file that only the user can read.
+fn replace_private(path: str, bytes: str) -> std::result::Result<(), String> {
+    outcome(saanru_disk_replace(path, bytes, true), format("write {}", [str_from(path)]))
+}
+
+/// When a file or folder was changed last, in milliseconds as `clock_ms` counts them, or -1 when it is not there.
+fn modified(path: str) -> i64 { saanru_disk_modified(path) }
+
+// --- what changes in a folder ------------------------------------------------
+
+/// What happened in a folder that a `Watcher` watches, with the path. It begins as `watch` was given it.
+enum Change {
+    /// There is something new by this name: it was made, or got this name, or took the place of what had it.
+    Created(String),
+    /// Whoever wrote the file has closed it.
+    Modified(String),
+    /// Nothing has this name any more. What was in a folder went with it.
+    Removed(String),
+    /// More happened than could be told, somewhere in this folder: read it again.
+    Reread(String),
+    /// Nothing more comes, and why.
+    Ended(String),
+}
+
+extern type Follow { drop: saanru_follow_end }
+
+extern fn saanru_follow_start(path: str, changes: &std::task::Port<String>, lost: &std::task::Port<i64>, why: &std::task::Port<String>) -> Follow;
+extern fn saanru_follow_why(follow: &Follow) -> String;
+extern fn saanru_follow_rest();
+
+/// Has the system tell what changes in a folder and in those inside. It ends with the last use of this.
+struct Watcher {
+    path: String,
+    changes: std::task::Port<String>,
+    /// Has a value when `changes` was full.
+    lost: std::task::Port<i64>,
+    why: std::task::Port<String>,
+    follow: Follow,
+}
+
+/// Tells from now on what changes in the folder `path` and in those inside. For a file, watch the folder that it is in.
+fn watch(path: str) -> std::result::Result<Watcher, String> {
+    let changes: std::task::Port<String> = std::task::Port::new(16384);
+    let lost: std::task::Port<i64> = std::task::Port::new(1);
+    let why: std::task::Port<String> = std::task::Port::new(1);
+    let follow = saanru_follow_start(path, &changes, &lost, &why);
+    let problem = saanru_follow_why(&follow);
+    if problem != "" { return std::result::Result::Err(format("cannot watch {}: {}", [str_from(path), problem])); }
+    std::result::Result::Ok(Watcher { path: str_from(path), changes: changes, lost: lost, why: why, follow: follow })
+}
+
+impl Watcher {
+    /// The next change: `w.next().await`. The same one can come twice.
+    fn next(&self) -> std::task::Task<Change> {
+        let path = self.path.clone();
+        let changes = self.changes.clone();
+        let lost = self.lost.clone();
+        let why = self.why.clone();
+        async {
+            if let std::result::Maybe::Yes(_) = lost.try_receive() {
+                // What waits is older than what the program reads now.
+                for i in 0..changes.len() { changes.try_receive(); }
+                Change::Reread(path)
+            } else {
+                if changes.len() == 0 { saanru_follow_rest(); }
+                match changes.receive() {
+                    std::result::Maybe::Yes(text) => {
+                        let at = text.slice(1, text.len());
+                        match str_byte(text, 0) { b'c' => Change::Created(at), b'm' => Change::Modified(at), b'r' => Change::Removed(at), _ => Change::Reread(at) }
+                    }
+                    std::result::Maybe::No => {
+                        let text = why.receive().unwrap_or(str_from(""));
+                        // For who asks again.
+                        why.send(text.clone());
+                        Change::Ended(text)
+                    }
+                }
+            }
+        }
+    }
+}

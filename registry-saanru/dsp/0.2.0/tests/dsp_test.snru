@@ -1,0 +1,114 @@
+mod std;
+mod dsp;
+use std::vec::Vec;
+
+extern fn log(x: f64) -> f64;
+
+fn near(got: f64, wanted: f64, most: f64, what: str) {
+    assert(abs(got - wanted) <= most, format("{}: got {}, wanted {}", [str_from(what), float_shortest(got), float_shortest(wanted)]));
+}
+
+/// Numbers from -1 to 1 that look random.
+fn noise(n: i64, seed: i64) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    let mut x = seed;
+    for i in 0..n {
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF;
+        out.push((x as f64) / 1073741824.0 - 1.0);
+    }
+    out
+}
+
+fn sine(n: i64, turns: f64, height: f64) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    for i in 0..n { out.push(height * sin(2.0 * dsp::PI * turns * (i as f64) / (n as f64))); }
+    out
+}
+
+/// Every size up to 512 against the sum that defines the transform, and back again.
+fn test_against_the_sum() {
+    let mut size = 1;
+    while size <= 512 {
+        let fft = dsp::Fft::new(size);
+        let re = noise(size, size + 7);
+        let im = noise(size, size + 1000);
+        let mut a = re.slice(0, size);
+        let mut b = im.slice(0, size);
+        fft.forward(&mut a, &mut b);
+        for k in 0..size {
+            let mut x = 0.0;
+            let mut y = 0.0;
+            for n in 0..size {
+                let angle = 0.0 - 2.0 * dsp::PI * ((k * n % size) as f64) / (size as f64);
+                x += re[n] * cos(angle) - im[n] * sin(angle);
+                y += re[n] * sin(angle) + im[n] * cos(angle);
+            }
+            near(a[k], x, 0.0000000001, format("real part {} of {}", [int_to_str(k), int_to_str(size)]));
+            near(b[k], y, 0.0000000001, format("imaginary part {} of {}", [int_to_str(k), int_to_str(size)]));
+        }
+        fft.inverse(&mut a, &mut b);
+        for n in 0..size {
+            near(a[n], re[n], 0.0000000000001, "back again");
+            near(b[n], im[n], 0.0000000000001, "back again");
+        }
+        size *= 2;
+    }
+}
+
+fn test_a_sine_has_its_height() {
+    let spectrum = dsp::Spectrum::new(1024);
+    let loud = spectrum.of(&sine(1024, 100.0, 0.5));
+    assert(loud.len() == 513, "one value for each frequency");
+    near(loud[100], 0.5, 0.000000001, "at its frequency");
+    near(loud[99], 0.25, 0.000000001, "beside it, because of the window");
+    near(loud[103], 0.0, 0.000000001, "elsewhere");
+}
+
+fn test_a_constant_and_the_highest_frequency() {
+    let spectrum = dsp::Spectrum::new(64);
+    near(spectrum.of(&dsp::filled(64, 0.75))[0], 0.75, 0.000000001, "a constant");
+    let mut up_and_down: Vec<f64> = Vec::new();
+    for i in 0..64 { up_and_down.push(if i % 2 == 0 { 1.0 } else { 0.0 - 1.0 }); }
+    near(spectrum.of(&up_and_down)[32], 1.0, 0.000000001, "up and down");
+}
+
+/// The last samples count, and silence comes before too few.
+fn test_more_and_fewer_samples() {
+    let spectrum = dsp::Spectrum::new(256);
+    let mut long = noise(1000, 3);
+    let end = sine(256, 20.0, 1.0);
+    for x in end { long.push(x); }
+    near(spectrum.of(&long)[20], 1.0, 0.000000001, "the end of many samples");
+    near(spectrum.of(&Vec::new())[20], 0.0, 0.0, "no samples");
+    assert(spectrum.of(&sine(100, 8.0, 1.0)).len() == 129, "fewer samples");
+}
+
+fn test_bands() {
+    // 48,000 samples in a second and 4,096 of them: 85.33 turns are 1,000 Hertz.
+    let spectrum = dsp::Spectrum::new(4096);
+    let bars = dsp::bands(&spectrum.of(&sine(4096, 85.3333333, 1.0)), 48000, 24, 40.0, 16000.0);
+    assert(bars.len() == 24, "as many bands as asked for");
+    let mut loudest = 0;
+    for i in 0..24 { if bars[i] > bars[loudest] { loudest = i; } }
+    // Band 12 is from 800 to 1,027 Hertz: 40 * 400^(12 / 24) is 800.
+    assert(loudest == 12, format("band {} is the loudest", [int_to_str(loudest)]));
+    assert(bars[12] > 0.85, "nearly all of the wave is in one band");
+    // Bands that are narrower than one value of the spectrum still have one.
+    let low = dsp::bands(&dsp::filled(65, 0.5), 48000, 40, 30.0, 300.0);
+    for x in low { near(x, 0.5, 0.000000001, "between two values"); }
+    assert(dsp::bands(&dsp::filled(65, 0.5), 48000, 0, 30.0, 300.0).len() == 0, "no bands");
+    // Above half of the rate there is nothing.
+    near(dsp::bands(&dsp::filled(65, 0.5), 8000, 4, 5000.0, 9000.0)[3], 0.0, 0.0, "above all of it");
+}
+
+fn test_logarithms() {
+    for x in [0.000000000000001, 0.001, 0.3, 0.75, 1.0, 1.4999, 1.5, 2.0, 3.7, 1000.0, 12345678901234.5] {
+        let exact = log(x);
+        near(dsp::ln(x), exact, abs(exact) * 0.000000000000001 + 0.000000000000001, "ln");
+    }
+    near(dsp::ln(0.0 + pow(2.0, 0.0 - 1070.0)), log(pow(2.0, 0.0 - 1070.0)), 0.0000000000005, "the smallest numbers");
+    near(dsp::decibels(1.0, -60.0), 0.0, 0.0, "full");
+    near(dsp::decibels(0.1, -60.0), -20.0, 0.00000000000001, "a tenth");
+    near(dsp::decibels(0.0, -60.0), -60.0, 0.0, "silence");
+    near(dsp::decibels(0.0000001, -60.0), -60.0, 0.0, "nearly silence");
+}

@@ -1,4 +1,4 @@
-"""Time a fresh CLI process checking the same dependency graph in Krait and Blood."""
+"""Time a fresh CLI process checking the same dependency graph in Saanru and Blood."""
 import argparse
 import hashlib
 import json
@@ -14,7 +14,7 @@ from time import perf_counter_ns
 def project(directory, language, groups, leaves):
     directory.mkdir()
     blood = language == "blood"
-    suffix = "blood" if blood else "kr"
+    suffix = "blood" if blood else "snru"
     prefix = "namespace study\n" if blood else ""
     fn = "pub fn" if blood else "fn"
     end = "" if blood else ";"
@@ -39,7 +39,7 @@ def project(directory, language, groups, leaves):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for language in ("blood", "krait"):
+    for language in ("blood", "saanru"):
         parser.add_argument("--" + language, required=True, type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--groups", type=int, default=8)
@@ -48,9 +48,9 @@ def main():
     if min(args.rounds, args.groups, args.leaves) < 1:
         parser.error("rounds, groups and leaves must be positive")
 
-    timings = {name: {} for name in ("krait", "blood")}
+    timings = {name: {} for name in ("saanru", "blood")}
     versions = {name: subprocess.check_output([getattr(args, name), flag], text=True).strip()
-                for name, flag in (("krait", "version"), ("blood", "--version"))}
+                for name, flag in (("saanru", "version"), ("blood", "--version"))}
     cpu = platform.processor() or platform.machine()
     if platform.system() == "Darwin":
         cpu = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
@@ -64,7 +64,7 @@ def main():
     for round_index in range(args.rounds):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            languages = ["krait", "blood"] if round_index % 2 == 0 else ["blood", "krait"]
+            languages = ["saanru", "blood"] if round_index % 2 == 0 else ["blood", "saanru"]
             projects = {lang: project(root / lang, lang, args.groups, args.leaves) for lang in languages}
             for step in ("fresh", "unchanged", "unrelated_body", "called_signature_error", "fixed"):
                 for lang in languages:
@@ -79,10 +79,10 @@ def main():
                         assert source.count(old) == 1
                         called.write_text(source.replace(old, new))
                     cmd = ([args.blood, "check", "--db", root / "db"] if lang == "blood"
-                           else [args.krait, "check", "main.kr"])
+                           else [args.saanru, "check", "main.snru"])
                     start = perf_counter_ns()
                     run = subprocess.run(cmd, cwd=body.parent, capture_output=True, text=True, timeout=120,
-                                         env={**os.environ, "KRAIT_CACHE": str(root / "cache")})
+                                         env={**os.environ, "SAANRU_CACHE": str(root / "cache")})
                     elapsed = (perf_counter_ns() - start) / 1_000_000
                     diagnostic = run.stdout + run.stderr
                     expected = 1 if step == "called_signature_error" else 0

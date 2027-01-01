@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-krait = Path(sys.argv[1]).resolve()
+saanru = Path(sys.argv[1]).resolve()
 schema = root / 'examples/schema/quote.toml'
 
 
@@ -19,15 +19,15 @@ def run(*args, status=0, cwd=None):
 
 with tempfile.TemporaryDirectory() as t:
     app = Path(t)
-    (app/'krait.toml').write_text('[package]\nname="consumer"\nversion="0.1.0"\n[dependencies]\njson={path='
-                                 + json.dumps(str(root/'registry/json/0.2.2')) + '}\n')
-    for ext in ('kr', 'py', 'mjs', 'rs'):
+    (app/'saanru.toml').write_text('[package]\nname="consumer"\nversion="0.1.0"\n[dependencies]\njson={path='
+                                 + json.dumps(str(root/'registry-saanru/json/0.3.0')) + '}\n')
+    for ext in ('snru', 'py', 'mjs', 'rs'):
         out = app / f'models.{ext}'
-        run(krait, 'schema', 'generate', schema, '--out', out)
+        run(saanru, 'schema', 'generate', schema, '--out', out)
         first = out.read_bytes()
-        run(krait, 'schema', 'generate', schema, '--out', out)
+        run(saanru, 'schema', 'generate', schema, '--out', out)
         assert first == out.read_bytes()
-    (app/'main.kr').write_text("""mod std; mod models;
+    (app/'main.snru').write_text("""mod std; mod models;
 use std::result::Result;
 fn main() {
     if arg(1) == "QuoteRequest" {
@@ -42,7 +42,7 @@ fn main() {
         }
     }
 }""")
-    run(krait, 'build', app/'main.kr', '-o', app/'native')
+    run(saanru, 'build', app/'main.snru', '-o', app/'native')
     (app/'client.py').write_text("""import models
 import sys
 r, text = sys.argv[1:]
@@ -59,7 +59,7 @@ catch (e) { console.log('ERR', e.message); }
     for source in (root/'tests/schema/rust').iterdir():
         if source.is_file(): shutil.copy2(source, app/source.name)
     run('cargo', 'build', '--locked', '--quiet', cwd=app)
-    clients = [[app/'native'], [krait, 'run', '--interp', app/'main.kr', '--'], [sys.executable, app/'client.py'],
+    clients = [[app/'native'], [saanru, 'run', '--interp', app/'main.snru', '--'], [sys.executable, app/'client.py'],
                ['node', app/'client.mjs'], [app/'target/debug/schema-roundtrip']]
     request = {'sku': 'Møcha ☕ "S"', 'units': 2, 'currency': 'Usd'}
     response = {'accepted': False, 'total_cents': 2147483647, 'currency': 'Eur'}
@@ -88,7 +88,7 @@ catch (e) { console.log('ERR', e.message); }
     candidate = app/'new.toml'
     original = schema.read_text()
     candidate.write_text(original + '\n[records.Other]\nmessage = "text"\n')
-    run(krait, 'schema', 'check', schema, candidate)
+    run(saanru, 'schema', 'check', schema, candidate)
     for candidate_text, mismatch in [
         (original.replace('units = "i32"', 'units = "text"'), 'QuoteRequest.units'),
         (original + '\nstatus = "text"\n', 'QuoteResponse.status'),
@@ -96,12 +96,12 @@ catch (e) { console.log('ERR', e.message); }
         (original.replace('sku = "text"', 'sku = "decimal"'), 'QuoteRequest.sku'),
     ]:
         candidate.write_text(candidate_text)
-        assert mismatch in run(krait, 'schema', 'check', schema, candidate, status=1)
-    out = app/'models.kr'
+        assert mismatch in run(saanru, 'schema', 'check', schema, candidate, status=1)
+    out = app/'models.snru'
     previous = out.read_bytes()
     # `mro` is what every class of Python has, so a dataclass takes it for the default of the field.
     for reserved in ('fn', 'mro'):
         candidate.write_text(original.replace('sku = "text"', reserved + ' = "text"'))
-        assert f'QuoteRequest.{reserved}' in run(krait, 'schema', 'generate', candidate, '--out', out, status=1)
+        assert f'QuoteRequest.{reserved}' in run(saanru, 'schema', 'generate', candidate, '--out', out, status=1)
     assert out.read_bytes() == previous
-print('application schema round trips passed in Krait native, interpreter, Python, Node and Rust')
+print('application schema round trips passed in Saanru native, interpreter, Python, Node and Rust')

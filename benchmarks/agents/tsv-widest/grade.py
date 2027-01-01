@@ -11,7 +11,7 @@ import tempfile
 
 
 HERE = Path(__file__).resolve().parent
-LANGUAGES = ("krait", "blood", "rust")
+LANGUAGES = ("saanru", "blood", "rust")
 DEFAULT_SEED = 18503
 TIE = b"a\nbb\n"
 TAB = b"\tvalue\t"
@@ -50,8 +50,8 @@ def build(language, source, destination, args, env=None):
     if program is None:
         raise SystemExit(f"cannot find {language} compiler {compiler!r}")
     program = str(Path(program).absolute())
-    if language == "krait":
-        command = [program, "build", "main.kr", "-o", destination]
+    if language == "saanru":
+        command = [program, "build", "main.snru", "-o", destination]
     elif language == "rust":
         command = [program, "--edition=2021", "-C", "overflow-checks=yes", "main.rs", "-o", destination]
     else:
@@ -78,9 +78,9 @@ def grade(language, source, args, cases, oracle=expected, interpreter=False):
         binary = work / "program"
         build(language, project, binary, args)
         commands = [[binary]]
-        if interpreter and language == "krait":
-            compiler = Path(shutil.which(args.krait)).absolute()
-            commands.append([compiler, "run", "--interp", "main.kr"])
+        if interpreter and language == "saanru":
+            compiler = Path(shutil.which(args.saanru)).absolute()
+            commands.append([compiler, "run", "--interp", "main.snru"])
         errors = []
         for index, data in enumerate(cases, 1):
             try:
@@ -104,7 +104,7 @@ def stage(language, path, task=HERE):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", choices=(HERE.name, "status-streak"), default=HERE.name)
-    for language, default in zip(LANGUAGES, ("krait", "blood", "rustc")):
+    for language, default in zip(LANGUAGES, ("saanru", "blood", "rustc")):
         parser.add_argument("--" + language, default=default, metavar="COMPILER")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     actions = parser.add_subparsers(dest="action", required=True)

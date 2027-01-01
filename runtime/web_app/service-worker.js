@@ -1,5 +1,6 @@
 // CACHE_VERSION and ASSETS are generated from the files in this build.
-const prefix = 'krait-app:' + self.registration.scope + ':';
+const prefix = 'saanru-app:' + self.registration.scope + ':';
+const previousPrefix = 'krait-app:' + self.registration.scope + ':';
 const cacheName = prefix + CACHE_VERSION;
 const scopePath = new URL(self.registration.scope).pathname;
 const local = name => new URL(name, self.registration.scope).href;
@@ -11,7 +12,10 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     for (const key of await caches.keys()) {
-      if (key.startsWith(prefix) && key !== cacheName) await caches.delete(key);
+      const versionAt = key.lastIndexOf(':') + 1;
+      const owner = key.slice(0, versionAt);
+      if ((owner === prefix || owner === previousPrefix) && key !== cacheName &&
+          /^[0-9a-f]{16}$/.test(key.slice(versionAt))) await caches.delete(key);
     }
     await self.clients.claim();
   })());

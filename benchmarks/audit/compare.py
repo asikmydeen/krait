@@ -33,7 +33,7 @@ def compare(folder):
     for name in ['fib', 'loop_sum', 'sieve', 'mandelbrot', 'bytes']:
         source = HERE if name == 'bytes' else HERE.parent
         commands = {
-            'Krait': [ROOT / 'target/release/krait', 'build', source / (name + '.kr')],
+            'Saanru': [ROOT / 'target/release/saanru', 'build', source / (name + '.snru')],
             'C': ['cc', '-O2', source / (name + '.c')],
             'Rust': ['rustc', '-C', 'opt-level=2', HERE / (name + '.rs')],
         }

@@ -1,4 +1,4 @@
-"""The program of stations.kr the way it is written in Python: a dict, and one core."""
+"""The program of stations.snru the way it is written in Python: a dict, and one core."""
 import sys
 
 

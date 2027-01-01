@@ -3,11 +3,11 @@
 
 use crate::ast::Lang;
 
-/// Whether a function cannot have this name in `lang`, which a program of Krait can give it.
+/// Whether a function cannot have this name in `lang`, which a program of Saanru can give it.
 pub fn is_reserved(lang: Lang, name: &str) -> bool {
     let words = match lang {
         Lang::Python => "False None True and as assert async await break class continue def del elif except finally for from global import in is lambda nonlocal not or pass raise return try while with yield",
-        Lang::Js => "arguments await break case catch class const continue debugger default delete do else enum eval export extends finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw try typeof var void while with yield require exports krait",
+        Lang::Js => "arguments await break case catch class const continue debugger default delete do else enum eval export extends finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw try typeof var void while with yield require exports saanru",
         Lang::Rust => "as async await become box break const continue crate do dyn else enum extern false final fn for if impl in let loop macro match mod move mut override priv pub ref return self Self static struct super trait true try type typeof unsafe unsized use virtual where while yield",
     };
     words.split(' ').any(|w| w == name)

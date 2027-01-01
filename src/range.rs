@@ -2932,7 +2932,7 @@ let mut coeffs3 = std::collections::BTreeMap::new();
 // ---------------------------------------------------------------------------
 // Optional SMT fallback (QF_LIA + NIA via SMT-LIB2)
 //
-// Enabled when KRAIT_SMT names a solver executable, or when `z3` (or `cvc5`)
+// Enabled when SAANRU_SMT names a solver executable, or when `z3` (or `cvc5`)
 // is found on PATH.
 // The goal is negated and the assumptions are asserted; `unsat`
 // means the goal holds.
@@ -2991,7 +2991,7 @@ pub fn reset_solver() {
 impl Solver {
     fn command(&self) -> Option<&Executable> {
         self.command.get_or_init(|| {
-            if let Ok(path) = std::env::var("KRAIT_SMT") {
+            if let Ok(path) = std::env::var("SAANRU_SMT") {
                 let path = path.trim().to_string();
                 if !path.is_empty() {
                     return Some(Executable::new(path));

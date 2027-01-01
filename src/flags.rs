@@ -53,7 +53,7 @@ const COMMANDS: &[Command] = &[
     },
     Command { name: "fmt", flags: &["--write"], values: &[], files: 1 },
     Command { name: "doc", flags: &[], values: &[("--out", "<dir>")], files: 1 },
-    Command { name: "bind", flags: &[], values: &[("--only", "<a,b>"), ("--out", "<file.kr>"), CC_FLAGS], files: 1 },
+    Command { name: "bind", flags: &[], values: &[("--only", "<a,b>"), ("--out", "<file.snru>"), CC_FLAGS], files: 1 },
     Command { name: "new", flags: &["--ui"], values: &[], files: 1 },
     Command { name: "install", flags: &["--offline", "--no-default-features"], values: &[("--features", "<a,b>")], files: MANY },
     Command { name: "remove", flags: &["--offline"], values: &[], files: MANY },
@@ -119,7 +119,7 @@ fn is_flag(a: &str) -> bool {
     a.len() > 1 && a.starts_with('-') && !a[1..].starts_with(|c: char| c.is_ascii_digit() || c == '.')
 }
 
-/// An argument for `krait` itself, which has to be text.
+/// An argument for `saanru` itself, which has to be text.
 pub fn text(a: &OsStr) -> Result<&str, String> {
     a.to_str().ok_or_else(|| format!("`{}` is not UTF-8", a.to_string_lossy()))
 }
@@ -129,7 +129,7 @@ pub fn texts(args: &[OsString]) -> Result<Vec<String>, String> {
     args.iter().map(|a| text(a).map(str::to_string)).collect()
 }
 
-/// What comes before `--`: only that is for `krait` itself.
+/// What comes before `--`: only that is for `saanru` itself.
 pub fn own(args: &[OsString]) -> &[OsString] {
     &args[..args.iter().position(|a| a == "--").unwrap_or(args.len())]
 }
@@ -186,8 +186,8 @@ pub fn read<A: AsRef<OsStr>>(name: &str, args: &[A]) -> Result<Line, String> {
     }
     if let Some(more) = line.files.get(takes.files) {
         return Err(match takes.files {
-            0 => format!("`krait {}` takes no arguments, but was given `{}`; leave it out", name, more),
-            _ => format!("`krait {}` takes one file, and `{}` is another; run it once for each", name, more),
+            0 => format!("`saanru {}` takes no arguments, but was given `{}`; leave it out", name, more),
+            _ => format!("`saanru {}` takes one file, and `{}` is another; run it once for each", name, more),
         });
     }
     Ok(line)
@@ -199,7 +199,7 @@ fn unknown(takes: &Command, flag: &str) -> String {
     let others: Vec<String> = COMMANDS
         .iter()
         .filter(|c| c.flags.contains(&flag) || c.values.iter().any(|(f, _)| *f == flag))
-        .map(|c| format!("`krait {}`", c.name))
+        .map(|c| format!("`saanru {}`", c.name))
         .collect();
     let with_value = flag.split_once('=').filter(|(f, _)| takes.values.iter().any(|(k, _)| k == f));
     let level = flag.strip_prefix("-O").filter(|_| own().any(|f| f == "--opt-level"));
@@ -212,16 +212,16 @@ fn unknown(takes: &Command, flag: &str) -> String {
     } else if let Some(o) = own().find(|o| matches!((flag, *o), ("--output" | "--out", "-o") | ("--output" | "-o", "--out"))) {
         format!("did you mean `{}`?", o)
     } else if own().next().is_none() {
-        format!("`krait {}` takes none", takes.name)
+        format!("`saanru {}` takes none", takes.name)
     } else if let Some((last, more)) = others.split_last() {
         let list = if more.is_empty() { format!("{} does", last) } else { format!("{} and {} do", more.join(", "), last) };
-        format!("`krait {}` does not have it, {}", takes.name, list)
+        format!("`saanru {}` does not have it, {}", takes.name, list)
     } else if let Some(c) = closest(flag, own()).first() {
         format!("did you mean `{}`?", c)
     } else if takes.files == PROGRAM {
-        return format!("unknown flag `{}`; arguments for the program go after `--`, as in `krait {} f.kr -- {}`", flag, takes.name, flag);
+        return format!("unknown flag `{}`; arguments for the program go after `--`, as in `saanru {} f.snru -- {}`", flag, takes.name, flag);
     } else {
-        format!("`krait {}` takes {}", takes.name, own().collect::<Vec<_>>().join(", "))
+        format!("`saanru {}` takes {}", takes.name, own().collect::<Vec<_>>().join(", "))
     };
     let end = match (takes.files == PROGRAM, fix.ends_with('?')) {
         (false, _) => "",

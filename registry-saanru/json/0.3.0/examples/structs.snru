@@ -1,0 +1,46 @@
+// Reads items into structs, and writes the expensive ones.
+mod std;
+mod json;
+use json::Reader;
+use std::result::{Maybe, Result};
+
+struct Item { name: String, price: i64, note: Maybe<String> }
+
+fn read_item(r: &mut Reader) -> Result<Item, String> {
+    let mut item = Item { name: str_new(), price: 0, note: Maybe::No };
+    r.object()?;
+    while r.more()? {
+        match r.name()? {
+            "name" => { item.name = r.text()?; }
+            "price" => { item.price = r.int()?; }
+            "note" => { if !r.null() { item.note = Maybe::Yes(r.text()?); } }
+            _ => { r.skip()?; }
+        }
+    }
+    Result::Ok(item)
+}
+
+fn main() -> Result<(), String> {
+    let text = "[{\"name\": \"Tea\", \"price\": 1250, \"note\": null}, {\"name\": \"Milk\", \"price\": 199, \"sizes\": [1, 2]}]";
+    let mut r = json::reader(str_from(text));    // or `file_read("items.json")`
+    let mut w = json::writer();
+    r.list()?;
+    w.list();
+    while r.more()? {
+        let item = read_item(&mut r)?;
+        if item.price < 1000 { continue; }
+        w.object();
+        w.name("name");
+        w.text(item.name);
+        w.name("price");
+        w.int(item.price);
+        w.end_object();
+    }
+    r.end()?;
+    w.end_list();
+    println(w.done());
+
+    let mut wrong = json::reader(str_from("{\"price\": \"12\"}"));
+    read_item(&mut wrong)?;
+    Result::Ok(())
+}

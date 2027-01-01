@@ -1,14 +1,14 @@
-#ifndef KR_FORK_H
-#define KR_FORK_H
+#ifndef SAANRU_CPU_FORK_H
+#define SAANRU_CPU_FORK_H
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef struct kr_scope kr_scope;
-typedef void (*kr_task)(kr_scope *, void *);
-int kr_fork_join(uint32_t workers, kr_task root, void *ctx);
-void kr_fork(kr_scope *scope, kr_task left, void *a, kr_task right, void *b);
-void kr_settle(void);
+typedef struct saanru_cpu_scope saanru_cpu_scope;
+typedef void (*saanru_cpu_task)(saanru_cpu_scope *, void *);
+int saanru_cpu_fork_join(uint32_t workers, saanru_cpu_task root, void *ctx);
+void saanru_cpu_fork(saanru_cpu_scope *scope, saanru_cpu_task left, void *a, saanru_cpu_task right, void *b);
+void saanru_cpu_settle(void);
 #ifdef __cplusplus
 }
 #endif

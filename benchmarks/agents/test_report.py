@@ -27,28 +27,28 @@ def report(*rounds):
 
 class ReportTest(unittest.TestCase):
     def test_only_matched_runs_contribute_to_comparisons(self):
-        result = report([run('krait', 1, 'wrong output', 3), run('rust', 1),
-                         run('krait', 2), run('rust', 2), run('rust', 3)],
-                        [run('krait', 3), run('krait', 1)])
+        result = report([run('saanru', 1, 'wrong output', 3), run('rust', 1),
+                         run('saanru', 2), run('rust', 2), run('rust', 3)],
+                        [run('saanru', 3), run('saanru', 1)])
         self.assertEqual(result.returncode, 0, result.stderr)
         matched, all_runs = result.stdout.split('All recorded runs')
         self.assertIn('2 pairs. Unmatched runs: 3.', matched)
-        self.assertIn('| m | krait | 1/2 | 2.000 | 4.000 | 10 | — |', matched)
+        self.assertIn('| m | saanru | 1/2 | 2.000 | 4.000 | 10 | — |', matched)
         self.assertIn('| m | rust | 2/2 | 1.000 | 1.000 |', matched)
         self.assertIn('-50 points', matched)
-        self.assertIn('| m | krait | 3/4 |', all_runs)
+        self.assertIn('| m | saanru | 3/4 |', all_runs)
 
     def test_zero_passes_and_rounds_without_controls(self):
-        result = report([run('krait', 1, 'too slow')], [run('rust', 1)])
+        result = report([run('saanru', 1, 'too slow')], [run('rust', 1)])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('0 pairs. Unmatched runs: 2.', result.stdout)
-        self.assertIn('| m | krait | 0/1 | 1.000 | — |', result.stdout)
+        self.assertIn('| m | saanru | 0/1 | 1.000 | — |', result.stdout)
         self.assertNotIn('points', result.stdout)
 
     def test_duplicate_attempt_is_ambiguous(self):
-        result = report([run('krait', 1), run('krait', 1)])
+        result = report([run('saanru', 1), run('saanru', 1)])
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('duplicate krait run', result.stderr)
+        self.assertIn('duplicate saanru run', result.stderr)
 
 
 if __name__ == '__main__':

@@ -8,7 +8,7 @@ import sys
 from fractions import Fraction
 
 STEPS = ('fresh', 'unchanged', 'unrelated_body', 'called_signature_error', 'fixed')
-LANGUAGES = ('krait', 'blood')
+LANGUAGES = ('saanru', 'blood')
 
 
 def keys(obj, expected, label):
@@ -62,11 +62,11 @@ def read(path):
 
 
 def measured(report, step, mode):
-    krait = [Fraction(str(ms)) for ms in report['samples_ms']['krait'][step]]
+    saanru = [Fraction(str(ms)) for ms in report['samples_ms']['saanru'][step]]
     if mode == 'raw':
-        return median(krait)
+        return median(saanru)
     blood = [Fraction(str(ms)) for ms in report['samples_ms']['blood'][step]]
-    return median(k / b for k, b in zip(krait, blood))
+    return median(k / b for k, b in zip(saanru, blood))
 
 
 def percentage(text):

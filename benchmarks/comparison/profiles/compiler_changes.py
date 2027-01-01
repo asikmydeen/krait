@@ -1,4 +1,4 @@
-"""Compare Krait compilers on the Blood dependency graph and bounded type-checker growth cases."""
+"""Compare Saanru compilers on the Blood dependency graph and bounded type-checker growth cases."""
 import argparse
 import hashlib
 import json
@@ -20,7 +20,7 @@ def ordinary(root, bins, rounds):
     for n in range(rounds):
         directory = root / str(n)
         directory.mkdir()
-        body, called = project(directory / "graph", "krait", 32, 64)
+        body, called = project(directory / "graph", "saanru", 32, 64)
         for step in STEPS:
             if step == "unrelated_body":
                 replace(body, "x + 1", "x + 2")
@@ -30,10 +30,10 @@ def ordinary(root, bins, rounds):
                 replace(called, BAD, GOOD)
             outputs = []
             for name in list(bins)[::1 if n % 2 == 0 else -1]:
-                env = {**os.environ, "KRAIT_CACHE": str(directory / name)}
+                env = {**os.environ, "SAANRU_CACHE": str(directory / name)}
                 with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
                     start = perf_counter_ns()
-                    with subprocess.Popen([bins[name], "check", "main.kr", "--json"], cwd=body.parent,
+                    with subprocess.Popen([bins[name], "check", "main.snru", "--json"], cwd=body.parent,
                                           env=env, stdout=out, stderr=err) as child:
                         _, status, usage = os.wait4(child.pid, 0)
                         child.returncode = os.waitstatus_to_exitcode(status)
@@ -79,7 +79,7 @@ def tuple_source(depth):
 
 def stages(compiler, src, cache):
     # wait4 returns RSS for this child only. Pipe output into files so a large diagnostic cannot block.
-    env = {**os.environ, "KRAIT_CACHE": str(cache)}
+    env = {**os.environ, "SAANRU_CACHE": str(cache)}
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         with subprocess.Popen([compiler, "check", src.name, "--json", "--timings"], cwd=src.parent,
                               env=env, stdout=out, stderr=err) as child:
@@ -96,7 +96,7 @@ def stages(compiler, src, cache):
 
 def evidence(root, bins):
     root.mkdir()
-    src = root / "contract.kr"
+    src = root / "contract.snru"
     src.write_text("fn id(x: i64) -> i64 ensures { result == x } { x }\n"
                    "fn next(x: i64) -> i64 ensures { result > x } { x }\nfn main() {}\n")
     rows = []
@@ -108,7 +108,7 @@ def evidence(root, bins):
         outputs = []
         for name, compiler in bins.items():
             def run(flags):
-                return subprocess.run([compiler, *flags], cwd=root, env={**os.environ, "KRAIT_CACHE": str(root / name)},
+                return subprocess.run([compiler, *flags], cwd=root, env={**os.environ, "SAANRU_CACHE": str(root / name)},
                                       capture_output=True, timeout=60, check=True).stdout
             first = run(["check", src.name, "--json"])
             assert run(["check", src.name, "--json"]) == first
@@ -124,7 +124,7 @@ def evidence(root, bins):
 
 def growth(root, bins):
     root.mkdir()
-    src = root / "growth.kr"
+    src = root / "growth.snru"
     rows = []
     for local in (False, True):
         for size in (64, 128, 256, 512, 1024):

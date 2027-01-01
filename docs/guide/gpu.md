@@ -1,6 +1,6 @@
 # Recursion on the Apple GPU
 
-```krait
+```saanru
 enum Tree { Leaf(u64), Branch(Tree, Tree) }
 
 fn build(depth: u32, x: u64) -> Tree {
@@ -18,8 +18,8 @@ fn trees(depth: u32) -> u64 { let t = build(depth, 1); sum(&t) }
 fn main() { println(trees(20)); }
 ```
 
-    krait build f.kr --gpu trees -o f        name the functions that `main` calls
-    KRAIT_GPU_REPORT=1 ./f                   says on stderr where each call ran
+    saanru build f.snru --gpu trees -o f        name the functions that `main` calls
+    SAANRU_GPU_REPORT=1 ./f                   says on stderr where each call ran
 
 They stay ordinary functions with the same results and the same errors: a call that fails
 on the GPU, or does not fit, runs again on the CPU. On Linux it always does.
@@ -36,8 +36,8 @@ can also take a `&Buffer<u32>` or a `&Vec<u32>` that nothing changes.
 
 It pays for many independent calls with a lot of work in all: `f(n - 1) + f(n - 2)`, a tree,
 or `total = total + f(i)` in a loop. A chain of calls is faster on the CPU. Try also
-`krait build --parallel`, which uses the CPU's cores and needs no names. Compare whole runs,
+`saanru build --parallel`, which uses the CPU's cores and needs no names. Compare whole runs,
 and check that the output is the same.
 
-`KRAIT_GPU=off` uses the CPU, `KRAIT_GPU=host` runs the GPU's code there, for tests.
-For one function over an array of numbers see `krait guide compute`.
+`SAANRU_GPU=off` uses the CPU, `SAANRU_GPU=host` runs the GPU's code there, for tests.
+For one function over an array of numbers see `saanru guide compute`.

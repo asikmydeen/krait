@@ -1,0 +1,11 @@
+[package]
+name = "notebook"
+version = "0.1.0"
+entry = "src/main.snru"
+
+[app]
+id = "com.example.notebook"
+category = "productivity"
+
+[ui]
+styles = ["src/app.css"]

@@ -3,7 +3,7 @@
 //! A pure function that calls itself several times, also by way of others, where
 //! no call needs the result of another, gets a second version whose calls are
 //! tasks. What one task writes no other touches, so only the order of errors
-//! could tell the two apart, and `kr_settle` keeps that order. See runtime/cpu/recurse.c for when
+//! could tell the two apart, and `saanru_cpu_settle` keeps that order. See runtime/cpu/recurse.c for when
 //! a task goes to another thread.
 
 use super::*;
@@ -14,9 +14,9 @@ const SPLIT: (u32, u32) = (14, 48);
 
 /// Text the generated program needs once, before the types.
 pub(super) fn runtime() -> String {
-    let mut code = String::from("#define KR_WORKER_STACK KRAIT_THREAD_STACK\n#define KR_WORKER_START() KRAIT_THREAD_GUARD()\n");
+    let mut code = String::from("#define SAANRU_CPU_WORKER_STACK SAANRU_THREAD_STACK\n#define SAANRU_CPU_WORKER_START() SAANRU_THREAD_GUARD()\n");
     code.push_str(&crate::split::runtime());
-    let _ = writeln!(code, "#define KRAIT_SPLIT {}", SPLIT.0);
+    let _ = writeln!(code, "#define SAANRU_SPLIT {}", SPLIT.0);
     code.push_str(include_str!("../runtime/cpu/recurse.c"));
     code.push('\n');
     code
@@ -342,7 +342,7 @@ impl<'a> CGen<'a> {
             let ct = self.reg.ctype(&ty);
             let name = self.task_name();
             // Local task numbers restart in each function. Workers and their argument types have file scope.
-            let job = format!("krait_job{}_{}", name, mangle(&self.cur_fn));
+            let job = format!("saanru_job{}_{}", name, mangle(&self.cur_fn));
             let mut w = String::from("typedef struct {");
             for (n, t, _) in &vars {
                 let _ = write!(w, " {t} v_{n};");
@@ -351,7 +351,7 @@ impl<'a> CGen<'a> {
             let owner = self.owner(&ty)?;
             let kept = if owner.is_empty() { "" } else { "*" };
             let _ = writeln!(w, " {ct} {kept}result; }} {job}_t;");
-            let _ = writeln!(w, "static void {job}(kr_scope* krait_s, int krait_d, void* arg) {{\n    {job}_t* t = ({job}_t*)arg;\n    (void)krait_s; (void)krait_d;");
+            let _ = writeln!(w, "static void {job}(saanru_cpu_scope* saanru_s, int saanru_d, void* arg) {{\n    {job}_t* t = ({job}_t*)arg;\n    (void)saanru_s; (void)saanru_d;");
             for (n, t, _) in &vars {
                 let _ = writeln!(w, "    {t} v_{n} = t->v_{n};");
             }
@@ -374,7 +374,7 @@ impl<'a> CGen<'a> {
         let args: Vec<String> = names.iter().map(|(n, _)| format!("&a{n}")).collect();
         let _ = writeln!(
             out,
-            "        krait_fork(krait_s, krait_d + {}, {}, (const krait_job[]){{ {} }}, (void* const[]){{ {} }});",
+            "        saanru_fork(saanru_s, saanru_d + {}, {}, (const saanru_job[]){{ {} }}, (void* const[]){{ {} }});",
             self.levels,
             jobs.len(),
             jobs.join(", "),
@@ -400,8 +400,8 @@ impl<'a> CGen<'a> {
         // A call beside others counts as a split, or there would be no end of tasks.
         let scope = match (self.forking && related, self.alone) {
             (false, _) => "NULL, 0",
-            (_, true) => "krait_s, krait_d",
-            (_, false) => return format!("{}_par(krait_s, krait_d + {}, ", self.fn_c(name), self.levels),
+            (_, true) => "saanru_s, saanru_d",
+            (_, false) => return format!("{}_par(saanru_s, saanru_d + {}, ", self.fn_c(name), self.levels),
         };
         format!("{}_par({}, ", self.fn_c(name), scope)
     }
@@ -418,7 +418,7 @@ impl<'a> CGen<'a> {
     pub(super) fn fork_guard(&mut self, f: &FnDecl) -> String {
         let args: Vec<String> = f.params.iter().map(|(n, t)| self.handed(t, &format!("v_{n}"))).collect();
         format!(
-            "    if (krait_d >= (krait_s ? {} : {}) || (!krait_s && kr_pool_inside)) return {}({});\n",
+            "    if (saanru_d >= (saanru_s ? {} : {}) || (!saanru_s && saanru_cpu_pool_inside)) return {}({});\n",
             SPLIT.0,
             SPLIT.1,
             self.fn_c(&f.name),

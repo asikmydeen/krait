@@ -67,7 +67,7 @@ termination, compiler lowering or runtime check removal.
 
 Run `python3 -B formal/i64_add.py` with the same Z3 installation. The rule
 covers two already evaluated signed 64-bit operands in an ordinary scalar
-addition. Krait returns their mathematical sum when it fits in
+addition. Saanru returns their mathematical sum when it fits in
 `[-2^63, 2^63 - 1]` and reports integer overflow otherwise. The modeled C
 expression casts each operand to `int64_t` and adds them. Each cast preserves
 the operand. Signed addition in C requires its result to be representable.
@@ -81,7 +81,7 @@ round trip through 64 bits detects exactly the values requiring an overflow
 error. Four negative controls find counterexamples when either endpoint
 condition is dropped, the left operand is narrowed, or the operator is changed.
 
-`python3 -B tests/lowering_test.py target/release/krait` compiles the fixture
+`python3 -B tests/lowering_test.py target/release/saanru` compiles the fixture
 and checks its emitted operator, both casts, operand identities, certificate
 and retained helper for an unrestricted add. The interpreter and generated
 binary must return the signed endpoints and report the same errors one past
@@ -89,4 +89,4 @@ either endpoint. This correspondence test exercises the actual compiler on
 the fixture. The theorem assumes valid operand intervals and already evaluated
 operands. Interval discovery, evaluation order, parallel reductions, other
 operations and machine-code generation are outside its scope.
-[Model](../formal/i64_add.py) · [Source fixture](../formal/i64_add.kr)
+[Model](../formal/i64_add.py) · [Source fixture](../formal/i64_add.snru)

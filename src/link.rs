@@ -1,4 +1,4 @@
-//! `[link]` of `krait.toml`: what a program is linked with besides its own C. This says what may
+//! `[link]` of `saanru.toml`: what a program is linked with besides its own C. This says what may
 //! stand there, what all packages of a program come to on one system, and how flags for the C
 //! compiler are taken apart. `objects.rs` compiles the sources, and `cache.rs` keeps the program.
 
@@ -186,12 +186,12 @@ fn is_opaque(flag: &str) -> bool {
         || ["@", "-M", "-save-temps", "-fprofile", "-ftime-", "-o", "-x"].iter().any(|start| flag.starts_with(start))
 }
 
-/// Whether these flags can stand in a `krait.toml`.
+/// Whether these flags can stand in a `saanru.toml`.
 fn allowed(flags: &[String]) -> Result<(), String> {
     for word in words(flags) {
         match word {
             Word::File(f) if ends_in(f, &SOURCES) => return Err(format!("`{f}` is a source file; write it under `sources`")),
-            Word::Flag(f) | Word::With(f, _) | Word::File(f) if is_opaque(f) => return Err(format!("`{f}` cannot stand in `flags`: Krait says what is compiled, and where it goes")),
+            Word::Flag(f) | Word::With(f, _) | Word::File(f) if is_opaque(f) => return Err(format!("`{f}` cannot stand in `flags`: Saanru says what is compiled, and where it goes")),
             Word::Flag(f) => {
                 if let Some((first, rest)) = f.split_once(char::is_whitespace).filter(|(first, _)| TAKES_ONE.contains(first) || LINKER_TAKES_ONE.contains(first)) {
                     return Err(format!("`{f}` is one argument with a space in it; write `\"{first}\", \"{}\"`", rest.trim()));
@@ -270,7 +270,7 @@ pub struct Linked {
     pub frameworks: Vec<String>,
     pub sources: Vec<Source>,
     pub flags: Vec<String>,
-    /// The flags as the packages write them, for `krait.lock`: they are the same in every folder.
+    /// The flags as the packages write them, for `saanru.lock`: they are the same in every folder.
     pub written: Vec<String>,
     apple: bool,
 }
@@ -295,7 +295,7 @@ impl Linked {
                 flags: flags.clone(),
                 package: name.to_string(),
                 name: file.clone(),
-                manifest: dir.join("krait.toml"),
+                manifest: dir.join("saanru.toml"),
                 line: *line,
             }));
         }
@@ -420,7 +420,7 @@ impl Make<'_> {
         })
     }
 
-    /// Runs them for `krait build`, where the user sees what a compiler says as it comes.
+    /// Runs them for `saanru build`, where the user sees what a compiler says as it comes.
     pub fn run_aloud(&self) -> std::io::Result<ExitStatus> {
         let mut all = self.commands();
         let last = all.pop();
@@ -558,7 +558,7 @@ pub fn missing_frameworks(said: &str, linked: &Linked, objects: &[Object]) -> Op
             found.push((framework, name.trim_start_matches('_'), *source));
         }
     }
-    let manifest = found.first()?.2.map_or("krait.toml".to_string(), |s| near(&s.manifest).display().to_string());
+    let manifest = found.first()?.2.map_or("saanru.toml".to_string(), |s| near(&s.manifest).display().to_string());
     let what: Vec<String> = found.iter().map(|(f, name, _)| format!("`{f}`, which has `{name}`")).collect();
     let names: Vec<String> = found.iter().map(|(f, ..)| format!("\"{f}\"")).collect();
     Some(format!("the program is not linked with {}; write {} to `frameworks` under `[link.macos]` in {manifest}", what.join(", and "), names.join(", ")))
@@ -591,7 +591,7 @@ mod tests {
     }
 
     fn link(text: &str) -> Result<Link, String> {
-        crate::manifest::parse(text, Path::new("/p/krait.toml")).map(|m| m.link).map_err(|e| e.to_string())
+        crate::manifest::parse(text, Path::new("/p/saanru.toml")).map(|m| m.link).map_err(|e| e.to_string())
     }
 
     #[test]
@@ -607,21 +607,21 @@ mod tests {
         assert_eq!((linux.libs, linux.frameworks.len(), linux.sources.len()), (list(&["sqlite3", "m", "pulse"]), 0, 0));
         assert_eq!(l.told(), ["links sqlite3, m", "compiles interop/a b.m, links A, B, gives the C compiler -fobjc-arc on macOS (effect `extern`)", "links pulse on Linux"]);
         for (text, want) in [
-            ("[link]\nlib = \"m\"", "krait.toml:2: unknown key `lib` in `[link]`; did you mean `libs`?"),
-            ("[link]\nzzz = 1", "krait.toml:2: unknown key `zzz` in `[link]`; there are libs, frameworks, sources, flags, macos, linux"),
-            ("[link.windows]\nlibs = \"m\"", "krait.toml:1: unknown key `windows` in `[link]`"),
-            ("[link.macos.linux]\nlibs = \"m\"", "krait.toml:1: unknown key `linux` in `[link.macos]`"),
-            ("link = \"m\"", "krait.toml:1: `link` is a section"),
-            ("[link]\nmacos = \"m\"", "krait.toml:2: `link.macos` is a section"),
-            ("[link]\nlibs = 1\nflags = { }", "krait.toml:3: `flags` takes an array"),
-            ("[link.linux]\nframeworks = \"A\"", "krait.toml:2: frameworks are of macOS"),
-            ("[link]\nsources = [\"../a.c\"]", "krait.toml:2: `../a.c` is no file in this folder"),
-            ("[link]\nsources = [\"/a.c\"]", "krait.toml:2: `/a.c` is no file in this folder"),
-            ("[link]\nsources = [\"a.swift\"]", "krait.toml:2: `a.swift` is no source file"),
-            ("[link]\nflags = [\"a.c\"]", "krait.toml:2: `a.c` is a source file"),
-            ("[link]\nflags = [\"-I x\"]", "krait.toml:2: `-I x` is one argument with a space in it; write `\"-I\", \"x\"`"),
-            ("[link]\nflags = [\"-o\", \"x\"]", "krait.toml:2: `-o` cannot stand in `flags`"),
-            ("[link]\nflags = [\"@more\"]", "krait.toml:2: `@more` cannot stand in `flags`"),
+            ("[link]\nlib = \"m\"", "saanru.toml:2: unknown key `lib` in `[link]`; did you mean `libs`?"),
+            ("[link]\nzzz = 1", "saanru.toml:2: unknown key `zzz` in `[link]`; there are libs, frameworks, sources, flags, macos, linux"),
+            ("[link.windows]\nlibs = \"m\"", "saanru.toml:1: unknown key `windows` in `[link]`"),
+            ("[link.macos.linux]\nlibs = \"m\"", "saanru.toml:1: unknown key `linux` in `[link.macos]`"),
+            ("link = \"m\"", "saanru.toml:1: `link` is a section"),
+            ("[link]\nmacos = \"m\"", "saanru.toml:2: `link.macos` is a section"),
+            ("[link]\nlibs = 1\nflags = { }", "saanru.toml:3: `flags` takes an array"),
+            ("[link.linux]\nframeworks = \"A\"", "saanru.toml:2: frameworks are of macOS"),
+            ("[link]\nsources = [\"../a.c\"]", "saanru.toml:2: `../a.c` is no file in this folder"),
+            ("[link]\nsources = [\"/a.c\"]", "saanru.toml:2: `/a.c` is no file in this folder"),
+            ("[link]\nsources = [\"a.swift\"]", "saanru.toml:2: `a.swift` is no source file"),
+            ("[link]\nflags = [\"a.c\"]", "saanru.toml:2: `a.c` is a source file"),
+            ("[link]\nflags = [\"-I x\"]", "saanru.toml:2: `-I x` is one argument with a space in it; write `\"-I\", \"x\"`"),
+            ("[link]\nflags = [\"-o\", \"x\"]", "saanru.toml:2: `-o` cannot stand in `flags`"),
+            ("[link]\nflags = [\"@more\"]", "saanru.toml:2: `@more` cannot stand in `flags`"),
         ] {
             let got = link(text).unwrap_err();
             assert!(got.starts_with(want), "{text}: {got}");
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn flags_of_packages_and_commands() {
-        let dir = std::env::temp_dir().join(format!("krait-link-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("saanru-link-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("lib")).unwrap();
         std::fs::write(dir.join("lib/x.a"), "").unwrap();
         let home = |f: &str| dir.join(f).display().to_string();
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn what_linkers_say() {
-        let dir = std::env::temp_dir().join(format!("krait-trace-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("saanru-trace-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("own")).unwrap();
         for f in ["a.o", "lib (1).a", "own/p.o"] { std::fs::write(dir.join(f), "").unwrap(); }
         let at = |f: &str| dir.join(f).display().to_string();

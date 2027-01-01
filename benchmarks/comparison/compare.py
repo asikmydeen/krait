@@ -23,7 +23,7 @@ BODIES = {
 }
 
 
-def build(work, bend, krait, name):
+def build(work, bend, saanru, name):
     # Share the pinned baseline's file and list traversal, widening its u16 output.
     source = (baseline.HERE / "intensity.bend").read_text()
     start = source.index("def intensity")
@@ -38,7 +38,7 @@ def build(work, bend, krait, name):
     (work / "map.bend").write_text(source)
     for cmd in [
         ["bun", bend / "bend2/main.ts", work / "map.bend", "-o", work / "bend"],
-        [krait, "compute", baseline.PIXELS, "--map", name, "--backend", "serial", "-o", work / "krait"],
+        [saanru, "compute", baseline.PIXELS, "--map", name, "--backend", "serial", "-o", work / "saanru"],
         ["rustc", "--edition=2021", "-O", "--cfg", name, HERE / "map.rs", "-o", work / "rust"],
         ["cc", "-O3", "-std=c11", "-D" + name, HERE / "map.c", "-o", work / "c"],
     ]:
@@ -57,12 +57,12 @@ def compare(args, work):
     if sys.byteorder != "little" or args.rounds < 1:
         sys.exit("Requires little endian and positive rounds")
     os.environ.pop("BENDRTS", None)
-    krait = args.krait.resolve()
-    digest = hashlib.sha256(krait.read_bytes()).hexdigest()
+    saanru = args.saanru.resolve()
+    digest = hashlib.sha256(saanru.read_bytes()).hexdigest()
     rng = random.Random(42)
     for name in BODIES:
-        build(work, bend, krait, name)
-        order = ["krait", "bend", "rust", "c"]
+        build(work, bend, saanru, name)
+        order = ["saanru", "bend", "rust", "c"]
         for n in (0, 1, 31, 257, 65539, 1048576):
             raw, expected = baseline.fixture(n)
             if name == "invert_byte":
@@ -82,14 +82,14 @@ def compare(args, work):
                 rows.append({lang: baseline.checked(work, lang, expected, resources[-1]) for lang in order})
             medians = {lang: round(statistics.median(row[lang] for row in rows), 3)
                        for lang in order}
-            print(json.dumps(dict(workload=name, words=n, krait_sha256=digest,
+            print(json.dumps(dict(workload=name, words=n, saanru_sha256=digest,
                                   median_ms=medians, ms=rows, resources=resources)), flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--bend", type=Path, required=True)
-    parser.add_argument("--krait", type=Path, default=Path("target/release/krait"))
+    parser.add_argument("--saanru", type=Path, default=Path("target/release/saanru"))
     parser.add_argument("--rounds", type=int, default=11)
     with tempfile.TemporaryDirectory() as tmp:
         compare(parser.parse_args(), Path(tmp))

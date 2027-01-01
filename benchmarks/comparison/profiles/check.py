@@ -1,4 +1,4 @@
-"""Report fresh-process Krait check stages and read-set cache use for the Blood comparison graph."""
+"""Report fresh-process Saanru check stages and read-set cache use for the Blood comparison graph."""
 import argparse
 import json
 import os
@@ -28,14 +28,14 @@ def replace(path, old, new):
 def measure(tmp, compiler, mode):
     workspace = tmp / mode
     cache = tmp / (mode + "-cache")
-    body, called = project(workspace, "krait", 32, 64)
-    args = [compiler, "check", "main.kr", "--json", "--timings"]
-    env = {**os.environ, "KRAIT_CACHE": str(cache)}
-    env.pop("KRAIT_DEBUG", None)
+    body, called = project(workspace, "saanru", 32, 64)
+    args = [compiler, "check", "main.snru", "--json", "--timings"]
+    env = {**os.environ, "SAANRU_CACHE": str(cache)}
+    env.pop("SAANRU_DEBUG", None)
     if mode != "default":
         args.append("--incremental")
     if mode == "debug":
-        env["KRAIT_DEBUG"] = "1"
+        env["SAANRU_DEBUG"] = "1"
 
     rows = []
     previous_index = None
@@ -61,7 +61,7 @@ def measure(tmp, compiler, mode):
             if len(hits) != 1:
                 raise ValueError(f"expected one cache report for {step}")
             row["reused"], row["declarations"] = map(int, hits[0])
-            indexes = list(cache.glob("krait-interface-reads-v3/*/*")) or list(cache.glob("krait-interface-reads-v2/*"))
+            indexes = list(cache.glob("saanru-interface-reads-v3/*/*")) or list(cache.glob("saanru-interface-reads-v2/*"))
             if not indexes:
                 raise ValueError(f"missing read-set index in {cache}")
             state = {p.name: (p.stat().st_ino, p.stat().st_size) for p in indexes}
@@ -83,15 +83,15 @@ def measure(tmp, compiler, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--krait", type=Path, required=True)
-    compiler = parser.parse_args().krait.resolve(strict=True)
+    parser.add_argument("--saanru", type=Path, required=True)
+    compiler = parser.parse_args().saanru.resolve(strict=True)
     with tempfile.TemporaryDirectory() as tmp:
         groups = [measure(Path(tmp), compiler, mode) for mode in ("default", "incremental", "debug")]
     for group in zip(*groups):
         if any(row["stdout"] != group[0]["stdout"] for row in group[1:]):
             raise ValueError(f"diagnostics changed with cache mode on {group[0]['step']}")
     print(json.dumps(dict(host=platform.platform(), groups=32, leaves_per_group=64,
-                          krait=subprocess.check_output([compiler, "version"], text=True).strip())))
+                          saanru=subprocess.check_output([compiler, "version"], text=True).strip())))
     for group in groups:
         for row in group:
             print(json.dumps(row))

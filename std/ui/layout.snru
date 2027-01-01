@@ -1,0 +1,2013 @@
+//! Where everything in a window is, by the rules of CSS: Flexible Box Layout for rows and
+//! columns, and Positioned Layout for what is `absolute`. All lengths are in 1/64 of a pixel,
+//! and all sizes include padding and border.
+//!
+//! The width of a box is known before what is in it is laid out, and its height comes out
+//! of that. `widths` says how narrow and how wide a box is by what is in it, `lay` puts what
+//! is in a box in its places. Both keep what they found until `touch` says that something is
+//! different.
+
+use std::vec::Vec;
+
+// `runtime/ui.c`
+extern fn saanru_ui_measure(text: str, size: i64, weight: i64, italic: i64, family: i64, spacing: i64, white_space: i64, room: i64) -> i64;
+extern fn saanru_ui_result(i: i64) -> i64;
+
+const PIXEL: i64 = 64;
+/// 100 percent, in `Size::part`.
+const WHOLE: i64 = 100000000;
+
+// Kinds of a `Size`.
+const AUTO: i64 = 0;
+const LENGTH: i64 = 1;
+const MIN_CONTENT: i64 = 2;
+const MAX_CONTENT: i64 = 3;
+const FIT_CONTENT: i64 = 4;
+/// With a percentage in it, even if that is 0: it is not known before the box around it is.
+const PART: i64 = 5;
+
+/// A length: `px`, and `part` of what the box is in.
+struct Size { kind: i64, px: i64, part: i64 }
+
+fn auto() -> Size { Size { kind: AUTO, px: 0, part: 0 } }
+
+fn length(px: i64) -> Size { Size { kind: LENGTH, px: px, part: 0 } }
+
+fn part(part: i64) -> Size { Size { kind: PART, px: 0, part: part } }
+
+// Ways to lay out what is in a box.
+const ROW: i64 = 0;
+const COLUMN: i64 = 1;
+const GRID: i64 = 2;
+/// Everything in it has all the room, one over the other: a grid with one cell.
+const STACK: i64 = 3;
+/// The rows of a `list`, of which only some are there, and above them its header. No CSS has this.
+const ROWS: i64 = 4;
+
+// What something in such a box is: a row, a row that stays at the top while its part scrolls, or above all rows.
+const PLAIN: i64 = 0;
+const HEAD: i64 = 1;
+const HEADER: i64 = 2;
+
+// Where things go. `NORMAL` is `stretch` for what can get larger.
+const NORMAL: i64 = 0;
+const START: i64 = 1;
+const CENTER: i64 = 2;
+const END: i64 = 3;
+const STRETCH: i64 = 4;
+const BASELINE: i64 = 5;
+const BETWEEN: i64 = 6;
+const AROUND: i64 = 7;
+const EVENLY: i64 = 8;
+
+// What happens at the ends of lines.
+const WRAP: i64 = 0;
+const NO_WRAP: i64 = 1;
+const KEEP_SPACES: i64 = 2;
+
+/// A column or a row of a grid: how narrow and how wide it can be. With `share`, in 1/1000, it
+/// has that part of the room that the others leave.
+struct Track { least: Size, most: Size, share: i64 }
+
+fn track(size: Size) -> Track { Track { least: size.clone(), most: size, share: 0 } }
+
+/// `minmax(least, 1fr)` for a `share` of 1000.
+fn fraction(least: Size, share: i64) -> Track { Track { least: least, most: auto(), share: share } }
+
+/// Everything layout wants to know about a box. Of two values, the first is for x.
+struct Style {
+    flow: i64,
+    is_absolute: bool,
+    /// Whether its edges move it from its place, when it is not `absolute`.
+    is_relative: bool,
+    /// Whether they say how near it can come to the edges of what scrolls: `stuck.snru` moves it then.
+    is_sticky: bool,
+    /// Whether what is too large for it can be scrolled or is cut off, so that it may be
+    /// smaller than what is in it.
+    clips: bool,
+    /// What happens to that, for each direction: 0 it can be seen, 1 it is cut off, 2 one can
+    /// scroll to it. `clips` says whether one of them is not 0, and then none is.
+    over: [i64; 2],
+    /// Whether what is in this row or column never gets smaller for want of room, since one can scroll.
+    is_endless: bool,
+    wraps: bool,
+    /// In 1/1000.
+    grow: i64,
+    shrink: i64,
+    basis: Size,
+    order: i64,
+    size: [Size; 2],
+    least: [Size; 2],
+    most: [Size; 2],
+    /// Width by height, or 0.
+    ratio: [i64; 2],
+    before: [Size; 2],
+    after: [Size; 2],
+    margin_before: [Size; 2],
+    margin_after: [Size; 2],
+    border_before: [i64; 2],
+    border_after: [i64; 2],
+    inset_before: [Size; 2],
+    inset_after: [Size; 2],
+    /// Between columns, and between rows.
+    gap: [Size; 2],
+    align_items: i64,
+    align_self: i64,
+    align_content: i64,
+    justify_content: i64,
+    justify_items: i64,
+    justify_self: i64,
+    columns: Vec<Track>,
+    rows: Vec<Track>,
+    /// Those that are not in there.
+    more_columns: Track,
+    more_rows: Track,
+    /// Of something in a grid: its first column and row from 1 on, or 0, and how many it has,
+    /// or -1 for all of them.
+    start: [i64; 2],
+    span: [i64; 2],
+    /// How large it is without anything in it, such as an input. 0 for others.
+    content: [i64; 2],
+    /// Whether it is a picture. That has its own size and shape, whatever is around it, and is as
+    /// small as its style says.
+    is_picture: bool,
+    /// Whether `ratio` is that of the picture, so that it is about what is within the padding.
+    is_ratio_inside: bool,
+    font_size: i64,
+    line_height: i64,
+    /// In 1/4096 of a pixel, since it adds up.
+    letter_spacing: i64,
+    white_space: i64,
+    weight: i64,
+    is_italic: bool,
+    family: i64,
+    /// How many lines of a text count for its height, or 0 for all.
+    most_lines: i64,
+    /// Whether something in it is in percent. `seal` finds that.
+    has_parts: bool,
+    // More that `seal` finds, since layout asks for it again and again. The next is whether
+    // padding or margins have percentages. If not, these are their sums.
+    has_parts_around: bool,
+    edges: [i64; 2],
+    edge: [i64; 2],
+    margins: [i64; 2],
+    /// How many margins are `auto`.
+    autos: [i64; 2],
+    has_limits: [bool; 2],
+    has_insets: bool,
+    /// Whether a percentage of the height around it is in it.
+    has_height_parts: bool,
+    /// Whether in a column it is as wide as that and as high as what is in it, wherever it is.
+    is_plain: bool,
+}
+
+impl Style {
+    /// A picture of this size in pixels, or 0. What the style says about its shape comes first.
+    fn set_picture(&mut self, size: [i64; 2]) {
+        self.is_picture = true;
+        self.content = [size[0] * PIXEL, size[1] * PIXEL];
+        if self.ratio[1] == 0 && size[0] > 0 && size[1] > 0 {
+            self.ratio = size;
+            self.is_ratio_inside = true;
+        }
+    }
+
+    fn seal(&mut self) {
+        let mut parts = self.basis.kind == PART;
+        for a in 0..2 {
+            parts = parts || self.size[a].kind == PART || self.least[a].kind == PART || self.most[a].kind == PART || self.before[a].kind == PART || self.after[a].kind == PART
+                || self.margin_before[a].kind == PART || self.margin_after[a].kind == PART || self.inset_before[a].kind == PART || self.inset_after[a].kind == PART || self.gap[a].kind == PART;
+        }
+        self.has_parts = parts;
+        self.has_height_parts = self.size[1].kind == PART || self.least[1].kind == PART || self.most[1].kind == PART || self.inset_before[1].kind == PART || self.inset_after[1].kind == PART;
+        self.has_parts_around = false;
+        self.has_insets = false;
+        for a in 0..2 {
+            if self.before[a].kind == PART || self.after[a].kind == PART || self.margin_before[a].kind == PART || self.margin_after[a].kind == PART { self.has_parts_around = true; }
+            if self.inset_before[a].kind != AUTO || self.inset_after[a].kind != AUTO { self.has_insets = true; }
+            self.edge[a] = self.before[a].px + self.border_before[a];
+            self.edges[a] = self.edge[a] + self.after[a].px + self.border_after[a];
+            self.margins[a] = self.margin_before[a].px + self.margin_after[a].px;
+            self.autos[a] = (if self.margin_before[a].kind == AUTO { 1 } else { 0 }) + (if self.margin_after[a].kind == AUTO { 1 } else { 0 });
+            self.has_limits[a] = self.least[a].kind != AUTO || self.most[a].kind != AUTO;
+        }
+        self.is_plain = !self.is_absolute && !self.clips && self.order == 0 && self.grow == 0 && self.basis.kind == AUTO && self.ratio[1] == 0 && !self.has_parts && !self.has_insets;
+        for a in 0..2 {
+            if self.size[a].kind != AUTO || self.has_limits[a] || self.autos[a] > 0 { self.is_plain = false; }
+        }
+    }
+}
+
+fn style() -> Style {
+    Style {
+        flow: COLUMN, is_absolute: false, is_relative: false, is_sticky: false, clips: false, over: [0; 2], is_endless: false, wraps: false,
+        grow: 0, shrink: 1000, basis: auto(), order: 0,
+        size: [auto(), auto()], least: [auto(), auto()], most: [auto(), auto()], ratio: [0; 2],
+        before: [length(0), length(0)], after: [length(0), length(0)],
+        margin_before: [length(0), length(0)], margin_after: [length(0), length(0)],
+        border_before: [0; 2], border_after: [0; 2],
+        inset_before: [auto(), auto()], inset_after: [auto(), auto()],
+        gap: [length(0), length(0)],
+        align_items: NORMAL, align_self: NORMAL, align_content: NORMAL, justify_content: NORMAL, justify_items: NORMAL, justify_self: NORMAL,
+        columns: Vec::new(), rows: Vec::new(), more_columns: track(auto()), more_rows: track(auto()), start: [0; 2], span: [1; 2], content: [0; 2], is_picture: false, is_ratio_inside: false,
+        font_size: 16 * PIXEL, line_height: 24 * PIXEL, letter_spacing: 0, white_space: WRAP, weight: 400, is_italic: false, family: 0, most_lines: 0,
+        has_parts: false, has_parts_around: false, edges: [0; 2], edge: [0; 2], margins: [0; 2], autos: [0; 2], has_limits: [false; 2], has_insets: false, has_height_parts: false, is_plain: false,
+    }
+}
+
+/// What `s` is, or -1 if that depends on something that is not known. `whole` is what a
+/// percentage is of, or -1.
+fn known(s: &Size, whole: i64) -> i64 {
+    if s.kind == LENGTH { return s.px; }
+    if s.kind != PART || whole < 0 { return -1; }
+    max(0, s.px + whole * s.part / WHOLE)
+}
+
+/// The same for what can be negative, and is 0 when it is not known.
+fn given(s: &Size, whole: i64) -> i64 {
+    if s.part == 0 { return s.px; }
+    s.px + max(whole, 0) * s.part / WHOLE
+}
+
+fn in_range(x: i64, least: i64, most: i64) -> i64 { max(if most >= 0 { min(x, most) } else { x }, least) }
+
+fn is_length(s: &Size) -> bool { s.kind == LENGTH || s.kind == PART }
+
+/// No baseline. One above the box is negative.
+const NONE: i64 = -1000000000000;
+
+/// What `lay` found the last time, for the same question.
+struct Known { is_known: bool, w: i64, h: i64, is_definite: bool, whole_w: i64, whole_h: i64, height: i64, content: i64, baseline: i64 }
+
+fn nothing() -> Known { Known { is_known: false, w: 0, h: 0, is_definite: false, whole_w: 0, whole_h: 0, height: 0, content: 0, baseline: NONE } }
+
+impl Known {
+    fn answers(&self, w: i64, h: i64, is_definite: bool, whole_w: i64, whole_h: i64) -> bool {
+        self.is_known && self.w == w && self.h == h && self.is_definite == is_definite && self.whole_w == whole_w && self.whole_h == whole_h
+    }
+}
+
+/// Something in a row or column while that is laid out. `main` is along it, `cross` across.
+struct Item {
+    n: i64,
+    base: i64,
+    least: i64,
+    most: i64,
+    /// Whether `least` is not looked up yet: it is what is in the box, and takes time.
+    is_open: bool,
+    /// Whether `base` is the height of what is in it, which is also the least then.
+    is_content: bool,
+    main: i64,
+    cross: i64,
+    /// Margins on both sides, and padding and border.
+    outside: i64,
+    outside_cross: i64,
+    edges: i64,
+    is_fixed: bool,
+    wrong_by: i64,
+    baseline: i64,
+}
+
+fn item() -> Item { Item { n: 0, base: 0, least: 0, most: 0, is_open: false, is_content: false, main: 0, cross: 0, outside: 0, outside_cross: 0, edges: 0, is_fixed: false, wrong_by: 0, baseline: 0 } }
+
+struct Line { start: i64, end: i64, cross: i64, baseline: i64 }
+
+/// The boxes of a window. A box is a number.
+struct Boxes {
+    styles: Vec<Style>,
+    first: Vec<i64>,
+    next: Vec<i64>,
+    parent: Vec<i64>,
+    style: Vec<i64>,
+    is_gone: Vec<bool>,
+    is_text: Vec<bool>,
+    text: Vec<String>,
+
+    // Where they are, from the corner of the one around them.
+    x: Vec<i64>,
+    y: Vec<i64>,
+    w: Vec<i64>,
+    h: Vec<i64>,
+
+    has_widths: Vec<bool>,
+    narrow: Vec<i64>,
+    wide: Vec<i64>,
+    /// By what is in it, and with the height that it got. Only what is in the second is in
+    /// its place.
+    free: Vec<Known>,
+    placed: Vec<Known>,
+    /// Whether something in it depends on whether its height is known for percentages. If not,
+    /// it does not have to be laid out again for that. True as long as nobody has looked.
+    wants_height: Vec<bool>,
+
+    // The rows and columns that are being laid out, the inner ones behind those around them.
+    items: Vec<Item>,
+    item_count: i64,
+    lines: Vec<Line>,
+    line_count: i64,
+    /// How often something was laid out.
+    visits: i64,
+    /// The same for texts only, whose lines have to be broken.
+    texts: i64,
+    /// Of a box with the flow `ROWS`: how high all its rows are, of which only some are boxes, and the
+    /// number of the first of these.
+    rows_high: Vec<i64>,
+    from: Vec<i64>,
+    /// Of something in such a box: what it is, where its row begins, from the first one on, and how high that is.
+    rank: Vec<i64>,
+    row: Vec<i64>,
+    row_high: Vec<i64>,
+    /// Whether the system measures texts, with its own fonts. It does so in a window.
+    is_measured: bool,
+}
+
+fn boxes() -> Boxes {
+    Boxes {
+        styles: Vec::new(), first: Vec::new(), next: Vec::new(), parent: Vec::new(), style: Vec::new(), is_gone: Vec::new(), is_text: Vec::new(), text: Vec::new(),
+        x: Vec::new(), y: Vec::new(), w: Vec::new(), h: Vec::new(),
+        has_widths: Vec::new(), narrow: Vec::new(), wide: Vec::new(), free: Vec::new(), placed: Vec::new(), wants_height: Vec::new(),
+        items: Vec::new(), item_count: 0, lines: Vec::new(), line_count: 0, visits: 0, texts: 0, rows_high: Vec::new(), from: Vec::new(), rank: Vec::new(), row: Vec::new(), row_high: Vec::new(), is_measured: false,
+    }
+}
+
+impl Boxes {
+    fn add(&mut self, style: i64) -> i64 {
+        self.first.push(-1);
+        self.next.push(-1);
+        self.parent.push(-1);
+        self.style.push(style);
+        self.is_gone.push(false);
+        self.is_text.push(false);
+        self.text.push(str_from(""));
+        self.x.push(0);
+        self.y.push(0);
+        self.w.push(0);
+        self.h.push(0);
+        self.has_widths.push(false);
+        self.narrow.push(0);
+        self.wide.push(0);
+        self.free.push(nothing());
+        self.placed.push(nothing());
+        self.wants_height.push(true);
+        self.rows_high.push(0);
+        self.from.push(0);
+        self.rank.push(PLAIN);
+        self.row.push(0);
+        self.row_high.push(0);
+        self.first.len() - 1
+    }
+
+    /// How far what is in `n` goes to the right or down, from its corner and with its padding, for
+    /// who scrolls it. What something in there cuts off does not count.
+    fn reach(&self, n: i64, a: i64) -> i64 { self.reach_in(n, a, true) }
+
+    /// Margins and padding only count for what is directly in the box that scrolls.
+    fn reach_in(&self, n: i64, a: i64, is_own: bool) -> i64 {
+        let mut far = 0;
+        let mut k = self.first[n];
+        while k >= 0 {
+            let z = self.style[k];
+            let at = (if a == 0 { self.x[k] } else { self.y[k] }) + (if a == 0 { self.w[k] } else { self.h[k] });
+            let mut end = at;
+            if is_own && !self.styles[z].is_absolute { end = max(at, at + given(&self.styles[z].margin_after[a], 0) + given(&self.styles[self.style[n]].after[a], 0)); }
+            if !self.styles[z].clips && self.first[k] >= 0 { end = max(end, (if a == 0 { self.x[k] } else { self.y[k] }) + self.reach_in(k, a, false)); }
+            if !self.is_gone[k] { far = max(far, end); }
+            k = self.next[k];
+        }
+        far
+    }
+
+    /// Something about `n` or what is in it is different.
+    fn touch(&mut self, n: i64) {
+        self.has_widths[n] = false;
+        self.free[n].is_known = false;
+        self.placed[n].is_known = false;
+        let mut at = self.parent[n];
+        while at >= 0 && (self.has_widths[at] || self.free[at].is_known || self.placed[at].is_known) {
+            self.has_widths[at] = false;
+            self.free[at].is_known = false;
+            self.placed[at].is_known = false;
+            at = self.parent[at];
+        }
+    }
+
+    /// Lays out `n` and all in it for a window of this size.
+    fn arrange(&mut self, n: i64, w: i64, h: i64) {
+        self.x[n] = 0;
+        self.y[n] = 0;
+        self.w[n] = w;
+        self.h[n] = self.lay(n, true, w, h, true, w, h);
+    }
+
+    // --- sizes that a style gives ------------------------------------------------
+
+    fn edges(&self, n: i64, a: i64, whole: i64) -> i64 {
+        let s = self.style[n];
+        if !self.styles[s].has_parts_around { return self.styles[s].edges[a]; }
+        given(&self.styles[s].before[a], whole) + given(&self.styles[s].after[a], whole) + self.styles[s].border_before[a] + self.styles[s].border_after[a]
+    }
+
+    fn edge(&self, n: i64, a: i64, whole: i64) -> i64 {
+        let s = self.style[n];
+        if !self.styles[s].has_parts_around { return self.styles[s].edge[a]; }
+        given(&self.styles[s].before[a], whole) + self.styles[s].border_before[a]
+    }
+
+    fn margins(&self, n: i64, a: i64, whole: i64) -> i64 {
+        let s = self.style[n];
+        if !self.styles[s].has_parts_around { return self.styles[s].margins[a]; }
+        given(&self.styles[s].margin_before[a], whole) + given(&self.styles[s].margin_after[a], whole)
+    }
+
+    fn free_margins(&self, n: i64, a: i64) -> i64 { self.styles[self.style[n]].autos[a] }
+
+    fn has_ratio(&self, n: i64) -> bool { self.styles[self.style[n]].ratio[1] > 0 }
+
+    /// The size along `a` that goes with `other` along the other axis.
+    fn by_ratio(&self, n: i64, a: i64, other: i64) -> i64 {
+        let s = self.style[n];
+        if self.styles[s].is_ratio_inside { return self.edges(n, a, 0) + max(other - self.edges(n, 1 - a, 0), 0) * self.styles[s].ratio[a] / self.styles[s].ratio[1 - a]; }
+        other * self.styles[s].ratio[a] / self.styles[s].ratio[1 - a]
+    }
+
+    /// A picture is only stretched when somebody says so. In CSS that is so in a grid and in a
+    /// block, but not in a flex container.
+    fn align(&self, n: i64, child: i64) -> i64 {
+        let own = self.styles[self.style[child]].align_self;
+        if own != NORMAL { return own; }
+        let all = self.styles[self.style[n]].align_items;
+        if all != NORMAL { all } else if self.styles[self.style[child]].is_picture { START } else { STRETCH }
+    }
+
+    // --- widths by what is in a box ----------------------------------------------
+
+    /// Finds `narrow` and `wide`: how wide what is in `n` is when lines break wherever they
+    /// can, and when none does.
+    fn widths(&mut self, n: i64) {
+        if self.has_widths[n] { return; }
+        self.has_widths[n] = true;
+        let mut narrow = 0;
+        let mut wide = 0;
+        if self.is_text[n] {
+            let (a, b) = self.text_widths(n);
+            narrow = a;
+            wide = b;
+        } else if self.styles[self.style[n]].flow == ROWS {
+            // Not by what is in it, since that is only some of the rows.
+        } else if self.styles[self.style[n]].flow >= GRID {
+            let (a, b) = self.grid_widths(n);
+            narrow = a;
+            wide = b;
+        } else {
+            let s = self.style[n];
+            let is_row = self.styles[s].flow == ROW;
+            let mut count = 0;
+            let mut k = self.first[n];
+            while k >= 0 {
+                if self.is_there(k) {
+                    let (alone, all) = self.share(k);
+                    let (a, b) = if is_row { self.share_in_row(k, alone, all) } else { (alone, all) };
+                    let m = self.margins(k, 0, 0);
+                    if is_row {
+                        wide += b + m;
+                        if self.styles[s].wraps { narrow = max(narrow, alone + m); } else { narrow += a + m; }
+                    } else {
+                        wide = max(wide, b + m);
+                        narrow = max(narrow, a + m);
+                    }
+                    count += 1;
+                }
+                k = self.next[k];
+            }
+            if is_row && count > 1 {
+                let gap = given(&self.styles[s].gap[0], 0) * (count - 1);
+                wide += gap;
+                if !self.styles[s].wraps { narrow += gap; }
+            }
+        }
+        self.narrow[n] = max(narrow, self.styles[self.style[n]].content[0]);
+        self.wide[n] = max(wide, self.narrow[n]);
+    }
+
+    /// Whether it takes room among the others.
+    fn is_there(&self, n: i64) -> bool { !self.is_gone[n] && !self.styles[self.style[n]].is_absolute }
+
+    /// The height of a picture before anything is laid out: its own, or what the box around it gives it
+    /// when that has one, or -1.
+    fn height_given(&self, n: i64) -> i64 {
+        let s = self.style[n];
+        if !self.has_ratio(n) || self.parent[n] < 0 { return -1; }
+        let around = self.parent[n];
+        let t = self.style[around];
+        let high = known(&self.styles[t].size[1], -1);
+        let room = if high < 0 { -1 } else { max(high - self.edges(around, 1, 0), 0) };
+        let own = known(&self.styles[s].size[1], room);
+        if own >= 0 || room < 0 || self.styles[t].flow != ROW || self.styles[t].wraps || self.align(around, n) != STRETCH || self.free_margins(n, 1) > 0 { return own; }
+        max(room - self.margins(n, 1, 0), 0)
+    }
+
+    /// What `n` adds to the widths of the box around it.
+    fn share(&mut self, n: i64) -> (i64, i64) {
+        let s = self.style[n];
+        let e = self.edges(n, 0, 0);
+        let mut a = known(&self.styles[s].size[0], -1);
+        let mut b = a;
+        if a < 0 {
+            let h = if self.styles[s].is_picture { self.height_given(n) } else if self.has_ratio(n) { known(&self.styles[s].size[1], -1) } else { -1 };
+            if h >= 0 {
+                let high = self.clamped(n, 1, h, -1, -1);
+                a = self.width_by_ratio(n, high, 0);
+                b = a;
+            } else {
+                self.widths(n);
+                a = e + (if self.styles[s].size[0].kind == MAX_CONTENT { self.wide[n] } else { self.narrow[n] });
+                b = e + (if self.styles[s].size[0].kind == MIN_CONTENT { self.narrow[n] } else { self.wide[n] });
+            }
+            // One with a part of the width around it can get as small as that has to be.
+            if self.styles[s].is_picture && (self.styles[s].size[0].kind == PART || self.styles[s].most[0].kind == PART) { a = 0; }
+        }
+        (self.clamped_width(n, a, -1, -1), self.clamped_width(n, b, -1, -1))
+    }
+
+    /// The same in a row. Something that can neither grow to what is in it nor shrink to that
+    /// has the width that it starts with.
+    fn share_in_row(&mut self, n: i64, a: i64, b: i64) -> (i64, i64) {
+        let s = self.style[n];
+        let grows = self.styles[s].grow > 0;
+        let shrinks = self.styles[s].shrink > 0;
+        let edges = self.edges(n, 0, 0);
+        let own = known(&self.styles[s].size[0], -1);
+        let mut base = if self.styles[s].basis.kind == AUTO { own } else { known(&self.styles[s].basis, -1) };
+        if base < 0 { return (a, b); }
+        base = max(base, edges);
+        let mut least = self.limit(n, 0, false, -1);
+        let most = self.limit(n, 0, true, -1);
+        if self.styles[s].least[0].kind == AUTO && !self.styles[s].clips {
+            least = self.by_content(n, MIN_CONTENT, -1, 0);
+            if own >= 0 { least = min(least, own); }
+            if most >= 0 { least = min(least, most); }
+        }
+        let start = in_range(base, max(least, edges), most);
+        let stays = |x: i64| -> bool { x > base && !grows || x < base && !shrinks };
+        (if stays(a) { start } else { a }, if stays(b) { start } else { b })
+    }
+
+    /// A width or height within `least` and `most`. `whole` is what percentages of it are of,
+    /// and `whole_w` those of padding.
+    fn clamped(&mut self, n: i64, a: i64, x: i64, whole: i64, whole_w: i64) -> i64 {
+        if !self.styles[self.style[n]].has_limits[a] { return max(max(x, 0), self.edges(n, a, whole_w)); }
+        let least = self.limit(n, a, false, whole);
+        let most = self.limit(n, a, true, whole);
+        max(in_range(x, max(least, 0), most), self.edges(n, a, whole_w))
+    }
+
+    /// A width within its limits, and if it comes from what is in the box, within those that
+    /// a ratio makes of the limits of the height.
+    fn clamped_width(&mut self, n: i64, w: i64, whole_w: i64, whole_h: i64) -> i64 {
+        let limited = if is_length(&self.styles[self.style[n]].size[0]) { w } else { self.by_height_limits(n, w, whole_w, whole_h) };
+        self.clamped(n, 0, limited, whole_w, whole_w)
+    }
+
+    fn by_height_limits(&self, n: i64, w: i64, whole_w: i64, whole_h: i64) -> i64 {
+        let s = self.style[n];
+        if !self.has_ratio(n) { return w; }
+        let least = known(&self.styles[s].least[1], whole_h);
+        let most = known(&self.styles[s].most[1], whole_h);
+        in_range(w, self.by_ratio(n, 0, max(least, self.edges(n, 1, whole_w))), if most >= 0 { self.by_ratio(n, 0, most) } else { -1 })
+    }
+
+    /// The `least` or `most` of `n`, or -1.
+    fn limit(&mut self, n: i64, a: i64, is_most: bool, whole: i64) -> i64 {
+        let s = self.style[n];
+        if !self.styles[s].has_limits[a] { return -1; }
+        let kind = if is_most { self.styles[s].most[a].kind } else { self.styles[s].least[a].kind };
+        if kind == AUTO { return -1; }
+        if kind == LENGTH || kind == PART { return if is_most { known(&self.styles[s].most[a], whole) } else { known(&self.styles[s].least[a], whole) }; }
+        if a == 1 { return -1; }
+        self.by_content(n, kind, whole, whole)
+    }
+
+    /// As wide as what is in it, but not wider than `room`, unless that is -1.
+    fn fitting(&mut self, n: i64, room: i64, whole: i64) -> i64 {
+        self.widths(n);
+        let edges = self.edges(n, 0, whole);
+        edges + (if room < 0 { self.wide[n] } else { min(self.wide[n], max(self.narrow[n], room - edges)) })
+    }
+
+    fn by_content(&mut self, n: i64, kind: i64, room: i64, whole: i64) -> i64 {
+        self.widths(n);
+        if kind == FIT_CONTENT { return self.fitting(n, room, whole); }
+        self.edges(n, 0, whole) + (if kind == MIN_CONTENT { self.narrow[n] } else { self.wide[n] })
+    }
+
+    /// The width that a style gives `n`, or -1. `h` is its height, if that is known by now.
+    fn own_width(&mut self, n: i64, whole: i64, h: i64) -> i64 {
+        let s = self.style[n];
+        let kind = self.styles[s].size[0].kind;
+        if kind == AUTO { return -1; }
+        if kind == LENGTH || kind == PART { return known(&self.styles[s].size[0], whole); }
+        if h >= 0 && self.has_ratio(n) { return self.by_ratio(n, 0, h); }
+        self.by_content(n, kind, max(whole - self.margins(n, 0, whole), 0), whole)
+    }
+
+    // --- what is in a box --------------------------------------------------------
+
+    /// Lays out what is in `n`, which is `w` wide, and returns its height: `h`, or what comes
+    /// out if that is -1. `is_known` says whether percentages of `h` count. Percentages
+    /// of `n` itself are of `all_w` and `all_h`. Only with `to_place` do its places count.
+    fn lay(&mut self, n: i64, to_place: bool, w: i64, h: i64, is_known: bool, all_w: i64, all_h: i64) -> i64 {
+        let mut is_definite = is_known && self.wants_height[n];
+        let whole_w = if self.styles[self.style[n]].has_parts { all_w } else { 0 };
+        let whole_h = if self.styles[self.style[n]].has_parts { all_h } else { 0 };
+        if h < 0 && !to_place {
+            if self.free[n].answers(w, h, is_definite, whole_w, whole_h) { return self.free[n].height; }
+        } else if self.placed[n].answers(w, h, is_definite, whole_w, whole_h) {
+            return self.placed[n].height;
+        }
+        self.visits += 1;
+        if self.is_text[n] { self.texts += 1; }
+        if self.is_stack(n) && self.lay_stack(n, w, h, is_known, whole_w, whole_h) { return self.placed[n].height; }
+        let (inside, baseline) = if self.is_text[n] { self.lay_text(n, w, whole_w) } else if self.styles[self.style[n]].flow == ROWS { self.lay_rows(n, w, whole_w) } else if self.styles[self.style[n]].flow >= GRID { self.lay_grid(n, w, h, is_known, whole_w, whole_h) } else { self.lay_flex(n, w, h, is_known, whole_w, whole_h) };
+        if !self.is_text[n] {
+            self.wants_height[n] = self.finds_height(n);
+        } else {
+            self.wants_height[n] = false;
+        }
+        is_definite = is_known && self.wants_height[n];
+        let content = max(inside, self.styles[self.style[n]].content[1] + self.edges(n, 1, whole_w));
+        let height = if h >= 0 { h } else { self.clamped(n, 1, content, whole_h, whole_w) };
+        if !self.is_text[n] { self.lay_absolute(n, w, height, whole_w); }
+        let found = Known { is_known: true, w: w, h: h, is_definite: is_definite, whole_w: whole_w, whole_h: whole_h, height: height, content: content, baseline: baseline };
+        if h < 0 { self.free[n] = found.clone(); }
+        self.placed[n] = found;
+        height
+    }
+
+    /// Rows one below the other, each as high as it says. What is in one lies there as in a cell of a grid. The header above them is as high as what is in it.
+    fn lay_rows(&mut self, n: i64, w: i64, whole_w: i64) -> (i64, i64) {
+        let wide = max(w - self.edges(n, 0, whole_w), 0);
+        let start_x = self.edge(n, 0, whole_w);
+        let mut start_y = self.edge(n, 1, whole_w);
+        let mut k = self.first[n];
+        while k >= 0 && self.rank[k] == HEADER {
+            if self.is_there(k) {
+                let own = self.width_in_cell(n, k, wide, -1);
+                let high = max(self.height_for(k, own, wide, -1) + self.margins(k, 1, wide), 0);
+                self.place_cell(n, k, start_x, start_y, wide, high);
+                start_y += high;
+            }
+            k = self.next[k];
+        }
+        while k >= 0 {
+            if self.is_there(k) { self.place_cell(n, k, start_x, start_y + self.row[k], wide, self.row_high[k]); }
+            k = self.next[k];
+        }
+        (start_y + self.rows_high[n] + self.edges(n, 1, whole_w) - self.edge(n, 1, whole_w), NONE)
+    }
+
+    /// How high the header of such a box is.
+    fn header_high(&self, n: i64) -> i64 {
+        let mut high = 0;
+        let mut k = self.first[n];
+        while k >= 0 && self.rank[k] == HEADER {
+            if self.is_there(k) { high += self.h[k] + self.margins(k, 1, self.w[n] - self.edges(n, 0, self.w[n])); }
+            k = self.next[k];
+        }
+        high
+    }
+
+    /// Whether `n` is a column that only puts one thing below the other.
+    fn is_stack(&self, n: i64) -> bool {
+        let s = self.style[n];
+        if self.is_text[n] || self.styles[s].flow != COLUMN || self.styles[s].wraps || self.styles[s].gap[1].kind == PART { return false; }
+        let how = self.styles[s].justify_content;
+        how == NORMAL || how == START
+    }
+
+    /// The same as `lay_flex` for the most common case, a table with many rows, in one pass.
+    /// Gives up with `false` at the first thing in it that is not plain.
+    fn lay_stack(&mut self, n: i64, w: i64, h: i64, is_known: bool, whole_w: i64, whole_h: i64) -> bool {
+        let edge_h = self.edges(n, 1, whole_w);
+        let room_w = max(w - self.edges(n, 0, whole_w), 0);
+        // What percentages in there are of.
+        let part_h = if is_known && h >= 0 { max(h - edge_h, 0) } else { -1 };
+        let start_x = self.edge(n, 0, whole_w);
+        let start_y = self.edge(n, 1, whole_w);
+        let gap = self.styles[self.style[n]].gap[1].px;
+        let mut pos = 0;
+        let mut baseline = NONE;
+        let mut wants_height = false;
+        let mut is_first = true;
+        let mut k = self.first[n];
+        while k >= 0 {
+            if !self.is_gone[k] {
+                let s = self.style[k];
+                if !self.styles[s].is_plain || self.align(n, k) != STRETCH { return false; }
+                let wide = max(room_w - self.styles[s].margins[0], self.styles[s].edges[0]);
+                let high = self.lay(k, false, wide, -1, false, room_w, part_h);
+                if !is_first { pos += gap; }
+                pos += self.styles[s].margin_before[1].px;
+                self.x[k] = start_x + self.styles[s].margin_before[0].px;
+                self.y[k] = start_y + pos;
+                self.w[k] = wide;
+                self.h[k] = high;
+                self.lay(k, true, wide, high, part_h >= 0, room_w, part_h);
+                if is_first { baseline = self.y[k] + self.baseline_of(k, high); }
+                if self.wants_height[k] { wants_height = true; }
+                pos += high + self.styles[s].margin_after[1].px;
+                is_first = false;
+            }
+            k = self.next[k];
+        }
+        self.wants_height[n] = wants_height;
+        let content = max(pos + edge_h, self.styles[self.style[n]].content[1] + edge_h);
+        let height = if h >= 0 { h } else { self.clamped(n, 1, content, whole_h, whole_w) };
+        let found = Known { is_known: true, w: w, h: h, is_definite: is_known && wants_height, whole_w: whole_w, whole_h: whole_h, height: height, content: content, baseline: baseline };
+        if h < 0 { self.free[n] = found.clone(); }
+        self.placed[n] = found;
+        true
+    }
+
+    /// After `lay`: whether percentages of the height of `n` are anywhere in it.
+    fn finds_height(&self, n: i64) -> bool {
+        let s = self.style[n];
+        if self.styles[s].gap[1].kind == PART || self.styles[s].flow >= GRID || self.styles[s].wraps { return true; }
+        let mut k = self.first[n];
+        while k >= 0 {
+            let t = self.style[k];
+            if self.styles[t].has_height_parts || self.styles[t].basis.kind == PART && self.styles[s].flow == COLUMN || self.styles[t].ratio[1] > 0 || self.styles[t].is_absolute { return true; }
+            // The height of what is in a column is known when that of the column is.
+            if self.styles[s].flow == COLUMN && self.wants_height[k] { return true; }
+            k = self.next[k];
+        }
+        false
+    }
+
+    /// How far something is moved from its place that is not `absolute`, but has an edge.
+    fn moved(&self, n: i64, a: i64, whole: i64) -> i64 {
+        let s = self.style[n];
+        if !self.styles[s].has_insets || !self.styles[s].is_relative || self.styles[s].is_absolute { return 0; }
+        let is_known = |z: &Size, whole: i64| -> bool { z.kind == LENGTH || z.kind == PART && whole >= 0 };
+        if is_known(&self.styles[s].inset_before[a], whole) { return given(&self.styles[s].inset_before[a], whole); }
+        if is_known(&self.styles[s].inset_after[a], whole) { return -given(&self.styles[s].inset_after[a], whole); }
+        0
+    }
+
+    /// Puts `n` where it is, and what is in it in its places. With `is_free` its height is
+    /// what is in it asked for.
+    fn settle(&mut self, n: i64, x: i64, y: i64, w: i64, h: i64, is_free: bool, is_definite: bool, whole_w: i64, whole_h: i64) {
+        self.x[n] = x + self.moved(n, 0, whole_w);
+        self.y[n] = y + self.moved(n, 1, whole_h);
+        self.w[n] = w;
+        self.h[n] = h;
+        self.lay(n, true, w, if is_free { -1 } else { h }, is_definite, whole_w, whole_h);
+    }
+
+    /// How high `n` is when it is `w` wide: by its style, or what is in it.
+    fn height_for(&mut self, n: i64, w: i64, whole_w: i64, whole_h: i64) -> i64 {
+        let own = known(&self.styles[self.style[n]].size[1], whole_h);
+        if own >= 0 { return self.clamped(n, 1, own, whole_h, whole_w); }
+        let h = self.lay(n, false, w, -1, false, whole_w, whole_h);
+        if !self.has_ratio(n) { return h; }
+        self.clamped(n, 1, self.height_by_ratio(n, w), whole_h, whole_w)
+    }
+
+    /// By the ratio, but at least what is in it, unless that is cut off. `lay` was there.
+    fn height_by_ratio(&self, n: i64, w: i64) -> i64 {
+        let h = self.by_ratio(n, 1, w);
+        let s = self.style[n];
+        if self.styles[s].least[1].kind != AUTO || self.styles[s].clips || self.styles[s].is_picture { return h; }
+        max(h, self.free[n].content)
+    }
+
+    /// The same for a width. `whole` is what percentages of padding are of.
+    fn width_by_ratio(&mut self, n: i64, h: i64, whole: i64) -> i64 {
+        let w = self.by_ratio(n, 0, h);
+        let s = self.style[n];
+        if self.styles[s].least[0].kind != AUTO || self.styles[s].clips || self.styles[s].is_picture { return w; }
+        max(w, self.by_content(n, MIN_CONTENT, -1, whole))
+    }
+
+    fn new_item(&mut self) -> i64 {
+        if self.item_count == self.items.len() { self.items.push(item()); }
+        self.item_count += 1;
+        self.item_count - 1
+    }
+
+    fn new_line(&mut self, start: i64, end: i64) {
+        if self.line_count == self.lines.len() { self.lines.push(Line { start: 0, end: 0, cross: 0, baseline: 0 }); }
+        self.lines[self.line_count] = Line { start: start, end: end, cross: 0, baseline: 0 };
+        self.line_count += 1;
+    }
+
+    /// A row or a column. Returns the height that what is in it asks for, and the first baseline or `NONE`.
+    fn lay_flex(&mut self, n: i64, w: i64, h: i64, is_definite: bool, whole_w: i64, whole_h: i64) -> (i64, i64) {
+        let s = self.style[n];
+        let is_row = self.styles[s].flow == ROW;
+        let wraps = self.styles[s].wraps;
+        let along = if is_row { 0 } else { 1 };
+        let across = 1 - along;
+        let edge_w = self.edges(n, 0, whole_w);
+        let edge_h = self.edges(n, 1, whole_w);
+        let room_w = max(w - edge_w, 0);
+        let room_h = if h >= 0 { max(h - edge_h, 0) } else { -1 };
+        // What percentages in there are of.
+        let part_h = if is_definite { room_h } else { -1 };
+        let first_item = self.item_count;
+        let first_line = self.line_count;
+        let mut k = self.first[n];
+        let mut has_order = false;
+        while k >= 0 {
+            if self.is_there(k) {
+                let i = self.new_item();
+                self.items[i].n = k;
+                if self.styles[self.style[k]].order != 0 { has_order = true; }
+            }
+            k = self.next[k];
+        }
+        let end_item = self.item_count;
+        if has_order { self.sort_items(first_item, end_item); }
+        for i in first_item..end_item { self.start_item(n, i, is_row, room_w, part_h, room_h); }
+
+        // Lines, and how long each thing in them is.
+        let gap = given(&self.styles[s].gap[along], if is_row { room_w } else { max(part_h, 0) });
+        let gap_across = given(&self.styles[s].gap[across], if is_row { max(part_h, 0) } else { room_w });
+        let mut room = if is_row { room_w } else { room_h };
+        if wraps {
+            let mut end_of_line = room;
+            if room < 0 {
+                let most = self.limit(n, 1, true, whole_h);
+                let least = self.limit(n, 1, false, whole_h);
+                end_of_line = if most >= 0 { max(max(most, least) - edge_h, 0) } else { -1 };
+            }
+            let mut start = first_item;
+            let mut used = 0;
+            for i in first_item..end_item {
+                let outer = self.hypothetical(i) + self.items[i].outside;
+                if i > start && end_of_line >= 0 && used + gap + outer > end_of_line {
+                    self.new_line(start, i);
+                    start = i;
+                    used = outer;
+                } else {
+                    used += outer + (if i > start { gap } else { 0 });
+                }
+            }
+            if end_item > first_item { self.new_line(start, end_item); }
+        } else {
+            self.new_line(first_item, end_item);
+        }
+        let end_line = self.line_count;
+        let mut content = 0;
+        if !is_row || self.styles[s].is_endless {
+            for l in first_line..end_line {
+                let mut used = 0;
+                for i in self.lines[l].start..self.lines[l].end { used += self.hypothetical(i) + self.items[i].outside; }
+                content = max(content, used + gap * max(self.lines[l].end - self.lines[l].start - 1, 0));
+            }
+            if !is_row && room < 0 { room = max(self.clamped(n, 1, content + edge_h, whole_h, whole_w) - edge_h, 0); }
+            if self.styles[s].is_endless { room = max(room, content); }
+        }
+        for l in first_line..end_line { self.stretch_line(self.lines[l].start, self.lines[l].end, room - gap * max(self.lines[l].end - self.lines[l].start - 1, 0), is_row, room_w, part_h, room_h); }
+
+        // How thick each thing is, and each line.
+        let mut used_across = 0;
+        for l in first_line..end_line {
+            let mut above = 0;
+            let mut below = 0;
+            let mut has_baseline = false;
+            let mut cross = 0;
+            for i in self.lines[l].start..self.lines[l].end {
+                let c = self.items[i].n;
+                if is_row {
+                    self.items[i].cross = self.height_for(c, self.items[i].main, room_w, part_h);
+                } else if self.has_ratio(c) && self.items[i].main != self.by_ratio(c, 1, self.items[i].cross) && self.styles[self.style[c]].size[0].kind == AUTO && (wraps || self.align(n, c) != STRETCH || self.free_margins(c, 0) > 0) {
+                    let wide = self.width_by_ratio(c, self.items[i].main, room_w);
+                    self.items[i].cross = self.clamped_width(c, wide, room_w, part_h);
+                }
+                let outer = self.items[i].cross + self.items[i].outside_cross;
+                if is_row && self.align(n, c) == BASELINE && self.free_margins(c, 1) == 0 {
+                    self.lay(c, false, self.items[i].main, self.items[i].cross, self.has_height(c, part_h), room_w, part_h);
+                    let top = self.baseline_of(c, self.items[i].cross) + given(&self.styles[self.style[c]].margin_before[1], room_w);
+                    self.items[i].baseline = top;
+                    above = if has_baseline { max(above, top) } else { top };
+                    below = if has_baseline { max(below, outer - top) } else { outer - top };
+                    has_baseline = true;
+                } else {
+                    cross = max(cross, outer);
+                }
+            }
+            self.lines[l].baseline = above;
+            self.lines[l].cross = max(cross, above + below);
+            used_across += self.lines[l].cross;
+        }
+        let line_total = end_line - first_line;
+        used_across += gap_across * max(line_total - 1, 0);
+        if is_row { content = used_across; }
+        let mut room_across = if is_row { room_h } else { room_w };
+        if room_across < 0 { room_across = max(self.clamped(n, 1, content + edge_h, whole_h, whole_w) - edge_h, 0); }
+
+        // Where the lines are.
+        let mut at = 0;
+        let mut between = 0;
+        if !wraps {
+            self.lines[first_line].cross = room_across;
+        } else if line_total > 0 {
+            let left = room_across - used_across;
+            let how = self.styles[s].align_content;
+            if (how == NORMAL || how == STRETCH) && left > 0 {
+                let mut rest = left;
+                for l in first_line..end_line {
+                    let more = rest / (end_line - l);
+                    self.lines[l].cross += more;
+                    rest -= more;
+                }
+            } else {
+                let (from, more) = spread(how, left, line_total);
+                at = from;
+                between = more;
+            }
+        }
+
+        // Where everything in them is.
+        let start_x = self.edge(n, 0, whole_w);
+        let start_y = self.edge(n, 1, whole_w);
+        let mut baseline = NONE;
+        for l in first_line..end_line {
+            self.place_line(n, l, along, room, gap, at, start_x, start_y, room_w, part_h);
+            if l == first_line { baseline = self.line_baseline(n, l, is_row, part_h); }
+            at += self.lines[l].cross + gap_across + between;
+        }
+        self.item_count = first_item;
+        self.line_count = first_line;
+        (content + edge_h, baseline)
+    }
+
+    /// By `order`, and as they were for the same one.
+    fn sort_items(&mut self, from: i64, to: i64) {
+        for i in from + 1..to {
+            let mut at = i;
+            while at > from && self.styles[self.style[self.items[at - 1].n]].order > self.styles[self.style[self.items[at].n]].order {
+                let n = self.items[at].n;
+                self.items[at].n = self.items[at - 1].n;
+                self.items[at - 1].n = n;
+                at -= 1;
+            }
+        }
+    }
+
+    /// How long item `i` would like to be, and its limits.
+    fn start_item(&mut self, n: i64, i: i64, is_row: bool, room_w: i64, part_h: i64, room_h: i64) {
+        let c = self.items[i].n;
+        let s = self.style[c];
+        let a = if is_row { 0 } else { 1 };
+        let whole = if is_row { room_w } else { part_h };
+        let edges = self.edges(c, a, room_w);
+        self.items[i].edges = edges;
+        self.items[i].outside = self.margins(c, a, room_w);
+        self.items[i].outside_cross = self.margins(c, 1 - a, room_w);
+        self.items[i].most = self.limit(c, a, true, whole);
+        self.items[i].least = max(self.limit(c, a, false, whole), edges);
+        self.items[i].is_open = self.styles[s].least[a].kind == AUTO && !self.styles[s].clips;
+        self.items[i].is_content = false;
+        if !is_row { self.items[i].cross = self.width_in_column(n, c, room_w, part_h); }
+        let mut own = if self.styles[s].basis.kind == AUTO { if is_row { self.own_width(c, room_w, self.known_height(n, c, room_w, part_h, room_h)) } else { known(&self.styles[s].size[1], whole) } } else { known(&self.styles[s].basis, whole) };
+        let has_basis = self.styles[s].basis.kind != AUTO && own >= 0;
+        if own < 0 {
+            if is_row {
+                let h = if self.has_ratio(c) { self.known_height(n, c, room_w, part_h, room_h) } else { -1 };
+                if h >= 0 {
+                    let high = self.clamped(c, 1, h, part_h, room_w);
+                    own = self.width_by_ratio(c, high, room_w);
+                } else {
+                    own = self.by_content(c, MAX_CONTENT, -1, room_w);
+                    own = self.by_height_limits(c, own, room_w, part_h);
+                }
+            } else {
+                self.lay(c, false, self.items[i].cross, -1, false, room_w, part_h);
+                own = if self.has_ratio(c) { self.height_by_ratio(c, self.items[i].cross) } else if self.has_columns(c) { self.height_in_columns(c, self.items[i].cross, room_w, part_h) } else { self.free[c].content };
+                self.items[i].is_content = !self.has_ratio(c) && self.styles[s].size[1].kind != LENGTH && self.styles[s].size[1].kind != PART;
+            }
+        }
+        self.items[i].base = max(own, edges);
+        // A box that starts at its content or its own size only has to know the content when
+        // it gets smaller.
+        if self.items[i].is_open && (has_basis || self.has_ratio(c)) { self.find_least(i, is_row, room_w, part_h, room_h); }
+        self.items[i].main = self.hypothetical(i);
+    }
+
+    /// The height of something in a row before its width is known: its own, or that of the row.
+    fn known_height(&self, n: i64, c: i64, room_w: i64, part_h: i64, room_h: i64) -> i64 {
+        let own = known(&self.styles[self.style[c]].size[1], part_h);
+        if own >= 0 || room_h < 0 || self.styles[self.style[n]].wraps || self.align(n, c) != STRETCH || self.free_margins(c, 1) > 0 { return own; }
+        max(room_h - self.margins(c, 1, room_w), 0)
+    }
+
+    /// Whether it has things in several columns, because its height is given.
+    fn has_columns(&self, n: i64) -> bool {
+        let s = self.style[n];
+        self.styles[s].wraps && self.styles[s].flow == COLUMN && self.styles[s].size[1].kind == LENGTH
+    }
+
+    fn height_in_columns(&mut self, n: i64, w: i64, whole_w: i64, whole_h: i64) -> i64 {
+        self.lay(n, false, w, self.styles[self.style[n]].size[1].px, false, whole_w, whole_h);
+        self.placed[n].content
+    }
+
+    /// Whether the width of something in a column does not come from what is in it.
+    fn is_width_sure(&self, c: i64, room_w: i64) -> bool {
+        let s = self.style[c];
+        let n = self.parent[c];
+        if self.styles[s].size[0].kind != AUTO { return known(&self.styles[s].size[0], room_w) >= 0; }
+        !self.styles[self.style[n]].wraps && self.align(n, c) == STRETCH && self.free_margins(c, 0) == 0
+    }
+
+    fn hypothetical(&self, i: i64) -> i64 { in_range(self.items[i].base, self.items[i].least, self.items[i].most) }
+
+    /// How short something can get that has no `min-width` or `min-height`: as short as what is
+    /// in it, or as its own size if that is less.
+    fn find_least(&mut self, i: i64, is_row: bool, room_w: i64, part_h: i64, room_h: i64) {
+        self.items[i].is_open = false;
+        if self.items[i].is_content {
+            self.items[i].least = max(in_range(self.items[i].base, 0, self.items[i].most), self.items[i].edges);
+            return;
+        }
+        let c = self.items[i].n;
+        let s = self.style[c];
+        let a = if is_row { 0 } else { 1 };
+        let mut least = 0;
+        if is_row {
+            least = self.by_content(c, MIN_CONTENT, -1, room_w);
+            least = self.by_height_limits(c, least, room_w, part_h);
+        } else {
+            self.lay(c, false, self.items[i].cross, -1, false, room_w, part_h);
+            if self.styles[s].is_picture && known(&self.styles[s].size[1], part_h) >= 0 && !self.is_width_sure(c, room_w) {
+                // Its width comes from its height, so what counts is how large it is by itself.
+                let own = self.by_content(c, MAX_CONTENT, -1, room_w);
+                let wide = self.clamped(c, 0, own, room_w, room_w);
+                least = if self.has_ratio(c) { self.height_by_ratio(c, wide) } else { self.free[c].content };
+            } else {
+                least = if self.has_ratio(c) && (self.styles[s].is_picture || self.is_width_sure(c, room_w)) { self.height_by_ratio(c, self.items[i].cross) } else { self.free[c].content };
+            }
+            if self.has_ratio(c) { least = max(least, self.by_ratio(c, 1, self.edges(c, 0, room_w))); }
+        }
+        if self.has_ratio(c) {
+            // The height of what is in it, when it has one of its own.
+            let other = if !is_row && known(&self.styles[s].size[1], part_h) >= 0 { -1 } else if is_row { self.known_height(self.parent[c], c, room_w, part_h, room_h) } else { self.own_width(c, room_w, -1) };
+            if other >= 0 {
+                let allowed = self.clamped(c, 1 - a, other, if is_row { part_h } else { room_w }, room_w);
+                least = if is_row { self.width_by_ratio(c, allowed, room_w) } else { self.height_by_ratio(c, allowed) };
+            }
+        }
+        let own = if is_row { self.own_width(c, room_w, self.known_height(self.parent[c], c, room_w, part_h, room_h)) } else { known(&self.styles[s].size[1], part_h) };
+        if own >= 0 {
+            if !is_row && self.has_columns(c) { least = self.height_in_columns(c, self.items[i].cross, room_w, part_h); }
+            least = min(least, own);
+        }
+        if self.items[i].most >= 0 { least = min(least, self.items[i].most); }
+        self.items[i].least = max(least, self.items[i].edges);
+    }
+
+    /// The width of something in a column before lines are known.
+    fn width_in_column(&mut self, n: i64, c: i64, room_w: i64, part_h: i64) -> i64 {
+        let s = self.style[c];
+        let own = self.own_width(c, room_w, known(&self.styles[s].size[1], part_h));
+        let room = max(room_w - self.margins(c, 0, room_w), 0);
+        // What is stretched does not go by the limits of its height.
+        if own < 0 && !self.styles[self.style[n]].wraps && self.align(n, c) == STRETCH && self.free_margins(c, 0) == 0 { return self.clamped(c, 0, room, room_w, room_w); }
+        let w = if own >= 0 {
+            own
+        } else {
+            let h = if self.has_ratio(c) { known(&self.styles[s].size[1], part_h) } else { -1 };
+            if h >= 0 {
+                let high = self.clamped(c, 1, h, part_h, room_w);
+                self.width_by_ratio(c, high, room_w)
+            } else {
+                self.fitting(c, room, room_w)
+            }
+        };
+        self.clamped_width(c, w, room_w, part_h)
+    }
+
+    /// Gives the room of a line to what is in it, as in section 9.7 of the rules for flexbox.
+    fn stretch_line(&mut self, start: i64, end: i64, room: i64, is_row: bool, room_w: i64, part_h: i64, room_h: i64) {
+        let mut used = 0;
+        for i in start..end { used += self.items[i].main + self.items[i].outside; }
+        if used == room { return; }
+        let grows = used < room;
+        let mut open = 0;
+        for i in start..end {
+            let s = self.style[self.items[i].n];
+            let factor = if grows { self.styles[s].grow } else { self.styles[s].shrink };
+            let base = self.items[i].base;
+            let main = self.items[i].main;
+            self.items[i].is_fixed = factor == 0 || grows && base > main || !grows && base < main;
+            if !self.items[i].is_fixed { open += 1; }
+        }
+        if open == 0 { return; }
+        if !grows {
+            for i in start..end { if self.items[i].is_open && !self.items[i].is_fixed { self.find_least(i, is_row, room_w, part_h, room_h); } }
+        }
+        let mut at_first = 0;
+        let mut is_first = true;
+        while open > 0 {
+            let mut left = room;
+            let mut factors = 0;
+            let mut weights = 0.0;
+            for i in start..end {
+                left -= self.items[i].outside + (if self.items[i].is_fixed { self.items[i].main } else { self.items[i].base });
+                if !self.items[i].is_fixed {
+                    let s = self.style[self.items[i].n];
+                    let factor = if grows { self.styles[s].grow } else { self.styles[s].shrink };
+                    factors += factor;
+                    weights += self.weight(i, grows, factor);
+                }
+            }
+            if is_first { at_first = left; is_first = false; }
+            if factors < 1000 {
+                let some = at_first * factors / 1000;
+                if abs(some) < abs(left) { left = some; }
+            }
+            let mut wrong = 0;
+            for i in start..end {
+                if !self.items[i].is_fixed {
+                    let s = self.style[self.items[i].n];
+                    let weight = self.weight(i, grows, if grows { self.styles[s].grow } else { self.styles[s].shrink });
+                    // What is left over when shares are rounded goes to those that come later.
+                    let share = if weights > 0.0 { (left as f64 * weight / weights) as i64 } else { 0 };
+                    left -= share;
+                    weights -= weight;
+                    let size = self.items[i].base + share;
+                    let allowed = in_range(max(size, self.items[i].edges), self.items[i].least, self.items[i].most);
+                    self.items[i].main = allowed;
+                    self.items[i].wrong_by = allowed - size;
+                    wrong += allowed - size;
+                }
+            }
+            for i in start..end {
+                if !self.items[i].is_fixed && (wrong == 0 || wrong > 0 && self.items[i].wrong_by > 0 || wrong < 0 && self.items[i].wrong_by < 0) {
+                    self.items[i].is_fixed = true;
+                    open -= 1;
+                }
+            }
+        }
+    }
+
+    fn weight(&self, i: i64, grows: bool, factor: i64) -> f64 { if grows { factor as f64 } else { factor as f64 * (self.items[i].base - self.items[i].edges) as f64 } }
+
+    /// The first baseline of `n`, or its lower edge.
+    fn baseline_of(&self, n: i64, h: i64) -> i64 {
+        let b = self.placed[n].baseline;
+        if b == NONE { h } else if self.styles[self.style[n]].clips { in_range(b, 0, h) } else { b }
+    }
+
+    /// Whether percentages of the height of `n` count, by its own style.
+    fn has_height(&self, n: i64, part_h: i64) -> bool { known(&self.styles[self.style[n]].size[1], part_h) >= 0 || self.has_ratio(n) }
+
+    /// Puts what is in line `l` in its places. The line is `at` from the start of the lines.
+    fn place_line(&mut self, n: i64, l: i64, along: i64, room: i64, gap: i64, at: i64, start_x: i64, start_y: i64, room_w: i64, part_h: i64) {
+        let start = self.lines[l].start;
+        let end = self.lines[l].end;
+        if start == end { return; }
+        let across = 1 - along;
+        let is_row = along == 0;
+        let mut left = room - gap * (end - start - 1);
+        let mut autos = 0;
+        for i in start..end {
+            left -= self.items[i].main + self.items[i].outside;
+            autos += self.free_margins(self.items[i].n, along);
+        }
+        let mut pos = 0;
+        let mut between = 0;
+        if autos == 0 || left <= 0 {
+            let (from, more) = spread(self.styles[self.style[n]].justify_content, left, end - start);
+            pos = from;
+            between = more;
+            autos = 0;
+        }
+        for i in start..end {
+            let c = self.items[i].n;
+            let s = self.style[c];
+            if autos > 0 && self.styles[s].margin_before[along].kind == AUTO { let some = left / autos; pos += some; left -= some; autos -= 1; }
+            pos += given(&self.styles[s].margin_before[along], room_w);
+            let how = self.align(n, c);
+            let free = self.free_margins(c, across);
+            let is_stretched = how == STRETCH && free == 0 && self.styles[s].size[across].kind == AUTO;
+            if is_stretched { self.items[i].cross = self.clamped(c, across, self.lines[l].cross - self.items[i].outside_cross, if is_row { part_h } else { room_w }, room_w); }
+            if !is_row && !is_stretched && self.styles[self.style[n]].wraps && (self.styles[s].size[0].kind == AUTO || self.styles[s].size[0].kind == FIT_CONTENT) && !self.has_ratio(c) {
+                let wide = self.fitting(c, max(self.lines[l].cross - self.items[i].outside_cross, 0), room_w);
+                self.items[i].cross = self.clamped_width(c, wide, room_w, part_h);
+            }
+            let rest = self.lines[l].cross - self.items[i].cross - self.items[i].outside_cross;
+            let mut off = at + given(&self.styles[s].margin_before[across], room_w);
+            if free > 0 {
+                if rest > 0 && self.styles[s].margin_before[across].kind == AUTO { off += rest / free; }
+            } else if how == CENTER {
+                off += rest / 2;
+            } else if how == END {
+                off += rest;
+            } else if how == BASELINE && is_row {
+                off = at + self.lines[l].baseline - self.items[i].baseline + given(&self.styles[s].margin_before[1], room_w);
+            }
+            let main = self.items[i].main;
+            let cross = self.items[i].cross;
+            if is_row {
+                self.settle(c, start_x + pos, start_y + off, main, cross, !is_stretched && !self.has_height(c, part_h), is_stretched || self.has_height(c, part_h), room_w, part_h);
+            } else {
+                self.settle(c, start_x + off, start_y + pos, cross, main, false, part_h >= 0 || (if self.styles[s].basis.kind == AUTO { self.has_height(c, part_h) } else { known(&self.styles[s].basis, part_h) >= 0 }), room_w, part_h);
+            }
+            pos += main + given(&self.styles[s].margin_after[along], room_w);
+            if autos > 0 && self.styles[s].margin_after[along].kind == AUTO { let some = left / autos; pos += some; left -= some; autos -= 1; }
+            pos += gap + between;
+        }
+    }
+
+    fn line_baseline(&self, n: i64, l: i64, is_row: bool, part_h: i64) -> i64 {
+        let start = self.lines[l].start;
+        let end = self.lines[l].end;
+        if start == end { return NONE; }
+        let mut at = start;
+        if is_row {
+            for i in start..end {
+                let c = self.items[i].n;
+                if self.align(n, c) == BASELINE && self.free_margins(c, 1) == 0 { at = i; break; }
+            }
+        }
+        let c = self.items[at].n;
+        self.y[c] - self.moved(c, 1, part_h) + self.baseline_of(c, self.h[c])
+    }
+
+    // --- `absolute` --------------------------------------------------------------
+
+    /// What is `absolute` goes by the edges of the box it is in, which is `w` and `h` large.
+    fn lay_absolute(&mut self, n: i64, w: i64, h: i64, whole_w: i64) {
+        let mut k = self.first[n];
+        while k >= 0 {
+            if !self.is_gone[k] && self.styles[self.style[k]].is_absolute { self.lay_apart(n, k, w, h, whole_w); }
+            k = self.next[k];
+        }
+    }
+
+    fn lay_apart(&mut self, n: i64, c: i64, w: i64, h: i64, whole_w: i64) {
+        let s = self.style[n];
+        let t = self.style[c];
+        let all_w = max(w - self.styles[s].border_before[0] - self.styles[s].border_after[0], 0);
+        let all_h = max(h - self.styles[s].border_before[1] - self.styles[s].border_after[1], 0);
+        let mut high = known(&self.styles[t].size[1], all_h);
+        if high < 0 && self.is_pinned(c, 1) && !self.is_aligned_apart(c, 1) { high = max(max(all_h - self.insets(c, 1, all_h), 0) - self.margins(c, 1, all_w), 0); }
+        let has_height = high >= 0;
+        if has_height { high = self.clamped(c, 1, high, all_h, all_w); }
+        let has_ratio = self.has_ratio(c);
+        let own_h = if known(&self.styles[t].size[1], all_h) >= 0 { high } else { -1 };
+        let room = max(max(self.room_apart(n, c, all_w, whole_w) - self.insets(c, 0, all_w), 0) - self.margins(c, 0, all_w), 0);
+        let mut by_height = false;
+        let mut wide = if self.styles[t].size[0].kind == FIT_CONTENT && !(has_height && has_ratio) { self.fitting(c, room, all_w) } else { self.own_width(c, all_w, high) };
+        if wide < 0 && self.is_pinned(c, 0) && self.own_way(c, 0) == STRETCH { wide = room; }
+        if wide < 0 && has_ratio && (own_h >= 0 || has_height && !self.is_pinned(c, 0)) { wide = self.width_by_ratio(c, high, all_w); by_height = true; }
+        if wide < 0 { wide = if self.is_pinned(c, 0) && !self.is_aligned_apart(c, 0) { room } else { self.fitting(c, room, all_w) }; }
+        wide = self.clamped_width(c, wide, all_w, all_h);
+        if high < 0 || has_ratio && own_h < 0 && !by_height && self.styles[t].align_self != STRETCH { high = self.height_for(c, wide, all_w, all_h); }
+        let x = self.place_apart(n, c, 0, wide, all_w, w, whole_w, all_w);
+        let y = self.place_apart(n, c, 1, high, all_h, h, whole_w, all_w);
+        self.settle(c, x, y, wide, high, !has_height && !self.has_height(c, all_h), has_height || self.has_height(c, all_h), all_w, all_h);
+    }
+
+    /// Whether both edges are given along `a`, so that it fills the room between them. A picture only
+    /// does that when it is to be stretched.
+    fn is_pinned(&self, n: i64, a: i64) -> bool { (!self.styles[self.style[n]].is_picture || self.own_way(n, a) == STRETCH) && self.styles[self.style[n]].inset_before[a].kind != AUTO && self.styles[self.style[n]].inset_after[a].kind != AUTO }
+
+    /// Whether it says itself where it goes between its edges, instead of filling the room there.
+    fn is_aligned_apart(&self, n: i64, a: i64) -> bool {
+        let how = self.own_way(n, a);
+        how != NORMAL && how != STRETCH
+    }
+
+    fn own_way(&self, n: i64, a: i64) -> i64 { if a == 0 { self.styles[self.style[n]].justify_self } else { self.styles[self.style[n]].align_self } }
+
+    fn insets(&self, n: i64, a: i64, whole: i64) -> i64 {
+        let s = self.style[n];
+        given(&self.styles[s].inset_before[a], whole) + given(&self.styles[s].inset_after[a], whole)
+    }
+
+    /// How something goes along `a` that has no edge there: as if it were alone in the box.
+    fn way_apart(&self, n: i64, c: i64, a: i64) -> i64 {
+        let s = self.style[n];
+        if self.styles[s].flow >= GRID { return self.way_in_cell(n, c, a); }
+        if a == self.styles[s].flow {
+            let how = self.styles[s].justify_content;
+            return if how == AROUND || how == EVENLY { CENTER } else { how };
+        }
+        self.align(n, c)
+    }
+
+    fn room_apart(&self, n: i64, c: i64, all: i64, whole_w: i64) -> i64 {
+        let s = self.style[n];
+        if self.styles[self.style[c]].inset_before[0].kind != AUTO || self.styles[self.style[c]].inset_after[0].kind != AUTO { return all; }
+        if self.styles[s].flow >= GRID { return all; }
+        let from = given(&self.styles[s].before[0], whole_w);
+        let to = all - given(&self.styles[s].after[0], whole_w);
+        let how = self.way_apart(n, c, 0);
+        if how == CENTER { min(from + to, 2 * all - from - to) } else if how == END { to } else { all - from }
+    }
+
+    fn place_apart(&self, n: i64, c: i64, a: i64, size: i64, all: i64, around: i64, whole_w: i64, all_w: i64) -> i64 {
+        let s = self.style[n];
+        let t = self.style[c];
+        let border = self.styles[s].border_before[a];
+        let before = given(&self.styles[t].margin_before[a], all_w);
+        let after = given(&self.styles[t].margin_after[a], all_w);
+        if self.styles[t].inset_before[a].kind != AUTO {
+            let from = border + given(&self.styles[t].inset_before[a], all) + before;
+            let free = self.free_margins(c, a);
+            if self.styles[t].inset_after[a].kind == AUTO { return from; }
+            let rest = max(all - self.insets(c, a, all), 0) - before - after - size;
+            if free == 2 { return from + (if rest < 0 && a == 0 { 0 } else { rest / 2 }); }
+            if free == 1 { return from + (if self.styles[t].margin_before[a].kind == AUTO { rest } else { 0 }); }
+            let how = self.own_way(c, a);
+            if how == NORMAL { return from; }
+            let mut at = from - border + (if how == CENTER { rest / 2 } else if how == END { rest } else { 0 });
+            if rest < 0 {
+                // What is too large for the room between its edges stays in the box if it can.
+                // Where one can scroll, only what is before the start is out of reach.
+                if !self.styles[s].clips { at = min(at, max(all, max(given(&self.styles[t].inset_before[a], all), all - given(&self.styles[t].inset_after[a], all))) - size - after); }
+                at = max(at, min(0, given(&self.styles[t].inset_before[a], all)) + before);
+            }
+            return border + at;
+        }
+        if self.styles[t].inset_after[a].kind != AUTO { return border + all - given(&self.styles[t].inset_after[a], all) - after - size; }
+        let in_grid = self.styles[s].flow >= GRID;
+        let from = if in_grid { border } else { self.edge(n, a, whole_w) };
+        let rest = (if in_grid { all } else { around - self.edges(n, a, whole_w) }) - size - before - after;
+        let how = self.way_apart(n, c, a);
+        from + before + (if how == CENTER { rest / 2 } else if how == END { rest } else { 0 })
+    }
+
+    // --- text --------------------------------------------------------------------
+
+    /// The widest word, and all of it in one line.
+    fn text_widths(&self, n: i64) -> (i64, i64) {
+        let s = self.style[n];
+        let (lines, narrow, wide) = self.measure(n, -1);
+        (if self.styles[s].white_space == NO_WRAP { wide } else { narrow }, wide)
+    }
+
+    /// How many lines the text in `n` has when they are at most `room` wide, or have no limit
+    /// for -1. In that case also the widest word and the widest line.
+    fn measure(&self, n: i64, room: i64) -> (i64, i64, i64) {
+        measured(self.text[n], &self.styles[self.style[n]], self.is_measured, room)
+    }
+
+    fn lay_text(&mut self, n: i64, w: i64, whole_w: i64) -> (i64, i64) {
+        let s = self.style[n];
+        let size = self.styles[s].font_size;
+        let high = self.styles[s].line_height;
+        let (lines, narrow, wide) = self.measure(n, max(w - self.edges(n, 0, whole_w), 0));
+        // Of the test font, 4/5 are above the baseline. Browsers round both parts to pixels.
+        let above = if self.is_measured { saanru_ui_result(2) } else { (size * 4 / 5 + PIXEL / 2) / PIXEL * PIXEL };
+        let below = if self.is_measured { saanru_ui_result(3) } else { (size / 5 + PIXEL / 2) / PIXEL * PIXEL };
+        let baseline = if lines == 0 { NONE } else { self.edge(n, 1, whole_w) + (high - above - below) / 2 + above };
+        let shown = if self.styles[s].most_lines > 0 { min(lines, self.styles[s].most_lines) } else { lines };
+        (shown * high + self.edges(n, 1, whole_w), baseline)
+    }
+}
+
+fn measured(text: str, s: &Style, by_system: bool, room: i64) -> (i64, i64, i64) {
+    if by_system {
+        let lines = saanru_ui_measure(text, s.font_size, s.weight, if s.is_italic { 1 } else { 0 }, s.family, s.letter_spacing, s.white_space, room);
+        return (lines, saanru_ui_result(0), saanru_ui_result(1));
+    }
+    break_text(text, s.font_size, s.letter_spacing, s.white_space, room)
+}
+
+/// Something in a grid: its cells, and how large it wants them to be.
+/// `least` is what it needs at least, and `bare` that without what is in it.
+struct Cell { n: i64, start: [i64; 2], span: [i64; 2], least: i64, bare: i64, narrow: i64, wide: i64 }
+
+/// The columns or the rows of a grid while they are laid out. `most` is -1 without a limit.
+struct Lane { track: Track, base: i64, most: i64, more: i64, can_grow: bool, is_met: bool, at: i64 }
+
+const MIN_ONLY: i64 = -2;
+const ANY: i64 = -1;
+
+impl Boxes {
+    // --- grid: CSS Grid Layout, sections 8.5 and 12 --------------------------------
+
+    /// Finds the cells of everything in `n`, row by row, and how many columns and rows there are.
+    fn cells(&self, n: i64) -> (Vec<Cell>, i64, i64) {
+        let s = self.style[n];
+        let is_stack = self.styles[s].flow == STACK;
+        let mut all: Vec<Cell> = Vec::new();
+        let explicit_columns = self.styles[s].columns.len();
+        let explicit_rows = self.styles[s].rows.len();
+        let mut columns = max(explicit_columns, 1);
+        let mut rows = explicit_rows;
+        let mut has_order = false;
+        let mut k = self.first[n];
+        while k >= 0 {
+            if self.is_there(k) {
+                let t = self.style[k];
+                let mut c = Cell { n: k, start: [-1, -1], span: [1, 1], least: 0, bare: 0, narrow: 0, wide: 0 };
+                if is_stack {
+                    c.start = [0, 0];
+                } else {
+                    for a in 0..2 {
+                        let span = self.styles[t].span[a];
+                        c.start[a] = self.styles[t].start[a] - 1;
+                        if span < 0 { c.start[a] = 0; }
+                        c.span[a] = if span < 0 { max(if a == 0 { explicit_columns } else { explicit_rows }, 1) } else { max(span, 1) };
+                    }
+                }
+                columns = max(columns, max(c.start[0], 0) + c.span[0]);
+                if self.styles[t].order != 0 { has_order = true; }
+                all.push(c);
+            }
+            k = self.next[k];
+        }
+        if has_order {
+            for i in 1..all.len() {
+                let mut at = i;
+                while at > 0 && self.styles[self.style[all[at - 1].n]].order > self.styles[self.style[all[at].n]].order {
+                    let c = all[at].clone();
+                    all[at] = all[at - 1].clone();
+                    all[at - 1] = c;
+                    at -= 1;
+                }
+            }
+        }
+        if !is_stack {
+            // First what has a row, then the rest, each behind the one before it.
+            let mut taken: Vec<bool> = Vec::new();
+            for i in 0..all.len() { if all[i].start[0] >= 0 && all[i].start[1] >= 0 { take(&mut taken, columns, &all[i]); } }
+            for i in 0..all.len() {
+                if all[i].start[0] < 0 && all[i].start[1] >= 0 {
+                    let mut x = 0;
+                    // Behind what is in this row without a column of its own.
+                    for j in 0..i { if self.styles[self.style[all[j].n]].start[0] == 0 && self.styles[self.style[all[j].n]].span[0] > 0 && all[j].start[1] == all[i].start[1] && all[j].start[0] >= 0 { x = max(x, all[j].start[0] + all[j].span[0]); } }
+                    while !is_free(&taken, columns, x, all[i].start[1], &all[i]) { x += 1; }
+                    all[i].start[0] = x;
+                    if x + all[i].span[0] > columns { columns = widen(&mut taken, columns, x + all[i].span[0]); }
+                    take(&mut taken, columns, &all[i]);
+                }
+            }
+            let mut x = 0;
+            let mut y = 0;
+            for i in 0..all.len() {
+                if all[i].start[1] >= 0 { continue; }
+                if all[i].start[0] >= 0 {
+                    if all[i].start[0] < x { y += 1; }
+                    x = all[i].start[0];
+                    while !is_free(&taken, columns, x, y, &all[i]) { y += 1; }
+                } else {
+                    while x + all[i].span[0] > columns || !is_free(&taken, columns, x, y, &all[i]) {
+                        x += 1;
+                        if x + all[i].span[0] > columns { x = 0; y += 1; }
+                    }
+                    all[i].start[0] = x;
+                }
+                all[i].start[1] = y;
+                take(&mut taken, columns, &all[i]);
+            }
+        }
+        for i in 0..all.len() { rows = max(rows, all[i].start[1] + all[i].span[1]); }
+        (all, columns, rows)
+    }
+
+    fn lanes(&self, n: i64, a: i64, count: i64) -> Vec<Lane> {
+        let s = self.style[n];
+        let mut out: Vec<Lane> = Vec::new();
+        for i in 0..count {
+            let t = if a == 0 {
+                if i < self.styles[s].columns.len() { self.styles[s].columns[i].clone() } else { self.styles[s].more_columns.clone() }
+            } else {
+                if i < self.styles[s].rows.len() { self.styles[s].rows[i].clone() } else { self.styles[s].more_rows.clone() }
+            };
+            out.push(Lane { track: t, base: 0, most: -1, more: 0, can_grow: false, is_met: false, at: 0 });
+        }
+        out
+    }
+
+    /// The width below which a column that is `auto` does not get: the own width of `n` or its
+    /// `min-width`, or what is in it. Then the same when that does not count.
+    fn least_in_cell(&mut self, n: i64) -> (i64, i64) {
+        let s = self.style[n];
+        let (a, b) = self.share(n);
+        let kind = self.styles[s].size[0].kind;
+        if kind != AUTO && kind != PART && kind != FIT_CONTENT { return (a, a); }
+        let bare = max(self.limit(n, 0, false, -1), self.edges(n, 0, 0));
+        (if self.styles[s].least[0].kind == AUTO && !self.styles[s].clips { a } else { bare }, bare)
+    }
+
+    fn grid_widths(&mut self, n: i64) -> (i64, i64) {
+        let mut (all, columns, rows) = self.cells(n);
+        for i in 0..all.len() { self.measure_cell(&mut all, i); }
+        let gap = given(&self.styles[self.style[n]].gap[0], 0);
+        let mut lanes = self.lanes(n, 0, columns);
+        size_lanes(&mut lanes, &all, 0, gap, MIN_ONLY, false);
+        let narrow = total(&lanes, gap);
+        lanes = self.lanes(n, 0, columns);
+        size_lanes(&mut lanes, &all, 0, gap, ANY, false);
+        (narrow, total(&lanes, gap))
+    }
+
+    fn measure_cell(&mut self, all: &mut Vec<Cell>, i: i64) {
+        let c = all[i].n;
+        let m = self.margins(c, 0, 0);
+        let (a, b) = self.share(c);
+        all[i].narrow = max(a + m, 0);
+        all[i].wide = max(b + m, 0);
+        let (least, bare) = self.least_in_cell(c);
+        all[i].least = max(least + m, 0);
+        all[i].bare = max(bare + m, 0);
+    }
+
+    fn lay_grid(&mut self, n: i64, w: i64, h: i64, is_definite: bool, whole_w: i64, whole_h: i64) -> (i64, i64) {
+        let s = self.style[n];
+        let edge_h = self.edges(n, 1, whole_w);
+        let room_w = max(w - self.edges(n, 0, whole_w), 0);
+        let room_h = if h >= 0 { max(h - edge_h, 0) } else { -1 };
+        let mut (all, columns, rows) = self.cells(n);
+        for i in 0..all.len() { self.measure_cell(&mut all, i); }
+        let gap_x = given(&self.styles[s].gap[0], room_w);
+        let mut gap_y = given(&self.styles[s].gap[1], max(room_h, 0));
+        let mut across = self.lanes(n, 0, columns);
+        let how_x = self.styles[s].justify_content;
+        size_lanes(&mut across, &all, 0, gap_x, room_w, how_x == NORMAL || how_x == STRETCH);
+        place_lanes(&mut across, gap_x, how_x, room_w);
+
+        for i in 0..all.len() {
+            let c = all[i].n;
+            let area = area_of(&across, all[i].start[0], all[i].span[0], gap_x);
+            let wide = self.width_in_cell(n, c, area, -1);
+            let m = self.margins(c, 1, area);
+            let high = max(self.height_for(c, wide, area, -1) + m, 0);
+            all[i].narrow = high;
+            all[i].wide = high;
+            let t = self.style[c];
+            let has_own = self.styles[t].size[1].kind != AUTO && self.styles[t].size[1].kind != PART;
+            all[i].bare = if has_own { high } else { max(max(self.limit(c, 1, false, -1), self.edges(c, 1, area)) + m, 0) };
+            all[i].least = if self.styles[t].least[1].kind == AUTO && !self.styles[t].clips { high } else { all[i].bare };
+        }
+        let how_y = self.styles[s].align_content;
+        let stretches = how_y == NORMAL || how_y == STRETCH;
+        let mut down = self.lanes(n, 1, rows);
+        size_lanes(&mut down, &all, 1, gap_y, room_h, stretches);
+        let mut content = total(&down, gap_y);
+        let mut room = room_h;
+        if room < 0 {
+            room = max(self.clamped(n, 1, content + edge_h, whole_h, whole_w) - edge_h, 0);
+            let mut has_part = false;
+            let mut has_share = false;
+            for i in 0..rows { if down[i].track.least.kind == PART || down[i].track.most.kind == PART { has_part = true; } if down[i].track.share > 0 { has_share = true; } }
+            if room > content || has_part || has_share && room < content {
+                down = self.lanes(n, 1, rows);
+                size_lanes(&mut down, &all, 1, gap_y, room, stretches);
+            }
+        }
+        // As in browsers, a grid that is higher because of its `min-height` starts from that when it grows.
+        content = max(content, room);
+        // What is a part of the height is so only now, and does not change it.
+        if h < 0 && self.styles[s].gap[1].kind == PART { gap_y = given(&self.styles[s].gap[1], room); }
+        place_lanes(&mut down, gap_y, how_y, room);
+
+        let start_x = self.edge(n, 0, whole_w);
+        let start_y = self.edge(n, 1, whole_w);
+        let mut baseline = NONE;
+        let mut top = rows;
+        let mut left = columns;
+        for i in 0..all.len() {
+            let c = all[i].n;
+            let area_w = area_of(&across, all[i].start[0], all[i].span[0], gap_x);
+            let area_h = area_of(&down, all[i].start[1], all[i].span[1], gap_y);
+            self.place_cell(n, c, start_x + across[all[i].start[0]].at, start_y + down[all[i].start[1]].at, area_w, area_h);
+            if all[i].start[1] < top || all[i].start[1] == top && all[i].start[0] < left {
+                top = all[i].start[1];
+                left = all[i].start[0];
+                baseline = self.y[c] - self.moved(c, 1, area_h) + self.baseline_of(c, self.h[c]);
+            }
+        }
+        (content + edge_h, baseline)
+    }
+
+    /// How something goes in its cell: `NORMAL` fills it, unless it has a ratio.
+    fn way_in_cell(&self, n: i64, c: i64, a: i64) -> i64 {
+        let own = self.own_way(c, a);
+        // A row has a cell of its own, for which the `list` says nothing.
+        if own != NORMAL || self.styles[self.style[n]].flow == ROWS { return own; }
+        if a == 0 { self.styles[self.style[n]].justify_items } else { self.styles[self.style[n]].align_items }
+    }
+
+    fn fills_cell(&self, n: i64, c: i64, a: i64) -> bool {
+        let how = self.way_in_cell(n, c, a);
+        (how == STRETCH || how == NORMAL && !self.has_ratio(c) && !self.styles[self.style[c]].is_picture) && self.free_margins(c, a) == 0 && self.styles[self.style[c]].size[a].kind == AUTO
+    }
+
+    /// `high` is the height of the cell, or -1.
+    fn width_in_cell(&mut self, n: i64, c: i64, area: i64, high: i64) -> i64 {
+        let t = self.style[c];
+        let mut h = if self.has_ratio(c) { known(&self.styles[t].size[1], high) } else { -1 };
+        if h < 0 && high >= 0 && self.has_ratio(c) && self.fills_cell(n, c, 1) { h = max(high - self.margins(c, 1, area), 0); }
+        let own = self.own_width(c, area, h);
+        let room = max(area - self.margins(c, 0, area), 0);
+        if own < 0 && self.fills_cell(n, c, 0) { return self.clamped(c, 0, room, area, area); }
+        let w = if own >= 0 { own } else if h >= 0 { self.width_by_ratio(c, h, area) } else { self.fitting(c, room, area) };
+        self.clamped_width(c, w, area, high)
+    }
+
+    fn place_cell(&mut self, n: i64, c: i64, x: i64, y: i64, area_w: i64, area_h: i64) {
+        let t = self.style[c];
+        let w = self.width_in_cell(n, c, area_w, area_h);
+        let fills = self.fills_cell(n, c, 1);
+        let h = if fills { self.clamped(c, 1, area_h - self.margins(c, 1, area_w), area_h, area_w) } else { self.height_for(c, w, area_w, area_h) };
+        let has_height = fills || self.has_height(c, area_h);
+        let dx = self.off_in_cell(n, c, 0, area_w - w, area_w);
+        let dy = self.off_in_cell(n, c, 1, area_h - h, area_w);
+        self.settle(c, x + dx, y + dy, w, h, !has_height, has_height, area_w, area_h);
+    }
+
+    fn off_in_cell(&self, n: i64, c: i64, a: i64, left: i64, area_w: i64) -> i64 {
+        let t = self.style[c];
+        let before = given(&self.styles[t].margin_before[a], area_w);
+        let rest = left - self.margins(c, a, area_w);
+        let free = self.free_margins(c, a);
+        if free > 0 { return before + (if self.styles[t].margin_before[a].kind == AUTO && rest > 0 { rest / free } else { 0 }); }
+        let how = self.way_in_cell(n, c, a);
+        before + (if how == CENTER { rest / 2 } else if how == END { rest } else { 0 })
+    }
+}
+
+fn take(taken: &mut Vec<bool>, columns: i64, c: &Cell) {
+    while taken.len() < (c.start[1] + c.span[1]) * columns { taken.push(false); }
+    for y in c.start[1]..c.start[1] + c.span[1] { for x in c.start[0]..c.start[0] + c.span[0] { taken[y * columns + x] = true; } }
+}
+
+fn is_free(taken: &Vec<bool>, columns: i64, x: i64, y: i64, c: &Cell) -> bool {
+    for j in y..y + c.span[1] { for i in x..min(x + c.span[0], columns) { if j * columns + i < taken.len() && taken[j * columns + i] { return false; } } }
+    true
+}
+
+/// More columns than there were.
+fn widen(taken: &mut Vec<bool>, columns: i64, to: i64) -> i64 {
+    let mut wider: Vec<bool> = Vec::new();
+    for y in 0..taken.len() / columns { for x in 0..to { wider.push(x < columns && taken[y * columns + x]); } }
+    taken = wider;
+    to
+}
+
+fn total(lanes: &Vec<Lane>, gap: i64) -> i64 { area_of(lanes, 0, lanes.len(), gap) }
+
+fn area_of(lanes: &Vec<Lane>, start: i64, span: i64, gap: i64) -> i64 {
+    let mut sum = gap * max(span - 1, 0);
+    for i in start..start + span { sum += lanes[i].base; }
+    if span > 1 && lanes[start].at != lanes[start + 1].at { sum = lanes[start + span - 1].at + lanes[start + span - 1].base - lanes[start].at; }
+    sum
+}
+
+fn place_lanes(lanes: &mut Vec<Lane>, gap: i64, how: i64, room: i64) {
+    let (from, between) = spread(how, room - total(lanes, gap), lanes.len());
+    let mut at = from;
+    for i in 0..lanes.len() {
+        lanes[i].at = at;
+        at += lanes[i].base + gap + between;
+    }
+}
+
+/// Finds how large each column or row is, in `base`. `room` is how much there is for all, or
+/// `ANY` if they can have what they like, or `MIN_ONLY` if they get as little as they can.
+fn size_lanes(lanes: &mut Vec<Lane>, all: &Vec<Cell>, a: i64, gap: i64, room: i64, stretches: bool) {
+    let count = lanes.len();
+    let whole = if room >= 0 { room } else { -1 };
+    let mut shares = 0;
+    let mut longest = 1;
+    for i in 0..count {
+        lanes[i].base = max(known(&lanes[i].track.least, whole), 0);
+        lanes[i].most = if lanes[i].track.share > 0 { -1 } else { known(&lanes[i].track.most, whole) };
+        if lanes[i].most >= 0 { lanes[i].most = max(lanes[i].most, lanes[i].base); }
+        shares += lanes[i].track.share;
+    }
+    for c in all { longest = max(longest, c.span[a]); }
+    for span in 1..=longest { give_span(lanes, all, a, gap, span, false, whole); }
+    if shares > 0 { give_span(lanes, all, a, gap, 0, true, whole); }
+    for i in 0..count { if lanes[i].most < 0 { lanes[i].most = lanes[i].base; } }
+
+    // Up to their limits.
+    if room == ANY {
+        for i in 0..count { if lanes[i].track.share == 0 { lanes[i].base = max(lanes[i].base, lanes[i].most); } }
+    } else if room >= 0 {
+        let mut left = room - gap * (count - 1);
+        for i in 0..count { left -= lanes[i].base; lanes[i].can_grow = lanes[i].most > lanes[i].base; }
+        while left > 0 {
+            let mut open = 0;
+            for i in 0..count { if lanes[i].can_grow { open += 1; } }
+            if open == 0 { break; }
+            for i in 0..count {
+                if lanes[i].can_grow {
+                    let more = min(left / open, lanes[i].most - lanes[i].base);
+                    lanes[i].base += more;
+                    left -= more;
+                    open -= 1;
+                    if lanes[i].base == lanes[i].most { lanes[i].can_grow = false; }
+                }
+            }
+        }
+    }
+
+    if shares > 0 && room != MIN_ONLY { share_room(lanes, all, a, gap, room); }
+
+    if stretches && room >= 0 {
+        let mut left = room - gap * (count - 1);
+        let mut open = 0;
+        for i in 0..count { left -= lanes[i].base; if is_auto(&lanes[i].track, whole) { open += 1; } }
+        for i in 0..count { if left > 0 && is_auto(&lanes[i].track, whole) { let more = left / open; lanes[i].base += more; left -= more; open -= 1; } }
+    }
+}
+
+fn is_auto(t: &Track, whole: i64) -> bool { t.share == 0 && (t.most.kind == AUTO || t.most.kind == PART && whole < 0) }
+
+/// Gives the parts with a `share` what the others leave.
+fn share_room(lanes: &mut Vec<Lane>, all: &Vec<Cell>, a: i64, gap: i64, room: i64) {
+    let count = lanes.len();
+    if room < 0 {
+        // As large as the one that needs the most for its share.
+        let mut one = 0.0;
+        for i in 0..count { if lanes[i].track.share > 0 { one = larger(one, lanes[i].base as f64 / max(lanes[i].track.share, 1000) as f64); } }
+        for c in all {
+            let mut left = c.wide - gap * (c.span[a] - 1);
+            let mut sum = 0;
+            for i in c.start[a]..c.start[a] + c.span[a] { if lanes[i].track.share > 0 { sum += lanes[i].track.share; } else { left -= lanes[i].base; } }
+            if sum > 0 { one = larger(one, left as f64 / max(sum, 1000) as f64); }
+        }
+        for i in 0..count { if lanes[i].track.share > 0 { lanes[i].base = max(lanes[i].base, rounded_up(one * lanes[i].track.share as f64)); } }
+        return;
+    }
+    for i in 0..count { lanes[i].can_grow = lanes[i].track.share > 0; }
+    loop {
+        let mut left = room - gap * (count - 1);
+        let mut sum = 0;
+        for i in 0..count { if lanes[i].can_grow { sum += lanes[i].track.share; } else { left -= lanes[i].base; } }
+        if sum == 0 { return; }
+        let one = max(left, 0) as f64 / max(sum, 1000) as f64;
+        let mut again = false;
+        for i in 0..count { if lanes[i].can_grow && one * (lanes[i].track.share as f64) < lanes[i].base as f64 { lanes[i].can_grow = false; again = true; } }
+        if again { continue; }
+        let mut rest = max(left, 0);
+        for i in 0..count {
+            if lanes[i].can_grow {
+                let more = if sum <= 1000 && sum < 1000 { (one * lanes[i].track.share as f64) as i64 } else { (rest as f64 * lanes[i].track.share as f64 / sum as f64) as i64 };
+                lanes[i].base = max(more, lanes[i].base);
+                rest -= more;
+                sum -= lanes[i].track.share;
+                if sum < 1000 && sum > 0 && rest < 0 { rest = 0; }
+            }
+        }
+        return;
+    }
+}
+
+/// So that what is in there still fits.
+fn rounded_up(x: f64) -> i64 {
+    let whole = x as i64;
+    if (whole as f64) + 0.001 < x { whole + 1 } else { whole }
+}
+
+fn larger(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+
+/// Makes room for everything that has `span` columns or rows, or with `is_shared` for all that is
+/// in one with a share.
+fn give_span(lanes: &mut Vec<Lane>, all: &Vec<Cell>, a: i64, gap: i64, span: i64, is_shared: bool, whole: i64) {
+    // 0: what an `auto` needs at least; 1 and 2: `min-content` and `max-content`; then limits.
+    for step in 0..5 {
+        for i in 0..lanes.len() { lanes[i].more = 0; }
+        for c in all {
+            if !is_shared && c.span[a] != span { continue; }
+            let mut has_share = false;
+            for i in c.start[a]..c.start[a] + c.span[a] { if lanes[i].track.share > 0 { has_share = true; } }
+            if has_share != is_shared { continue; }
+            give_cell(lanes, &c, a, gap, step, is_shared, whole);
+        }
+        for i in 0..lanes.len() {
+            if lanes[i].more > 0 {
+                if step < 3 {
+                    lanes[i].base += lanes[i].more;
+                    if lanes[i].most >= 0 { lanes[i].most = max(lanes[i].most, lanes[i].base); }
+                } else {
+                    if lanes[i].most < 0 { lanes[i].most = lanes[i].base; lanes[i].can_grow = step == 3; }
+                    lanes[i].most += lanes[i].more;
+                }
+            }
+        }
+        for i in 0..lanes.len() { if step >= 3 && lanes[i].is_met && lanes[i].most < 0 { lanes[i].most = lanes[i].base; if step == 3 { lanes[i].can_grow = true; } } }
+        if step == 4 { for i in 0..lanes.len() { lanes[i].can_grow = false; } }
+    }
+}
+
+/// Whether step `step` is about this one.
+fn wants(t: &Track, step: i64, whole: i64) -> bool {
+    let least = if t.least.kind == PART && whole < 0 { AUTO } else { t.least.kind };
+    let most = if t.most.kind == PART && whole < 0 { AUTO } else { t.most.kind };
+    if step == 0 { return least != LENGTH && least != PART; }
+    if step == 1 { return least == MIN_CONTENT || least == MAX_CONTENT; }
+    if step == 2 { return least == MAX_CONTENT; }
+    if t.share > 0 { return false; }
+    if step == 3 { return most != LENGTH && most != PART; }
+    most == AUTO || most == MAX_CONTENT || most == FIT_CONTENT
+}
+
+fn give_cell(lanes: &mut Vec<Lane>, c: &Cell, a: i64, gap: i64, step: i64, is_shared: bool, whole: i64) {
+    let start = c.start[a];
+    let end = start + c.span[a];
+    let mut need = if step == 0 { if is_shared && end - start > 1 { c.bare } else { c.least } } else if step == 1 || step == 3 { c.narrow } else { c.wide };
+    if step == 0 {
+        // Not more than fixed limits allow.
+        let mut limit = 0;
+        for i in start..end { let most = if lanes[i].track.share > 0 { -1 } else { known(&lanes[i].track.most, whole) }; limit = if most < 0 || limit < 0 { -1 } else { limit + most }; }
+        if limit >= 0 { need = max(min(need, limit + gap * (c.span[a] - 1)), c.bare); }
+    }
+    let mut left = need - gap * (c.span[a] - 1);
+    let mut open = 0;
+    let mut shares = 0;
+    for i in start..end {
+        left -= if step < 3 || lanes[i].most < 0 { lanes[i].base } else { lanes[i].most };
+        if wants(&lanes[i].track, step, whole) && (!is_shared || lanes[i].track.share > 0) { open += 1; shares += lanes[i].track.share; }
+    }
+    if step >= 3 { for i in start..end { if wants(&lanes[i].track, step, whole) { lanes[i].is_met = true; } } }
+    if left <= 0 || open == 0 { return; }
+    let mut got: Vec<i64> = Vec::new();
+    for i in start..end { got.push(0); }
+    if is_shared {
+        for i in start..end {
+            if wants(&lanes[i].track, step, whole) && lanes[i].track.share > 0 {
+                let some = (left as f64 * lanes[i].track.share as f64 / shares as f64) as i64;
+                got[i - start] = some;
+                left -= some;
+                shares -= lanes[i].track.share;
+            }
+        }
+    } else {
+        // First up to the limits, then beyond them.
+        let mut is_open: Vec<bool> = Vec::new();
+        for i in start..end { is_open.push(wants(&lanes[i].track, step, whole)); }
+        while left > 0 && open > 0 {
+            // Those that get less than their part leave more for the others.
+            let more = left / open;
+            let mut is_done = true;
+            for i in start..end {
+                let limit = if lanes[i].most < 0 || step >= 3 && lanes[i].can_grow { left } else if step >= 3 { 0 } else { max(lanes[i].most - lanes[i].base, 0) };
+                if is_open[i - start] && limit <= more && limit < left {
+                    got[i - start] = limit;
+                    left -= limit;
+                    is_open[i - start] = false;
+                    open -= 1;
+                    is_done = false;
+                    break;
+                }
+            }
+            if is_done {
+                for i in start..end { if is_open[i - start] { let some = left / open; got[i - start] = some; left -= some; open -= 1; } }
+            }
+        }
+        let mut beyond = 0;
+        for i in start..end { if wants(&lanes[i].track, step, whole) && (step >= 3 || wants(&lanes[i].track, 3, whole)) { beyond += 1; } }
+        let any = beyond == 0;
+        if any { for i in start..end { if wants(&lanes[i].track, step, whole) { beyond += 1; } } }
+        for i in start..end {
+            if left > 0 && beyond > 0 && wants(&lanes[i].track, step, whole) && (any || step >= 3 || wants(&lanes[i].track, 3, whole)) {
+                let more = left / beyond;
+                got[i - start] += more;
+                left -= more;
+                beyond -= 1;
+            }
+        }
+    }
+    for i in start..end { lanes[i].more = max(lanes[i].more, got[i - start]); }
+}
+
+/// How far the first of `count` things is from the start when `left` is to spare, and how much
+/// more is between two of them.
+fn spread(how: i64, left: i64, count: i64) -> (i64, i64) {
+    if how == CENTER { return (left / 2, 0); }
+    if how == END { return (left, 0); }
+    if left <= 0 || count == 0 { return (0, 0); }
+    if how == BETWEEN { return (0, if count > 1 { left / (count - 1) } else { 0 }); }
+    if how == AROUND { return (left / count / 2, left / count); }
+    if how == EVENLY { return (left / (count + 1), left / (count + 1)); }
+    (0, 0)
+}
+
+/// The font for tests: a letter is half as wide as the font is high, a sign of an East Asian
+/// script as wide as that, and a mark on a letter has no width.
+fn advance(c: i64, size: i64) -> i64 {
+    if c < 0x300 { return size / 2; }
+    if c < 0x370 { return 0; }
+    if is_wide(c) { size } else { size / 2 }
+}
+
+fn is_wide(c: i64) -> bool {
+    c >= 0x1100 && (c < 0x1160 || c >= 0x2e80 && c < 0xa4d0 || c >= 0xac00 && c < 0xd7a4 || c >= 0xf900 && c < 0xfb00 || c >= 0xfe30 && c < 0xfe70
+        || c >= 0xff00 && c < 0xff61 || c >= 0xffe0 && c < 0xffe7 || c >= 0x1f300 && c < 0x1f650 || c >= 0x1f900 && c < 0x1fa00 || c >= 0x20000 && c < 0x3fffe)
+}
+
+/// The character at byte `i`, and how many bytes it has.
+fn char_at(s: str, i: i64) -> (i64, i64) {
+    let b = str_byte(s, i) as i64;
+    let size = if b < 0xc0 { 1 } else if b < 0xe0 { 2 } else if b < 0xf0 { 3 } else { 4 };
+    if size == 1 || i + size > str_len(s) { return (b, 1); }
+    let mut c = if size == 2 { b % 32 } else if size == 3 { b % 16 } else { b % 8 };
+    for j in 1..size { c = c * 64 + str_byte(s, i + j) as i64 % 64; }
+    (c, size)
+}
+
+/// A line that is being filled: how many there are, and what is in the last one.
+struct Filled { lines: i64, used: i64, has_some: bool }
+
+/// The same for a room and widths in 1/64 of a pixel. What comes out is rounded up, so that it fits.
+fn break_text(s: str, size: i64, spacing: i64, white_space: i64, room: i64) -> (i64, i64, i64) {
+    let (lines, narrow, wide) = break_finely(s, size, spacing, white_space, if room < 0 { -1 } else { room * 64 });
+    (lines, (narrow + 63) / 64, (wide + 63) / 64)
+}
+
+/// Breaks a text into lines that are at most `room` wide, or only at its own ends of lines when
+/// that is -1. Returns how many there are, the widest word and the widest line without breaks.
+fn break_finely(s: str, size: i64, spacing: i64, white_space: i64, room: i64) -> (i64, i64, i64) {
+    let mut f = Filled { lines: 0, used: 0, has_some: false };
+    let end = str_len(s);
+    let keeps = white_space == KEEP_SPACES;
+    // Shares and percentages are rounded down, so a line can be 1/64 longer than there is room.
+    let limit = if white_space == NO_WRAP || room < 0 { -1 } else { room + 64 };
+    let mut space = 0;
+    let mut word = 0;
+    let mut from = 0;
+    let mut total = 0;
+    let mut narrow = 0;
+    let mut wide = 0;
+    let mut i = 0;
+    while i < end {
+        let (c, bytes) = char_at(s, i);
+        let mut w = advance(c, size) * 64;
+        if w > 0 { w += spacing; }
+        let is_space = c == 32 || c == 9 || c == 10 || c == 13;
+        if is_space || is_wide(c) {
+            if i > from {
+                narrow = max(narrow, word);
+                total += word + (if f.has_some || keeps { space } else { 0 });
+                f.add_word(s, from, i, word, space, size, spacing, limit, keeps);
+                space = 0;
+            }
+            word = 0;
+            from = i + bytes;
+            if keeps && c == 10 {
+                wide = max(wide, total + space);
+                if !f.has_some { f.lines += 1; }
+                f.has_some = false;
+                f.used = 0;
+                space = 0;
+                total = 0;
+            } else if keeps && is_space {
+                space += w;
+            } else if is_space {
+                space = w;
+            } else {
+                narrow = max(narrow, w);
+                total += w + (if f.has_some || keeps { space } else { 0 });
+                f.add_word(s, i, i + bytes, w, space, size, spacing, limit, keeps);
+                space = 0;
+            }
+        } else {
+            word += w;
+        }
+        i += bytes;
+    }
+    if end > from {
+        narrow = max(narrow, word);
+        total += word + (if f.has_some || keeps { space } else { 0 });
+        f.add_word(s, from, end, word, space, size, spacing, limit, keeps);
+    } else if keeps && space > 0 {
+        total += space;
+        if !f.has_some { f.lines += 1; }
+    }
+    (f.lines, narrow, max(wide, total))
+}
+
+impl Filled {
+    fn add_word(&mut self, s: str, from: i64, to: i64, word: i64, space: i64, size: i64, spacing: i64, room: i64, keeps: bool) {
+        let gap = if self.has_some || keeps { space } else { 0 };
+        if !self.has_some { self.lines += 1; self.used = 0; self.has_some = true; } else if room >= 0 && self.used + gap + word > room { self.lines += 1; self.used = word; self.cut(s, from, to, word, size, spacing, room); return; }
+        self.used += gap + word;
+        if room >= 0 && self.used > room { self.cut(s, from, to, word, size, spacing, room); }
+    }
+
+    /// Breaks a word that is too long for a line of its own.
+    fn cut(&mut self, s: str, from: i64, to: i64, word: i64, size: i64, spacing: i64, room: i64) {
+        if word <= room { return; }
+        let mut used = 0;
+        let mut i = from;
+        while i < to {
+            let (c, bytes) = char_at(s, i);
+            let w = advance(c, size) * 64;
+            if w > 0 {
+                if used > 0 && used + w + spacing > room { self.lines += 1; used = 0; }
+                used += w + spacing;
+            }
+            i += bytes;
+        }
+        self.used = used;
+    }
+}

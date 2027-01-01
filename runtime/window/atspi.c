@@ -838,7 +838,7 @@ static void* at_accessible(const at_node* n, int node, const char* name, void* w
         for (int k = 0; k < IF_COUNT; k++) if (at_interfaces(t, n) >> k & 1) at_g.g_variant_builder_add(b, "s", at_names[k]);
         v = V("(as)", b);
     } else {
-        at_g.g_variant_builder_add(b, "{ss}", "toolkit", "Krait");
+        at_g.g_variant_builder_add(b, "{ss}", "toolkit", "Saanru");
         if (n->hint[0]) at_g.g_variant_builder_add(b, "{ss}", "placeholder-text", n->hint);
         const ds_item* i = at_item(t, n);
         if (i && i->rows) {
@@ -1118,7 +1118,7 @@ static void* at_property(void* c, const char* who, const char* path, const char*
     if (n && IS("Description")) return V("s", at_tip(at_now, n));
     if (IS("Description") || IS("AccessibleId") || IS("HelpText") || IS("Version")) return V("s", "");
     if (IS("Locale")) return V("s", at_locale());
-    if (IS("ToolkitName")) return V("s", "Krait");
+    if (IS("ToolkitName")) return V("s", "Saanru");
     if (IS("AtspiVersion")) return V("s", "2.1");
     if (IS("Id")) return V("i", at_app_id);
     if (n && IS("NActions")) return V("i", at_actions(n, actions));

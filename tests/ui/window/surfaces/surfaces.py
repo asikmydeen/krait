@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Whether the picture of `main.kr` looks right. `make` writes the picture that its CSS names.
+"""Whether the picture of `main.snru` looks right. `make` writes the picture that its CSS names.
 
 usage: python3 surfaces.py make | python3 surfaces.py check SHOT.png
 """

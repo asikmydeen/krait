@@ -1,5 +1,5 @@
 //! What the classes of an element come to: for each combination of states and widths of the
-//! window that makes a difference, a row of properties with numbers. `std/ui/style.kr` reads
+//! window that makes a difference, a row of properties with numbers. `std/ui/style.snru` reads
 //! them with the same numbers (`Property`). No CSS is left when a program runs.
 
 use std::cell::RefCell;
@@ -12,7 +12,7 @@ use super::fonts;
 /// One property of a row: which it is, the kind of its value, and two numbers.
 pub type Entry = [i64; 4];
 
-// Kinds of lengths, as in `std/ui/layout.kr`, and two for the size of the window.
+// Kinds of lengths, as in `std/ui/layout.snru`, and two for the size of the window.
 const AUTO: i64 = 0;
 const LENGTH: i64 = 1;
 const PART: i64 = 5;
@@ -61,7 +61,7 @@ mod p {
     pub const PERSPECTIVE_ORIGIN: i64 = 120; pub const KEEPS_DEPTH: i64 = 122; pub const HIDES_BACK: i64 = 123;
     pub const FILTER: i64 = 124; pub const BACKDROP: i64 = 125; pub const FUNCTION: i64 = 126; pub const FUNCTION_AT: i64 = 127;
     pub const FUNCTION_COLOR: i64 = 128; pub const REFRACTION: i64 = 129;
-    // The parts of `transition` and `animation`, which are lists too. `std/ui/style.kr` puts them together,
+    // The parts of `transition` and `animation`, which are lists too. `std/ui/style.snru` puts them together,
     // since they can come from different rows.
     pub const CHANGES: i64 = 130; pub const CHANGE_TIME: i64 = 131; pub const CHANGE_EASE: i64 = 132; pub const CHANGE_DELAY: i64 = 133;
     pub const FRAMES: i64 = 134; pub const FRAMES_TIME: i64 = 135; pub const FRAMES_EASE: i64 = 136; pub const FRAMES_DELAY: i64 = 137;
@@ -76,13 +76,13 @@ mod p {
     /// Lists with one entry (or two, for x and y) for each picture of the background, after one for the property.
     pub const BACKGROUND_SIZE: i64 = 160; pub const BACKGROUND_SIZE_OF: i64 = 161; pub const BACKGROUND_AT: i64 = 163; pub const BACKGROUND_AT_OF: i64 = 164;
     pub const BACKGROUND_REPEAT: i64 = 166; pub const BACKGROUND_REPEAT_OF: i64 = 167;
-    /// `clip-path`: the kind of the shape, and then the lengths that `std/ui/clip.kr` has for it.
+    /// `clip-path`: the kind of the shape, and then the lengths that `std/ui/clip.snru` has for it.
     pub const CLIP: i64 = 170; pub const CLIP_LENGTH: i64 = 171;
     /// Only here: whether the line of a border (of four) or outline is `none`, whatever its width.
     pub const NO_BORDER: i64 = 200; pub const NO_OUTLINE: i64 = 204;
 }
 
-// Kinds of moves, as in `std/ui/style.kr`.
+// Kinds of moves, as in `std/ui/style.snru`.
 const MOVE_BY: i64 = 1;
 const SCALE_BY: i64 = 2;
 const TURN_X: i64 = 3;
@@ -94,7 +94,7 @@ const MATRIX: i64 = 11;
 const DEEP_MATRIX: i64 = 12;
 const DROP_SHADOW: i64 = 10;
 
-// What `GRADIENT_OF` is, and the bits of its last number, as in `std/ui/style.kr`.
+// What `GRADIENT_OF` is, and the bits of its last number, as in `std/ui/style.snru`.
 const LINEAR: i64 = 0;
 const RADIAL: i64 = 1;
 const CONIC: i64 = 2;
@@ -117,7 +117,7 @@ const SPACE: i64 = 4;
 const SPACES: [&str; 4] = ["srgb", "oklab", "oklch", "hsl"];
 /// Times one of `HUES`: which way round a hue goes.
 const HUE: i64 = 16;
-/// Of `mix-blend-mode`, as in `std/ui/style.kr`.
+/// Of `mix-blend-mode`, as in `std/ui/style.snru`.
 const BLENDS: [&str; 17] = [
     "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter",
 ];
@@ -182,7 +182,7 @@ fn wrong(message: String, spot: Spot) -> Wrong {
     Wrong { message, spot: Some(spot) }
 }
 
-/// All rows that a program needs, for `table_text` in `std/ui/style.kr`. Number 0 is what has
+/// All rows that a program needs, for `table_text` in `std/ui/style.snru`. Number 0 is what has
 /// no classes, and the first row of each kind is empty.
 pub struct Table {
     /// The last three are the numbers of the looks of the parts, or 0.
@@ -425,7 +425,7 @@ fn changing(name: &str) -> Vec<i64> {
         "perspective-origin" => return vec![p::PERSPECTIVE_ORIGIN],
         "filter" => return vec![p::FILTER],
         "backdrop-filter" | "-webkit-backdrop-filter" => return vec![p::BACKDROP],
-        "-krait-refraction" => return vec![p::REFRACTION],
+        "-saanru-refraction" => return vec![p::REFRACTION],
         "clip-path" => return vec![p::CLIP],
         _ => {}
     }
@@ -2033,7 +2033,7 @@ impl<'s> Row<'s> {
             "backface-visibility" => self.number(p::HIDES_BACK, match word.as_str() { "hidden" => 1, "visible" => 0, _ => return not("`visible` and `hidden`") }),
             "filter" => self.filter(p::FILTER, t)?,
             "backdrop-filter" | "-webkit-backdrop-filter" => self.filter(p::BACKDROP, t)?,
-            "refraction" | "-krait-refraction" => {
+            "refraction" | "-saanru-refraction" => {
                 let x = if word == "none" { 0 } else { self.fixed(t)?.max(0) };
                 self.put(p::REFRACTION, LENGTH, x, 0);
             }
@@ -2201,7 +2201,7 @@ fn way_of(head: &[Vec<Token>]) -> Value<f64> {
         return turn(a);
     }
     let has = |name: &str| head.iter().any(|w| is_word(w, name)) as i32;
-    // Into a corner it depends on the size of the box: `std/ui/style.kr` knows 1,000 and more as that.
+    // Into a corner it depends on the size of the box: `std/ui/style.snru` knows 1,000 and more as that.
     Ok(match (head.len(), has("to"), has("right") - has("left"), has("bottom") - has("top")) {
         (2, 1, 0, -1) => 0.0,
         (2, 1, 1, 0) => 90.0,

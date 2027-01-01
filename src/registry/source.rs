@@ -1,18 +1,18 @@
-//! A registry: a folder with `NAME/VERSION/krait.toml` and the other files of each version,
+//! A registry: a folder with `NAME/VERSION/saanru.toml` and the other files of each version,
 //! on this machine or in a git repository. There is no server and no index.
 
 use super::files::{self, Files};
 use super::git::{self, Blob, Cache};
 use super::version::Version;
-use crate::manifest::{self, GitRef, Manifest, Origin};
+use crate::manifest::{self, GitRef, Manifest, Origin, MANIFEST_FILE};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Where packages come from unless `KRAIT_REGISTRY` or the manifest says otherwise.
-pub const DEFAULT: &str = "https://github.com/asikmydeen/krait#registry";
+/// Where packages come from unless `SAANRU_REGISTRY` or the manifest says otherwise.
+pub const DEFAULT: &str = "https://github.com/asikmydeen/saanru#registry-saanru";
 
-/// An empty file with this name next to its `krait.toml` takes a version back. It is no
+/// An empty file with this name next to its `saanru.toml` takes a version back. It is no
 /// part of the package, whose hash it would change.
 const YANKED: &str = "yanked";
 
@@ -76,7 +76,7 @@ impl Registry {
     pub fn open(at: Location, cache: &mut Cache, cached: bool) -> Result<Registry, String> {
         let commit = match &at.place {
             Place::Folder(dir) if !dir.is_dir() => {
-                return Err(format!("there is no folder {}, where the registry should be; create it, or name another one with `KRAIT_REGISTRY` or `[registry] url`", at.shown));
+                return Err(format!("there is no folder {}, where the registry should be; create it, or name another one with `SAANRU_REGISTRY` or `[registry] url`", at.shown));
             }
             Place::Folder(_) => String::new(),
             Place::Git { url, .. } => cache.repo(url)?.commit(&GitRef::Newest, cached)?,
@@ -97,7 +97,7 @@ impl Registry {
                 let names = repo.folders(&self.commit, folder)?;
                 if names.is_empty() && repo.files(&self.commit, folder)?.is_empty() {
                     let place = if folder.is_empty() { "nothing".to_string() } else { format!("no folder `{}`", folder) };
-                    return Err(format!("there is {} in {}, so no package was published there yet; `KRAIT_REGISTRY` or `[registry] url` name another registry", place, url));
+                    return Err(format!("there is {} in {}, so no package was published there yet; `SAANRU_REGISTRY` or `[registry] url` name another registry", place, url));
                 }
                 names
             }
@@ -115,7 +115,7 @@ impl Registry {
                 Place::Git { url, folder } => {
                     let blobs = cache.repo(url)?.files(&self.commit, &inside(folder, name))?;
                     // The manifests, which decide between the versions, in one go.
-                    let manifests = blobs.iter().filter(|b| b.is_file && b.path.split('/').nth(1) == Some("krait.toml"));
+                    let manifests = blobs.iter().filter(|b| b.is_file && b.path.split('/').nth(1) == Some(MANIFEST_FILE));
                     cache.repo(url)?.prefetch(manifests.map(|b| b.id.as_str()))?;
                     group(blobs)
                 }
@@ -138,7 +138,7 @@ impl Registry {
         }
         self.packages = by_name.into_iter().map(|(name, blobs)| (name, group(blobs))).collect();
         let newest = self.packages.values().filter_map(|all| all.iter().find(|r| !r.yanked));
-        let manifests = newest.filter_map(|r| r.blobs.iter().find(|b| b.is_file && b.path == "krait.toml"));
+        let manifests = newest.filter_map(|r| r.blobs.iter().find(|b| b.is_file && b.path == MANIFEST_FILE));
         cache.repo(url)?.prefetch(manifests.map(|b| b.id.as_str()))
     }
 
@@ -154,7 +154,7 @@ impl Registry {
             Err(why) => return format!("there is no package `{}`: {}", name, why),
         };
         let near = crate::suggest::closest(name, names.iter().map(String::as_str));
-        let hint = near.first().map_or_else(|| "; `krait search` lists what there is".to_string(), |n| format!("; did you mean `{}`?", n));
+        let hint = near.first().map_or_else(|| "; `saanru search` lists what there is".to_string(), |n| format!("; did you mean `{}`?", n));
         format!("there is no package `{}` in {}{}", name, self.at.shown, hint)
     }
 
@@ -171,11 +171,11 @@ impl Registry {
             Place::Folder(dir) => {
                 let dir = dir.join(name).join(version.to_string());
                 let list = if manifest {
-                    let is_file = fs::symlink_metadata(dir.join("krait.toml")).is_ok_and(|m| m.is_file());
+                    let is_file = fs::symlink_metadata(dir.join(MANIFEST_FILE)).is_ok_and(|m| m.is_file());
                     if !is_file {
-                        return Err(wrong("it has no `krait.toml`".to_string()));
+                        return Err(wrong("it has no `saanru.toml`".to_string()));
                     }
-                    vec!["krait.toml".to_string()]
+                    vec![MANIFEST_FILE.to_string()]
                 } else {
                     let list = files::list(&dir, files::Take::All).map_err(wrong)?;
                     list.into_iter().map(|(p, _)| p).filter(|p| p != YANKED).collect()
@@ -185,7 +185,7 @@ impl Registry {
             Place::Git { url, .. } => {
                 let wanted = check(&mut blobs, |_| true);
                 wanted.map_err(wrong)?;
-                blobs.retain(|b| if manifest { b.path == "krait.toml" } else { b.path != YANKED });
+                blobs.retain(|b| if manifest { b.path == MANIFEST_FILE } else { b.path != YANKED });
                 cache.repo(url)?.read(&blobs).map_err(wrong)
             }
         }
@@ -269,7 +269,7 @@ fn check(blobs: &mut Vec<Blob>, wanted: fn(&str) -> bool) -> Result<(), String> 
     error.map_or_else(|| files::no_twins(blobs.iter().map(|b| b.path.as_str())), Err)
 }
 
-/// The files of the package at the top of a repository: what `krait publish` would pack.
+/// The files of the package at the top of a repository: what `saanru publish` would pack.
 pub fn repository_files(url: &str, commit: &str, cache: &mut Cache) -> Result<Files, String> {
     let repo = cache.repo(url)?;
     let mut blobs = repo.files(commit, "")?;
@@ -278,20 +278,20 @@ pub fn repository_files(url: &str, commit: &str, cache: &mut Cache) -> Result<Fi
 }
 
 fn text(files: &Files) -> Result<&str, String> {
-    let file = files.iter().find(|(p, _)| p == "krait.toml").ok_or("it has no `krait.toml`")?;
-    std::str::from_utf8(&file.1).map_err(|_| "its `krait.toml` is not UTF-8".to_string())
+    let file = files.iter().find(|(p, _)| p == MANIFEST_FILE).ok_or("it has no `saanru.toml`")?;
+    std::str::from_utf8(&file.1).map_err(|_| "its `saanru.toml` is not UTF-8".to_string())
 }
 
 /// The manifest among the files of a package that somebody else made.
 pub fn foreign_manifest(files: &Files) -> Result<Manifest, String> {
-    let m = manifest::parse(text(files)?, Path::new("krait.toml")).map_err(|e| e.to_string())?;
+    let m = manifest::parse(text(files)?, Path::new(MANIFEST_FILE)).map_err(|e| e.to_string())?;
     let leads_out = m.deps.iter().find(|d| match &d.from {
         Origin::Path(_) => true,
         Origin::Git { url, .. } => !git::is_url(url),
         Origin::Registry(_) => false,
     });
     match leads_out {
-        Some(d) => Err(format!("krait.toml:{}: `{}` comes from a folder outside of the package", d.line, d.alias)),
+        Some(d) => Err(format!("saanru.toml:{}: `{}` comes from a folder outside of the package", d.line, d.alias)),
         None => Ok(m),
     }
 }
@@ -300,7 +300,7 @@ pub fn manifest_in(files: &Files, name: &str, version: &Version) -> Result<Manif
     let m = foreign_manifest(files)?;
     let (n, v) = (m.name.as_deref().unwrap_or(""), m.version.as_deref().unwrap_or(""));
     if n != name || v != version.to_string() {
-        return Err(format!("its `krait.toml` is of `{}` {}", n.escape_debug(), v.escape_debug()));
+        return Err(format!("its `saanru.toml` is of `{}` {}", n.escape_debug(), v.escape_debug()));
     }
     Ok(m)
 }

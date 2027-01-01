@@ -14,7 +14,7 @@ import sys
 import tempfile
 from fractions import Fraction
 
-KRAIT = os.path.abspath("target/release/krait")
+SAANRU = os.path.abspath("target/release/saanru")
 NUMBER = re.compile(r"-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 PROGRAM = """mod std;
 use std::result::Maybe;
@@ -35,7 +35,7 @@ fn main() {
 
 
 def shortest(x):
-    """`repr` in the form that Krait has."""
+    """`repr` in the form that Saanru has."""
     if math.isinf(x):
         return "inf" if x > 0 else "-inf"
     sign = "-" if math.copysign(1, x) < 0 else ""
@@ -105,11 +105,11 @@ def main():
         x = float(t)
         want.append(f"{shortest(x)} {x:.{decimals}f} {shortest(x)} {x:.6f}")
         read += 1
-    with tempfile.NamedTemporaryFile("w", suffix=".kr") as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".snru") as f:
         f.write(PROGRAM)
         f.flush()
         for how in ([], ["--interp"]):
-            r = subprocess.run([KRAIT, "run", *how, f.name], input="".join(lines), capture_output=True, text=True)
+            r = subprocess.run([SAANRU, "run", *how, f.name], input="".join(lines), capture_output=True, text=True)
             got = r.stdout.splitlines()
             if r.returncode or got != want:
                 for line, w, g in zip(lines, want, got + [""] * len(want)):

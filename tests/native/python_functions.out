@@ -9,8 +9,8 @@ text 1.000000 2
 None [0, None]
 [1, 2, 1, 2]
 0, RuntimeError(one is bad), 10
-TypeError: the function of Krait expects 1 argument(s), found 0
-TypeError: the function of Krait expects 1 argument(s), found 2
+TypeError: the function of Saanru expects 1 argument(s), found 0
+TypeError: the function of Saanru expects 1 argument(s), found 2
 TypeError: expected an int, found str at argument 1
 TypeError: expected an int, found 1180591620717411303424 at argument 1
 TypeError: expected an int, found None at argument 1

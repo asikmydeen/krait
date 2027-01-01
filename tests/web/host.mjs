@@ -27,7 +27,7 @@ assert.deepEqual(written, ['notes/a.txt', 'notes/a.txt']);
 assert.equal(new TextDecoder().decode(host.files.get('notes/a.txt')), 'one\ntwo ä\n');
 // The error is what a terminal shows, and whoever wants to show it in the page has it once.
 assert.equal(told.length, 1);
-assert.match(told[0], /^runtime error\[E_RUNTIME_BOUNDS\] \(bounds\) in `main`: index \d+ out of bounds for array of length 3\n  --> .*host\.kr:\d+:\d+$/);
+assert.match(told[0], /^runtime error\[E_RUNTIME_BOUNDS\] \(bounds\) in `main`: index \d+ out of bounds for array of length 3\n  --> .*host\.snru:\d+:\d+$/);
 assert.ok(turns > 10, `the page had ${turns} turns`);
 
 // Without what keeps the stacks there is one message, and nothing runs.

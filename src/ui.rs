@@ -78,7 +78,7 @@ const ELEMENTS: &[Element] = &[
     Element { name: "tab", kind: "TAB", first: None, properties: &["selected", "disabled"], events: &[("on_click", "CLICK")], has_children: true },
     Element { name: "tray", kind: "TRAY", first: Some("label"), properties: &["label", "icon"], events: &[("on_click", "CLICK")], has_children: true },
 ];
-/// The properties of a `slider` and a `progress` that are numbers, and the constant for each in `std/ui/gauge.kr`.
+/// The properties of a `slider` and a `progress` that are numbers, and the constant for each in `std/ui/gauge.snru`.
 const AMOUNTS: [(&str, &str); 4] = [("value", "VALUE"), ("min", "MIN"), ("max", "MAX"), ("step", "STEP")];
 const NESTED: &str = "a `ui { }` cannot stand in another one; its elements can, without the `ui { }` around them";
 /// Properties of every element.
@@ -87,7 +87,7 @@ const COMMON: &[&str] = &["label", "hidden", "tip"];
 const WINDOW_SIZES: &[&str] = &["width", "height", "min_width", "min_height"];
 /// The event of every element. It takes a function that gives a `Maybe` of a message.
 const KEY: &str = "on_key";
-/// More events of every element, with the constant and what gives their value: see `std/ui/pointer.kr`. `on_pointer` gives a `Maybe` too.
+/// More events of every element, with the constant and what gives their value: see `std/ui/pointer.snru`. `on_pointer` gives a `Maybe` too.
 const HEARD: &[(&str, &str, &str)] = &[("on_pointer", "POINTER", "pointer_in"), ("on_hover", "HOVER", "is_in_now"), ("on_focus", "FOCUS", "is_in_now"), ("on_scroll", "SCROLLED", "scroll_now"), ("on_frame", "FRAME", "ms_now")];
 /// What a view can ask about the system: the function, the method of `Frame`, and the variable that has the answer.
 const ASKED: [(&str, &str, &str); 2] = [("std::ui::is_dark", "is_dark", "__dark"), ("std::ui::less_motion", "less_motion", "__calm")];
@@ -246,7 +246,7 @@ pub struct Said {
 /// Where something is wrong.
 pub enum At {
     Program(Span),
-    /// A file with CSS, or `krait.toml`, and the line.
+    /// A file with CSS, or `saanru.toml`, and the line.
     File(String, usize),
 }
 
@@ -258,8 +258,8 @@ pub struct Problem {
 
 /// The CSS of each package, once something asks for it, and what its classes come to.
 struct Looks {
-    /// By package: its files with their lines in `krait.toml`, that file, and whether the first
-    /// is what `krait ui css` writes.
+    /// By package: its files with their lines in `saanru.toml`, that file, and whether the first
+    /// is what `saanru ui css` writes.
     packages: Vec<(Vec<(PathBuf, usize)>, String, bool)>,
     /// The package of each source file.
     of_file: BTreeMap<u32, usize>,
@@ -294,13 +294,13 @@ impl Looks {
             crate::loader::seen::note(&f);
             let text = crate::watch::read_to_string(&f).map_err(|e| {
                 let msg = if i == 0 && has_tailwind && e.kind() == std::io::ErrorKind::NotFound {
-                    format!("there is no {}; write it with `krait ui css`", name)
+                    format!("there is no {}; write it with `saanru ui css`", name)
                 } else {
                     format!("cannot read {}: {}", name, e)
                 };
                 Problem { at: At::File(manifest.clone(), line), msg, is_style: true }
             })?;
-            // As `krait.toml` has it.
+            // As `saanru.toml` has it.
             let folder = std::path::Path::new(&manifest).parent().unwrap_or(Path::new(""));
             self.files.push(f.strip_prefix(folder).map_or(name.clone(), |p| p.display().to_string()));
             self.folders.push(f.parent().unwrap_or(std::path::Path::new("")).to_path_buf());
@@ -331,9 +331,9 @@ impl Looks {
                 msg = format!("{} ({}:{})", msg, self.files[s.file], s.line);
             } else if self.packages.get(package).is_some_and(|p| p.2) {
                 let (what, near) = msg.split_once("; ").map_or((&*msg, String::new()), |(what, near)| (what, format!(", or {}", near)));
-                msg = format!("{}; run `krait ui css` if Tailwind has it{}", what, near);
+                msg = format!("{}; run `saanru ui css` if Tailwind has it{}", what, near);
             } else if self.packages.get(package).is_none_or(|p| p.0.is_empty()) {
-                msg = format!("{}; name the file that has it in `krait.toml`: `[ui]`, `styles = [\"src/app.css\"]`", msg);
+                msg = format!("{}; name the file that has it in `saanru.toml`: `[ui]`, `styles = [\"src/app.css\"]`", msg);
             }
             Problem { at: At::Program(span), msg, is_style: true }
         })?;
@@ -386,7 +386,7 @@ impl Looks {
     /// `is_choice` says that it is one of several values that the program chooses.
     fn own(&mut self, properties: &[(String, String, Span)], is_choice: bool) -> Result<i64, Problem> {
         let package = self.open(properties[0].2)?;
-        // In a program paths are from the folder with `krait.toml`.
+        // In a program paths are from the folder with `saanru.toml`.
         let folder = self.packages.get(package).and_then(|p| Path::new(&p.1).parent()).unwrap_or(Path::new(""));
         let pairs: Vec<(String, String)> = properties.iter().map(|(n, v, _)| (n.clone(), if v.contains("url(") { picture::text_from(v, folder) } else { v.clone() })).collect();
         let files = RefCell::new(std::mem::take(&mut self.named));
@@ -413,7 +413,7 @@ impl Looks {
 
 /// The icons that a program uses, each once.
 struct Icons {
-    /// By package: the folder with its files and the line in `krait.toml`, and that file.
+    /// By package: the folder with its files and the line in `saanru.toml`, and that file.
     packages: Vec<(Option<(PathBuf, usize)>, String)>,
     of_file: BTreeMap<u32, usize>,
     /// The names of the files in each folder, without `.svg`.
@@ -471,7 +471,7 @@ impl Icons {
                 _ if !is_name => "a name has letters, digits, `-`, `_` and `.` in it".to_string(),
                 _ if !near.is_empty() => format!("did you mean {}?", near.join(" or ")),
                 Some(f) => format!("put `{}.svg` into {}", name, f.display()),
-                None => "name a folder with SVG files in `krait.toml`: `[ui]`, `icons = \"src/icons\"`".to_string(),
+                None => "name a folder with SVG files in `saanru.toml`: `[ui]`, `icons = \"src/icons\"`".to_string(),
             };
             return Err(at(format!("there is no icon `{}`; {}", name, or)));
         };
@@ -532,7 +532,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
     // Styles and icons can read additional project files during lowering.
     crate::watch::outside_summary();
     let looks = Looks {
-        packages: graph.packages.iter().map(|p| (p.styles.clone(), p.dir.join("krait.toml").display().to_string(), p.has_tailwind)).collect(),
+        packages: graph.packages.iter().map(|p| (p.styles.clone(), p.dir.join("saanru.toml").display().to_string(), p.has_tailwind)).collect(),
         of_file: program.file_packages.clone(),
         sheets: HashMap::new(),
         files: Vec::new(),
@@ -545,7 +545,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         page: crate::web::is_on().then(page::Page::default),
     };
     let icons = Icons {
-        packages: graph.packages.iter().map(|p| (p.icons.clone(), p.dir.join("krait.toml").display().to_string())).collect(),
+        packages: graph.packages.iter().map(|p| (p.icons.clone(), p.dir.join("saanru.toml").display().to_string())).collect(),
         of_file: program.file_packages.clone(),
         folders: HashMap::new(),
         known: HashMap::new(),
@@ -774,7 +774,7 @@ fn signature(f: &FnDecl) -> FnDecl {
 
 /// What an error in the file `at` of `std` says about the source of an `image` or the numbers of a `slider`, and where that is.
 pub fn of_source(msg: &str, at: &str, said: &Said) -> Option<(Span, String)> {
-    let cast = msg.strip_prefix("cannot cast `").and_then(|t| t.strip_suffix('`')).filter(|_| at.ends_with("std/ui/mod.kr"));
+    let cast = msg.strip_prefix("cannot cast `").and_then(|t| t.strip_suffix('`')).filter(|_| at.ends_with("std/ui/mod.snru"));
     let (places, msg) = if let Some(ty) = cast.and_then(|t| t.strip_suffix("` to `f64")) {
         (&said.amounts, format!("the numbers of a `slider` and a `progress` are an `i64` or an `f64`, not `{}`", ty))
     } else if let Some(ty) = cast.and_then(|t| t.strip_prefix("f64` to `")) {
@@ -955,7 +955,7 @@ fn named(e: Expr) -> (Option<String>, Expr) {
     }
 }
 
-/// A key and those that are held with it, as `std/ui/menu.kr` has them: `cmd+shift+o`.
+/// A key and those that are held with it, as `std/ui/menu.snru` has them: `cmd+shift+o`.
 fn shortcut(text: &str) -> Result<i64, String> {
     // From 1 on they are the numbers of `KeyCode`.
     const KEYS: [&str; 13] = ["enter", "escape", "tab", "backspace", "delete", "up", "down", "left", "right", "home", "end", "pageup", "pagedown"];
@@ -1160,7 +1160,7 @@ impl Lower {
         b.stmts.splice(0..0, answers.collect::<Vec<_>>());
     }
 
-    /// Statements of Krait. `return` gives the `Ui` of the function, if it has one.
+    /// Statements of Saanru. `return` gives the `Ui` of the function, if it has one.
     fn body(&mut self, b: &mut Block, place: &mut Place) {
         let outer = place.scope.clone();
         for s in &mut b.stmts {

@@ -1,0 +1,6 @@
+[package]
+name = "dsp"
+version = "0.2.0"
+description = "Spectra of sound: a fast Fourier transform, windows, and bands for a visualizer"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/saanru"

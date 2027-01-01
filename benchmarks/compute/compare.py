@@ -13,7 +13,7 @@ import time
 
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / 'runtime' / 'adapters'))
-from krait_compute import Compute
+from saanru_compute import Compute
 
 
 def tone(value):
@@ -29,7 +29,7 @@ def run(args, tmp, name, function):
         path = tmp / (name + '-' + b + ('.dylib' if sys.platform == 'darwin' else '.so'))
         schedule = b in ('adaptive', 'fork-join')
         backend = 'cpu' if schedule else b
-        cmd = [args.compiler, 'compute', root / 'examples/compute/pixels.kr', '--map',
+        cmd = [args.compiler, 'compute', root / 'examples/compute/pixels.snru', '--map',
                maps, '--lib', '--backend', backend, '--workers', str(args.workers), '-o', path]
         if schedule:
             cmd.append('--' + b)

@@ -1,4 +1,4 @@
-//! An iOS simulator application containing the same Wasm, DOM and assets as a Krait page.
+//! An iOS simulator application containing the same Wasm, DOM and assets as a Saanru page.
 
 use super::{build, escaped, replace, tool, write, Wish};
 use std::path::{Path, PathBuf};
@@ -19,13 +19,13 @@ pub(super) fn simulator(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Re
     tool("xcrun", |c| {
         c.args(["--sdk", "iphonesimulator", "clang", "-target", &target, "-Os", "-fobjc-arc"])
             .arg(&host).args(["-framework", "UIKit", "-framework", "CoreGraphics", "-framework", "WebKit", "-framework", "UniformTypeIdentifiers", "-o"])
-            .arg(app.join("KraitApp"));
+            .arg(app.join("SaanruApp"));
     })?;
     // Apple's short version consists of numeric components. Package versions may include SemVer suffixes.
     let version = wish.version.split(&['-', '+'][..]).next().unwrap_or(&wish.version);
     let info = format!(r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>KraitApp</string>
+<key>CFBundleExecutable</key><string>SaanruApp</string>
 <key>CFBundleIdentifier</key><string>{}</string>
 <key>CFBundleName</key><string>{}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -38,8 +38,8 @@ pub(super) fn simulator(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Re
 <key>UIApplicationSceneManifest</key><dict>
 <key>UIApplicationSupportsMultipleScenes</key><false/>
 <key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key>
-<array><dict><key>UISceneConfigurationName</key><string>Krait</string>
-<key>UISceneDelegateClassName</key><string>KraitScene</string></dict></array></dict></dict>
+<array><dict><key>UISceneConfigurationName</key><string>Saanru</string>
+<key>UISceneDelegateClassName</key><string>SaanruScene</string></dict></array></dict></dict>
 </dict></plist>"#, escaped(&wish.app.id), escaped(&wish.name), escaped(version));
     write(&app.join("Info.plist"), info)?;
     tool("codesign", |c| { c.args(["--force", "--sign", "-"]).arg(&app); })?;

@@ -1,0 +1,7 @@
+# Terminal screen and events
+
+`terminal::Screen::open()` opens the controlling terminal on macOS and Linux. A process can own one screen. Open, draw, read and drop the screen on the same foreground thread. Install the wide-character ncurses development package on Linux (`libncurses-dev` on Ubuntu). macOS supplies ncurses with the command line tools. Set `TERM` to the terminal's terminfo name.
+
+Call `screen.line(row, text, selected)` for the changed rows or the entire viewport, then `screen.present()`. Coordinates start at zero. The host clips whole characters to the available cells using the platform's UTF-8 locale and ncurses. Invalid UTF-8 and terminal control characters display as replacements. Combining and wide characters follow the host width tables. Joined emoji and ambiguous-width characters can differ across terminal emulators.
+
+`screen.read()` blocks until text, a navigation key, resize, focus, mouse click, wheel, bracketed paste or another key arrives. Call `width()` and `height()` after resize and paint the new viewport. Long pastes arrive in chunks. Input and drawing use `/dev/tty`, so stdin and stdout remain suitable for shell pipelines. The package restores terminal modes on scope exit, normal process exit and termination by the standard interrupt, terminate, hangup and quit signals when using their default actions. A process killed with SIGKILL cannot run cleanup. [Interactive example](../../../examples/picker)

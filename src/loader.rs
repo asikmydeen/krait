@@ -27,63 +27,65 @@ pub struct LoadError {
 }
 
 /// Where the modules compiled into the binary appear to live.
-pub const BUNDLED: &str = "<krait>";
+pub const BUNDLED: &str = "<saanru>";
+
+pub const SOURCE_EXTENSION: &str = "snru";
 
 const STD: &[(&str, &str)] = &[
-    ("mod", include_str!("../std/mod.kr")),
-    ("fs", include_str!("../std/fs.kr")),
-    ("hash", include_str!("../std/hash.kr")),
-    ("http", include_str!("../std/http.kr")),
-    ("io", include_str!("../std/io.kr")),
-    ("json", include_str!("../std/json.kr")),
-    ("link", include_str!("../std/link.kr")),
-    ("link_page", include_str!("../std/link_page.kr")),
-    ("map", include_str!("../std/map.kr")),
-    ("model", include_str!("../std/model.kr")),
-    ("net", include_str!("../std/net.kr")),
-    ("node", include_str!("../std/node.kr")),
-    ("path", include_str!("../std/path.kr")),
-    ("py", include_str!("../std/py.kr")),
-    ("result", include_str!("../std/result.kr")),
-    ("services", include_str!("../std/services.kr")),
-    ("set", include_str!("../std/set.kr")),
-    ("str", include_str!("../std/str.kr")),
-    ("task", include_str!("../std/task.kr")),
-    ("testing", include_str!("../std/testing.kr")),
-    ("tls", include_str!("../std/tls.kr")),
-    ("ui/mod", include_str!("../std/ui/mod.kr")),
-    ("ui/app", include_str!("../std/ui/app.kr")),
-    ("ui/edit", include_str!("../std/ui/edit.kr")),
-    ("ui/gauge", include_str!("../std/ui/gauge.kr")),
-    ("ui/moving", include_str!("../std/ui/moving.kr")),
-    ("ui/space", include_str!("../std/ui/space.kr")),
-    ("ui/layout", include_str!("../std/ui/layout.kr")),
-    ("ui/matrix", include_str!("../std/ui/matrix.kr")),
-    ("ui/canvas", include_str!("../std/ui/canvas.kr")),
-    ("ui/fonts", include_str!("../std/ui/fonts.kr")),
-    ("ui/menu", include_str!("../std/ui/menu.kr")),
-    ("ui/motion", include_str!("../std/ui/motion.kr")),
-    ("ui/style", include_str!("../std/ui/style.kr")),
-    ("ui/pictures", include_str!("../std/ui/pictures.kr")),
-    ("ui/pointer", include_str!("../std/ui/pointer.kr")),
-    ("ui/tabs", include_str!("../std/ui/tabs.kr")),
-    ("ui/test", include_str!("../std/ui/test.kr")),
-    ("ui/tip", include_str!("../std/ui/tip.kr")),
-    ("ui/reader", include_str!("../std/ui/reader.kr")),
-    ("ui/select", include_str!("../std/ui/select.kr")),
-    ("ui/rows", include_str!("../std/ui/rows.kr")),
-    ("ui/stuck", include_str!("../std/ui/stuck.kr")),
-    ("ui/tiles", include_str!("../std/ui/tiles.kr")),
-    ("ui/clip", include_str!("../std/ui/clip.kr")),
-    ("ui/window", include_str!("../std/ui/window.kr")),
-    ("ui/web", include_str!("../std/ui/web.kr")),
-    ("vec", include_str!("../std/vec.kr")),
-    ("wire", include_str!("../std/wire.kr")),
-    ("ui/drop", include_str!("../std/ui/drop.kr")),
-    ("dirs", include_str!("../std/dirs.kr")),
-    ("settings", include_str!("../std/settings.kr")),
-    ("settings_disk", include_str!("../std/settings_disk.kr")),
-    ("settings_page", include_str!("../std/settings_page.kr")),
+    ("mod", include_str!("../std/mod.snru")),
+    ("fs", include_str!("../std/fs.snru")),
+    ("hash", include_str!("../std/hash.snru")),
+    ("http", include_str!("../std/http.snru")),
+    ("io", include_str!("../std/io.snru")),
+    ("json", include_str!("../std/json.snru")),
+    ("link", include_str!("../std/link.snru")),
+    ("link_page", include_str!("../std/link_page.snru")),
+    ("map", include_str!("../std/map.snru")),
+    ("model", include_str!("../std/model.snru")),
+    ("net", include_str!("../std/net.snru")),
+    ("node", include_str!("../std/node.snru")),
+    ("path", include_str!("../std/path.snru")),
+    ("py", include_str!("../std/py.snru")),
+    ("result", include_str!("../std/result.snru")),
+    ("services", include_str!("../std/services.snru")),
+    ("set", include_str!("../std/set.snru")),
+    ("str", include_str!("../std/str.snru")),
+    ("task", include_str!("../std/task.snru")),
+    ("testing", include_str!("../std/testing.snru")),
+    ("tls", include_str!("../std/tls.snru")),
+    ("ui/mod", include_str!("../std/ui/mod.snru")),
+    ("ui/app", include_str!("../std/ui/app.snru")),
+    ("ui/edit", include_str!("../std/ui/edit.snru")),
+    ("ui/gauge", include_str!("../std/ui/gauge.snru")),
+    ("ui/moving", include_str!("../std/ui/moving.snru")),
+    ("ui/space", include_str!("../std/ui/space.snru")),
+    ("ui/layout", include_str!("../std/ui/layout.snru")),
+    ("ui/matrix", include_str!("../std/ui/matrix.snru")),
+    ("ui/canvas", include_str!("../std/ui/canvas.snru")),
+    ("ui/fonts", include_str!("../std/ui/fonts.snru")),
+    ("ui/menu", include_str!("../std/ui/menu.snru")),
+    ("ui/motion", include_str!("../std/ui/motion.snru")),
+    ("ui/style", include_str!("../std/ui/style.snru")),
+    ("ui/pictures", include_str!("../std/ui/pictures.snru")),
+    ("ui/pointer", include_str!("../std/ui/pointer.snru")),
+    ("ui/tabs", include_str!("../std/ui/tabs.snru")),
+    ("ui/test", include_str!("../std/ui/test.snru")),
+    ("ui/tip", include_str!("../std/ui/tip.snru")),
+    ("ui/reader", include_str!("../std/ui/reader.snru")),
+    ("ui/select", include_str!("../std/ui/select.snru")),
+    ("ui/rows", include_str!("../std/ui/rows.snru")),
+    ("ui/stuck", include_str!("../std/ui/stuck.snru")),
+    ("ui/tiles", include_str!("../std/ui/tiles.snru")),
+    ("ui/clip", include_str!("../std/ui/clip.snru")),
+    ("ui/window", include_str!("../std/ui/window.snru")),
+    ("ui/web", include_str!("../std/ui/web.snru")),
+    ("vec", include_str!("../std/vec.snru")),
+    ("wire", include_str!("../std/wire.snru")),
+    ("ui/drop", include_str!("../std/ui/drop.snru")),
+    ("dirs", include_str!("../std/dirs.snru")),
+    ("settings", include_str!("../std/settings.snru")),
+    ("settings_disk", include_str!("../std/settings_disk.snru")),
+    ("settings_page", include_str!("../std/settings_page.snru")),
 ];
 
 /// A file sharing a standard module name can switch between project and std classification
@@ -94,13 +96,13 @@ pub fn may_be_std(stem: &std::ffi::OsStr) -> bool {
 
 /// For every module file by id, whether it is no code of the program: the standard library
 /// that this compiler was built with, of which a changed copy counts as the program's own, or
-/// what `krait install rust` wrote for a crate.
+/// what `saanru install rust` wrote for a crate.
 pub fn std_files() -> Vec<bool> {
     crate::ast::module_files()
         .iter()
         .map(|file| {
             let path = Path::new(file);
-            path.starts_with(BUNDLED) || is_crate(path) || file.strip_suffix(".kr").is_some_and(|stem| {
+            path.starts_with(BUNDLED) || is_crate(path) || file.strip_suffix(".snru").is_some_and(|stem| {
                 STD.iter().filter(|(name, _)| Path::new(stem).ends_with(name))
                     .any(|(_, src)| crate::watch::read_to_string(path).is_ok_and(|text| text == *src))
             })
@@ -108,7 +110,7 @@ pub fn std_files() -> Vec<bool> {
         .collect()
 }
 
-/// The files a check depends on, for `krait check --watch`.
+/// The files a check depends on, for `saanru check --watch`.
 pub mod seen {
     use std::cell::RefCell;
     use std::path::{Path, PathBuf};
@@ -157,17 +159,17 @@ pub fn read_module(path: &Path) -> std::io::Result<String> {
     match path.strip_prefix(Path::new(BUNDLED).join("std")) {
         Ok(rest) => STD
             .iter()
-            .find(|(name, _)| rest == Path::new(&format!("{}.kr", name)))
+            .find(|(name, _)| rest == Path::new(&format!("{}.{SOURCE_EXTENSION}", name)))
             .map(|(_, text)| text.to_string())
             .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
         Err(_) => crate::watch::read_to_string(path),
     }
 }
 
-/// Where a project has the modules for its crates: `rust::regex` is `regex/mod.kr` in it.
-pub const CRATES: &str = ".krait/rust";
+/// Where a project has the modules for its crates: `rust::regex` is `regex/mod.snru` in it.
+pub const CRATES: &str = ".saanru/rust";
 
-/// Whether the file is a module that `krait install rust` wrote.
+/// Whether the file is a module that `saanru install rust` wrote.
 pub fn is_crate(file: &Path) -> bool {
     file.ancestors().any(|dir| dir.ends_with(CRATES))
 }
@@ -225,13 +227,13 @@ impl Crates {
                 if self.known.contains_key(&path[..n]) {
                     continue;
                 }
-                let module = self.dir.join(path[..n].join("/")).join("mod.kr");
+                let module = self.dir.join(path[..n].join("/")).join("mod.snru");
                 if !seen::exists(&module) {
                     if n == 1 {
                         // In a fresh copy of the project only the modules are missing.
                         let listed = self.manifest.lines().any(|l| l.split(['=', '.', ' ']).next().is_some_and(|w| w.replace('-', "_") == path[0]));
                         let what = if listed { String::new() } else { format!(" rust {}", path[0]) };
-                        let msg = format!("cannot find the crate `{}`: run `krait install{}`", path[0], what);
+                        let msg = format!("cannot find the crate `{}`: run `saanru install{}`", path[0], what);
                         errors.push(LoadError { file: file.clone(), line: span.line, col: span.col, msg });
                     }
                     break;
@@ -357,7 +359,7 @@ pub(crate) fn load_sources(root: &Path, source: Option<&str>, graph: &Graph, ove
     // Those of `ON_DEMAND` that nothing has loaded yet, and which of them files have asked for.
     let mut waiting: Vec<(&str, Wanted)> = Vec::new();
     let mut wanted = [false; ON_DEMAND.len()];
-    let library = Path::new(BUNDLED).join(STD_PREFIX).join("mod.kr");
+    let library = Path::new(BUNDLED).join(STD_PREFIX).join("mod.snru");
 
     loop {
         let next = queue.pop().or_else(|| crates.next(&mut units, &mut errors)).or_else(|| {
@@ -459,7 +461,7 @@ fn dedented(code: &str) -> String {
 /// How the name ends of the function of Rust that an `extern rust async fn` starts a task with.
 pub const WAITS: &str = "'";
 
-/// Makes an `extern rust async fn` one of Krait, which starts a task that calls the function
+/// Makes an `extern rust async fn` one of Saanru, which starts a task that calls the function
 /// of Rust. That one waits like any other function of Rust that gives a future.
 fn split_async(f: &mut FnDecl, of: Option<&Type>) -> Option<FnDecl> {
     if !f.is_async || !f.is_rust() {
@@ -536,7 +538,7 @@ fn give_bodies(program: &mut Program, file: &str, id: u32, place: &Path, errors:
                 has_rust = true;
                 f.foreign = Some(Foreign { lang, source, borrows, types });
                 // Its name for the linker. Another file can have one of the same name.
-                f.c_symbol = Some(format!("krait_rust_{id}_{of}{}", crate::codegen_c::mangle(&f.name)));
+                f.c_symbol = Some(format!("saanru_rust_{id}_{of}{}", crate::codegen_c::mangle(&f.name)));
                 ExprKind::Call(lang.op("call"), args)
             }
             Source::Path(mut path) => {
@@ -548,7 +550,7 @@ fn give_bodies(program: &mut Program, file: &str, id: u32, place: &Path, errors:
             }
             Source::Code { text, at } => {
                 let names: Vec<&str> = f.params.iter().map(|(n, _)| n.as_str()).collect();
-                for n in names.iter().filter(|n| crate::raw::is_reserved(lang, n) && !matches!(**n, "exports" | "require" | "krait")) {
+                for n in names.iter().filter(|n| crate::raw::is_reserved(lang, n) && !matches!(**n, "exports" | "require" | "saanru")) {
                     let msg = format!("`{n}` means something else in {}; give the parameter another name", lang.name());
                     errors.push(LoadError { file: file.to_string(), line: span.line, col: span.col, msg });
                 }
@@ -656,23 +658,23 @@ impl<'a> Tops<'a> {
     }
 
     /// Looks for `mod name;` of `file`: next to it, in the working directory, in the
-    /// dependencies of its package, in `KRAIT_PATH`, in the compiler. A package skips the
+    /// dependencies of its package, in `SAANRU_PATH`, in the compiler. A package skips the
     /// working directory, where the program that uses it is.
     fn find(&mut self, name: &str, file: &Path, is_root: bool, package: usize) -> Result<Found, String> {
         let dir = file.parent().unwrap_or(Path::new("."));
         // What shows the elements of `std::ui` is another file for a page, and what sends requests.
         let name = match name {
-            "window" if crate::web::is_on() && file.ends_with("std/ui/mod.kr") => "web",
-            "link" if crate::web::is_on() && file.ends_with("std/mod.kr") => "link_page",
-            "settings_place" if file.ends_with("std/mod.kr") => if crate::web::is_on() { "settings_page" } else { "settings_disk" },
+            "window" if crate::web::is_on() && file.ends_with("std/ui/mod.snru") => "web",
+            "link" if crate::web::is_on() && file.ends_with("std/mod.snru") => "link_page",
+            "settings_place" if file.ends_with("std/mod.snru") => if crate::web::is_on() { "settings_page" } else { "settings_disk" },
             _ => name,
         };
         let own = |path| Ok(Found { path, own: true, package });
         if dir.starts_with(BUNDLED) {
-            let folder = dir.join(name).join("mod.kr");
-            return own(if read_module(&folder).is_ok() { folder } else { dir.join(format!("{}.kr", name)) });
+            let folder = dir.join(name).join("mod.snru");
+            return own(if read_module(&folder).is_ok() { folder } else { dir.join(format!("{}.{SOURCE_EXTENSION}", name)) });
         }
-        let near = [dir.join(format!("{}.kr", name)), dir.join(name).join("mod.kr")].into_iter()
+        let near = [dir.join(format!("{}.{SOURCE_EXTENSION}", name)), dir.join(name).join("mod.snru")].into_iter()
             .find(|p| seen::exists(p) || self.buffers.is_some_and(|b| b.contains_key(&canonical(p))));
         if name == STD_PREFIX {
             let std = self.std();
@@ -691,22 +693,22 @@ impl<'a> Tops<'a> {
         if let Some(path) = dep.and_then(|p| library(&self.graph.packages[p].dir, name)) {
             return Ok(Found { path, own: false, package: dep.unwrap_or(0) });
         }
-        if let Some(path) = in_krait_path(name) {
+        if let Some(path) = in_saanru_path(name) {
             return own(path);
         }
         Err(match dep {
             Some(p) => format!(
-                "cannot find module `{}`: krait.toml says it is in `{}`, where there is no `src/lib.kr`",
+                "cannot find module `{}`: saanru.toml says it is in `{}`, where there is no `src/lib.snru`",
                 name,
                 self.graph.packages[p].dir.display()
             ),
             None => format!(
                 "cannot find module `{}`: expected `{}` or `{}` (or a dependency named `{}`{})",
                 name,
-                dir.join(format!("{}.kr", name)).display(),
-                dir.join(name).join("mod.kr").display(),
+                dir.join(format!("{}.{SOURCE_EXTENSION}", name)).display(),
+                dir.join(name).join("mod.snru").display(),
                 name,
-                if package == 0 { String::new() } else { format!(" in `{}`", self.graph.packages[package].dir.join("krait.toml").display()) }
+                if package == 0 { String::new() } else { format!(" in `{}`", self.graph.packages[package].dir.join(crate::manifest::MANIFEST_FILE).display()) }
             ),
         })
     }
@@ -719,8 +721,8 @@ impl<'a> Tops<'a> {
             let found = in_dir(dir, STD_PREFIX)
                 .or_else(|| in_dir(&self.cwd, STD_PREFIX))
                 .or_else(|| dep().and_then(|(_, p)| library(&self.graph.packages[*p].dir, STD_PREFIX)))
-                .or_else(|| in_krait_path(STD_PREFIX));
-            self.std = Some(found.unwrap_or_else(|| Path::new(BUNDLED).join(STD_PREFIX).join("mod.kr")));
+                .or_else(|| in_saanru_path(STD_PREFIX));
+            self.std = Some(found.unwrap_or_else(|| Path::new(BUNDLED).join(STD_PREFIX).join("mod.snru")));
         }
         self.std.clone().unwrap_or_default()
     }
@@ -748,21 +750,21 @@ impl<'a> Tops<'a> {
     }
 }
 
-/// `name.kr` or `name/mod.kr` in `dir`.
+/// `name.snru` or `name/mod.snru` in `dir`.
 fn in_dir(dir: &Path, name: &str) -> Option<PathBuf> {
-    [dir.join(format!("{}.kr", name)), dir.join(name).join("mod.kr")].into_iter().find(|p| seen::exists(p))
+    [dir.join(format!("{}.{SOURCE_EXTENSION}", name)), dir.join(name).join("mod.snru")].into_iter().find(|p| seen::exists(p))
 }
 
 /// The file that `mod name;` loads of the package in `dir`.
 pub(crate) fn library(dir: &Path, name: &str) -> Option<PathBuf> {
-    [dir.join("src").join("lib.kr"), dir.join("src").join("main.kr"), dir.join("mod.kr"), dir.join(format!("{}.kr", name))]
+    [dir.join("src").join("lib.snru"), dir.join("src").join("main.snru"), dir.join("mod.snru"), dir.join(format!("{}.{SOURCE_EXTENSION}", name))]
         .into_iter()
         .find(|p| seen::exists(p))
 }
 
-/// `KRAIT_PATH` is a colon-separated list of module roots.
-fn in_krait_path(name: &str) -> Option<PathBuf> {
-    std::env::var("KRAIT_PATH").ok().and_then(|v| v.split(':').find_map(|d| in_dir(Path::new(d), name)))
+/// `SAANRU_PATH` is a colon-separated list of module roots.
+fn in_saanru_path(name: &str) -> Option<PathBuf> {
+    std::env::var("SAANRU_PATH").ok().and_then(|v| v.split(':').find_map(|d| in_dir(Path::new(d), name)))
 }
 
 #[derive(Clone, PartialEq)]
@@ -981,7 +983,7 @@ fn resolve(units: Vec<Unit>, by_file: &HashMap<PathBuf, usize>, graph: &Graph, m
         }
         for name in exports.iter().filter(|n| !known.contains(*n)) {
             let package = &graph.packages[units[top].package];
-            errors.push(LoadError { file: package.dir.join("krait.toml").display().to_string(), line: 0, col: 0,
+            errors.push(LoadError { file: package.dir.join(crate::manifest::MANIFEST_FILE).display().to_string(), line: 0, col: 0,
                 msg: format!("unknown package export `{name}`; list a function, constant, type or trait declared in the library") });
         }
     }
@@ -1029,7 +1031,7 @@ fn resolve(units: Vec<Unit>, by_file: &HashMap<PathBuf, usize>, graph: &Graph, m
         return Err(errors);
     }
 
-    if std::env::var("KRAIT_DEBUG").is_ok() {
+    if std::env::var("SAANRU_DEBUG").is_ok() {
         for u in &units {
             eprintln!("[loader] unit prefix={:?} file={}", u.prefix, u.path.display());
         }

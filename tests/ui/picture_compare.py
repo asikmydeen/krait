@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What a window of Krait draws against what a browser draws, pixel by pixel.
+"""What a window of Saanru draws against what a browser draws, pixel by pixel.
 
 Both get the same CSS and the same boxes, which are all `absolute`. For each scene it says how many pixels differ,
 and with `--keep FOLDER` it leaves the two pictures there, and one with both and what differs, which
@@ -7,7 +7,7 @@ is brighter. It needs Pillow, numpy and a screen. `canvas` is what programs draw
 draws the same, and with WASI_SDK_PATH `canvas-page` is the page of that program. `fonts` and `canvas-text` are texts in fonts that
 the program has with it, which a script makes.
 
-usage: python3 tests/ui/picture_compare.py [SCENE...] [--keep FOLDER] [--krait FILE] [--browser FILE] [--std FOLDER]
+usage: python3 tests/ui/picture_compare.py [SCENE...] [--keep FOLDER] [--saanru FILE] [--browser FILE] [--std FOLDER]
 """
 
 import argparse
@@ -229,19 +229,19 @@ def place_of(i):
     return 10 + i % 4 * 220, 10 + i // 4 * 170
 
 
-def canvases_in_krait(all, css, tmp, args):
+def canvases_in_saanru(all, css, tmp, args):
     """Builds the program, and returns what runs it."""
     with open(os.path.join(tmp, "app.css"), "w") as f:
         f.write(css)
-    boxes = "".join('            canvas(position = "absolute", left = %d, top = %d, width = 200, height = 150, %sdraw = |c: &mut std::ui::Canvas| {\n        %s\n            })\n' % (*place_of(i), 'font_family = "T, serif", ' if css else "", krait) for i, (krait, _) in enumerate(all))
+    boxes = "".join('            canvas(position = "absolute", left = %d, top = %d, width = 200, height = 150, %sdraw = |c: &mut std::ui::Canvas| {\n        %s\n            })\n' % (*place_of(i), 'font_family = "T, serif", ' if css else "", saanru) for i, (saanru, _) in enumerate(all))
     build(boxes, tmp, args)
 
 
 def canvas_scene(name, ours, theirs, tmp, args, all=CANVASES, css="", face=""):
-    canvases_in_krait(all, css, tmp, args)
+    canvases_in_saanru(all, css, tmp, args)
     canvases_in_browser(all, face, theirs, tmp, args)
     if name.endswith("-page"):
-        subprocess.run([args.krait, "build", "main.kr", "--target", "web", "-o", "web"], cwd=tmp, stdout=subprocess.DEVNULL, check=True)
+        subprocess.run([args.saanru, "build", "main.snru", "--target", "web", "-o", "web"], cwd=tmp, stdout=subprocess.DEVNULL, check=True)
         sys.path.insert(0, os.path.join(ROOT, "tests", "web"))
         from ui_page import Chrome, serve
         url, server = serve(os.path.join(tmp, "web"))
@@ -275,9 +275,9 @@ def as_html(tree):
     return "".join('<div class="%s">%s</div>' % (name, as_html(children)) for name, children in tree)
 
 
-def as_krait(tree, depth=3):
+def as_saanru(tree, depth=3):
     pad = "    " * depth
-    return "".join('%scolumn(class = "%s") {\n%s%s}\n' % (pad, name, as_krait(children, depth + 1), pad) for name, children in tree)
+    return "".join('%scolumn(class = "%s") {\n%s%s}\n' % (pad, name, as_saanru(children, depth + 1), pad) for name, children in tree)
 
 
 def in_browser(tree, css, to, tmp, args):
@@ -297,17 +297,17 @@ def screenshot(url, to, tmp, args):
     sys.exit("the browser made no picture of " + url)
 
 
-def in_krait(tree, css, to, tmp, args):
+def in_saanru(tree, css, to, tmp, args):
     with open(os.path.join(tmp, "app.css"), "w") as f:
         f.write(css)
-    build(as_krait(tree), tmp, args)
+    build(as_saanru(tree), tmp, args)
     play(to, tmp)
 
 
 def build(elements, tmp, args):
-    with open(os.path.join(tmp, "krait.toml"), "w") as f:
+    with open(os.path.join(tmp, "saanru.toml"), "w") as f:
         f.write('[package]\nname = "x"\n\n[ui]\nstyles = ["app.css"]\n')
-    with open(os.path.join(tmp, "main.kr"), "w") as f:
+    with open(os.path.join(tmp, "main.snru"), "w") as f:
         f.write("""mod std;
 use std::ui::Ui;
 fn view(m: &i64) -> Ui<i64> {
@@ -320,13 +320,13 @@ fn main() { std::ui::run("Pictures", 0, |m: &mut i64, x: i64| {}, view); }
 """ % elements)
     if args.std and not os.path.exists(os.path.join(tmp, "std")):
         os.symlink(os.path.abspath(args.std), os.path.join(tmp, "std"))
-    built = subprocess.run([args.krait, "build", "main.kr", "-o", "main"], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    built = subprocess.run([args.saanru, "build", "main.snru", "-o", "main"], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if built.returncode:
         sys.exit(built.stdout.decode()[:4000])
 
 
 def play(to, tmp):
-    subprocess.run([os.path.join(tmp, "main")], env={**os.environ, "KRAIT_UI_PLAY": "light;wait 200;stop;settle;shot %s;quit" % to}, check=True, timeout=60)
+    subprocess.run([os.path.join(tmp, "main")], env={**os.environ, "SAANRU_UI_PLAY": "light;wait 200;stop;settle;shot %s;quit" % to}, check=True, timeout=60)
 
 
 def read(path):
@@ -338,10 +338,10 @@ def main():
     p.add_argument("scenes", nargs="*")
     p.add_argument("--keep")
     p.add_argument("--std", help="a folder with another std")
-    p.add_argument("--krait", default=os.path.join(ROOT, "target", "release", "krait"))
+    p.add_argument("--saanru", default=os.path.join(ROOT, "target", "release", "saanru"))
     p.add_argument("--browser", default=next((shutil.which(b) for b in BROWSERS if shutil.which(b)), None))
     args = p.parse_args()
-    args.krait = os.path.abspath(args.krait)
+    args.saanru = os.path.abspath(args.saanru)
     if not args.browser:
         sys.exit("no Chrome or Chromium; name one with --browser")
     bad = 0
@@ -349,7 +349,7 @@ def main():
     for name in args.scenes or [*SCENES, *canvases]:
         with tempfile.TemporaryDirectory() as tmp:
             make_pictures(tmp)
-            ours, theirs = os.path.join(tmp, "krait.png"), os.path.join(tmp, "browser.png")
+            ours, theirs = os.path.join(tmp, "saanru.png"), os.path.join(tmp, "browser.png")
             if name not in SCENES:
                 if name == "fonts":
                     font_scene(name, ours, theirs, tmp, args)
@@ -363,7 +363,7 @@ def main():
             rules = []
             tree = number(SCENES[name], rules)
             css = (open(os.path.join(HERE, "tailwind.css")).read() if "@" in str(SCENES[name]) else "") + "".join(".s%d { position: absolute; %s }\n" % (i, r) for i, r in enumerate(rules))
-            in_krait(tree, css, ours, tmp, args)
+            in_saanru(tree, css, ours, tmp, args)
             in_browser(tree, css, theirs, tmp, args)
             bad += compare(name, ours, theirs, args)
     return 1 if bad else 0
@@ -377,7 +377,7 @@ def compare(name, ours, theirs, args):
     print("%-24s %.3f%% of the pixels differ by more than 2 of 255, %.3f%% by more than 8, %.3f%% by more than 32" % (name, *share))
     if args.keep:
         os.makedirs(args.keep, exist_ok=True)
-        shutil.copy(ours, os.path.join(args.keep, name + "-krait.png"))
+        shutil.copy(ours, os.path.join(args.keep, name + "-saanru.png"))
         shutil.copy(theirs, os.path.join(args.keep, name + "-browser.png"))
         both = numpy.concatenate([a, b, numpy.repeat((d * 8).clip(0, 255)[:, :, None], 3, axis=2)], axis=0)
         Image.fromarray(both.astype("uint8")).resize((WIDE, HIGH * 3)).save(os.path.join(args.keep, name + ".png"))

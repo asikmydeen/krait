@@ -1,0 +1,4 @@
+// The smallest Saanru program.
+fn main() {
+    println("hello, saanru");
+}

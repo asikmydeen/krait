@@ -2,12 +2,12 @@
 """Statements in which several parts fail: which error comes, in the interpreter and natively.
 
 C leaves open in which order it evaluates operands and arguments, and compilers differ: GCC on
-x86-64 begins with the last argument. So the C that Krait writes has to say it. Here each case is a
+x86-64 begins with the last argument. So the C that Saanru writes has to say it. Here each case is a
 statement with parts that fail, each in a way of its own, and with parts that print. A program runs
 one case, and an error stops it. Another one runs all of them inside of `attempt`, for which other C
 is written. What is printed and the error with its place have to be those of the interpreter.
 
-usage: python3 tests/order_fuzz.py KRAIT [--runs N] [--seed S] [--cc-flags FLAGS] [--keep DIR]
+usage: python3 tests/order_fuzz.py SAANRU [--runs N] [--seed S] [--cc-flags FLAGS] [--keep DIR]
 `CC` is the C compiler, as always. A run is a program with 40 cases.
 """
 import argparse
@@ -463,7 +463,7 @@ def programs(seed, cases):
     return head + text + one, head + text + all
 
 
-def accepted(krait, seed, src):
+def accepted(saanru, seed, src):
     """The cases of this seed that compile."""
     r = random.Random(seed)
     cases = {k: Case(r).text_of(k) for k in range(CASES)}
@@ -471,7 +471,7 @@ def accepted(krait, seed, src):
     for _ in range(6):
         lines = list(cases)
         src.write_text(programs(seed, cases)[0])
-        checked = subprocess.run([krait, "check", "--json", src], capture_output=True, text=True, timeout=120)
+        checked = subprocess.run([saanru, "check", "--json", src], capture_output=True, text=True, timeout=120)
         if checked.returncode == 0:
             return cases
         at = {json.loads(l)["line"] - first for l in checked.stdout.splitlines() if '"code"' in l}
@@ -485,28 +485,28 @@ def accepted(krait, seed, src):
 
 def ran(command):
     p = subprocess.run(command, capture_output=True, text=True, timeout=120)
-    # `krait` shows the line of the program as well.
+    # `saanru` shows the line of the program as well.
     error = re.findall(r"^(?:runtime error.*|  --> .*)$", p.stderr, re.M)
     return p.returncode, p.stdout, "\n".join(error) or p.stderr
 
 
-def one(krait, flags, seed, tmp, keep):
-    src = [Path(tmp) / f"o{seed}_{how}.kr" for how in ("one", "all")]
-    cases = accepted(krait, seed, src[0])
+def one(saanru, flags, seed, tmp, keep):
+    src = [Path(tmp) / f"o{seed}_{how}.snru" for how in ("one", "all")]
+    cases = accepted(saanru, seed, src[0])
     out = []
     failed = 0
     for path, text in zip(src, programs(seed, cases)):
         path.write_text(text)
-        built = subprocess.run([krait, "build", path, "-o", path.with_suffix(""), *flags], capture_output=True, text=True, timeout=300)
+        built = subprocess.run([saanru, "build", path, "-o", path.with_suffix(""), *flags], capture_output=True, text=True, timeout=300)
         if built.returncode:
             return len(cases), 0, [f"seed {seed}: it does not build: {(built.stdout + built.stderr)[:1500]}"]
     for k in cases:
-        want = ran([krait, "run", "--interp", src[0], "--", str(k)])
+        want = ran([saanru, "run", "--interp", src[0], "--", str(k)])
         got = ran([src[0].with_suffix(""), str(k)])
         failed += want[0] == 2
         if want != got:
             out.append(f"seed {seed}, case {k}: {cases[k]}  interpreter: {want}\n  native code: {got}")
-    want, got = ran([krait, "run", "--interp", src[1]]), ran([src[1].with_suffix("")])
+    want, got = ran([saanru, "run", "--interp", src[1]]), ran([src[1].with_suffix("")])
     if want != got:
         a, b = want[1].split("\n"), got[1].split("\n")
         at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)) - 1)
@@ -524,19 +524,19 @@ def one(krait, flags, seed, tmp, keep):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("krait")
+    ap.add_argument("saanru")
     ap.add_argument("--runs", type=int, default=20)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--cc-flags", default="-O0")
     ap.add_argument("--keep", help="where to put the programs that differ")
     args = ap.parse_args()
-    krait = os.path.abspath(args.krait)
+    saanru = os.path.abspath(args.saanru)
     flags = ["--cc-flags", args.cc_flags] if args.cc_flags else []
     cases = failed = 0
     bad = []
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         seeds = range(args.seed, args.seed + args.runs)
-        for n, f, out in pool.map(lambda s: one(krait, flags, s, tmp, args.keep), seeds):
+        for n, f, out in pool.map(lambda s: one(saanru, flags, s, tmp, args.keep), seeds):
             cases, failed, bad = cases + n, failed + f, bad + out
     for text in bad[:5]:
         print("FAIL", text)

@@ -1,0 +1,10 @@
+[package]
+name = "terminal_window"
+entry = "src/main.snru"
+
+[dependencies]
+pty = "../../../registry-saanru/pty/0.2.0"
+vt = "../../../registry-saanru/vt/0.2.0"
+
+[ui]
+styles = ["src/app.css"]

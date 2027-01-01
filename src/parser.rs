@@ -1,4 +1,4 @@
-//! Recursive-descent parser for Krait.
+//! Recursive-descent parser for Saanru.
 
 use crate::ast::*;
 use crate::lexer::{Tok, Token};
@@ -416,7 +416,7 @@ impl Parser {
             name,
             doc: std::mem::take(&mut self.pending_docs),
             is_extern: false,
-            opaque: Some(Opaque { clone: None, drop: format!("krait_rust_drop_{}", crate::codegen_c::mangle(&rust)), rust: Some(rust) }),
+            opaque: Some(Opaque { clone: None, drop: format!("saanru_rust_drop_{}", crate::codegen_c::mangle(&rust)), rust: Some(rust) }),
             rust: None,
             type_params: Vec::new(),
             defaults: Vec::new(),

@@ -1,5 +1,5 @@
 //! Objects of other languages in the C backend: the operations that `check/foreign.rs`
-//! writes, and the conversions between such objects and values of Krait. What the code
+//! writes, and the conversions between such objects and values of Saanru. What the code
 //! here calls is in `runtime/foreign.c`, and in one file for each language.
 
 use super::*;
@@ -14,13 +14,13 @@ pub const LAUNCHER: &str = include_str!("../runtime/launch.c");
 /// What the C functions and types of a language begin with.
 pub(super) fn prefix(lang: Lang) -> &'static str {
     match lang {
-        Lang::Python => "krait_py",
-        Lang::Js => "krait_js",
-        Lang::Rust => "krait_rs",
+        Lang::Python => "saanru_py",
+        Lang::Js => "saanru_js",
+        Lang::Rust => "saanru_rs",
     }
 }
 
-/// How numbers of type `t` are kept in a `Vec`, for `krait_copy_numbers`.
+/// How numbers of type `t` are kept in a `Vec`, for `saanru_copy_numbers`.
 fn number_kind(t: &Type) -> Option<char> {
     Some(match t {
         Type::I8 => 'b',
@@ -52,7 +52,7 @@ impl<'a> CGen<'a> {
         let mut code = String::new();
         if !self.rust_functions.is_empty() {
             let all: String = self.rust_functions.iter().map(|(name, at)| format!("{{ {}, {at} }}, ", c_string(name))).collect();
-            let _ = writeln!(code, "static const struct {{ const char* name; int at; }} krait_rust_functions[] = {{ {all}{{ NULL, 0 }} }};");
+            let _ = writeln!(code, "static const struct {{ const char* name; int at; }} saanru_rust_functions[] = {{ {all}{{ NULL, 0 }} }};");
             code.push_str(RUST);
         }
         if self.reg.langs.is_empty() {
@@ -65,7 +65,7 @@ impl<'a> CGen<'a> {
         }
         if self.reg.langs.contains(&Lang::Js) {
             self.guest_table(&mut code, Lang::Js);
-            let _ = writeln!(code, "static const char krait_js_help_code[] = {};", c_string(include_str!("../runtime/js_help.js")));
+            let _ = writeln!(code, "static const char saanru_js_help_code[] = {};", c_string(include_str!("../runtime/js_help.js")));
             code.push_str(JS);
         }
         code
@@ -74,7 +74,7 @@ impl<'a> CGen<'a> {
     /// The code of `lang` that is written in the program, a module for each file.
     fn guest_table(&self, code: &mut String, lang: Lang) {
         let mut names = HashSet::new();
-        let _ = writeln!(code, "static krait_guest {}_guests[] = {{", prefix(lang));
+        let _ = writeln!(code, "static saanru_guest {}_guests[] = {{", prefix(lang));
         for (i, guest) in self.used_guests.iter().filter(|g| g.lang == lang).enumerate() {
             let stem = std::path::Path::new(&guest.file).file_stem().map(|s| mangle(&s.to_string_lossy())).unwrap_or_default();
             let name = if names.insert(stem.clone()) { stem } else { format!("{stem}_{i}") };
@@ -158,7 +158,7 @@ impl<'a> CGen<'a> {
         self.failure = outer;
         let value = value?;
         let (ct, gt, name) = (self.reg.ctype(t), self.reg.ctype(good), mangle(&t.to_string()));
-        let mut code = format!("({{ krait_failure {failure} KRAIT_OWNER(krait_failure_drop) = {{0}}; {ct} __r; {gt} __v{} = {{0}};", self.owner(good)?);
+        let mut code = format!("({{ saanru_failure {failure} SAANRU_OWNER(saanru_failure_drop) = {{0}}; {ct} __r; {gt} __v{} = {{0}};", self.owner(good)?);
         for t in &frame.decls {
             let _ = write!(code, " {} {}{} = {{0}};", t.ctype, t.name, t.owner);
         }
@@ -174,7 +174,7 @@ impl<'a> CGen<'a> {
         }
         let _ = write!(
             code,
-            "\n            if ({failure}.text) {{ __r = ({ct}){{ .tag = krait_tag_{name}_Err, .u.Err = {{ .f0 = krait_string_from({failure}.text, (int64_t)strlen({failure}.text)) }} }}; krait_failure_drop(&{failure}); }}\n            else __r = ({ct}){{ .tag = krait_tag_{name}_Ok, .u.Ok = {{ .f0 = {} }} }};\n            __r; }})",
+            "\n            if ({failure}.text) {{ __r = ({ct}){{ .tag = saanru_tag_{name}_Err, .u.Err = {{ .f0 = saanru_string_from({failure}.text, (int64_t)strlen({failure}.text)) }} }}; saanru_failure_drop(&{failure}); }}\n            else __r = ({ct}){{ .tag = saanru_tag_{name}_Ok, .u.Ok = {{ .f0 = {} }} }};\n            __r; }})",
             self.handed(good, "__v")
         );
         Ok(code)
@@ -208,20 +208,20 @@ impl<'a> CGen<'a> {
         let ct = self.reg.ctype(t);
         let failure = self.failure.as_ref().map_or("NULL".to_string(), |f| format!("&{f}"));
         let n = operands.len();
-        let list = if n == 0 { "NULL".to_string() } else { format!("(const krait_operand[]){{ {} }}", operands.join(", ")) };
+        let list = if n == 0 { "NULL".to_string() } else { format!("(const saanru_operand[]){{ {} }}", operands.join(", ")) };
         let at = format!("\"{}\", {}", self.cur_fn, e.span.code());
         let word = word.map_or("NULL".to_string(), |w| if what == "binary" { w.to_string() } else { c_string(w) });
         let site = match (what, &e.kind) {
             ("binary", _) => {
                 let signs = ["+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&", "|", "^", "<<", ">>"];
                 let i = signs.iter().position(|s| *s == word).ok_or("internal: an unknown operator")?;
-                format!("{{ KRAIT_PY_BINARY + {i}, NULL, {at}, NULL, NULL, NULL }}")
+                format!("{{ SAANRU_PY_BINARY + {i}, NULL, {at}, NULL, NULL, NULL }}")
             }
             ("own", ExprKind::Call(_, args)) => {
                 let guest = self.guest_at(lang, args.first().and_then(text_of).unwrap_or_default())?;
-                format!("{{ KRAIT_PY_OWN + {guest}, {word}, {at}, NULL, NULL, NULL }}")
+                format!("{{ SAANRU_PY_OWN + {guest}, {word}, {at}, NULL, NULL, NULL }}")
             }
-            _ => format!("{{ KRAIT_PY_{}, {word}, {at}, NULL, NULL, NULL }}", what.to_uppercase()),
+            _ => format!("{{ SAANRU_PY_{}, {word}, {at}, NULL, NULL, NULL }}", what.to_uppercase()),
         };
         let run = if what == "await" { "await" } else { "run" };
         // The program can stop between the operation and the end of the wait for it.
@@ -261,11 +261,11 @@ impl<'a> CGen<'a> {
         let ct = self.reg.ctype(t);
         let failure = self.failure.as_ref().map_or("NULL".to_string(), |f| format!("&{f}"));
         let n = operands.len();
-        let list = if n == 0 { "NULL".to_string() } else { format!("(const krait_operand[]){{ {} }}", operands.join(", ")) };
+        let list = if n == 0 { "NULL".to_string() } else { format!("(const saanru_operand[]){{ {} }}", operands.join(", ")) };
         let site = format!("{{ {source}, {modules}, \"{}\", {}, NULL }}", self.cur_fn, e.span.code());
         // The program can stop between the operation and the end of the wait for it.
         let (owner, result) = (self.owner(t)?, self.handed(t, "__o"));
-        Ok(format!("({{ static krait_js_site __s = {site}; {ct} __o{owner} = {{0}}; krait_js_{run}(&__s, {list}, {n}, &__o, {to}, {failure}); {result}; }})"))
+        Ok(format!("({{ static saanru_js_site __s = {site}; {ct} __o{owner} = {{0}}; saanru_js_{run}(&__s, {list}, {n}, &__o, {to}, {failure}); {result}; }})"))
     }
 
     /// The expression that does `what`.
@@ -375,7 +375,7 @@ impl<'a> CGen<'a> {
         self.pass_mark(x, inner);
         if let ExprKind::Str(s) = &inner.kind {
             self.text_counter += 1;
-            let name = format!("krait_text_{}", self.text_counter);
+            let name = format!("saanru_text_{}", self.text_counter);
             let _ = writeln!(self.protos, "static {p}_literal {name} = {{ NULL, {}, {} }};", c_string(s), s.len());
             return Ok((format!("&{name}"), format!("{p}_into_literal")));
         }
@@ -469,14 +469,14 @@ impl<'a> CGen<'a> {
             Type::Fn(params, ret) => {
                 let kind = self.callable(lang, t, params, ret)?;
                 let clone = self.clone_fn(t)?.unwrap_or_default();
-                let _ = writeln!(body, "    {ct} own = {clone}(*v);\n    return {p}_function(krait_callable_new(&{kind}, &own, sizeof own));");
+                let _ = writeln!(body, "    {ct} own = {clone}(*v);\n    return {p}_function(saanru_callable_new(&{kind}, &own, sizeof own));");
             }
             Type::Named(n) => match self.known(t) {
                 Some(Known::Vec(x)) => self.list_into(&mut body, lang, &x, "v->v_buf.data", "v->v_len")?,
                 Some(Known::Maybe(x)) => {
                     let into = self.into_object(lang, &x)?;
                     let at = self.payload_at("(*v)", n, "Yes", 0, &x);
-                    let _ = writeln!(body, "    return v->tag == krait_tag_{}_Yes ? {into}(&{at}) : {p}_unit();", mangle(n));
+                    let _ = writeln!(body, "    return v->tag == saanru_tag_{}_Yes ? {into}(&{at}) : {p}_unit();", mangle(n));
                 }
                 Some(Known::Map(k, x)) => {
                     let (key, value) = (self.into_object(lang, &k)?, self.into_object(lang, &x)?);
@@ -496,7 +496,7 @@ impl<'a> CGen<'a> {
                 None if self.enums.contains_key(n) => {
                     body.push_str("    switch (v->tag) {\n");
                     for (v, _) in &self.enums[n] {
-                        let _ = writeln!(body, "        case krait_tag_{}_{}: return {p}_text(\"{v}\", {});", mangle(n), mangle(v), v.len());
+                        let _ = writeln!(body, "        case saanru_tag_{}_{}: return {p}_text(\"{v}\", {});", mangle(n), mangle(v), v.len());
                     }
                     let _ = writeln!(body, "    }}\n    return {p}_unit();");
                 }
@@ -578,18 +578,18 @@ impl<'a> CGen<'a> {
                 let from = self.from_object(lang, x)?;
                 let _ = writeln!(
                     body,
-                    "    memset(v, 0, sizeof *v);\n    {p}_parts s;\n    if (!{p}_open(&s, o, \"a list of {n}\")) return false;\n    bool ok = s.count == {n};\n    if (!ok) {{ char found[40]; snprintf(found, sizeof found, \"%lld\", (long long)s.count); krait_no_fit(\"a list of {n}\", found); }}\n    for (int64_t i = 0; ok && i < {n}; i++) if (!(ok = {from}({p}_part(&s, i), &v->data[i]))) krait_no_fit_at(i);\n    {p}_close(&s);\n    if (!ok) {{ {undo}}}\n    return ok;"
+                    "    memset(v, 0, sizeof *v);\n    {p}_parts s;\n    if (!{p}_open(&s, o, \"a list of {n}\")) return false;\n    bool ok = s.count == {n};\n    if (!ok) {{ char found[40]; snprintf(found, sizeof found, \"%lld\", (long long)s.count); saanru_no_fit(\"a list of {n}\", found); }}\n    for (int64_t i = 0; ok && i < {n}; i++) if (!(ok = {from}({p}_part(&s, i), &v->data[i]))) saanru_no_fit_at(i);\n    {p}_close(&s);\n    if (!ok) {{ {undo}}}\n    return ok;"
                 );
             }
             Type::Tuple(ts) => {
                 let n = ts.len();
                 let _ = writeln!(
                     body,
-                    "    memset(v, 0, sizeof *v);\n    {p}_parts s;\n    if (!{p}_open(&s, o, \"a tuple of {n}\")) return false;\n    bool ok = s.count == {n};\n    if (!ok) {{ char found[40]; snprintf(found, sizeof found, \"%lld\", (long long)s.count); krait_no_fit(\"a tuple of {n}\", found); }}"
+                    "    memset(v, 0, sizeof *v);\n    {p}_parts s;\n    if (!{p}_open(&s, o, \"a tuple of {n}\")) return false;\n    bool ok = s.count == {n};\n    if (!ok) {{ char found[40]; snprintf(found, sizeof found, \"%lld\", (long long)s.count); saanru_no_fit(\"a tuple of {n}\", found); }}"
                 );
                 for (i, x) in ts.iter().enumerate() {
                     let from = self.from_object(lang, x)?;
-                    let _ = writeln!(body, "    if (ok && !(ok = {from}({p}_part(&s, {i}), &v->f{i}))) krait_no_fit_at({i});");
+                    let _ = writeln!(body, "    if (ok && !(ok = {from}({p}_part(&s, {i}), &v->f{i}))) saanru_no_fit_at({i});");
                 }
                 let _ = writeln!(body, "    {p}_close(&s);\n    if (!ok) {{ {undo}}}\n    return ok;");
             }
@@ -604,7 +604,7 @@ impl<'a> CGen<'a> {
                     self.list_from(&mut body, lang, &x, "v->v_buf.data", "v->v_buf.len", "v->v_len = v->v_cap = v->v_buf.len; ", &undo)?;
                 }
                 Some(Known::Maybe(x)) => {
-                    let (from, tag) = (self.from_object(lang, &x)?, format!("krait_tag_{}", mangle(n)));
+                    let (from, tag) = (self.from_object(lang, &x)?, format!("saanru_tag_{}", mangle(n)));
                     let xt = self.reg.ctype(&x);
                     let kept = if self.is_boxed(n, "Yes", 0) { format!("{}(x)", self.box_fn("new", &x)?) } else { "x".to_string() };
                     let _ = writeln!(body, "    memset(v, 0, sizeof *v);\n    v->tag = {tag}_No;\n    if ({p}_none(o)) return true;\n    {xt} x;\n    if (!{from}(o, &x)) return false;\n    v->u.Yes.f0 = {kept};\n    v->tag = {tag}_Yes;\n    return true;");
@@ -615,11 +615,11 @@ impl<'a> CGen<'a> {
                 None if self.enums.contains_key(n) => {
                     let names: Vec<String> = self.enums[n].iter().map(|(v, _)| v.clone()).collect();
                     let listed = names.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", ");
-                    let _ = writeln!(body, "    memset(v, 0, sizeof *v);\n    krait_string s;\n    if (!{p}_to_text(o, &s)) return false;\n    bool ok = true;\n    krait_str is = {{ s.ptr, s.len }};");
+                    let _ = writeln!(body, "    memset(v, 0, sizeof *v);\n    saanru_string s;\n    if (!{p}_to_text(o, &s)) return false;\n    bool ok = true;\n    saanru_str is = {{ s.ptr, s.len }};");
                     for v in &names {
-                        let _ = writeln!(body, "    if (krait_str_eq(is, (krait_str){{ \"{v}\", {} }})) v->tag = krait_tag_{}_{};\n    else", v.len(), mangle(n), mangle(v));
+                        let _ = writeln!(body, "    if (saanru_str_eq(is, (saanru_str){{ \"{v}\", {} }})) v->tag = saanru_tag_{}_{};\n    else", v.len(), mangle(n), mangle(v));
                     }
-                    let _ = writeln!(body, "    {{ char found[80]; snprintf(found, sizeof found, \"%.*s\", (int)(s.len < 70 ? s.len : 70), s.ptr ? s.ptr : \"\"); ok = krait_no_fit({}, found); }}\n    krait_string_drop(s);\n    return ok;", c_string(&format!("one of {listed}")));
+                    let _ = writeln!(body, "    {{ char found[80]; snprintf(found, sizeof found, \"%.*s\", (int)(s.len < 70 ? s.len : 70), s.ptr ? s.ptr : \"\"); ok = saanru_no_fit({}, found); }}\n    saanru_string_drop(s);\n    return ok;", c_string(&format!("one of {listed}")));
                 }
                 None => {
                     let raw = self.extern_structs.contains(n);
@@ -629,7 +629,7 @@ impl<'a> CGen<'a> {
                         let field = if raw { f.clone() } else { format!("v_{f}") };
                         let xt = self.reg.ctype(x);
                         let lacks = match (self.known(x), x) {
-                            (Some(Known::Maybe(_)), Type::Named(m)) => Some(format!("krait_tag_{}_No", mangle(m))),
+                            (Some(Known::Maybe(_)), Type::Named(m)) => Some(format!("saanru_tag_{}_No", mangle(m))),
                             _ => None,
                         };
                         let _ = writeln!(body, "    {{\n        static void* k;\n        void* f = {p}_field(o, &k, \"{f}\", {});", lacks.is_some());
@@ -637,7 +637,7 @@ impl<'a> CGen<'a> {
                         if let Some(no) = &lacks {
                             let _ = writeln!(body, "        if (!f && !{p}_failed()) {{ memset(&x, 0, sizeof x); x.tag = {no}; ok = true; }}");
                         }
-                        let _ = writeln!(body, "        if (!ok) {{ {undo}return f ? krait_no_fit_in(\".{f}\") : false; }}\n        v->{field} = x;\n    }}");
+                        let _ = writeln!(body, "        if (!ok) {{ {undo}return f ? saanru_no_fit_in(\".{f}\") : false; }}\n        v->{field} = x;\n    }}");
                     }
                     body.push_str("    return true;\n");
                 }
@@ -659,7 +659,7 @@ impl<'a> CGen<'a> {
         let (from, xt) = (self.from_object(lang, x)?, self.reg.ctype(x));
         let _ = writeln!(
             body,
-            "    {p}_parts s;\n    if (!{p}_open(&s, o, \"a list\")) return false;\n    {data} = s.count ? ({st}*)krait_hdr_alloc((int64_t)sizeof({st}) * s.count) : NULL;\n    for (int64_t i = 0; i < s.count; i++) {{\n        {xt} x;\n        if (!{from}({p}_part(&s, i), &x)) {{ {len} = i; {undo}{p}_close(&s); return krait_no_fit_at(i); }}\n        {data}[i] = ({st})x;\n    }}\n    {len} = s.count; {done}\n    {p}_close(&s);\n    return true;"
+            "    {p}_parts s;\n    if (!{p}_open(&s, o, \"a list\")) return false;\n    {data} = s.count ? ({st}*)saanru_hdr_alloc((int64_t)sizeof({st}) * s.count) : NULL;\n    for (int64_t i = 0; i < s.count; i++) {{\n        {xt} x;\n        if (!{from}({p}_part(&s, i), &x)) {{ {len} = i; {undo}{p}_close(&s); return saanru_no_fit_at(i); }}\n        {data}[i] = ({st})x;\n    }}\n    {len} = s.count; {done}\n    {p}_close(&s);\n    return true;"
         );
         if number_kind(x).is_none() {
             // A cast to the type of an aggregate is no C.
@@ -681,7 +681,7 @@ impl<'a> CGen<'a> {
         let (xt, xs) = (self.reg.ctype(&other), self.reg.stored_ctype(&other));
         let xc = plain(&other, &xs);
         let _ = writeln!(body, "    memset(v, 0, sizeof *v);\n    {p}_parts s;\n    if (!{p}_{open}) return false;");
-        let _ = writeln!(body, "    if (s.count) {{ {at}v_keys.v_buf.data = ({ks}*)krait_hdr_alloc((int64_t)sizeof({ks}) * s.count); {at}v_values.v_buf.data = ({xs}*)krait_hdr_alloc((int64_t)sizeof({xs}) * s.count); }}");
+        let _ = writeln!(body, "    if (s.count) {{ {at}v_keys.v_buf.data = ({ks}*)saanru_hdr_alloc((int64_t)sizeof({ks}) * s.count); {at}v_values.v_buf.data = ({xs}*)saanru_hdr_alloc((int64_t)sizeof({xs}) * s.count); }}");
         let get = match value {
             Some(x) => format!("{}({p}_pair_part(&s, i, 1), &x)", self.from_object(lang, x)?),
             None => "(x = true)".to_string(),
@@ -689,7 +689,7 @@ impl<'a> CGen<'a> {
         let drop_key = self.drop_fn(key)?.map_or(String::new(), |d| format!("{d}(&k); "));
         let _ = writeln!(
             body,
-            "    for (int64_t i = 0; i < s.count; i++) {{\n        {kt} k; {xt} x;\n        bool ok = {kf}({first}, &k);\n        if (ok && !(ok = {get})) {{ {drop_key}}}\n        {at}v_keys.v_buf.len = {at}v_values.v_buf.len = i;\n        if (!ok) {{ {undo}{p}_close(&s); return krait_no_fit_at(i); }}\n        {at}v_keys.v_buf.data[i] = {kc}k; {at}v_values.v_buf.data[i] = {xc}x;\n    }}"
+            "    for (int64_t i = 0; i < s.count; i++) {{\n        {kt} k; {xt} x;\n        bool ok = {kf}({first}, &k);\n        if (ok && !(ok = {get})) {{ {drop_key}}}\n        {at}v_keys.v_buf.len = {at}v_values.v_buf.len = i;\n        if (!ok) {{ {undo}{p}_close(&s); return saanru_no_fit_at(i); }}\n        {at}v_keys.v_buf.data[i] = {kc}k; {at}v_values.v_buf.data[i] = {xc}x;\n    }}"
         );
         let _ = writeln!(body, "    {at}v_keys.v_buf.len = {at}v_keys.v_len = {at}v_keys.v_cap = {at}v_values.v_buf.len = {at}v_values.v_len = {at}v_values.v_cap = s.count;\n    {p}_close(&s);");
         let settle = self.callee(&format!("{map}::settle"));
@@ -698,7 +698,7 @@ impl<'a> CGen<'a> {
         Ok(())
     }
 
-    /// How the other language calls a function of type `t`: a `krait_callable_kind`.
+    /// How the other language calls a function of type `t`: a `saanru_callable_kind`.
     fn callable(&mut self, lang: Lang, t: &Type, params: &[Type], ret: &Type) -> Result<String, String> {
         let kind = format!("{}_call_{}", prefix(lang), mangle(&t.to_string()));
         if !self.emitted_call_helpers.insert(kind.clone()) {
@@ -709,7 +709,7 @@ impl<'a> CGen<'a> {
         for (i, x) in params.iter().enumerate() {
             let (from, xt) = (self.from_object(lang, x)?, self.reg.ctype(x));
             let _ = write!(fields, "{xt} a{i}; ");
-            let _ = write!(take, "    if (!{from}(a[{i}], &x->a{i})) {{ {given}return krait_no_fit_in(\"argument {}\"); }}\n", i + 1);
+            let _ = write!(take, "    if (!{from}(a[{i}], &x->a{i})) {{ {given}return saanru_no_fit_in(\"argument {}\"); }}\n", i + 1);
             if let Some(d) = self.drop_fn(x)? {
                 let _ = write!(given, "{d}(&x->a{i}); ");
             }
@@ -720,7 +720,7 @@ impl<'a> CGen<'a> {
         let object = match (self.known(ret), ret) {
             (Some(Known::Result(good)), Type::Named(n)) => {
                 let into = self.into_object(lang, &good)?;
-                format!("x->r.tag == krait_tag_{}_Ok ? {into}(&x->r.u.Ok.f0) : krait_callable_failed((krait_str){{ x->r.u.Err.f0.ptr, x->r.u.Err.f0.len }})", mangle(n))
+                format!("x->r.tag == saanru_tag_{}_Ok ? {into}(&x->r.u.Ok.f0) : saanru_callable_failed((saanru_str){{ x->r.u.Err.f0.ptr, x->r.u.Err.f0.len }})", mangle(n))
             }
             _ => format!("{}(&x->r)", self.into_object(lang, ret)?),
         };
@@ -731,7 +731,7 @@ static bool {kind}_take(void* frame, void* const* a) {{\n    {kind}_frame* x = (
 static void {kind}_run(void* of, void* frame) {{ {ct}* f = ({ct}*)of; {kind}_frame* x = ({kind}_frame*)frame; x->r = f->f(f->env{args}); }}
 static void* {kind}_give(void* frame) {{ {kind}_frame* x = ({kind}_frame*)frame; void* o = {object}; {drop_result}return o; }}
 static void {kind}_drop(void* of) {{ {drop}(({ct}*)of); }}
-static const krait_callable_kind {kind} = {{ {kind}_take, {kind}_run, {kind}_give, {kind}_drop, {}, sizeof({kind}_frame) }};\n",
+static const saanru_callable_kind {kind} = {{ {kind}_take, {kind}_run, {kind}_give, {kind}_drop, {}, sizeof({kind}_frame) }};\n",
             params.len()
         );
         Ok(kind)
@@ -750,7 +750,7 @@ impl CGen<'_> {
             let args: Vec<String> = f.params.iter().map(|(n, _)| format!("v_{n}")).collect();
             let types = if types.is_empty() { "void".to_string() } else { types.join(", ") };
             let _ = writeln!(self.protos, "extern {ct} {symbol}({types});");
-            return Ok(format!("({{ {ct} __o = {symbol}({}); KRAIT_RUST_WENT(); __o; }})", args.join(", ")));
+            return Ok(format!("({{ {ct} __o = {symbol}({}); SAANRU_RUST_WENT(); __o; }})", args.join(", ")));
         }
         let (mut args, mut before, mut after) = (String::new(), String::new(), String::new());
         for (i, (n, t)) in f.params.iter().enumerate() {
@@ -787,10 +787,10 @@ impl CGen<'_> {
         if let Some(index) = self.index_maps(&f.ret)? {
             let _ = write!(after, "{index}(&__o); ");
         }
-        Ok(format!("({{ {ct} __o; {before}{symbol}({args}&__o); KRAIT_RUST_WENT(); {after}__o; }})"))
+        Ok(format!("({{ {ct} __o; {before}{symbol}({args}&__o); SAANRU_RUST_WENT(); {after}__o; }})"))
     }
 
-    /// What Rust calls when it has what a function of Krait returned, a `t`, or when that
+    /// What Rust calls when it has what a function of Saanru returned, a `t`, or when that
     /// function has seen what it was lent.
     fn result_end(&mut self, t: &Type) -> Result<(), String> {
         let name = crate::glue::result_end(t);
@@ -809,7 +809,7 @@ impl CGen<'_> {
         if !crate::check::type_contains(t, &checked.structs, &checked.enums, &|t| matches!(checked.known(t), Some(Known::Map(..)))) {
             return Ok(None);
         }
-        let name = format!("krait_index_{}", mangle(&t.to_string()));
+        let name = format!("saanru_index_{}", mangle(&t.to_string()));
         if !self.emitted_call_helpers.insert(name.clone()) {
             return Ok(Some(name));
         }
@@ -858,7 +858,7 @@ impl CGen<'_> {
                     for (i, x) in payload.iter().enumerate() {
                         if let Some(index) = self.index_maps(x)? {
                             let at = self.payload_at("(*v)", n, v, i, x);
-                            let _ = writeln!(body, "    if (v->tag == krait_tag_{}_{}) {index}(&{at});", mangle(n), mangle(v));
+                            let _ = writeln!(body, "    if (v->tag == saanru_tag_{}_{}) {index}(&{at});", mangle(n), mangle(v));
                         }
                     }
                 }
@@ -871,7 +871,7 @@ impl CGen<'_> {
     }
 }
 
-/// A function of JavaScript for one operation: what Krait computes for it, and the modules
+/// A function of JavaScript for one operation: what Saanru computes for it, and the modules
 /// that it uses, each with its name there.
 #[derive(Default)]
 struct Script<'a> {

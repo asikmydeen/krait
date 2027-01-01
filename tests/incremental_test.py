@@ -11,10 +11,10 @@ import tempfile
 compiler = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory() as tmp:
     project = Path(tmp)
-    main = project / "main.kr"
-    lib = project / "value.kr"
+    main = project / "main.snru"
+    lib = project / "value.snru"
     cache = project / "cache"
-    env = {**os.environ, "KRAIT_CACHE": str(cache), "KRAIT_DEBUG": "1"}
+    env = {**os.environ, "SAANRU_CACHE": str(cache), "SAANRU_DEBUG": "1"}
     application = """mod value;
 use value::first as apply;
 fn independent() -> i64 { 8 }
@@ -49,7 +49,7 @@ fn identity<T>(x: T) -> T { x }
     reused, total = compare("cold", 0)
     assert reused == 0 and total >= 6
     assert compare("fresh process warm", 0) == (total, total)
-    directory, = (cache / "krait-interface-reads-v3").iterdir()
+    directory, = (cache / "saanru-interface-reads-v3").iterdir()
     indexes = list(directory.iterdir())
     names = {line.split("\t")[0] for index in indexes for line in index.read_text().splitlines()[1:]}
     assert {"fn main", "fn value::identity", "fn value::first"} <= names
@@ -106,11 +106,11 @@ print("incremental check matches fresh diagnostics")
 # Type size doubles while the source grows by one binding.
 with tempfile.TemporaryDirectory() as tmp:
     project = Path(tmp)
-    src = project / "tuple.kr"
+    src = project / "tuple.snru"
     for depth, status in ((9, 0), (18, 1)):
         bindings = [f"let x{i} = (x{i-1}, x{i-1});" for i in range(1, depth + 1)]
         src.write_text("fn main() { let x0: i64 = 1;\n" + "\n".join(bindings) + "\n}\n")
-        r = subprocess.run([compiler, "check", str(src), "--json"], cwd=project, env={**os.environ, "KRAIT_CACHE": str(project / "cache")},
+        r = subprocess.run([compiler, "check", str(src), "--json"], cwd=project, env={**os.environ, "SAANRU_CACHE": str(project / "cache")},
                            capture_output=True, text=True, timeout=30)
         assert r.returncode == status, (depth, r)
         if status:

@@ -2,7 +2,7 @@
 
 `Set<T>`: different values, in order of insertion. The first use decides the type.
 
-```krait
+```saanru
 mod std;
 use std::set::Set;
 use std::vec::Vec;

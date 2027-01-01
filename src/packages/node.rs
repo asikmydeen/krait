@@ -11,13 +11,13 @@ const OLDEST: (u32, u32) = (20, 12);
 /// The Node.js that a program starts with: the one that the user names, or the first one on
 /// `PATH`. A program that is moved to another computer looks for one there.
 fn interpreter() -> Result<PathBuf, String> {
-    let named = env::var_os("KRAIT_NODE").filter(|v| !v.is_empty());
+    let named = env::var_os("SAANRU_NODE").filter(|v| !v.is_empty());
     let what = named.clone().map_or("node".into(), PathBuf::from);
     // The name on `PATH` may belong to a manager of versions, which takes its time.
     let ask = |node: &Path| -> Result<String, String> {
         let missing = |e: std::io::Error| match named {
-            Some(_) => format!("cannot run {}, which KRAIT_NODE names: {}", node.display(), e),
-            None => "the program uses JavaScript, and there is no `node` on PATH; install Node.js 20.12 or newer, or set KRAIT_NODE to one".to_string(),
+            Some(_) => format!("cannot run {}, which SAANRU_NODE names: {}", node.display(), e),
+            None => "the program uses JavaScript, and there is no `node` on PATH; install Node.js 20.12 or newer, or set SAANRU_NODE to one".to_string(),
         };
         let out = Command::new(node).args(["-p", "process.versions.node + '\\n' + process.execPath"]).output().map_err(missing)?;
         if !out.status.success() {
@@ -30,7 +30,7 @@ fn interpreter() -> Result<PathBuf, String> {
     let (version, exe) = text.trim_end().split_once('\n').ok_or("Node.js gave no answer about its version")?;
     let mut parts = version.split('.').map(|n| n.parse().unwrap_or(0));
     if (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) < OLDEST {
-        return Err(format!("Krait needs Node.js {}.{} or newer, and {} is {}", OLDEST.0, OLDEST.1, exe, version));
+        return Err(format!("Saanru needs Node.js {}.{} or newer, and {} is {}", OLDEST.0, OLDEST.1, exe, version));
     }
     Ok(exe.into())
 }
@@ -42,12 +42,12 @@ pub fn defines(root: &Path) -> Result<String, String> {
     let mut code = String::new();
     for (name, value) in [("NODE", &node), ("ROOT", &packages)] {
         let value = value.to_str().ok_or("the path of the program must be UTF-8")?;
-        code.push_str(&format!("#define KRAIT_JS_{} {}\n", name, crate::codegen_c::c_string(value)));
+        code.push_str(&format!("#define SAANRU_JS_{} {}\n", name, crate::codegen_c::c_string(value)));
     }
     Ok(code)
 }
 
-/// A program of Node.js, which finds the one that `KRAIT_NODE` names first.
+/// A program of Node.js, which finds the one that `SAANRU_NODE` names first.
 pub fn with_own_node(program: &Path) -> Result<Command, String> {
     let mut c = Command::new(program);
     if let Some(own) = beside_node() {
@@ -62,7 +62,7 @@ pub fn is_there() -> bool {
     beside_node().is_some_and(|dir| dir.join(name).is_file()) || super::on_path(Path::new(name)).is_some()
 }
 
-/// npm for the packages in `dir`. `KRAIT_NODE` comes with its own npm, so that packages with
+/// npm for the packages in `dir`. `SAANRU_NODE` comes with its own npm, so that packages with
 /// native code are for the same one.
 fn npm(dir: &Path, command: &str, offline: bool) -> Result<Command, String> {
     let mut npm = with_own_node(Path::new(NPM))?;
@@ -77,7 +77,7 @@ fn npm(dir: &Path, command: &str, offline: bool) -> Result<Command, String> {
 const NPM: &str = if cfg!(windows) { "npm.cmd" } else { "npm" };
 
 fn beside_node() -> Option<PathBuf> {
-    let node = env::var_os("KRAIT_NODE").filter(|v| !v.is_empty())?;
+    let node = env::var_os("SAANRU_NODE").filter(|v| !v.is_empty())?;
     Path::new(&node).parent().map(Path::to_path_buf)
 }
 

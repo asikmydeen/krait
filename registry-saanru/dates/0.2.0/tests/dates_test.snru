@@ -1,0 +1,123 @@
+mod std;
+mod dates;
+use dates::{Date, DateTime};
+use std::result::{Maybe, Result};
+
+fn same(got: str, wanted: str) { assert(got == wanted, format("got {}\nwanted {}", [str_from(got), str_from(wanted)])); }
+
+fn day(r: Result<Date, String>) -> String {
+    match r { Result::Ok(d) => d.to_text(), Result::Err(e) => e }
+}
+
+fn time(r: Result<DateTime, String>) -> String {
+    match r { Result::Ok(t) => t.to_text(), Result::Err(e) => e }
+}
+
+fn test_reading_dates() {
+    assert(dates::parse("2026-12-25").unwrap() == dates::date(2026, 12, 25), "a date");
+    same(day(dates::parse("0001-01-01")), "0001-01-01");
+    same(day(dates::parse("2024-02-29")), "2024-02-29");
+    same(day(dates::parse("2026-02-29")), "`2026-02-29` is no date: February 2026 has no day 29");
+    same(day(dates::parse("1900-02-29")), "`1900-02-29` is no date: February 1900 has no day 29");
+    same(day(dates::parse("2026-13-01")), "`2026-13-01` is no date: there is no month 13");
+    same(day(dates::parse("2026-04-00")), "`2026-04-00` is no date: April 2026 has no day 0");
+    same(day(dates::parse("0000-01-01")), "`0000-01-01` is no date: the year 0 is not from 1 to 9999");
+    for bad in "|2026-1-01|2026-12-1|26-12-25|2026-12-25 |2026/12/25|20261225|2026-12-2x|2026-12|-2026-12-25".split("|") {
+        same(day(dates::parse(bad)), format("`{}` is no date like `2026-12-25`", [bad]));
+    }
+}
+
+fn test_days() {
+    assert(dates::date(1970, 1, 1).days() == 0 && dates::date(1969, 12, 31).days() == -1 && dates::date(2000, 3, 1).days() == 11017, "days since 1970");
+    let mut d = dates::from_days(-719162);
+    same(d.to_text(), "0001-01-01");
+    same(dates::from_days(2932896).to_text(), "9999-12-31");
+    // Every day of 401 years follows the one before.
+    let mut last = dates::date(1700, 1, 1);
+    for n in last.days() + 1..dates::date(2101, 1, 1).days() {
+        d = dates::from_days(n);
+        let next = d.day == last.day + 1 && d.month == last.month && d.year == last.year;
+        let month = d.day == 1 && last.day == dates::days_in_month(last.year, last.month) && (d.month == last.month + 1 && d.year == last.year || d.month == 1 && last.month == 12 && d.year == last.year + 1);
+        assert(next || month, d.to_text());
+        assert(d.days() == n && d.weekday() == last.weekday() % 7 + 1, d.to_text());
+        last = d;
+    }
+}
+
+fn test_weeks() {
+    let d = dates::date(2026, 12, 25);
+    assert(d.weekday() == 5 && d.day_of_year() == 359 && d.week() == (2026, 52), "Christmas");
+    assert(dates::date(2027, 1, 1).week() == (2026, 53) && dates::date(2025, 12, 29).week() == (2026, 1) && dates::date(2024, 12, 31).day_of_year() == 366, "around the new year");
+}
+
+fn test_later() {
+    let d = dates::date(2026, 1, 31);
+    same(d.add_days(30).to_text(), "2026-03-02");
+    same(d.add_days(-31).to_text(), "2025-12-31");
+    same(d.add_months(1).to_text(), "2026-02-28");
+    same(d.add_months(25).to_text(), "2028-02-29");
+    same(d.add_months(-1).to_text(), "2025-12-31");
+    same(d.add_months(-13).to_text(), "2024-12-31");
+    same(d.add_months(-24300).to_text(), "0001-01-31");
+}
+
+fn test_unix_time() {
+    same(dates::from_unix_ms(0).to_text(), "1970-01-01T00:00:00Z");
+    same(dates::from_unix_ms(-1).to_text(), "1969-12-31T23:59:59.999Z");
+    same(dates::from_unix_ms(-86400000).to_text(), "1969-12-31T00:00:00Z");
+    same(dates::from_unix_ms(1798194600250).to_text(), "2026-12-25T10:30:00.250Z");
+    let t = dates::date(2026, 12, 25).at(10, 30, 0);
+    assert(t.unix_ms() == 1798194600000 && t == dates::from_unix_ms(1798194600000), "and back");
+    same(t.add_ms(14 * dates::HOUR + 5 * dates::SECOND).to_text(), "2026-12-26T00:30:05Z");
+    same(t.add_ms(-(11 * dates::HOUR)).to_text(), "2026-12-24T23:30:00Z");
+    let now = dates::now().unix_ms();
+    assert(abs(now - clock_ms()) < 5000 && dates::today().days() - now / dates::DAY <= 1, "now");
+}
+
+fn test_reading_times() {
+    for text in "2026-12-25T10:30:00Z|2026-12-25t10:30:00z|2026-12-25 10:30:00|2026-12-25T10:30:00.000Z|2026-12-25T11:30:00+01:00|2026-12-25T11:30:00+0100|2026-12-25T00:15:00-10:15|2026-12-26T10:29:00+23:59".split("|") {
+        same(time(dates::parse_time(text)), "2026-12-25T10:30:00Z");
+    }
+    same(time(dates::parse_time("2026-12-25T10:30:00.5Z")), "2026-12-25T10:30:00.500Z");
+    same(time(dates::parse_time("2026-12-25T10:30:00.123999999Z")), "2026-12-25T10:30:00.123Z");
+    same(time(dates::parse_time("2026-12-25T24:00:00Z")), "`2026-12-25T24:00:00Z` is no time: there is no hour 24");
+    same(time(dates::parse_time("2026-12-25T23:60:00Z")), "`2026-12-25T23:60:00Z` is no time: there is no minute 60");
+    same(time(dates::parse_time("2026-12-25T23:59:60Z")), "`2026-12-25T23:59:60Z` is no time: there is no second 60");
+    same(time(dates::parse_time("2026-11-31T00:00:00Z")), "`2026-11-31T00:00:00Z` is no time: November 2026 has no day 31");
+    same(time(dates::parse_time("0001-01-01T00:00:00+00:01")), "`0001-01-01T00:00:00+00:01` is not in the years 1 to 9999 of UTC");
+    same(time(dates::parse_time("9999-12-31T23:59:59-00:01")), "`9999-12-31T23:59:59-00:01` is not in the years 1 to 9999 of UTC");
+    for bad in "|2026-12-25|2026-12-25T10:30Z|2026-12-25T10:30:00.Z|2026-12-25T10:30:00+1:00|2026-12-25T10:30:00+24:00|2026-12-25T10:30:00Zx|2026-12-25T10:30:0|2026-12-25x10:30:00Z|2026-12-25T1:30:00Z".split("|") {
+        same(time(dates::parse_time(bad)), format("`{}` is no time like `2026-12-25T10:30:00Z`", [bad]));
+    }
+}
+
+fn test_format() {
+    let t = dates::date(2026, 3, 5).at(0, 7, 9).add_ms(12);
+    same(t.format("%Y %y %m %d %e %j %B %b %A %a %H %I %p %M %S %L %z %% é"), "2026 26 03 05  5 064 March Mar Thursday Thu 00 12 AM 07 09 012 +0000 % é");
+    same(t.add_ms(12 * dates::HOUR).format("%I %p"), "12 PM");
+    same(t.add_ms(13 * dates::HOUR).format("%I%p"), "01PM");
+    same(t.date.format("%d.%m.%Y"), "05.03.2026");
+    same(t.format(""), "");
+}
+
+fn test_reading_other_formats() {
+    same(time(dates::parse_as("25.12.2026", "%d.%m.%Y")), "2026-12-25T00:00:00Z");
+    same(time(dates::parse_as("5.3.26 7:05", "%d.%m.%y %H:%M")), "2026-03-05T07:05:00Z");
+    same(time(dates::parse_as("Fri, 25 Dec 2026 10:30:00 GMT", "%a, %d %b %Y %H:%M:%S GMT")), "2026-12-25T10:30:00Z");
+    same(time(dates::parse_as("25/Dec/2026:10:30:00 -0800", "%d/%b/%Y:%H:%M:%S %z")), "2026-12-25T18:30:00Z");
+    same(time(dates::parse_as("december  5, 2026", "%B %e, %Y")), "2026-12-05T00:00:00Z");
+    same(time(dates::parse_as("20261225", "%Y%m%d")), "2026-12-25T00:00:00Z");
+    same(time(dates::parse_as("12/25/2026 12:05 am", "%m/%d/%Y %I:%M %p")), "2026-12-25T00:05:00Z");
+    same(time(dates::parse_as("12/25/2026 12:05 PM", "%m/%d/%Y %I:%M %p")), "2026-12-25T12:05:00Z");
+    same(time(dates::parse_as("2026-12-25 10:30:00,250 100%", "%Y-%m-%d %H:%M:%S,%L 100%%")), "2026-12-25T10:30:00.250Z");
+    same(time(dates::parse_as("1.1.69", "%d.%m.%y")), "1969-01-01T00:00:00Z");
+    same(time(dates::parse_as("1.1.68", "%d.%m.%y")), "2068-01-01T00:00:00Z");
+    same(time(dates::parse_as("Mon, 25 Dec 2026", "%a, %d %b %Y")), "`Mon, 25 Dec 2026` is no Monday");
+    same(time(dates::parse_as("31.02.2026", "%d.%m.%Y")), "`31.02.2026` is no time: February 2026 has no day 31");
+    same(time(dates::parse_as("1.2.2026 13:00 PM", "%d.%m.%Y %I:%M %p")), "`1.2.2026 13:00 PM` is not written like `%d.%m.%Y %I:%M %p`");
+    same(time(dates::parse_as("12/25/2026 1pm", "%m/%d/%Y %I%p")), "2026-12-25T13:00:00Z");
+    same(time(dates::parse_as("2026113", "%Y%m%d")), "`2026113` is not written like `%Y%m%d`");
+    for bad in "|25-12-2026|25.12.26|25.12.2026 |x.12.2026|25.12.".split("|") {
+        same(time(dates::parse_as(bad, "%d.%m.%Y")), format("`{}` is not written like `%d.%m.%Y`", [bad]));
+    }
+}

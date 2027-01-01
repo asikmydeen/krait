@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-BIN = Path(__file__).resolve().parent.parent / "target/release/krait"
+BIN = Path(__file__).resolve().parent.parent / "target/release/saanru"
 ITEMS = """struct Point { x: i64, name: String }
 enum Kind { Plain, Number(i64), Both(String, u8), Deep(Kind) }
 """
@@ -143,7 +143,7 @@ def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 30
     first = int(sys.argv[2]) if len(sys.argv) > 2 else 0
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "case.kr"
+        path = Path(tmp) / "case.snru"
         for seed in range(first, first + runs):
             text, want = case(seed)
             path.write_text(text)

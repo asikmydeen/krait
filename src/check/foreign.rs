@@ -386,7 +386,7 @@ impl FnCtx<'_> {
             Type::Str if into => Ok(()),
             Type::Str => none(": it cannot own text; take a `String`"),
             Type::Foreign(l) if *l == lang => Ok(()),
-            Type::Foreign(_) => none("; give it a type of Krait in between, as in `let text: String = x;`"),
+            Type::Foreign(_) => none("; give it a type of Saanru in between, as in `let text: String = x;`"),
             Type::Array(x, _) | Type::Ref(x, _) => self.matches_object(x, lang, into, seen),
             Type::Tuple(ts) => ts.iter().try_for_each(|t| self.matches_object(t, lang, into, seen)),
             // An `Err` that it returns is raised there.

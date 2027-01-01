@@ -37,7 +37,7 @@ import traceback
 import warnings
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KRAIT = os.path.join(ROOT, "target", "release", "krait")
+SAANRU = os.path.join(ROOT, "target", "release", "saanru")
 checks = failures = 0
 TMP = ""
 ARGS = None
@@ -64,7 +64,7 @@ def build(path):
     if path not in built:
         out = os.path.join(TMP, os.path.basename(path)[:-3])
         flags = ["--cc-flags", ARGS.cc_flags] if ARGS.cc_flags else []
-        r = subprocess.run([KRAIT, "build", path, "-o", out, *flags], cwd=ROOT, capture_output=True, text=True)
+        r = subprocess.run([SAANRU, "build", path, "-o", out, *flags], cwd=ROOT, capture_output=True, text=True)
         if r.returncode:
             sys.exit(f"error: {path} does not build\n{r.stdout}{r.stderr}")
         built[path] = out
@@ -82,7 +82,7 @@ class App:
     the end is not asked about leaks: Python does, and so does `std::task::attempt` with what a
     handler had in use that failed. The new process calls `first` before it is the server."""
 
-    def __init__(self, *args, path="tests/net/app.kr", env=None, keeps=False, first=None):
+    def __init__(self, *args, path="tests/net/app.snru", env=None, keeps=False, first=None):
         if keeps:
             env = {"ASAN_OPTIONS": "detect_leaks=0"}
         self.log = tempfile.TemporaryFile("w+", dir=TMP)
@@ -123,7 +123,7 @@ class App:
         self.log.close()
 
 
-def why_not(*args, path="tests/net/app.kr", env=None):
+def why_not(*args, path="tests/net/app.snru", env=None):
     """What a server says that cannot start."""
     r = subprocess.run([build(path), *args], cwd=ROOT, capture_output=True, text=True, timeout=20, env={**os.environ, **(env or {})})
     return r.stderr if r.returncode == 1 else f"exit status {r.returncode}: {r.stdout}{r.stderr}"
@@ -212,8 +212,8 @@ def one(port, data):
 def part_sockets():
     flags = [] if not ARGS.cc_flags else None
     if flags is None:
-        return  # `krait test` takes no flags for the C compiler.
-    r = subprocess.run([KRAIT, "test", os.path.join(ROOT, "tests/net/sockets.kr")], capture_output=True, text=True, cwd=ROOT)
+        return  # `saanru test` takes no flags for the C compiler.
+    r = subprocess.run([SAANRU, "test", os.path.join(ROOT, "tests/net/sockets.snru")], capture_output=True, text=True, cwd=ROOT)
     check("std::net with itself", r.returncode == 0 and " 0 failed" in r.stdout, r.stdout + r.stderr)
 
 
@@ -378,7 +378,7 @@ def part_failing():
         p = app.port
         got = answers(ask(p, get("/fail") + HELLO))
         same("a handler that fails, and the next request", [(g.status, g.body) for g in got], [(500, b"500 Internal Server Error\n"), (200, b"hello")])
-        check("the error is printed with its place", re.search(r"error: GET /fail: bounds in `.*`: index 3 out of bounds for Vec of length 0 \(.*app\.kr:\d+\)", app.errors()), app.errors())
+        check("the error is printed with its place", re.search(r"error: GET /fail: bounds in `.*`: index 3 out of bounds for Vec of length 0 \(.*app\.snru:\d+\)", app.errors()), app.errors())
         same("a value with a line end is refused", [one(p, get("/inject?v=" + v)).status for v in ("ok", "a%0d%0aX:1", "a%0ab", "a%00b")], [200, 500, 500, 500])
         data = ask(p, get("/half"))
         check("a stream that fails has no end", data.endswith(b"4\r\none\n\r\n") and "in the middle" in app.errors(), data)
@@ -605,7 +605,7 @@ def part_files():
         got = answers(ask(p, get("/files/page.html", method="HEAD") + get("/files/big.bin") + HELLO), ["HEAD"])
         same("files between other requests", [(g.status, len(g.body)) for g in got], [(200, 0), (200, size * 500), (200, 5)])
         same("HEAD says how large it is", got[0].headers["content-length"], [str(size)])
-        with open(os.path.join(ROOT, "tests/net/app.kr"), "rb") as f:
+        with open(os.path.join(ROOT, "tests/net/app.snru"), "rb") as f:
             check("one file by its path", one(p, get("/file")).body == f.read())
         same("one that is not there", one(p, get("/nofile")).status, 404)
         page_of_browser(folder, file)
@@ -618,7 +618,7 @@ def part_files():
 
 
 def page_of_browser(folder, file):
-    """The files that `krait build --target web` makes: their types, what lies there compressed, and what caches may do."""
+    """The files that `saanru build --target web` makes: their types, what lies there compressed, and what caches may do."""
     def put(name, data, age=0):
         with open(os.path.join(folder, name), "wb") as f:
             f.write(data)
@@ -988,7 +988,7 @@ def read_request(s):
 
 
 def client(*args, env=None):
-    r = subprocess.run([build("tests/net/client.kr"), *map(str, args)], cwd=ROOT, capture_output=True, text=True, timeout=60, env={**os.environ, **(env or {})})
+    r = subprocess.run([build("tests/net/client.snru"), *map(str, args)], cwd=ROOT, capture_output=True, text=True, timeout=60, env={**os.environ, **(env or {})})
     sane("the client", r.stderr)
     return r.stdout + (f"<status {r.returncode}> {r.stderr}" if r.returncode else "")
 
@@ -1024,7 +1024,7 @@ def part_client():
             tiny.serve = always(*pieces, wait=0.02)
             url = f"http://127.0.0.1:{tiny.port}/x?y=1"
             same(f"a body with {name}", client("ask", "GET", url), shown(200, url, headers, body))
-            same("what a client asks", tiny.asked[0][0], f"GET /x?y=1 HTTP/1.1\r\nHost: 127.0.0.1:{tiny.port}\r\nUser-Agent: krait\r\nAccept: */*")
+            same("what a client asks", tiny.asked[0][0], f"GET /x?y=1 HTTP/1.1\r\nHost: 127.0.0.1:{tiny.port}\r\nUser-Agent: saanru\r\nAccept: */*")
     for name, answer, what in (
         ("a body that is cut off", ok + b"Content-Length: 100\r\n\r\nhello", "no complete answer from URL: the connection ended before the answer did"),
         ("chunks without an end", ok + b"Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n", "no complete answer from URL: the connection ended before the answer did"),
@@ -1053,9 +1053,9 @@ def part_client():
         tiny.serve = always(b"HTTP/1.1 204 No Content\r\n\r\n")
         url = f"http://127.0.0.1:{tiny.port}"
         client("ask", "PUT", url, "body=some text", "header=X-Key", "value=a b")
-        same("a body and a header", tiny.asked[-1], (f"PUT / HTTP/1.1\r\nHost: 127.0.0.1:{tiny.port}\r\nUser-Agent: krait\r\nAccept: */*\r\nX-Key: a b\r\nContent-Length: 9", b"some text"))
+        same("a body and a header", tiny.asked[-1], (f"PUT / HTTP/1.1\r\nHost: 127.0.0.1:{tiny.port}\r\nUser-Agent: saanru\r\nAccept: */*\r\nX-Key: a b\r\nContent-Length: 9", b"some text"))
         client("ask", "POST", url + "?a=1#part", "header=accept", "value=x/y")
-        same("no body, a query and a part", tiny.asked[-1][0], f"POST /?a=1 HTTP/1.1\r\nHost: 127.0.0.1:{tiny.port}\r\nUser-Agent: krait\r\naccept: x/y\r\nContent-Length: 0")
+        same("no body, a query and a part", tiny.asked[-1][0], f"POST /?a=1 HTTP/1.1\r\nHost: 127.0.0.1:{tiny.port}\r\nUser-Agent: saanru\r\naccept: x/y\r\nContent-Length: 0")
         client("ask", "POST", url, "repeat=1000000")
         check("a large body", tiny.asked[-1][1] == b"0123456789abcdef" * 1_000_000)
         client("upload", url, 1000)
@@ -1260,10 +1260,10 @@ def part_tls():
     c = certificates()
     path = lambda name: os.path.join(c, name)
     for library in libraries()[:1 if ARGS.short else None]:
-        env = {"KRAIT_OPENSSL": library} if library else {}
+        env = {"SAANRU_OPENSSL": library} if library else {}
         with_tls(c, path, env, f" ({library})" if library else "", full=not library)
-    why = why_not(f"cert={path('good.pem')}", f"key={path('good.key')}", env={"KRAIT_OPENSSL": "/nowhere"})
-    check("no OpenSSL", "KRAIT_OPENSSL names the folder `/nowhere`" in why, why)
+    why = why_not(f"cert={path('good.pem')}", f"key={path('good.key')}", env={"SAANRU_OPENSSL": "/nowhere"})
+    check("no OpenSSL", "SAANRU_OPENSSL names the folder `/nowhere`" in why, why)
     for name, cert, key, want in (("a missing certificate", "none.pem", "good.key", "cannot read the certificate"), ("a missing key", "good.pem", "none.key", "cannot read the key"), ("the key of another one", "good.pem", "wrong.key", "cannot use the key"), ("a key as certificate", "good.key", "good.key", "cannot use the certificate"), ("a key with a password", "good.pem", "locked.key", "cannot use the key")):
         why = why_not(f"cert={path(cert)}", f"key={path(key)}")
         check(name, want in why, why)
@@ -1406,7 +1406,7 @@ def with_tls(c, path, env, note, full):
         said = client("ask", "GET", f"https://localhost:{tiny.port}/", f"ca={path('ca.pem')}", env=env)
         check("no redirect from https to http" + note, "which is not encrypted" in said, said)
 
-    with App("secure-echo", *good, path="tests/net/client.kr", env=env) as app:
+    with App("secure-echo", *good, path="tests/net/client.snru", env=env) as app:
         with context.wrap_socket(connect(app.port), server_hostname="localhost") as s:
             # In one thread: two that use one connection of Python's `ssl` break it.
             data = random.Random(3).randbytes(3_000_000)
@@ -1628,7 +1628,7 @@ class Meets:
 
 
 def part_meeting():
-    """The client of WebSockets, against a server that does all that is allowed, and more. `tests/web/net.kr` has the rest."""
+    """The client of WebSockets, against a server that does all that is allowed, and more. `tests/web/net.snru` has the rest."""
     def f(op, data=b"", last=True, mask=None):
         return WebSocket.frame(op, data, last=last, mask=mask)
 
@@ -1750,7 +1750,7 @@ def part_workers():
         one(app.port, HELLO)
         status, took = app.stop(signal.SIGINT)
         told = check("one that ignores SIGTERM ends with SIGINT", status == 0 and took < 2, (status, took))
-    # Krait 0.2.1 fails the check above. Here it would send SIGTERM to -1, which is every process
+    # Saanru 0.2.1 fails the check above. Here it would send SIGTERM to -1, which is every process
     # of the user. No limit holds for root.
     if told and os.geteuid():
         most = resource.getrlimit(resource.RLIMIT_NPROC)[1]
@@ -1779,7 +1779,7 @@ def part_workers():
         same("one process", app.process.wait(8), 0)
         check("nobody listens any more", client("ask", "GET", f"http://127.0.0.1:{app.port}/").startswith("error cannot connect"))
     path = os.path.join(TMP, "server.sock")
-    with subprocess.Popen([build("tests/net/app.kr"), "address=unix:" + path, "workers=2"], stdout=subprocess.PIPE, text=True) as process:
+    with subprocess.Popen([build("tests/net/app.snru"), "address=unix:" + path, "workers=2"], stdout=subprocess.PIPE, text=True) as process:
         process.stdout.readline()
         with socket.socket(socket.AF_UNIX) as s:
             s.connect(path)
@@ -1810,7 +1810,7 @@ def part_example():
     board = os.path.join(TMP, "board.jsonl")
 
     def start():
-        return App(path="examples/web/main.kr", env={"PORT": "0", "BOARD": board})
+        return App(path="examples/web/main.snru", env={"PORT": "0", "BOARD": board})
 
     def api(port, method, path, body=None, kind="application/json"):
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -1824,7 +1824,7 @@ def part_example():
         p = app.port
         status, page = api(p, "GET", "/")
         check("the page", status == 200 and '<script src="app.js">' in page, page)
-        same("what belongs to it", [api(p, "GET", x)[0] for x in ("/app.js", "/style.css", "/main.kr", "/../main.kr")], [200, 200, 404, 404])
+        same("what belongs to it", [api(p, "GET", x)[0] for x in ("/app.js", "/style.css", "/main.snru", "/../main.snru")], [200, 200, 404, 404])
         same("an empty board", api(p, "GET", "/api/notes"), (200, []))
         w = WebSocket(p, path="/live")
         same("an open page gets the list", w.receive(), (1, b"[]"))
@@ -1849,17 +1849,17 @@ def part_js():
     if not shutil.which("node"):
         print("js: skipped, there is no `node`")
         return
-    with_language("tests/net/js.kr", "Error: no")
-    # Krait 0.2.3 gives back the handler of Node.js in a way that never ends on macOS.
+    with_language("tests/net/js.snru", "Error: no")
+    # Saanru 0.2.3 gives back the handler of Node.js in a way that never ends on macOS.
     for sign in (signal.SIGTERM, signal.SIGINT):
-        with App("end_ms=1500", path="tests/net/js.kr", keeps=True) as app:
+        with App("end_ms=1500", path="tests/net/js.snru", keeps=True) as app:
             # The fixture publishes its port before run() installs the signal handlers.
             same("js: the server is handling requests", one(app.port, get("/plain")).body, b"plain")
             app.process.send_signal(sign)
             said = app.process.stdout.readline()
             status, took = app.stop(sign, within=5)
             check("js: a second signal ends it at once", said == "ended\n" and status == -sign and took < 1, (said, status, took))
-    r = subprocess.run([build("tests/net/js.kr"), "workers=2"], capture_output=True, text=True, timeout=20)
+    r = subprocess.run([build("tests/net/js.snru"), "workers=2"], capture_output=True, text=True, timeout=20)
     check("js: workers are refused", r.returncode == 1 and "Node.js cannot be copied; leave out `workers`" in r.stderr, r)
 
 
@@ -1870,10 +1870,10 @@ def part_python():
     except (OSError, subprocess.CalledProcessError):
         print("python: skipped, there is no `python3-config --embed`")
         return
-    with_language("tests/net/python.kr", "ValueError: no")
+    with_language("tests/net/python.snru", "ValueError: no")
     # Python is there before the copies are made, or each worker starts its own.
     for early in ("early=1", ""):
-        with App("workers=2", early, path="tests/net/python.kr", keeps=True) as app:
+        with App("workers=2", early, path="tests/net/python.snru", keeps=True) as app:
             crowd = [connect(app.port) for _ in range(40)]
             for s in crowd:
                 s.sendall(get("/join/a/b") + get("/later/50", "Connection: close"))
@@ -1952,7 +1952,7 @@ def main():
     ARGS.runs = ARGS.runs or (60 if ARGS.short else 300)
     if unknown := set(ARGS.parts) - set(PARTS):
         sys.exit(f"error: no such part: {', '.join(unknown)}; there are {', '.join(PARTS)}")
-    with tempfile.TemporaryDirectory(prefix="krait-net-") as TMP:
+    with tempfile.TemporaryDirectory(prefix="saanru-net-") as TMP:
         TMP = os.path.realpath(TMP)
         for name in ARGS.parts or PARTS:
             start = time.monotonic()

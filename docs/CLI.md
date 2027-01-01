@@ -1,57 +1,57 @@
-# Krait command line reference
+# Saanru command line reference
 
-`krait` is a single binary. Native builds use a C compiler. Optional
+`saanru` is a single binary. Native builds use a C compiler. Optional
 device backends also require the platform SDK and a compatible device.
 See [compute](COMPUTE.md), [project laws](LAWS.md), [agent edits](AGENT_EDITS.md)
 and [offline locks](LOCK.md) for their flags and examples.
 
 ```
-krait help                              show the usage message
-krait version                           print the version (krait 0.6.0)
-krait compute FILE --map NAME -o FILE   compile an independent data-parallel map
-krait compute FILE --map NAME --emit-wasm -o FILE   build a WebAssembly scalar module
+saanru help                              show the usage message
+saanru version                           print the version (saanru 0.7.0)
+saanru compute FILE --map NAME -o FILE   compile an independent data-parallel map
+saanru compute FILE --map NAME --emit-wasm -o FILE   build a WebAssembly scalar module
       --wasm-buffer                       also export an in-place batch over instance memory
-krait laws LAWS.kr --require NAME       verify project claims
-krait agent symbols FILE                inspect editable symbols
-krait agent api-diff OLD NEW --deny-breaking   compare checked source declarations
-krait schema generate SCHEMA.toml --out models.kr|models.py|models.mjs|models.rs
-krait schema check OLD.toml NEW.toml    check JSON wire compatibility
-krait lock [FILE] [--verify]            generate or verify an offline input manifest
+saanru laws LAWS.snru --require NAME       verify project claims
+saanru agent symbols FILE                inspect editable symbols
+saanru agent api-diff OLD NEW --deny-breaking   compare checked source declarations
+saanru schema generate SCHEMA.toml --out models.snru|models.py|models.mjs|models.rs
+saanru schema check OLD.toml NEW.toml    check JSON wire compatibility
+saanru lock [FILE] [--verify]            generate or verify an offline input manifest
 
-krait new <dir> [--ui]                create a package or a desktop and web app
-krait workspace list [--json]         list the members of the enclosing workspace
-krait workspace grants [--json]       report each member's dependency grants and requirements
-krait workspace check|test|install    run the command and its options in each member
-krait toolchain exec <command> [args] run a command with the project's installed compiler
-krait install [<package>...] [--offline]   install the packages of krait.toml, or add some to it
-krait install npm|pypi|rust [<package>] [--features <a,b>] [--no-default-features] [--offline]
+saanru new <dir> [--ui]                create a package or a desktop and web app
+saanru workspace list [--json]         list the members of the enclosing workspace
+saanru workspace grants [--json]       report each member's dependency grants and requirements
+saanru workspace check|test|install    run the command and its options in each member
+saanru toolchain exec <command> [args] run a command with the project's installed compiler
+saanru install [<package>...] [--offline]   install the packages of saanru.toml, or add some to it
+saanru install npm|pypi|rust [<package>] [--features <a,b>] [--no-default-features] [--offline]
                                         only packages of JavaScript, Python or Rust
-krait remove <package>... [--offline]
-krait update [<package>...] [--offline]
-krait search [<text>] [--json] [--offline]
-krait why <package> [--json]           explain a dependency in the local Krait package graph
-krait publish [--dry-run] [--registry <location>] [--offline]
-krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]
+saanru remove <package>... [--offline]
+saanru update [<package>...] [--offline]
+saanru search [<text>] [--json] [--offline]
+saanru why <package> [--json]           explain a dependency in the local Saanru package graph
+saanru publish [--dry-run] [--registry <location>] [--offline]
+saanru run [<file.snru>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]
                   [<argument>...] [-- <argument>...]
-krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
+saanru build [<file.snru>] [-o <output>] [--no-check] [--emit-c <path>]
                   [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"]
                   [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>]
                   [--target <triple>] [--wasm-imports <name,name>] [--static] [--require-proved]
-krait check [<file.kr>] [--json] [--timings] [--incremental] [--require-proved] [--require-contracts] [--no-traps] [--allow-effects <list>]
+saanru check [<file.snru>] [--json] [--timings] [--incremental] [--require-proved] [--require-contracts] [--no-traps] [--allow-effects <list>]
                   [--watch] [--max-checks <n>] [--lib]
-krait audit [<file.kr>] [--json] [--lib]
-krait contracts [<file.kr>] [--json] [--lib]
-krait proofs [<file.kr>] [--json] [--lib] [-o <evidence.json>]
-krait proofs [<file.kr>] --verify <evidence.json>
-krait fmt <file.kr> [--write]
-krait doc <file.kr> [--out <dir>]
-krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags "<flags>"]
-krait test [<file.kr>] [--json] [--interp] [--list] [--filter <text>] [--exact] [--reuse]
+saanru audit [<file.snru>] [--json] [--lib]
+saanru contracts [<file.snru>] [--json] [--lib]
+saanru proofs [<file.snru>] [--json] [--lib] [-o <evidence.json>]
+saanru proofs [<file.snru>] --verify <evidence.json>
+saanru fmt <file.snru> [--write]
+saanru doc <file.snru> [--out <dir>]
+saanru bind <header.h> [--only a,b] [--out file.snru] [--cc-flags "<flags>"]
+saanru test [<file.snru>] [--json] [--interp] [--list] [--filter <text>] [--exact] [--reuse]
                  [--link <lib>] [--cc-flags "<flags>"]
-krait bundle [<file.kr>] [-o <folder>] [--target <platform>] [--universal] [--sign <identity>] [--notarize <profile>]
+saanru bundle [<file.snru>] [-o <folder>] [--target <platform>] [--universal] [--sign <identity>] [--notarize <profile>]
                   [--cc-flags "<flags>"] [--json]
-krait ui css [--watch]                let Tailwind write the classes in the .kr files as CSS
-krait lsp [--stdio]                   start the language server on stdio
+saanru ui css [--watch]                let Tailwind write the classes in the .snru files as CSS
+saanru lsp [--stdio]                   start the language server on stdio
 ```
 
 See [application JSON schemas](SCHEMA.md) for the wire types, host dependencies and compatibility rules.
@@ -60,46 +60,46 @@ See [application JSON schemas](SCHEMA.md) for the wire types, host dependencies 
 
 The ordinary build, check, run and test commands accept an optional source
 file. Compute and agent queries require an explicit path. Laws defaults to
-LAWS.kr. Lock also accepts a package directory.
+LAWS.snru. Lock also accepts a package directory.
 
 - If a file is given, it is compiled together with every module it reaches.
-- If no file is given, `krait` searches upward from the current directory for
-  `krait.toml` and uses its `entry` (`src/main.kr` by default). In such a folder
-  `krait run -- one two` has no file either: all that follows `--` is for the program.
+- If no file is given, `saanru` searches upward from the current directory for
+  `saanru.toml` and uses its `entry` (`src/main.snru` by default). In such a folder
+  `saanru run -- one two` has no file either: all that follows `--` is for the program.
 
 Relative paths in `mod` declarations are resolved against the file's
-directory, then the working directory, then the dependencies in `krait.toml`,
-then `KRAIT_PATH`, then the standard library built into `krait`. The files of a
+directory, then the working directory, then the dependencies in `saanru.toml`,
+then `SAANRU_PATH`, then the standard library built into `saanru`. The files of a
 dependency skip the working directory and have dependencies of their own.
 
-`krait guide` prints the language on one page ([AGENT.md](AGENT.md)), and
-`krait guide TOPIC...` the pages in [guide](guide): `vec`, `string`, `map`, `set`, `io`, `async`, `ui` (windows and
+`saanru guide` prints the language on one page ([AGENT.md](AGENT.md)), and
+`saanru guide TOPIC...` the pages in [guide](guide): `vec`, `string`, `map`, `set`, `io`, `async`, `ui` (windows and
 pages), `app` (folders, settings, files), `ffi` (calling C), `lib` (a library for C and Python), `registry` (`json`, `csv` and other packages), `packages`
 (of Python, npm and Rust), `contracts`, `gpu` and `compute`. It lists them when there is no such topic.
 
 ### Installing foreign packages
 
-`krait install npm lodash@4.17.21`, `krait install pypi 'packaging==24.2'` and
-`krait install rust 'libm@=0.2.15'` invoke npm, pip and Cargo in the project.
+`saanru install npm lodash@4.17.21`, `saanru install pypi 'packaging==24.2'` and
+`saanru install rust 'libm@=0.2.15'` invoke npm, pip and Cargo in the project.
 `python` and `python-pypi` also select PyPI, `node` and `nodejs` select npm, and
 `cargo` selects Rust. Each command takes one package spec. Local npm directories
 or tarballs, wheels and Cargo library directories are resolved from the caller's directory.
 Use `./dir` or `../dir` for a local directory.
 
-`krait install rust` also writes a module of Krait for each crate, `.krait/rust/libm/mod.kr`, which
+`saanru install rust` also writes a module of Saanru for each crate, `.saanru/rust/libm/mod.snru`, which
 `use rust::libm;` finds ([INTEROP.md](INTEROP.md#crates)).
 
-What these commands install is in `.krait/`, `interop/npm/node_modules/` and `interop/rust/target/`. They
+What these commands install is in `.saanru/`, `interop/npm/node_modules/` and `interop/rust/target/`. They
 write a `.gitignore` for each, unless there is one in that folder.
 
 For a crate, `--features a,b` turns features on and `--no-default-features` turns the default
-ones off, as in `krait install rust tokio --features rt,net --no-default-features`. For anything else
-they are an error. `krait install rust serde` always adds the feature `derive`, with which
-structs of Krait are read and written, and says so.
+ones off, as in `saanru install rust tokio --features rt,net --no-default-features`. For anything else
+they are an error. `saanru install rust serde` always adds the feature `derive`, with which
+structs of Saanru are read and written, and says so.
 
-The nearest `krait.toml` determines the project. For a standalone source, install
-beside its entry file. `krait install` restores every ecosystem recorded under
-`interop/`, after the packages of Krait. Supply just an ecosystem, as in `krait install npm`, to
+The nearest `saanru.toml` determines the project. For a standalone source, install
+beside its entry file. `saanru install` restores every ecosystem recorded under
+`interop/`, after the packages of Saanru. Supply just an ecosystem, as in `saanru install npm`, to
 restore one. With `--offline` the first leaves these packages out and prints a note. The second
 then uses the caches of npm and Cargo, and for Python only what is installed already or in the
 folders of `PIP_FIND_LINKS`.
@@ -113,17 +113,17 @@ a flag it does not have, a flag whose value is missing, a second file, and a fla
 does nothing without another one.
 
 ```
-$ krait check f.kr --no-trap
+$ saanru check f.snru --no-trap
 error: unknown flag `--no-trap`; did you mean `--no-traps`?
 ```
 
 With `--json` that is an object like any other diagnostic, with `phase` `usage`, code
 `E_USAGE`, an empty `file` and `line` 0.
 
-Everything after `--` is no flag. `krait run` and `krait test` hand it to the program,
-together with the other arguments after the file: `krait run f.kr one -5 -- --json two`
+Everything after `--` is no flag. `saanru run` and `saanru test` hand it to the program,
+together with the other arguments after the file: `saanru run f.snru one -5 -- --json two`
 gives it `one`, `-5`, `--json` and `two`. They reach it byte for byte, also when they are not
-UTF-8. What is for `krait` itself, such as the name of a file, has to be UTF-8, and is refused
+UTF-8. What is for `saanru` itself, such as the name of a file, has to be UTF-8, and is refused
 otherwise. `--help` after a command prints the usage message.
 
 ## Exit codes
@@ -132,75 +132,75 @@ otherwise. `--help` after a command prints the usage message.
 |---|---|
 | 0 | success |
 | 1 | compile error (lexing, parsing, checking, monomorphization, codegen), failed tests, a rejected build, or flags that are refused |
-| 2 | usage error (unknown command, no file, unknown effect), or a run-time error in `krait run` (bounds, overflow, division by zero, contract violation, assertion, stack depth, unsupported operation) |
+| 2 | usage error (unknown command, no file, unknown effect), or a run-time error in `saanru run` (bounds, overflow, division by zero, contract violation, assertion, stack depth, unsupported operation) |
 | 3 | internal error (interpreter thread panicked) |
-| 141 | nobody reads the output any more, as after `krait guide \| head -1`. A shell shows the same for a native program, which SIGPIPE ends |
+| 141 | nobody reads the output any more, as after `saanru guide \| head -1`. A shell shows the same for a native program, which SIGPIPE ends |
 
-For `krait run`, a successful program exits with `main`'s integer return value
+For `saanru run`, a successful program exits with `main`'s integer return value
 (low byte) when `main` returns an integer, or 0 otherwise. When `main` returns an
 `Err`, it prints `error: ...` to stderr and exits with 1. A successful native
 build behaves the same way.
 
 ## Commands
 
-### `krait new <dir> [--ui]`
+### `saanru new <dir> [--ui]`
 
 Creates a package in `<dir>`:
 
-- `krait.toml` with `[package] name` (the directory name), `version = "0.1.0"`,
-  `entry = "src/main.kr"`;
-- `src/main.kr` with a `main` that prints `hello from <name>`.
+- `saanru.toml` with `[package] name` (the directory name), `version = "0.1.0"`,
+  `entry = "src/main.snru"`;
+- `src/main.snru` with a `main` that prints `hello from <name>`.
 
-Refuses to overwrite an existing `krait.toml`.
+Refuses to overwrite an existing `saanru.toml`.
 
 With `--ui` this creates a notebook with a test, a CSS file and an app manifest.
 Its executable name and app ID use the letters and digits of the directory name,
 with hyphens between groups, or `app` if the name has none.
-From the new directory, `krait run` opens its window, `krait test` checks adding a
-note without a screen, and `krait bundle` produces the desktop app. Set up the
-WASI SDK and run `krait build --target web -o site` to build the same app for
+From the new directory, `saanru run` opens its window, `saanru test` checks adding a
+note without a screen, and `saanru bundle` produces the desktop app. Set up the
+WASI SDK and run `saanru build --target web -o site` to build the same app for
 the browser. Set the app ID to your own reverse domain before distributing it.
 The starter uses the compiler's built-in standard library and works offline.
 
 
-### `krait install`, `remove`, `update`, `search` and `publish`
+### `saanru install`, `remove`, `update`, `search` and `publish`
 
 These are about packages, and [PACKAGES.md](PACKAGES.md) explains them. They work in every
-folder of a project. When something fails they exit with 1, and `krait.toml`, `packages.lock` and
+folder of a project. When something fails they exit with 1, and `saanru.toml`, `packages.lock` and
 the files under `interop/` are as they were.
 
-- `krait install` installs what `packages.lock` has, or chooses versions and writes it. Below a package that is new or
+- `saanru install` installs what `packages.lock` has, or chooses versions and writes it. Below a package that is new or
   another version stands what it is linked with, if it has a `[link]`.
-  `krait install router`, `router@">=1.2, <2"`, `../folder`, `https://host/x.git` and
+  `saanru install router`, `router@">=1.2, <2"`, `../folder`, `https://host/x.git` and
   `https://host/x.git#tag` add a package to `[dependencies]` first. What the packages need of
   npm, PyPI and crates.io is added to the files under `interop/`
   ([PACKAGES.md](PACKAGES.md#packages-of-python-nodejs-and-rust)). Without a name, everything that is
   listed there is installed as well.
-- `krait remove <package>...` takes packages out of `[dependencies]`, and removes what nobody
+- `saanru remove <package>...` takes packages out of `[dependencies]`, and removes what nobody
   needs any more, also of npm, PyPI and crates.io.
-- `krait update [<package>...]` takes the newest versions that `krait.toml` allows.
-- `krait search [<text>]` lists name, newest version and description of the packages that have
+- `saanru update [<package>...]` takes the newest versions that `saanru.toml` allows.
+- `saanru search [<text>]` lists name, newest version and description of the packages that have
   all words of the text. `--json` prints an object for each.
-- `krait publish` checks the package, lists its files and adds it to the registry, or to the
+- `saanru publish` checks the package, lists its files and adds it to the registry, or to the
   one in `--registry`. `--dry-run` writes nothing.
 
 `--offline` uses only what is in the cache. The first three print one line for each package
 that is not as it was, and one for each of npm, PyPI and crates.io.
 
-### `krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]`
+### `saanru run [<file.snru>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]`
 
 Runs the program as native code. The first run compiles it with `$CC` (default
 `cc`, `-O2`), which costs roughly 0.1 s for a small program; later runs reuse the
-binary until the program, a module it uses, the compiler or Krait changes.
+binary until the program, a module it uses, the compiler or Saanru changes.
 All checks stay on, and run-time errors read the same as the interpreter's.
 Flags:
 
 - `--interp` - use the interpreter, the language's reference semantics. Good
   for a very short program that runs once; much slower for real work.
 - `--no-check` - skip run-time contract checks (`requires`/`ensures`). Bounds
-  and overflow stay checked, unlike in `krait build --no-check`.
-- `--link`, `--cc-flags` - as for `krait build`. A program with libraries, source files or
-  flags (also from `[link]` in `krait.toml`) is reused as well, until one of the files changes
+  and overflow stay checked, unlike in `saanru build --no-check`.
+- `--link`, `--cc-flags` - as for `saanru build`. A program with libraries, source files or
+  flags (also from `[link]` in `saanru.toml`) is reused as well, until one of the files changes
   that the compiler and the linker read for it.
 - `--stats` - print `stats: <calls> calls, <checks> contract checks, <ms> ms`
   on stderr. Only the interpreter counts, so this implies `--interp`.
@@ -208,7 +208,7 @@ Flags:
 
 Reads input for `Reader::stdin()`, `read_line()` and `stdin_read_all()` from stdin, and passes
 the arguments after the file to the program (`arg(0)` is the script path under
-`krait run` and the executable path in a native build; `arg(1)` is the first
+`saanru run` and the executable path in a native build; `arg(1)` is the first
 user argument in both). Arguments that look like flags go after `--`.
 
 When there is no C compiler, when it fails, when the cache cannot be written, and
@@ -223,36 +223,36 @@ by a 256 MB stack rather than 20000 calls, and a stack overflow is reported
 without its line. Programs that declare `extern fn` run on the system's normal
 main thread and stack, which some C libraries require.
 
-The cache is `~/Library/Caches/krait` on macOS and `~/.cache/krait` elsewhere
-(`$XDG_CACHE_HOME/krait` when that is set); `KRAIT_CACHE` names another
+The cache is `~/Library/Caches/saanru` on macOS and `~/.cache/saanru` elsewhere
+(`$XDG_CACHE_HOME/saanru` when that is set); `SAANRU_CACHE` names another
 directory. Native cache keys include the selected executable, its filesystem identity, tool
 search paths, SDK settings and Nix wrapper variables (including target-specific settings).
-A wrapper that consults other build inputs can set `KRAIT_CC_ID` to an identity covering
+A wrapper that consults other build inputs can set `SAANRU_CC_ID` to an identity covering
 those inputs, or to `off` to rebuild on every run. The cache keeps the 200 most recently used programs and all of the last ten minutes, and deleting it is
 always safe.
 
-On an eligible native `run` or `test`, Krait can compile sections of a large program's
+On an eligible native `run` or `test`, Saanru can compile sections of a large program's
 generated C in parallel and cache their object files. Editing the body of one function
-then reuses the objects whose inputs still match. For a comparison, set `KRAIT_PARTS=off`
-to compile one C file, or `KRAIT_PARTS=all` to request sections even for small programs
+then reuses the objects whose inputs still match. For a comparison, set `SAANRU_PARTS=off`
+to compile one C file, or `SAANRU_PARTS=all` to request sections even for small programs
 and surface errors compiling them. Each mode keeps its own executable and native test records
-in the same cache. For cold measurements, give each mode a new, empty `KRAIT_CACHE`.
-`KRAIT_THREADS` also limits how many C compiler processes Krait
-starts at once for sections and linked sources. `krait build --emit-c FILE` still
+in the same cache. For cold measurements, give each mode a new, empty `SAANRU_CACHE`.
+`SAANRU_THREADS` also limits how many C compiler processes Saanru
+starts at once for sections and linked sources. `saanru build --emit-c FILE` still
 produces one complete C file.
 
-For a program that is linked with more than its own C, Krait asks the linker which files it reads (`-Wl,-t`) and the compiler
+For a program that is linked with more than its own C, Saanru asks the linker which files it reads (`-Wl,-t`) and the compiler
 which headers. It keeps their size and time next to the program, and links again when one of them changes, goes, or
 is now found in a folder that comes earlier. The linkers of macOS and GNU ld, gold and lld answer. With one that does not,
 and with `--cc-flags` that make the compiler do something else (`-x`, `-M`, `-save-temps`, `--coverage`, `@file`), the program is built
 on every run. An SDK of Apple counts as one file, its `SDKSettings.json`. Not noticed is a header that `__has_include` looked for in
 vain and that is there now.
 
-### `krait build [<file.kr>] [-o <output>] [--emit-c <path>] [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"] [--no-check] [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>] [--target <triple>] [--static] [--json]`
+### `saanru build [<file.snru>] [-o <output>] [--emit-c <path>] [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"] [--no-check] [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>] [--target <triple>] [--static] [--json]`
 
 Generates C11, compiles it with the C compiler and links a native executable.
 Prints `built <output>` on success. Without `-o` the program has the name of the package
-in `krait.toml`, or that of the file if one is given.
+in `saanru.toml`, or that of the file if one is given.
 
 | Flag | Effect |
 |---|---|
@@ -261,14 +261,14 @@ in `krait.toml`, or that of the file if one is given.
 | `--opt-level <0..3|s>` | passed as `-O<level>` to the C compiler (default `2`) |
 | `--native` | add `-march=native` |
 | `--lto` | add `-flto` for the C of the program, not for `[link] sources` |
-| `--cc-flags "<flags>"` | extra flags, split on whitespace. They come after those of Krait and of `[link]`, so they win over them. They are for the C of the program, the sources of packages and the linker |
+| `--cc-flags "<flags>"` | extra flags, split on whitespace. They come after those of Saanru and of `[link]`, so they win over them. They are for the C of the program, the sources of packages and the linker |
 | `--no-check` | remove contract and overflow checks and the bounds checks of arrays, and add `-fwrapv` (overflow wraps). An index outside an array becomes undefined behaviour. Division by zero and the bounds of `Vec` and `Buffer` are still checked |
-| `--memoize` | cache pure, self-recursive, integer-parameter functions (purity is provable because Krait has no global mutable state) |
-| `--parallel` | run provably independent `while` loops and recursive calls on several threads (count from `KRAIT_THREADS`, default online CPUs, max 64; loops under 64 iterations run serially) |
+| `--memoize` | cache pure, self-recursive, integer-parameter functions (purity is provable because Saanru has no global mutable state) |
+| `--parallel` | run provably independent `while` loops and recursive calls on several threads (count from `SAANRU_THREADS`, default online CPUs, max 64; loops under 64 iterations run serially) |
 | `--gpu <fn,fn>` | run these functions, recursion included, on the Apple GPU when they have enough to do; see [GPU.md](GPU.md) |
 | `--lib` | build a shared library with a C header and a Python module instead of a program; see [INTEROP.md](INTEROP.md) |
 | `--strict-exports` | with `--lib`: fail when a function of the file cannot be exported |
-| `--link <lib>` | add `-l<lib>` (repeatable); `[link]` in `krait.toml` adds more, also frameworks and source files: see [FFI.md](FFI.md#linking-libraries) |
+| `--link <lib>` | add `-l<lib>` (repeatable); `[link]` in `saanru.toml` adds more, also frameworks and source files: see [FFI.md](FFI.md#linking-libraries) |
 | `--target <triple>` | select the target: `aarch64-apple-darwin` / `arm64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` |
 | `--static` | add `-static` (Linux targets) |
 | `--json` | report codegen errors as JSON |
@@ -276,10 +276,10 @@ in `krait.toml`, or that of the file if one is given.
 The generated C defines `_DEFAULT_SOURCE` and `_POSIX_C_SOURCE` on non-Apple
 platforms.
 
-### `krait bundle [<file.kr>] [-o <folder>] [--target <platform>] [--universal] [--sign <identity>] [--notarize <profile>] [--cc-flags "<flags>"] [--json]`
+### `saanru bundle [<file.snru>] [-o <folder>] [--target <platform>] [--universal] [--sign <identity>] [--notarize <profile>] [--cc-flags "<flags>"] [--json]`
 
 Makes what users install of a program, in the folder `dist` or that of `-o`: `Name.app` on macOS, and on Linux a
-`.tar.gz` with an `install.sh`. It is made on the system that it is for. What the system has to know is in krait.toml:
+`.tar.gz` with an `install.sh`. It is made on the system that it is for. What the system has to know is in saanru.toml:
 
 ```toml
 [app]
@@ -301,7 +301,7 @@ entitlements = "macos/entitlements.plist"
   `graphics`, `health`, `lifestyle`, `medical`, `music`, `news`, `photography`, `productivity`, `reference`, `social`, `travel`, `utility`
   and `video`.
 - **Its files**: `std::ui::app::resource("covers/a.png")` is the path of a file in `assets/covers`, in the bundle and with
-  `krait run`. See [STDLIB](STDLIB.md#the-program-as-users-have-it).
+  `saanru run`. See [STDLIB](STDLIB.md#the-program-as-users-have-it).
 - **What it opens**: `opens` and `schemes` only tell the system. The program hears of the files and links with
   [`std::ui::app::on_open`](STDLIB.md#what-the-system-and-the-program-say-to-each-other), and on Linux a second start hands them to the program that runs.
 - **Libraries that are not of macOS** go into `Contents/Frameworks`, with those that they need, and are found there. A framework that is not
@@ -316,7 +316,7 @@ entitlements = "macos/entitlements.plist"
 - **On Linux** `./install.sh` puts the program into `~/.local` with its entry, icon and kinds of files, `sudo PREFIX=/usr/local
   ./install.sh` does that for all users, and `./install.sh --remove` takes it away. The program also starts from the folder where it was unpacked.
 
-With a WASI SDK, `krait bundle --target web` creates an installable offline web app in
+With a WASI SDK, `saanru bundle --target web` creates an installable offline web app in
 `dist/web`. Serve that directory over HTTPS (or localhost while developing). After its first
 successful install the service worker can reload the page and its bundled resources offline.
 The page reserves `index.html`, `app.js`, `app.css` and `app.wasm` at its root, including
@@ -326,20 +326,20 @@ Each site path and build has its own cache. The manifest uses the app name and i
 PNG icon when one is configured. Installation is available in supporting browsers, including
 Chrome on Android and Edge on Windows. UI programs need a browser with Wasm JSPI.
 
-Use `krait bundle --target windows-x64` with a WASI SDK and .NET 10 SDK. The first
+Use `saanru bundle --target windows-x64` with a WASI SDK and .NET 10 SDK. The first
 publish restores the pinned WebView2 package and Windows targeting packs from NuGet.
 Copy the complete directory under `dist/windows-x64` to the Windows x64 system and open
-`KraitApp.exe`. The host needs .NET 10 Desktop Runtime and Edge WebView2 137+.
-It serves the bundled Wasm and DOM locally through WebView2. `KRAIT_DOTNET` selects
+`SaanruApp.exe`. The host needs .NET 10 Desktop Runtime and Edge WebView2 137+.
+It serves the bundled Wasm and DOM locally through WebView2. `SAANRU_DOTNET` selects
 another dotnet executable.
 
-Use `krait bundle --target android` with a JDK, a WASI SDK, and an Android SDK with
-platform 24 or newer and build-tools. It packages the Krait page in an Android WebView,
+Use `saanru bundle --target android` with a JDK, a WASI SDK, and an Android SDK with
+platform 24 or newer and build-tools. It packages the Saanru page in an Android WebView,
 under `dist/android` as a debug-signed APK. The device needs Android 7.0 or newer and a
 Chromium WebView with Wasm JSPI (137+). Install the resulting file with `adb install -r FILE.apk`.
 
 On a Mac with Xcode, an iOS 27 simulator runtime and the WASI SDK, use
-`krait bundle --target ios-simulator` in a UI project. It puts the Wasm application and its
+`saanru bundle --target ios-simulator` in a UI project. It puts the Wasm application and its
 assets in `dist/ios-simulator/Name.app`. UIKit hosts the page in WebKit with a local origin.
 Install it with `xcrun simctl install booted dist/ios-simulator/Name.app`, then launch its
 `[app].id` with `xcrun simctl launch booted ID`. The simulator uses an ad hoc signature.
@@ -347,7 +347,7 @@ Install it with `xcrun simctl install booted dist/ios-simulator/Name.app`, then 
 An older bundle stays until the new one is whole. With `--json` it prints `{"event":"bundle","made":["dist/Player.app"]}`, and errors as other
 commands do. Installers such as `.dmg`, `.deb`, AppImage and Flatpak are not made.
 
-### `krait check [<file.kr>] [--json] [--timings] [--incremental]`
+### `saanru check [<file.snru>] [--json] [--timings] [--incremental]`
 
 Parses, resolves modules, monomorphizes and type/borrow/contract-checks the
 program. Prints `<file>: ok` on success.
@@ -368,14 +368,14 @@ signature, recursion in the edited body, contracts, ownership-bearing types, or 
 diagnostic switches to the full project check. This optimization never supplies facts to
 code generation or evidence verification.
 
-`--incremental` keeps declaration read sets for library reachability under `KRAIT_CACHE`.
+`--incremental` keeps declaration read sets for library reachability under `SAANRU_CACHE`.
 Each index belongs to one project entry, compiler release and index format. The keys
 are qualified function names and implementation member names. An edit rewrites only buckets
 containing changed or removed read sets. The 32 buckets together hold at most 8 MiB per entry. The compiler checks
 the current resolved body and the declarations each lookup can read, including
 method candidates and generic defaults. An unavailable index or invalid record falls
 back to the normal scan. Every invocation still parses and resolves the sources and runs
-type, borrow and proof checking. With `KRAIT_DEBUG=1`, stderr reports the number of
+type, borrow and proof checking. With `SAANRU_DEBUG=1`, stderr reports the number of
 read sets reused. The option can be combined with `--watch`.
 
 `--timings` writes one JSON object on stderr for each check, including failed checks
@@ -394,7 +394,7 @@ Each stage accumulates its elapsed time across inference rounds and retries.
 A stage appears only if the check reached it. The total also includes policy
 enforcement and diagnostic output. Watch polling between checks is excluded.
 
-These flags, which `krait build` takes too, demand more. Breaking one is an
+These flags, which `saanru build` takes too, demand more. Breaking one is an
 error with the code shown, and the exit code is 1:
 
 | Flag | Demands | Code |
@@ -406,18 +406,18 @@ error with the code shown, and the exit code is 1:
 
 With any of them, `check` also prints how much the result covers. None shows
 that a program ends, that memory suffices, that `extern` functions and the code of other languages behave, or
-that a contract says what you meant. See `krait audit`.
+that a contract says what you meant. See `saanru audit`.
 
 With `--json`, each diagnostic is one JSON object on stdout:
 
 ```json
-{"file":"tests/fail/move_error.kr","line":6,"col":13,"phase":"check","code":"E_MOVED_VALUE","message":"use of moved value `a`; it was given away at line 5, column 13: lend it there with `&a`, or give away `a.clone()`","hint":"it was given away at line 5, column 13: lend it there with `&a`, or give away `a.clone()`"}
+{"file":"tests/fail/move_error.snru","line":6,"col":13,"phase":"check","code":"E_MOVED_VALUE","message":"use of moved value `a`; it was given away at line 5, column 13: lend it there with `&a`, or give away `a.clone()`","hint":"it was given away at line 5, column 13: lend it there with `&a`, or give away `a.clone()`"}
 ```
 
 After success, or when only a flag above was broken, the last line is a summary:
 
 ```json
-{"event":"summary","schema":1,"file":"f.kr","status":"ok","contracts":{"proved":1,"unproved":0,"assumed":0},"functions":1,"with_ensures":1}
+{"event":"summary","schema":1,"file":"f.snru","status":"ok","contracts":{"proved":1,"unproved":0,"assumed":0},"functions":1,"with_ensures":1}
 ```
 
 `status` is `ok` or `rejected`. `assumed` counts `requires` clauses, which
@@ -439,10 +439,10 @@ Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
 `E_RUNTIME_CONTRACT`, `E_RUNTIME_STACK`, `E_RUNTIME_DEADLOCK`, `E_RUNTIME_PYTHON`,
 `E_RUNTIME_JAVASCRIPT`, `E_RUNTIME_RUST`, `E_RUNTIME_UNSUPPORTED`.
 
-### `krait check --watch [<file.kr>] [--max-checks N] [--json]`
+### `saanru check --watch [<file.snru>] [--max-checks N] [--json]`
 
 Watches the entry file, resolved modules, other places an import could resolve, and package
-inputs such as `krait.toml`, `packages.lock` and `interop/rust/Cargo.toml`. Saving the same
+inputs such as `saanru.toml`, `packages.lock` and `interop/rust/Cargo.toml`. Saving the same
 bytes to the same resolved path leaves the current result in place. Changing a file, adding
 a missing module or redirecting a module symlink runs the full check. Without a file argument,
 the watcher finds the current package and reads its entry again after each change. It keeps
@@ -454,49 +454,49 @@ keeps its answers only for that check. Its stdout matches a fresh
 `check` with the same options. On stderr:
 
 ```
-[krait watch] checked file.kr in 0.08 ms (ok)
-[krait watch] edit-to-diagnostic: 7.57 ms
+[saanru watch] checked file.snru in 0.08 ms (ok)
+[saanru watch] edit-to-diagnostic: 7.57 ms
 ```
 
 `--max-checks N` exits after N checks, with the status of the last one.
 
-### `krait contracts [<file.kr>] [--json]`
+### `saanru contracts [<file.snru>] [--json]`
 
 Prints every contract clause and whether it was discharged statically:
 
 ```
-file.kr:3:22  add      ensures      result == a + b  [proved: linear]
-file.kr:4:22  add      ensures      result >= b  [proved: linear]
-file.kr:24:22  not_proved ensures      result >= 1  [runtime-checked]
-file.kr:10:23  scale -> checked_div call         b > 0  [proved: interval]
+file.snru:3:22  add      ensures      result == a + b  [proved: linear]
+file.snru:4:22  add      ensures      result >= b  [proved: linear]
+file.snru:24:22  not_proved ensures      result >= 1  [runtime-checked]
+file.snru:10:23  scale -> checked_div call         b > 0  [proved: interval]
 ```
 
 `proved: constant` means the clause is the constant `true`; `proved: interval`
 means the interval analysis, path refinement and loop invariants sufficed;
 `proved: linear` means the Fourier-Motzkin linear prover was needed; `proved:
-smt` means the optional external SMT solver proved it (see `KRAIT_SMT`); call
+smt` means the optional external SMT solver proved it (see `SAANRU_SMT`); call
 lines are preconditions checked at a call site. `[runtime-checked]` means the clause
 is checked when the program runs. With `--json`, one object per clause:
 
 ```json
-{"file":"tests/pass/modular_contracts.kr","line":10,"col":23,"fn":"scale -> checked_div","kind":"call","text":"b > 0","status":"proved","rule":"interval","role":"obligation","id":"call-1f0e…"}
+{"file":"tests/pass/modular_contracts.snru","line":10,"col":23,"fn":"scale -> checked_div","kind":"call","text":"b > 0","status":"proved","rule":"interval","role":"obligation","id":"call-1f0e…"}
 ```
 
 `file` is the module the clause is in. `role` is `assumption` for a `requires`
 on a declaration and `obligation` for everything else. A program without
 contracts prints nothing.
 
-### `krait proofs [<file.kr>] [--json] [-o <evidence.json>] [--verify <evidence.json>]`
+### `saanru proofs [<file.snru>] [--json] [-o <evidence.json>] [--verify <evidence.json>]`
 
 Lists what the proof checker had to decide: contracts, invariants, indexes into
 arrays, and integer arithmetic. Each obligation has a stable ID, which is the `id` of
-`krait contracts --json`, and each proof the facts it rests on:
+`saanru contracts --json`, and each proof the facts it rests on:
 
 ```
 clamp
-  clamp.kr:3  ensures  result >= lo  [proved] ensures-f180e605ea96e264
+  clamp.snru:3  ensures  result >= lo  [proved] ensures-f180e605ea96e264
       shows lo <= x
-      from  lo <= x  (branch, clamp.kr:6)
+      from  lo <= x  (branch, clamp.snru:6)
 ```
 
 An `[unproved]` one is checked while the program runs. The ID stays the same when the
@@ -509,14 +509,14 @@ one does not hold, or if the file is not about this program.
 `tools/check_evidence.py` checks the same file without the compiler. What either of
 them shows is described in [TRUST.md](TRUST.md).
 
-### `krait audit [<file.kr>] [--json]`
+### `saanru audit [<file.snru>] [--json]`
 
 Lists every place where the program may stop with a run-time error, and every
 function with an effect outside the program's memory:
 
 ```
-f.kr:4:204  main  may stop: division by zero
-f.kr:4:1  main  effect: print (stdout)
+f.snru:4:204  main  may stop: division by zero
+f.snru:4:1  main  effect: print (stdout)
 ```
 
 It covers every function of the program and what they use of the standard
@@ -530,9 +530,9 @@ that are not proved to satisfy it.
 
 With `--json`, each line is an object with `event` `trap` (`file`, `line`,
 `col`, `fn`, `kind`) or `effect` (`file`, `line`, `col`, `fn`, `effect`,
-`through`), and the last is the summary described under `krait check`.
+`through`), and the last is the summary described under `saanru check`.
 
-### `krait fmt <file.kr> [--write]`
+### `saanru fmt <file.snru> [--write]`
 
 Prints the formatted program to stdout; with `--write`, rewrites the file in place. It
 sets indentation, spaces and the commas at the ends of lines. Line breaks, comments and
@@ -540,32 +540,32 @@ parentheses stay as they are, and so do blank lines, of several in a row one. Fo
 twice gives the same as once, and the program stays the same: if it would not, nothing is
 written.
 
-### `krait doc <file.kr> [--out <dir>]`
+### `saanru doc <file.snru> [--out <dir>]`
 
 Renders Markdown documentation from `///` item comments and `//!` module
 comments: module docs, then structs, enums, traits, functions and impl blocks
 with signatures. `--out <dir>` writes `<dir>/<stem>.md` and prints
 `wrote <path>`.
 
-### `krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags "<flags>"]`
+### `saanru bind <header.h> [--only a,b] [--out file.snru] [--cc-flags "<flags>"]`
 
 Writes `extern fn` declarations for the functions that a C header declares, and an
 `extern struct` for each struct they need. The header is a file, or a name such as
-`zlib.h` that the C compiler finds. Functions with no counterpart in Krait are listed at
+`zlib.h` that the C compiler finds. Functions with no counterpart in Saanru are listed at
 the end with the reason. The summary goes to stderr:
 
 ```
 20 function(s) bound, 4 left out
 ```
 
-`--only a,b` restricts to named functions; `--out file.kr` writes the result; `--cc-flags`
+`--only a,b` restricts to named functions; `--out file.snru` writes the result; `--cc-flags`
 is for the C compiler, which reads the header first. [FFI.md](FFI.md) says how the types
 map.
 
-### `krait test [<file.kr>] [--json] [--interp] [--list] [--filter <text>] [--exact] [--reuse]`
+### `saanru test [<file.snru>] [--json] [--interp] [--list] [--filter <text>] [--exact] [--reuse]`
 
 Runs every zero-argument function whose name starts with `test_` (in the root
-module or any module) as cached native code, like `krait run`; `--interp`, or a
+module or any module) as cached native code, like `saanru run`; `--interp`, or a
 machine without a C compiler, runs them in the interpreter. A test passes when
 it returns `true` or `()`, fails when it returns `false` or hits a run-time
 error (such as a failing `assert`). Natively each test is its own process, so
@@ -576,7 +576,7 @@ one that crashes does not stop the rest. A failure names its place
 starting a test or the C compiler. With `--json`, each line is a
 `{"test":"module::test_name"}` object. `--filter <text>` selects names containing
 the case-sensitive text. Add `--exact` to match the entire qualified name.
-For example, `krait test --filter pricing::test_rounding --exact` runs one test.
+For example, `saanru test --filter pricing::test_rounding --exact` runs one test.
 A filtered run that matches nothing exits 1. An empty listing succeeds.
 
 `--reuse` remembers local successes for tests made of scalar integer and boolean
@@ -591,8 +591,8 @@ for a program with `[link]` or `--link` the files that it was linked with.
 Tests using recursion, external state, printing, foreign calls or unrecognized
 operations execute each time. Native runs with code of other languages,
 `--cc-flags` or compiler overrides also execute each time. A failure always
-runs again. An ordinary `krait test` executes every selected test. Removing
-`test-verdicts-v1` under `KRAIT_CACHE` clears the saved results.
+runs again. An ordinary `saanru test` executes every selected test. Removing
+`test-verdicts-v1` under `SAANRU_CACHE` clears the saved results.
 
 ```
 test test_add ... ok
@@ -604,14 +604,14 @@ Exits 1 if anything failed. With `--json`, one object per test plus a summary
 `{"tests": N, "failed": M}`. A failed test also has `code`, `file`, `line` and
 `col` when a run-time error stopped it.
 
-### `krait ui css [--watch]`
+### `saanru ui css [--watch]`
 
-Runs the Tailwind of the project, which finds the classes in the `.kr` files and writes them as CSS for [`ui { }`](SPEC.md#classes-and-properties-of-css).
+Runs the Tailwind of the project, which finds the classes in the `.snru` files and writes them as CSS for [`ui { }`](SPEC.md#classes-and-properties-of-css).
 To begin, install it, and write one line into `src/app.css`:
 
 ```sh
-krait install npm tailwindcss
-krait install npm @tailwindcss/cli
+saanru install npm tailwindcss
+saanru install npm @tailwindcss/cli
 echo '@import "tailwindcss";' > src/app.css
 ```
 
@@ -620,15 +620,15 @@ echo '@import "tailwindcss";' > src/app.css
 tailwind = "src/app.css"
 ```
 
-Then `krait ui css` writes `src/app.tailwind.css`. Commit that file: `krait check`, `run` and `build` read it, and need neither
+Then `saanru ui css` writes `src/app.tailwind.css`. Commit that file: `saanru check`, `run` and `build` read it, and need neither
 Node.js nor the network. Run the command again when the program has new classes; the error about a missing one says so. With
 `--watch` it runs after every change until you stop it.
 
-It takes the `tailwindcss` in `node_modules` of the package, in `interop/npm`, where `krait install npm` puts it, or in
+It takes the `tailwindcss` in `node_modules` of the package, in `interop/npm`, where `saanru install npm` puts it, or in
 `node_modules` of a folder further up. It is made for Tailwind 4, and tested with 4.3.5. Which classes do not work yet is in the
 [design](UI_DESIGN.md#tailwind).
 
-### `krait lsp`
+### `saanru lsp`
 
 Speaks LSP over stdio with full document sync, diagnostics, hover and go-to-definition.
 `textDocument/documentSymbol` lists the open file's named declarations and methods. It returns
@@ -638,23 +638,23 @@ Both requests use the latest open buffer. An unparseable document has an empty o
 balanced blocks can still fold when only the syntax is incomplete. Positions count zero-based
 lines and UTF-16 code units. The server supports `initialize`, `shutdown` and `exit`.
 
-`workspace/symbol` searches names in .kr files in the editor's workspace folders, or its
+`workspace/symbol` searches names in .snru files in the editor's workspace folders, or its
 root URI. Unsaved buffers take precedence. Without a workspace it searches open local files.
 A query is a case-insensitive substring. An empty query matches all names. Results are sorted
 by name, file and source order and limited to 200. Hidden directories, node_modules, target
 and symbolic links in a workspace are skipped. Adding or removing workspace folders, renaming
 files and closing unsaved buffers take effect on the next search.
 
-Use the editor's Rename Symbol command on a Krait free function or constant, its import,
+Use the editor's Rename Symbol command on a Saanru free function or constant, its import,
 or a reference to it. The server returns a previewable workspace edit. Open buffers take
 precedence over files on disk. Explicit import aliases keep their spelling. Locals, methods,
 types, foreign declarations, async functions and `main` have no rename provider.
 
 A rename looks at every program that can use the name:
 
-- the entry of `krait.toml` and `src/lib.kr`, or without a manifest the document itself;
-- every other `.kr` file of the project with a `mod` of a module other than `std`, such as a
-  test or a second program. The project is the folder of `krait.toml`. Without one it is the
+- the entry of `saanru.toml` and `src/lib.snru`, or without a manifest the document itself;
+- every other `.snru` file of the project with a `mod` of a module other than `std`, such as a
+  test or a second program. The project is the folder of `saanru.toml`. Without one it is the
   workspace folder, or the folder of the document if the editor has no workspace. Hidden
   directories, node_modules, target and symbolic links are skipped.
 
@@ -676,27 +676,27 @@ milliseconds for each: a rename that concerns hundreds of them takes seconds.
 
 | Variable | Used by | Meaning |
 |---|---|---|
-| `KRAIT_WASM_CC`, `KRAIT_WASM_LD` | `compute --emit-wasm` | paths to a wasm32-capable Clang and LLVM's wasm-ld (defaults `clang` and `wasm-ld`) |
+| `SAANRU_WASM_CC`, `SAANRU_WASM_LD` | `compute --emit-wasm` | paths to a wasm32-capable Clang and LLVM's wasm-ld (defaults `clang` and `wasm-ld`) |
 | `CC` | `build`, `run`, `test`, `bind`, `compute`, `lock` | the C compiler (default `cc`): the name or path of one program, without flags. Flags go in `--cc-flags`; with some in `CC`, `build` fails and `run` interprets, and both say so. When there is no C compiler, the message says how to install one on this system |
-| `KRAIT_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
-| `KRAIT_PYTHON` | `run`, `build`, `test`, `install` | selects the interpreter and its packages for a build. A new project environment is created with this Python. With it unset, a build uses `.krait/python`, then `python3` on `PATH` |
-| `KRAIT_LIBPYTHON` | programs that use Python | the library of Python (`libpython3.x.so`, `.dylib`) to open instead of the one that was found at the build |
-| `KRAIT_NODE` | `run`, `build`, `test`, and programs that use JavaScript | the `node` to use. Else it is `node` on `PATH` |
-| `KRAIT_REGISTRY` | `install`, `update`, `search`, `publish` | the registry: a folder, or the address of a git repository with `#folder`. It comes before `[registry] url` in `krait.toml` |
-| `KRAIT_OFFLINE` | the same | `1` is `--offline` |
-| `KRAIT_CACHE` | `run`, `test`, and the commands for packages | the folder for programs that were built and packages that were fetched |
-| `KRAIT_UI_TIMES` | programs with a window | with `1`, how long frames took and what the longest one was spent on, on stderr at the end |
-| `KRAIT_UI_WORK` | native windows | log coordinate queries, tree visits and platform text-cache misses with input bytes per event. Build with `--cc-flags -DKRAIT_UI_ALLOCATIONS` to include the count and requested bytes of Krait value allocations on the UI thread. |
-| `KRAIT_THREADS` | `build --parallel`, and every command that checks a program | number of worker threads (clamped to 1..=64). For the compiler: how many cores check functions at once, all of them by default. What it says does not depend on it |
-| `KRAIT_OPENSSL` | programs that use `std::tls` or `https://` | folder with `libssl` and `libcrypto` to use instead of those that are found, see [WEB.md](WEB.md#https) |
-| `KRAIT_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked`. It is asked about claims that are open without it, for up to 3 seconds each |
+| `SAANRU_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
+| `SAANRU_PYTHON` | `run`, `build`, `test`, `install` | selects the interpreter and its packages for a build. A new project environment is created with this Python. With it unset, a build uses `.saanru/python`, then `python3` on `PATH` |
+| `SAANRU_LIBPYTHON` | programs that use Python | the library of Python (`libpython3.x.so`, `.dylib`) to open instead of the one that was found at the build |
+| `SAANRU_NODE` | `run`, `build`, `test`, and programs that use JavaScript | the `node` to use. Else it is `node` on `PATH` |
+| `SAANRU_REGISTRY` | `install`, `update`, `search`, `publish` | the registry: a folder, or the address of a git repository with `#folder`. It comes before `[registry] url` in `saanru.toml` |
+| `SAANRU_OFFLINE` | the same | `1` is `--offline` |
+| `SAANRU_CACHE` | `run`, `test`, and the commands for packages | the folder for programs that were built and packages that were fetched |
+| `SAANRU_UI_TIMES` | programs with a window | with `1`, how long frames took and what the longest one was spent on, on stderr at the end |
+| `SAANRU_UI_WORK` | native windows | log coordinate queries, tree visits and platform text-cache misses with input bytes per event. Build with `--cc-flags -DSAANRU_UI_ALLOCATIONS` to include the count and requested bytes of Saanru value allocations on the UI thread. |
+| `SAANRU_THREADS` | `build --parallel`, and every command that checks a program | number of worker threads (clamped to 1..=64). For the compiler: how many cores check functions at once, all of them by default. What it says does not depend on it |
+| `SAANRU_OPENSSL` | programs that use `std::tls` or `https://` | folder with `libssl` and `libcrypto` to use instead of those that are found, see [WEB.md](WEB.md#https) |
+| `SAANRU_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked`. It is asked about claims that are open without it, for up to 3 seconds each |
 
 ## Pages
 
-`krait build src/main.kr --target web -o dist` makes a folder that any web server can hand out: `index.html`, `app.js`, `app.css` and
+`saanru build src/main.snru --target web -o dist` makes a folder that any web server can hand out: `index.html`, `app.js`, `app.css` and
 `app.wasm`. Without `-o` it is `dist`. The program is the one of a window, with `std::ui::run` or its relatives: what is the same and what is
 not is in [UI_DESIGN](UI_DESIGN.md#in-a-page). It needs the same WASI SDK as below. Images that the program names by a path are copied. Requests and
-WebSockets go to the browser: see [WEB.md](WEB.md#in-a-page-of-a-browser), also for a server in Krait that hands out the folder. A page has to
+WebSockets go to the browser: see [WEB.md](WEB.md#in-a-page-of-a-browser), also for a server in Saanru that hands out the folder. A page has to
 come from a server, since browsers open no `file://` with modules in it. They have to be Chrome or Edge 137, Firefox 153, Safari 27, or later.
 
 Files are asked for with a mark of what is in them, such as `app.js?v=3f0c...`, so a browser never takes one of them from an older build out of its
@@ -706,31 +706,31 @@ older page for a while. When the files are replaced while a page loads, it loads
 
 ## WASI applications
 
-`krait build src/main.kr --target wasm32-wasip1 -o app.wasm` builds a command with
+`saanru build src/main.snru --target wasm32-wasip1 -o app.wasm` builds a command with
 a WASI Preview 1 entry point (`_start`) and exported linear memory. Install a WASI SDK
 and set `WASI_SDK_PATH` to its root, or put `wasm32-wasi-clang` on the path.
 Run the result with `wasmtime app.wasm`. Stdin, stdout, arguments and directory grants
 come from the host. A directory must be supplied explicitly to Wasmtime, for example
 `wasmtime run --dir . app.wasm`.
 
-For an application-specific host service declare a scalar `extern fn` in Krait and list
+For an application-specific host service declare a scalar `extern fn` in Saanru and list
 its C symbol with `--wasm-imports adjust`. The host supplies that function under
-`krait_host.adjust`. The normal compiler checks its signature. WASI and browser hosts
+`saanru_host.adjust`. The normal compiler checks its signature. WASI and browser hosts
 must supply the module's actual imports to instantiate it. The browser acceptance fixture
 implements the descriptors for its input and output. Embedded Python, Node, native
 threads, tasks, connections and OS process services require facilities outside this command target,
 and a program that uses them is refused. Ordinary
-Krait strings, control flow, contracts, `mod std;` and source modules use the usual compiler.
+Saanru strings, control flow, contracts, `mod std;` and source modules use the usual compiler.
 
 An address has 32 bits there. A buffer or a text that would need more memory than that ends the
 program with `out of memory`, as a system without enough of it does. Functions of C with a `long` are
 refused, since it has 32 bits as well: `llabs` and `strtoll` do the same with 64. The stack has 8 MB, and
-recursion that is deeper is a trap of the host, without a message of Krait.
+recursion that is deeper is a trap of the host, without a message of Saanru.
 
 ## The generated C file
 
 In checked builds, `--emit-c` marks proof-based bounds and arithmetic elisions with
-the corresponding stable obligation IDs. Use `krait proofs FILE -o evidence.json` and
+the corresponding stable obligation IDs. Use `saanru proofs FILE -o evidence.json` and
 `python3 -B tools/check_lowering.py app.c evidence.json` to replay their arithmetic and
 compare each lowering with the proof's operation kind. A generated inventory records
 the obligation ID and digest of each annotated C expression, and how many bytes before the inventory it is.
@@ -741,19 +741,19 @@ An ID depends on the qualified function, claim, kind and occurrence among identi
 Moving the source down a line preserves it. This checks recorded elisions. Deriving every
 required guard from arbitrary C and validating the native compiler are outside its scope.
 
-`krait build --emit-c out.c` writes the generated C11. It is portable C11 with
+`saanru build --emit-c out.c` writes the generated C11. It is portable C11 with
 POSIX calls guarded by `_POSIX_C_SOURCE` on non-Apple platforms. It includes
-the Krait runtime (refcounted strings and buffers, checked arithmetic,
-threading, file I/O, formatting) and one `static` C function per Krait function
-named `krait_f_<mangled name>`, with names mangled injectively (`::` and
-punctuation become `_<hex>_`). User types are `krait_s_<mangled>`; enums are a
-tag enum `krait_tag_<mangled>` plus a tagged union struct; `dyn Trait` is a
-closed-world tagged union `krait_dyn_<mangled>`.
+the Saanru runtime (refcounted strings and buffers, checked arithmetic,
+threading, file I/O, formatting) and one `static` C function per Saanru function
+named `saanru_f_<mangled name>`, with names mangled injectively (`::` and
+punctuation become `_<hex>_`). User types are `saanru_s_<mangled>`; enums are a
+tag enum `saanru_tag_<mangled>` plus a tagged union struct; `dyn Trait` is a
+closed-world tagged union `saanru_dyn_<mangled>`.
 
-If the program uses `std::task::attempt`, compile this file with `-fexceptions`, as `krait build` does.
+If the program uses `std::task::attempt`, compile this file with `-fexceptions`, as `saanru build` does.
 Without it an error that is caught leaves behind what the functions on its way had in use.
 
-## Exit status of `krait` itself with `--json`
+## Exit status of `saanru` itself with `--json`
 
-Diagnostics go to stdout (JSON lines) while `krait check`/`build`/`run` still
+Diagnostics go to stdout (JSON lines) while `saanru check`/`build`/`run` still
 exit 1 (compile error) or 2 (run-time error) as described above.

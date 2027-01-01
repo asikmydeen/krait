@@ -1,0 +1,52 @@
+//! Render a CommonMark document from a file or standard input.
+mod std;
+mod data;
+mod text;
+mod html;
+mod syntax;
+mod inlines;
+mod blocks;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let mut raw = false;
+    let mut options = true;
+    let mut path = str_new();
+    let mut have_file = false;
+    for i in 1..arg_count() {
+        let value = arg(i);
+        if options && value == "--" {
+            options = false;
+        } else if options && (value == "--help" || value == "-h") {
+            println("usage: saanru-mark [--commonmark] [--unsafe-html] [--] [FILE|-]");
+            println("Render CommonMark 0.31.2 to HTML. Omit FILE to read standard input.");
+            return Result::Ok(());
+        } else if options && value == "--version" {
+            println("saanru-mark 0.1.0 (CommonMark 0.31.2)");
+            return Result::Ok(());
+        } else if options && value == "--unsafe-html" {
+            raw = true;
+        } else if options && value == "--commonmark" {
+            continue;
+        } else if options && value.starts_with("-") && value != "-" {
+            return Result::Err(format("unknown option: {}", [str_from(value)]));
+        } else if have_file {
+            return Result::Err(str_from("expected one input file"));
+        } else {
+            path = str_from(value);
+            have_file = true;
+        }
+    }
+    let mut input = str_new();
+    if !have_file || path == "-" {
+        input = stdin_read_all();
+    } else {
+        if !is_file(path) { return Result::Err(format("cannot read file: {}", [path])); }
+        input = file_read(path);
+    }
+    if input.valid_up_to() != input.len() { return Result::Err(str_from("input must be UTF-8")); }
+    let source = text::normalize_input(input);
+    let doc = blocks::parse(source);
+    blocks::write(doc, raw, source);
+    Result::Ok(())
+}

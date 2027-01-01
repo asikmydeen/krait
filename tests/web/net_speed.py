@@ -10,7 +10,7 @@ import time
 from ui_page import Chrome
 
 ROUNDS = 7
-# The same as `net_speed.kr`, with what is there in JavaScript.
+# The same as `net_speed.snru`, with what is there in JavaScript.
 PLAIN = """(async () => {
   const body = async url => (await (await fetch(url)).arrayBuffer()).byteLength, out = [];
   let size = 0;
@@ -64,26 +64,26 @@ def files(url):
             print(f"  {name}, {how}: {size:,} bytes in {statistics.median(times) * 1000:.3f} ms, status {r.status}")
 
 
-def sizes(krait, tmp, page):
+def sizes(saanru, tmp, page):
     task = "let t = async { sleep_ms(1); 1 }; println(t.await);"
     get = task + ' println(std::http::get("/x").is_ok());'
     talk = get + ' if let std::result::Result::Ok(ws) = std::http::connect("ws://x/") { ws.send("x"); ws.receive(); ws.close(); }'
     print("size of the client, compressed with brotli:")
     for name, line in (("a program with a task", task), ("with `std::http::get`", get), ("with a WebSocket as well", talk)):
-        source, folder = tmp / "size.kr", tmp / "size"
+        source, folder = tmp / "size.snru", tmp / "size"
         source.write_text(f"mod std;\nfn main() {{ {line} }}\n")
-        page(krait, source, folder)
+        page(saanru, source, folder)
         wasm, script = (len(subprocess.run(["brotli", "-q", "11", "-c", folder / f], capture_output=True).stdout) for f in ("app.wasm", "app.js"))
         print(f"  {name}: app.wasm {wasm:,}, app.js {script:,}")
 
 
-def measure(krait, tmp, args):
+def measure(saanru, tmp, args):
     from net import App, native, page
     if not shutil.which("brotli"):
         print("needs brotli")
         return 1
-    server, dist = native(krait, "tests/net/app.kr", tmp / "app"), tmp / "dist"
-    page(krait, "tests/web/net_speed.kr", dist)
+    server, dist = native(saanru, "tests/net/app.snru", tmp / "app"), tmp / "dist"
+    page(saanru, "tests/web/net_speed.snru", dist)
     for f in list(dist.iterdir()):
         subprocess.run(["brotli", "-k", "-q", "11", f], check=True)
         (dist / (f.name + ".gz")).write_bytes(gzip.compress(f.read_bytes(), 9))
@@ -94,5 +94,5 @@ def measure(krait, tmp, args):
             files(app.url)
     finally:
         chrome.close()
-    sizes(krait, tmp, page)
+    sizes(saanru, tmp, page)
     return 0

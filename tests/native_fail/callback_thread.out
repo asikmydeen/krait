@@ -1,2 +1,2 @@
 runtime error[E_RUNTIME_UNSUPPORTED] (unsupported) in `main`: C called this on another thread than the one that gave it to C, the only one where it can run; from there it can send to a `std::task::Port`
-  --> tests/native_fail/callback_thread.kr:8:28
+  --> tests/native_fail/callback_thread.snru:8:28

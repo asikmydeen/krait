@@ -8,5 +8,5 @@ bounds in `item`: index 3 out of bounds for array of length 3 (FILE:52)
 kept 2
 division by zero in `lends`: integer division by zero (FILE:40)
 1000
-python in `call_kept`: RuntimeError: this function of Krait went with the call that made it, which failed (FILE:25)
+python in `call_kept`: RuntimeError: this function of Saanru went with the call that made it, which failed (FILE:25)
 kept 2

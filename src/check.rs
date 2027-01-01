@@ -1,4 +1,4 @@
-//! Type checking, move checking and contract classification for Krait.
+//! Type checking, move checking and contract classification for Saanru.
 
 use crate::ast::*;
 use crate::ast::whole as literal_int;
@@ -324,7 +324,7 @@ struct FnCtx<'a> {
 
 /// What frees an `extern type` that keeps a function: `f as Name` puts it in, and
 /// `name as fn(i64) -> bool` gives it back. The type has to be the one it had.
-pub const FUNCTION_FREE: &str = "krait_net_function_free";
+pub const FUNCTION_FREE: &str = "saanru_net_function_free";
 
 /// Whether `base` is `Maybe` or `Result` from `std::result`.
 fn is_std_enum(base: &str, name: &str) -> bool {
@@ -3979,7 +3979,7 @@ fn is_ffi_scalar(t: &Type) -> bool {
         | Type::F64 | Type::Bool | Type::CStr | Type::Ptr => true,
         // `&mut Ptr` lets a C function hand back a handle.
         Type::Ref(inner, _) => matches!(**inner, Type::Ptr),
-        // A callback: a C function pointer that calls back into Krait.
+        // A callback: a C function pointer that calls back into Saanru.
         Type::Fn(params, ret) => params.iter().all(is_ffi_scalar) && (**ret == Type::Unit || is_ffi_scalar(ret)),
         _ => false,
     }
@@ -4851,7 +4851,7 @@ fn tables(program: &Program, registry: &crate::mono::TraitRegistry) -> (Checked,
                 for (pname, pty) in &f.params {
                     if !is_ffi_scalar(pty) && !points_at_extern_struct(pty) && !port::for_c(pty) && (!text(pty) || *pty == Type::String) {
                         let hint = match pty {
-                            Type::Named(n) if opaque.contains_key(n) => format!("; take `&{}`, since Krait keeps the value and frees it", n),
+                            Type::Named(n) if opaque.contains_key(n) => format!("; take `&{}`, since Saanru keeps the value and frees it", n),
                             t => port::hint(t).unwrap_or_else(|| names::for_c(t)),
                         };
                         errors.push(CheckError {
@@ -5259,8 +5259,8 @@ fn hidden_from_threads(t: &Type, checked: &Checked, closures: &[(Type, Vec<Type>
         Type::Named(n) if n.starts_with("std::task::") && (checked.opaque.contains_key(n) || n.starts_with("std::task::Shared<")) => Some("tasks and what they share stay on the thread that made them; give the thread a value that it can own".to_string()),
         Type::Named(n) if n == "std::io::Input" => Some("a `Reader` stays on the thread that made it; make it in the new one".to_string()),
         Type::Named(n) if checked.opaque.contains_key(n) => Some(format!("a `{}` stays on the thread that made it", n)),
-        Type::Foreign(Lang::Js) => Some("a `Js` stays on the thread of `main`, the only one that can use JavaScript; give the thread a value of Krait".to_string()),
-        Type::Foreign(_) => Some(format!("a `{}` stays on the thread that made it; give the thread a value of Krait, and let it `use` the module itself", t)),
+        Type::Foreign(Lang::Js) => Some("a `Js` stays on the thread of `main`, the only one that can use JavaScript; give the thread a value of Saanru".to_string()),
+        Type::Foreign(_) => Some(format!("a `{}` stays on the thread that made it; give the thread a value of Saanru, and let it `use` the module itself", t)),
         Type::Ref(..) => Some("it holds a reference inside; capture the reference itself".to_string()),
         Type::Array(x, _) => hidden_from_threads(x, checked, closures, seen),
         Type::Tuple(ts) | Type::App(_, ts) => ts.iter().find_map(|t| hidden_from_threads(t, checked, closures, seen)),

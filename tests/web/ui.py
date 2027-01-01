@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Programs with `ui { }` in a browser: `krait build --target web`, and Chrome without a window.
+"""Programs with `ui { }` in a browser: `saanru build --target web`, and Chrome without a window.
 
 Each program is built twice: as a page, and with a `main` that uses `std::ui::test`. Both get the same clicks, keys
 and texts, the page as a user gives them. After each step the page has to have the elements that `show` says,
 and where the font does not matter, which `font.py` sees to, each has to be where `places` says, within one pixel.
 What `std::ui::test` does not have, such as an input method, is looked at in the page alone.
 
-usage: python3 -B tests/web/ui.py KRAIT [--browser FILE] [--only NAME] [--pictures FOLDER] [--measure]
+usage: python3 -B tests/web/ui.py SAANRU [--browser FILE] [--only NAME] [--pictures FOLDER] [--measure]
 """
 
 import argparse
@@ -30,7 +30,7 @@ from ui_page import ALT, COMMAND, CONTROL, SHIFT, Chrome, Failed, serve
 from font import test_font
 import remake
 
-# Functions for the page: what is there, as `show` and `places` of `std/ui/test.kr` write it.
+# Functions for the page: what is there, as `show` and `places` of `std/ui/test.snru` write it.
 HELP = r"""
 window.kinds = { 2: "column", 3: "row", 4: "text", 5: "button", 6: "input", 7: "checkbox", 8: "grid", 9: "stack", 10: "scroll", 11: "list", 12: "icon", 13: "image", 14: "textarea", 15: "select", 17: "menu", 18: "item", 19: "separator", 20: "dialog", 24: "slider", 25: "progress", 26: "tabs", 27: "tab", 30: "canvas" }
 window.kids = e => [...e.children].flatMap(c => c.$n === undefined ? kids(c) : [c])
@@ -68,7 +68,7 @@ window.named = (name, kind) => { const all = [...document.querySelectorAll("#app
 def program(folder, to, steps, size, args):
     """Builds the program in `folder` with a `main` that does `steps`, and runs it. Returns what it shows after each."""
     shutil.copytree(folder, to)
-    path = os.path.join(to, "src", "main.kr")
+    path = os.path.join(to, "src", "main.snru")
     text = open(path, encoding="utf-8").read()
     at = re.search(r"^fn main\(\) \{.*?(?:\}$|^\}$)", text, re.M | re.S)
     q = lambda s: json.dumps(s, ensure_ascii=False)
@@ -92,7 +92,7 @@ def program(folder, to, steps, size, args):
     main = "fn say(w: &mut std::ui::test::Window<Model, Msg>) { println(w.show()); println(\"--\"); println(w.places()); println(\"==\"); }\n\nfn main() {\n    let mut w = %s;\n    w.resize(%d, %d);\n    say(&mut w);\n    %s\n}\n" % (opened, size[0], size[1], "\n    ".join(lines))
     with open(path, "w", encoding="utf-8") as f:
         f.write(text[:at.start()] + main + text[at.end():])
-    ran = subprocess.run([args.krait, "run", "src/main.kr"], cwd=to, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    ran = subprocess.run([args.saanru, "run", "src/main.snru"], cwd=to, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if ran.returncode:
         sys.exit("%s\n%s" % (path, ran.stderr.decode()[:4000]))
     out = []
@@ -103,7 +103,7 @@ def program(folder, to, steps, size, args):
 
 
 def page(folder, to, args):
-    built = subprocess.run([args.krait, "build", "src/main.kr", "--target", "web", "-o", to], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    built = subprocess.run([args.saanru, "build", "src/main.snru", "--target", "web", "-o", to], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if built.returncode:
         sys.exit(built.stdout.decode()[:4000])
 
@@ -414,7 +414,7 @@ def alone(chrome, url, tmp):
     p.click("named('Stop')")
     p.wait("document.querySelector('.e')")
     text = p.js("document.querySelector('.e').textContent")
-    check("an error", "main.kr:" not in text and text)
+    check("an error", "main.snru:" not in text and text)
     p.close()
     # In the dark, and the custom property that goes by it.
     p = open_page(chrome, url, (800, 600), dark=True)
@@ -435,7 +435,7 @@ def played(chrome, name, program, size, args, tmp, play=None, touches=False):
     """A program of `tests/ui/window`, which is played as its window is, and has to print the same. Returns its pictures."""
     play = play or os.path.splitext(program)[0]
     folder = os.path.join(tmp, name)
-    built = subprocess.run([args.krait, "build", program, "--target", "web", "-o", folder], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    built = subprocess.run([args.saanru, "build", program, "--target", "web", "-o", folder], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if built.returncode:
         sys.exit(built.stdout.decode()[:4000])
     url, server = serve(folder)
@@ -504,19 +504,19 @@ def played(chrome, name, program, size, args, tmp, play=None, touches=False):
 
 def heard(chrome, args, tmp):
     """What elements can hear of."""
-    played(chrome, "pointer", os.path.join(ROOT, "tests/ui/window/pointer.kr"), (500, 500), args, tmp)
+    played(chrome, "pointer", os.path.join(ROOT, "tests/ui/window/pointer.snru"), (500, 500), args, tmp)
 
 
 def drawn(chrome, args, tmp):
     """What a program draws by itself: `canvas.py` looks at a page as at a window."""
-    shots = played(chrome, "canvas", os.path.join(ROOT, "tests/ui/window/canvas.kr"), (900, 640), args, tmp)
+    shots = played(chrome, "canvas", os.path.join(ROOT, "tests/ui/window/canvas.snru"), (900, 640), args, tmp)
     looked_at("pictures of a canvas", "canvas.py", shots)
 
 
 def moved(chrome, args, tmp):
     """Sliders, tabs and tips, with a mouse and keys: `controls.py` looks at a page as at a window."""
     folder = os.path.join(ROOT, "tests/ui/window/controls")
-    shots = played(chrome, "controls", os.path.join(folder, "main.kr"), (500, 400), args, tmp, os.path.join(folder, "events"))
+    shots = played(chrome, "controls", os.path.join(folder, "main.snru"), (500, 400), args, tmp, os.path.join(folder, "events"))
     looked_at("pictures of controls", "controls/controls.py", shots)
 
 
@@ -581,18 +581,18 @@ def split_editor(chrome, args, tmp):
 def touched(chrome, args, tmp):
     """The same with a finger."""
     folder = os.path.join(ROOT, "tests/ui/window/controls")
-    played(chrome, "touch", os.path.join(folder, "main.kr"), (500, 400), args, tmp, os.path.join(folder, "touch"), touches=True)
+    played(chrome, "touch", os.path.join(folder, "main.snru"), (500, 400), args, tmp, os.path.join(folder, "touch"), touches=True)
 
 
 def scrolled(chrome, args, tmp):
     """A list with rows of several heights, and headers."""
     source = os.path.join(ROOT, "tests/ui/window")
-    played(chrome, "rows", os.path.join(source, "rows.kr"), (300, 400), args, tmp)
-    played(chrome, "indexed_rows", os.path.join(source, "indexed_rows.kr"), (300, 400), args, tmp, os.path.join(source, "rows"))
+    played(chrome, "rows", os.path.join(source, "rows.snru"), (300, 400), args, tmp)
+    played(chrome, "indexed_rows", os.path.join(source, "indexed_rows.snru"), (300, 400), args, tmp, os.path.join(source, "rows"))
     # The JS host protocol carries height as well as offsets in two words.
     wide = os.path.join(tmp, "wide")
     os.makedirs(os.path.join(wide, "src"))
-    with open(os.path.join(wide, "src/main.kr"), "w", encoding="utf-8") as f:
+    with open(os.path.join(wide, "src/main.snru"), "w", encoding="utf-8") as f:
         f.write("""mod std;
 use std::ui::Ui;
 use std::ui::rows::Index;
@@ -614,7 +614,7 @@ fn main() { std::ui::run("Tall", Index::new(2, 3000000000), |index: &mut Index, 
 
 def kept(chrome, args, tmp):
     """What is `sticky`."""
-    played(chrome, "sticky", os.path.join(ROOT, "tests/ui/window/sticky.kr"), (400, 300), args, tmp)
+    played(chrome, "sticky", os.path.join(ROOT, "tests/ui/window/sticky.snru"), (400, 300), args, tmp)
 
 
 def looked_at(what, script, shots):
@@ -627,7 +627,7 @@ def written(chrome, args, tmp):
     folder = os.path.join(tmp, "font-project")
     shutil.copytree(os.path.join(ROOT, "tests/ui/window/fonts"), folder)
     subprocess.run([sys.executable, "-B", os.path.join(folder, "make.py"), "make", os.path.join(folder, "files")], check=True)
-    played(chrome, "fonts", os.path.join(folder, "main.kr"), (900, 640), args, tmp, os.path.join(folder, "play"))
+    played(chrome, "fonts", os.path.join(folder, "main.snru"), (900, 640), args, tmp, os.path.join(folder, "play"))
 
 
 TOLD = """mod std;
@@ -658,10 +658,10 @@ navigator.setAppBadge=async n=>{ log.push("badge "+n); throw new Error("no") }; 
 
 def told(chrome, args, tmp):
     """Notifications and the number on the icon, with a user who allows them or does not, and in a browser that has none."""
-    path, folder = os.path.join(tmp, "told.kr"), os.path.join(tmp, "told")
+    path, folder = os.path.join(tmp, "told.snru"), os.path.join(tmp, "told")
     with open(path, "w", encoding="utf-8") as f:
         f.write(TOLD)
-    built = subprocess.run([args.krait, "build", path, "--target", "web", "-o", folder], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    built = subprocess.run([args.saanru, "build", path, "--target", "web", "-o", folder], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if built.returncode:
         sys.exit(built.stdout.decode()[:4000])
     url, server = serve(folder)
@@ -686,28 +686,28 @@ def told(chrome, args, tmp):
 def surfaces(chrome, args, tmp):
     """What stands in a background: the script that looks at the window looks at the page too."""
     folder = os.path.join(ROOT, "tests/ui/window/surfaces")
-    shots = played(chrome, "surfaces", os.path.join(folder, "main.kr"), (600, 240), args, tmp, os.path.join(folder, "events"))
+    shots = played(chrome, "surfaces", os.path.join(folder, "main.snru"), (600, 240), args, tmp, os.path.join(folder, "events"))
     looked_at("pictures of surfaces", "surfaces/surfaces.py", ["check", *shots])
 
 
 def refused(args, tmp):
     """What no page can do is an error with its place."""
-    path = os.path.join(tmp, "refused.kr")
+    path = os.path.join(tmp, "refused.snru")
     for start in STARTS:
         with open(path, "w", encoding="utf-8") as f:
             f.write(REFUSED + "fn main() { %s; }\n" % start)
-        said = subprocess.run([args.krait, "build", path, "--target", "web", "-o", os.path.join(tmp, "refused")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
+        said = subprocess.run([args.saanru, "build", path, "--target", "web", "-o", os.path.join(tmp, "refused")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
         for line, words in [(12, "a page cannot open a folder"), (20, "a page has no menu bar"), (25, "a page cannot open a `window`")]:
-            check("refused in line %d with %s" % (line, start), not re.search(r"error\[E_UI\]: %s; [^\n]*\n  --> \S*refused.kr:%d:" % (re.escape(words), line), said) and said)
+            check("refused in line %d with %s" % (line, start), not re.search(r"error\[E_UI\]: %s; [^\n]*\n  --> \S*refused.snru:%d:" % (re.escape(words), line), said) and said)
         check("refused with %s" % start, said.count("error[") != 3 and said)
     # What a page is never told, and the icon beside the clock. Not in the project, whose `std` is no library.
     calls = ["on_open(&inbox, |what: Vec<String>| -> Msg { Msg::A })", "on_reopen(&inbox, || -> Msg { Msg::A })", "to_front(&inbox)", "quit(&inbox)"]
     for call in calls + ["id()"]:
         with open(path, "w", encoding="utf-8") as f:
             f.write("mod std;\nuse std::ui::{Inbox, Ui};\nuse std::vec::Vec;\nenum Msg { A }\nfn view(n: &i64) -> Ui<Msg> { ui { text(\"a\") %s } }\nfn main() {\n    let inbox = Inbox::new<Msg>();\n    std::ui::app::%s;\n    std::ui::run_with(\"a\", 1, inbox, |n: &mut i64, m: Msg, i: &Inbox<Msg>| {}, view);\n}\n" % ("tray(\"a\") { }" if call == "id()" else "", call))
-        said = subprocess.run([args.krait, "build", path, "--target", "web", "-o", os.path.join(tmp, "refused")], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
+        said = subprocess.run([args.saanru, "build", path, "--target", "web", "-o", os.path.join(tmp, "refused")], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
         name = call.split("(")[0]
-        want = r"error\[E_UI\]: a page has no `tray`[^\n]*\n  --> \S*refused.kr:5:" if name == "id" else r"a page of a browser cannot do what `std::ui::app::%s` does: [^\n]*\n  --> \S*refused.kr:8:" % name
+        want = r"error\[E_UI\]: a page has no `tray`[^\n]*\n  --> \S*refused.snru:5:" if name == "id" else r"a page of a browser cannot do what `std::ui::app::%s` does: [^\n]*\n  --> \S*refused.snru:8:" % name
         check("refused: %s" % call, (not re.search(want, said) or said.count("error[") != 1) and said)
 
 
@@ -774,7 +774,7 @@ def measure(chrome, args, tmp):
     """The goals: how large the files are, how long until something is there, and how long a change takes."""
     counter = os.path.join(tmp, "counter")
     os.makedirs(os.path.join(counter, "src"))
-    with open(os.path.join(counter, "src", "main.kr"), "w") as f:
+    with open(os.path.join(counter, "src", "main.snru"), "w") as f:
         f.write(COUNTER)
     for name, folder in [("counter", counter), ("tasks", os.path.join(ROOT, "examples/ui/tasks")), ("covers", os.path.join(ROOT, "examples/ui/covers")), ("speed", os.path.join(HERE, "ui_speed"))]:
         to = os.path.join(tmp, name + "-page")
@@ -819,13 +819,13 @@ fn main() { std::ui::run("Counter", Model { count: 0 }, update, view); }
 
 def main():
     a = argparse.ArgumentParser(usage=__doc__.split("usage: ")[1])
-    a.add_argument("krait")
+    a.add_argument("saanru")
     a.add_argument("--browser")
     a.add_argument("--only")
     a.add_argument("--pictures")
     a.add_argument("--measure", action="store_true")
     args = a.parse_args()
-    args.krait = os.path.abspath(args.krait)
+    args.saanru = os.path.abspath(args.saanru)
     if args.pictures:
         os.makedirs(args.pictures, exist_ok=True)
     chrome = Chrome(args.browser)

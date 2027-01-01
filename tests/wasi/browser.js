@@ -46,7 +46,7 @@ function runCommand(bytes, inputBytes, hostFunctions) {
         proc_exit(code) { throw new Error("WASI exit " + code); }
     };
     const module = new WebAssembly.Module(bytes);
-    const instance = new WebAssembly.Instance(module, {wasi_snapshot_preview1: wasi, krait_host: hostFunctions});
+    const instance = new WebAssembly.Instance(module, {wasi_snapshot_preview1: wasi, saanru_host: hostFunctions});
     memory = instance.exports.memory;
     instance.exports._start();
     return output.slice(1).map(s => new TextDecoder().decode(Uint8Array.from(s)));

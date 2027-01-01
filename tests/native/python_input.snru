@@ -1,0 +1,40 @@
+// While one task waits for input, another one goes on with a coroutine of Python. What that gives is
+// the input.
+mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+
+extern type File { drop: fclose }
+extern fn mkfifo(path: CStr, mode: i32) -> i32;
+extern fn fopen(path: CStr, mode: CStr) -> File;
+extern fn fputs(text: CStr, to: &File) -> i32;
+extern fn fflush(to: &File) -> i32;
+
+const PIPE: str = "/tmp/saanru_python_input_test";
+
+extern python async fn later(n: i64) -> i64 {
+    import asyncio
+    await asyncio.sleep(0.02)
+    return n * 2
+}
+
+/// The file is closed with the task.
+fn write_later(to: File) {
+    async {
+        for i in 1..4 {
+            fputs(cstr_from(format("{}\n", [int_to_str(later(i).await)])), &to);
+            fflush(&to);
+        }
+    };
+}
+
+fn main() -> Result<(), String> {
+    mkfifo(cstr_from(PIPE), 384);
+    let to = fopen(cstr_from(PIPE), cstr_from("r+"));
+    let input = Reader::open(PIPE)?;
+    write_later(to);
+    println("waits");
+    while let Maybe::Yes(line) = input.line()? { println("line", line); }
+    remove_file(PIPE);
+    Result::Ok(())
+}

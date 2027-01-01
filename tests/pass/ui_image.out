@@ -11,19 +11,19 @@ small 1 [35, -5, 30, 60]
 small 2 [0, -145, 100, 200]
 small 3 [40, 15, 20, 40]
 small 4 [40, 15, 20, 40]
-image "/tmp/krait_ui_image_test/a.png" label="As it is"
-image "/tmp/krait_ui_image_test/a.png" label="Narrow"
-image "/tmp/krait_ui_image_test/a.png" label="Low"
-image "/tmp/krait_ui_image_test/a.png" label="Square"
+image "/tmp/saanru_ui_image_test/a.png" label="As it is"
+image "/tmp/saanru_ui_image_test/a.png" label="Narrow"
+image "/tmp/saanru_ui_image_test/a.png" label="Low"
+image "/tmp/saanru_ui_image_test/a.png" label="Square"
 column
-  image "/tmp/krait_ui_image_test/a.png" label="No wider"
-  image "/tmp/krait_ui_image_test/a.png" label="Stretched"
+  image "/tmp/saanru_ui_image_test/a.png" label="No wider"
+  image "/tmp/saanru_ui_image_test/a.png" label="Stretched"
 row
   text "a text"
-  image "/tmp/krait_ui_image_test/a.png" label="Grows"
+  image "/tmp/saanru_ui_image_test/a.png" label="Grows"
 image "28 bytes" label="Bytes"
 image "28 bytes" label="In a component"
-image "/tmp/krait_ui_image_test/none.png" label="None"
+image "/tmp/saanru_ui_image_test/none.png" label="None"
 image "/" label="A folder"
 image ""
 button

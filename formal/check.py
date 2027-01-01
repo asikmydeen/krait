@@ -1,4 +1,4 @@
-"""Check inductive verification conditions for Krait's Sum certificates."""
+"""Check inductive verification conditions for Saanru's Sum certificates."""
 import hashlib
 import operator
 from pathlib import Path

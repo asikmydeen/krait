@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Random-program differential testing for Krait.
+"""Random-program differential testing for Saanru.
 
 Generates random type-correct programs, runs each through the interpreter and
 through the C backend, and requires identical output and exit status.
@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, "target", "release", "krait")
+BIN = os.path.join(ROOT, "target", "release", "saanru")
 
 INT_LITERAL = [str(n) for n in range(0, 6)]
 
@@ -448,11 +448,11 @@ def gen_string_methods_program(rng):
         "mod std;",
         "",
         "fn main() {",
-        "    let s = str_from(\"Krait,Language,Test\");",
+        "    let s = str_from(\"Saanru,Language,Test\");",
         "    let parts = s.split(\",\");",
         "    println(parts.len());",
         "    println(parts.join(\"|\"));",
-        "    println(s.starts_with(\"Krait\"));",
+        "    println(s.starts_with(\"Saanru\"));",
         "    println(s.ends_with(\"Test\"));",
         "    println(s.index_of(\"Lang\"));",
         "    println(s.char_at(0));",
@@ -697,13 +697,13 @@ def main():
         sys.exit("error: template weights must be positive and sum to 1.0 (got %r)" % total_weight)
 
     rng = random.Random(args.seed)
-    tmpdir = tempfile.mkdtemp(prefix="krait-fuzz-")
+    tmpdir = tempfile.mkdtemp(prefix="saanru-fuzz-")
     failures = 0
     clipped = 0
 
     for k in range(args.runs):
         src = gen_program(rng)
-        path = os.path.join(tmpdir, "f%d.kr" % k)
+        path = os.path.join(tmpdir, "f%d.snru" % k)
         exe = os.path.join(tmpdir, "f%d" % k)
         with open(path, "w") as f:
             f.write(src)

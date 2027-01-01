@@ -2,13 +2,13 @@ text "moved" translate: 10px 50% 3px; rotate: -90deg; scale: 1.5 0.5; transform:
 text "axis" rotate: 0 -1 0 30deg; transform: rotateX(57.29578deg) scale3d(1, 1, 2); transform-origin: 100% 5px; perspective-origin: 50% 0%
 text "flat"
 text "depth" transform-style: preserve-3d; backface-visibility: hidden; pointer-events: none
-text "drawn" filter: blur(4px) brightness(1.2) hue-rotate(90deg) drop-shadow(0px 1px 2px #ff0000); backdrop-filter: blur(16px) saturate(1.8) invert(1); -krait-refraction: 24px
+text "drawn" filter: blur(4px) brightness(1.2) hue-rotate(90deg) drop-shadow(0px 1px 2px #ff0000); backdrop-filter: blur(16px) saturate(1.8) invert(1); -saanru-refraction: 24px
 text "glow" radial-gradient: circle closest-side at 25% 0%, #ff0000, #0000ff 50%
 text "ring" radial-gradient: ellipse 20px 30% at 0% 50%, #ff0000, #00000000
 text "fades" transition: opacity 0.2s cubic-bezier(0.42, 0, 1, 1) 0s, transform 1s steps(3, jump-none) 0.1s
 text "all" transition: all 0.15s linear(0 0%, 0.2 40%, 1 80%, 1 100%) 0s
 text "same" transition: width 1s cubic-bezier(0.25, 0.1, 0.25, 1) 0s, border-left-color 2s cubic-bezier(0.25, 0.1, 0.25, 1) 0s, border-top-color 2s cubic-bezier(0.25, 0.1, 0.25, 1) 0s, border-right-color 2s cubic-bezier(0.25, 0.1, 0.25, 1) 0s, border-bottom-color 2s cubic-bezier(0.25, 0.1, 0.25, 1) 0s, height 1s cubic-bezier(0.25, 0.1, 0.25, 1) 0s
-text "computed" rotate: 12.5deg; scale: 0 0; perspective: 800px; -krait-refraction: 7px
+text "computed" rotate: 12.5deg; scale: 0 0; perspective: 800px; -saanru-refraction: 7px
 text "numbers" rotate: 45deg; scale: 1.5 1.5; perspective: 300px
 same 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1
 quarter 0 -1 0 100 1 0 0 0 0 0 1 0 0 0 0 1
@@ -30,12 +30,12 @@ ease 0 0.333333 0.666667 1 1
 ease 0.2 0.4 0.6 0.8 1
 ease 0 0.6 0.8 0.9 1
 0 box-shadow: 0px 0px 0px 0px #00000000; opacity: 0; transform: translate3d(0%, 0px, 0px) rotateZ(0deg); filter: blur(8px)
-0.25 background-color: #0000ff40; border-radius: 2.5px 0px 0px 0px; box-shadow: 0px 0.25px 0.5px 0px #00000020; opacity: 0.25; transform: translate3d(12.5%, 2.5px, 0px) rotateZ(22.5deg); filter: blur(6px); -krait-refraction: 5px
-0.5 background-color: #0000ff80; border-radius: 5px 0px 0px 0px; box-shadow: 0px 0.5px 1px 0px #00000040; opacity: 0.5; transform: translate3d(25%, 5px, 0px) rotateZ(45deg); filter: blur(4px); -krait-refraction: 10px
-1 background-color: #0000ff; border-radius: 10px 0px 0px 0px; box-shadow: 0px 1px 2px 0px #00000080; transform: translate3d(50%, 10px, 0px) rotateZ(90deg); filter: blur(0px); -krait-refraction: 20px
-1.2 background-color: #0000ff; border-radius: 12px 0px 0px 0px; box-shadow: 0px 1.203125px 2.40625px 0px #0000009a; transform: translate3d(60%, 12px, 0px) rotateZ(108deg); filter: blur(0px); -krait-refraction: 24px
+0.25 background-color: #0000ff40; border-radius: 2.5px 0px 0px 0px; box-shadow: 0px 0.25px 0.5px 0px #00000020; opacity: 0.25; transform: translate3d(12.5%, 2.5px, 0px) rotateZ(22.5deg); filter: blur(6px); -saanru-refraction: 5px
+0.5 background-color: #0000ff80; border-radius: 5px 0px 0px 0px; box-shadow: 0px 0.5px 1px 0px #00000040; opacity: 0.5; transform: translate3d(25%, 5px, 0px) rotateZ(45deg); filter: blur(4px); -saanru-refraction: 10px
+1 background-color: #0000ff; border-radius: 10px 0px 0px 0px; box-shadow: 0px 1px 2px 0px #00000080; transform: translate3d(50%, 10px, 0px) rotateZ(90deg); filter: blur(0px); -saanru-refraction: 20px
+1.2 background-color: #0000ff; border-radius: 12px 0px 0px 0px; box-shadow: 0px 1.203125px 2.40625px 0px #0000009a; transform: translate3d(60%, 12px, 0px) rotateZ(108deg); filter: blur(0px); -saanru-refraction: 24px
 -0.2 box-shadow: 0px -0.203125px 0px 0px #00000000; opacity: 0; transform: translate3d(-10%, -2px, 0px) rotateZ(-18deg); filter: blur(9.6px)
-opacity background-color: #0000ff; border-radius: 10px 0px 0px 0px; box-shadow: 0px 1px 2px 0px #00000080; opacity: 0.5; transform: translate3d(50%, 10px, 0px) rotateZ(90deg); -krait-refraction: 20px
+opacity background-color: #0000ff; border-radius: 10px 0px 0px 0px; box-shadow: 0px 1px 2px 0px #00000080; opacity: 0.5; transform: translate3d(50%, 10px, 0px) rotateZ(90deg); -saanru-refraction: 20px
 differs true false true false
 other moves transform: between(rotateX(40deg), translate3d(0px, 0px, 0px) scale(2, 2), 0.25)
 colors #ff000080 #800080 true true false

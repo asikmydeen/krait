@@ -2,11 +2,11 @@
 
 Each agent receives the same task and a two-file starter in one language. Blood also
 receives its package manifest. Run these commands from the repository root. The shared
-grader accepts `--krait`, `--blood` and `--rust` to select local compilers.
+grader accepts `--saanru`, `--blood` and `--rust` to select local compilers.
 
 ```sh
-python3 -B benchmarks/agents/tsv-widest/grade.py --task status-streak stage krait /tmp/streak-krait
-python3 -B benchmarks/agents/tsv-widest/grade.py --task status-streak --seed 18503 grade krait /tmp/streak-krait
+python3 -B benchmarks/agents/tsv-widest/grade.py --task status-streak stage saanru /tmp/streak-saanru
+python3 -B benchmarks/agents/tsv-widest/grade.py --task status-streak --seed 18503 grade saanru /tmp/streak-saanru
 python3 -B benchmarks/agents/tsv-widest/grade.py --task status-streak --seed 18503 smoke
 ```
 
@@ -16,7 +16,7 @@ directory and record a fresh evaluator seed before collecting submissions.
 
 `grade` compiles a copy and compares stdout byte for byte with an independent Python
 oracle. It requires exit status zero, empty stderr and completion within five seconds
-per invocation. It runs Krait both natively and with `run --interp` and checks the
+per invocation. It runs Saanru both natively and with `run --interp` and checks the
 two agree. Blood and Rust run their native binaries. Cases include exhaustive inputs
 of up to three records over a four-record alphabet, a long streak, UTF-8 and NUL
 records, and seeded mixtures with and without a final newline. The oracle groups

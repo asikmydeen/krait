@@ -1,6 +1,6 @@
-//! C backend for Krait.
+//! C backend for Saanru.
 //!
-//! Emits portable C11 that preserves Krait's semantics: value semantics for
+//! Emits portable C11 that preserves Saanru's semantics: value semantics for
 //! arrays and structs, checked indexing and arithmetic (unless fast mode),
 //! and contracts at call boundaries. The interpreter remains the reference
 //! semantics; `tests/run.sh` runs every program through both and diffs.
@@ -27,7 +27,7 @@ pub struct COptions {
     pub check_contracts: bool,
     pub bounds_checks: bool,
     pub source_name: String,
-    /// Memoize pure, self-recursive functions. Sound because Krait has no
+    /// Memoize pure, self-recursive functions. Sound because Saanru has no
     /// global mutable state: a function that never prints is deterministic.
     pub memoize: bool,
     /// Run provably independent loops on several threads.
@@ -35,10 +35,10 @@ pub struct COptions {
     /// Appended for a library, which also has no `main` and hands runtime
     /// errors to its caller.
     pub library: Option<String>,
-    /// Built for `krait run`, whose errors show the source line; `Some(true)`
+    /// Built for `saanru run`, whose errors show the source line; `Some(true)`
     /// prints them as JSON.
     pub run: Option<bool>,
-    /// Built for `krait test`: functions to run, each in its own process.
+    /// Built for `saanru test`: functions to run, each in its own process.
     pub tests: Option<Vec<String>>,
     pub test_records: Vec<Option<String>>,
     /// Whether these tests are linked with more than their own C, which their records depend on.
@@ -59,7 +59,7 @@ impl Default for COptions {
         COptions {
             check_contracts: true,
             bounds_checks: true,
-            source_name: "program.kr".to_string(),
+            source_name: "program.snru".to_string(),
             memoize: false,
             parallel: false,
             library: None,
@@ -150,7 +150,7 @@ impl TypeRegistry {
         match t {
             Type::Ref(..) => Vec::new(),
             Type::Array(..) | Type::Fn(..) | Type::Dyn(_) => vec![self.ctype(t)],
-            Type::Named(n) => vec![format!("krait_s_{}", mangle(n))],
+            Type::Named(n) => vec![format!("saanru_s_{}", mangle(n))],
             Type::Tuple(items) => {
                 let mut deps = Vec::new();
                 for it in items {
@@ -180,7 +180,7 @@ impl TypeRegistry {
     fn ctype(&mut self, t: &Type) -> String {
         match t {
             // One representation for every width but `u64`, whose values need all
-            // 64 bits. The range of a narrower type is kept by `krait_fit`, so
+            // 64 bits. The range of a narrower type is kept by `saanru_fit`, so
             // the interpreter and native code compute the same values.
             Type::U64 => "uint64_t".to_string(),
             Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32
@@ -188,22 +188,22 @@ impl TypeRegistry {
             Type::F32 => "float".to_string(),
             Type::F64 => "double".to_string(),
             Type::Bool => "bool".to_string(),
-            Type::Str => "krait_str".to_string(),
-            Type::CStr => "krait_cstring".to_string(),
+            Type::Str => "saanru_str".to_string(),
+            Type::CStr => "saanru_cstring".to_string(),
             Type::Ptr => "void*".to_string(),
-            Type::Thread => "krait_thread".to_string(),
+            Type::Thread => "saanru_thread".to_string(),
             Type::Foreign(lang) => {
                 if !self.langs.contains(lang) {
                     self.langs.push(*lang);
                 }
                 foreign::prefix(*lang).to_string()
             }
-            Type::String => "krait_string".to_string(),
-            Type::Unit => "krait_unit".to_string(),
-            Type::Named(n) => format!("krait_s_{}", mangle(n)),
+            Type::String => "saanru_string".to_string(),
+            Type::Unit => "saanru_unit".to_string(),
+            Type::Named(n) => format!("saanru_s_{}", mangle(n)),
             Type::Dyn(trait_name) => {
                 let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
-                let name = format!("krait_dyn_{}", mangle(trait_name));
+                let name = format!("saanru_dyn_{}", mangle(trait_name));
                 let mut members = String::new();
                 let mut deps = Vec::new();
                 for (i, ty_name) in impls.iter().enumerate() {
@@ -211,7 +211,7 @@ impl TypeRegistry {
                     deps.push(ct.clone());
                     let _ = writeln!(members, "        {} f{};", ct, i);
                 }
-                members.push_str("        char krait_none;\n");
+                members.push_str("        char saanru_none;\n");
                 let code = format!(
                     "typedef struct {{\n    int64_t tag;\n    union {{\n{}    }} u;\n}} {};",
                     members, name
@@ -220,18 +220,18 @@ impl TypeRegistry {
                 name
             }
             // Monomorphization runs before code generation; reaching here is a bug.
-            Type::Param(n) => format!("krait_param_{}", mangle(n)),
-            Type::Open(n) => format!("krait_open_{}", n),
+            Type::Param(n) => format!("saanru_param_{}", mangle(n)),
+            Type::Open(n) => format!("saanru_open_{}", n),
             Type::App(base, args) if base == "Buffer" && args.len() == 1 => {
                 let ec = self.stored_ctype(&args[0]);
-                let name = format!("krait_buf_{}", mangle(&args[0].to_string()));
+                let name = format!("saanru_buf_{}", mangle(&args[0].to_string()));
                 let code = format!("typedef struct {{ {}* data; int64_t len; }} {};", ec, name);
                 self.add(name.clone(), code, Vec::new());
                 name
             }
             Type::Tuple(items) => {
                 let fields: Vec<String> = items.iter().map(|t| self.ctype(t)).collect();
-                let name = format!("krait_tup_{}", mangle(&t.to_string()));
+                let name = format!("saanru_tup_{}", mangle(&t.to_string()));
                 let mut body = String::new();
                 for (i, f) in fields.iter().enumerate() {
                     let _ = writeln!(body, "    {} f{};", f, i);
@@ -244,7 +244,7 @@ impl TypeRegistry {
                 let rc = self.ctype(ret);
                 let pcs: Vec<String> = params.iter().map(|p| self.ctype(p)).collect();
                 let rendered: Vec<String> = params.iter().map(|p| p.to_string()).collect();
-                let name = format!("krait_fn_{}", mangle(&format!("fn({})->{}", rendered.join(","), ret)));
+                let name = format!("saanru_fn_{}", mangle(&format!("fn({})->{}", rendered.join(","), ret)));
                 let extra: String = pcs.iter().map(|p| format!(", {}", p)).collect();
                 let code = format!(
                     "typedef struct {{ {} (*f)(void*{}); void* env; void (*drop)(void*); }} {};",
@@ -256,7 +256,7 @@ impl TypeRegistry {
             // Monomorphization removes other type applications before codegen.
             Type::App(n, args) => {
                 let rendered: Vec<String> = args.iter().map(|t| t.to_string()).collect();
-                format!("krait_generic_{}_{}", mangle(n), mangle(&rendered.join(", ")))
+                format!("saanru_generic_{}_{}", mangle(n), mangle(&rendered.join(", ")))
             }
             Type::Ref(inner, m) => {
                 let ic = self.ctype(inner);
@@ -268,7 +268,7 @@ impl TypeRegistry {
             }
             Type::Array(elem, n) => {
                 let ec = self.ctype(elem);
-                let name = format!("krait_arr_{}_{}", ec, n);
+                let name = format!("saanru_arr_{}_{}", ec, n);
                 let code = format!("typedef struct {{ {ec} data[{n}]; }} {name};", ec = ec, n = n, name = name);
                 self.add(name.clone(), code, vec![ec]);
                 name
@@ -340,7 +340,7 @@ pub struct CGen<'a> {
     /// Where other tasks may go on, in a program that has tasks and threads.
     waits: Option<crate::interp::tasks::Waits>,
     emitted_own: HashSet<String>,
-    /// Krait extern name -> C symbol.
+    /// Saanru extern name -> C symbol.
     externs: HashMap<String, String>,
     enums: HashMap<String, Vec<(String, Vec<Type>)>>,
     extern_structs: HashSet<String>,
@@ -654,7 +654,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
             let mut deps = Vec::new();
             for (i, (vname, payload)) in en.variants.iter().enumerate() {
                 let v = mangle(vname);
-                let _ = writeln!(tags, "    krait_tag_{0}_{1} = {2},", ename, v, i);
+                let _ = writeln!(tags, "    saanru_tag_{0}_{1} = {2},", ename, v, i);
                 if payload.is_empty() {
                     let _ = writeln!(members, "        char {0};", v);
                 } else {
@@ -671,12 +671,12 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
                     let _ = writeln!(members, "        struct {{\n{}        }} {};", fields, v);
                 }
             }
-            members.push_str("        char krait_none;\n");
+            members.push_str("        char saanru_none;\n");
             let code = format!(
-                "enum {{\n{}}};\ntypedef unsigned krait_tag_{};\ntypedef struct {{\n    krait_tag_{} tag;\n    union {{\n{}    }} u;\n}} krait_s_{};",
+                "enum {{\n{}}};\ntypedef unsigned saanru_tag_{};\ntypedef struct {{\n    saanru_tag_{} tag;\n    union {{\n{}    }} u;\n}} saanru_s_{};",
                 tags, ename, ename, members, ename
             );
-            gen.reg.add(format!("krait_s_{}", ename), code, deps);
+            gen.reg.add(format!("saanru_s_{}", ename), code, deps);
         }
     }
 
@@ -684,7 +684,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     for item in &program.items {
         if let Item::Struct(s) = item {
             if let Some(c) = &s.opaque {
-                let name = format!("krait_s_{}", mangle(&s.name));
+                let name = format!("saanru_s_{}", mangle(&s.name));
                 let owners = if c.clone.is_none() { " void* owners;" } else { "" };
                 gen.reg.add(name.clone(), format!("typedef struct {{ void* p;{} }} {};", owners, name), Vec::new());
                 continue;
@@ -704,7 +704,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
                 // C has no empty structs, and `{0}` would be too much for one.
                 fields.push_str("    char none;\n");
             }
-            let name = format!("krait_s_{}", mangle(&s.name));
+            let name = format!("saanru_s_{}", mangle(&s.name));
             gen.reg.add(name.clone(), format!("typedef struct {{\n{}}} {};", fields, name), deps);
         }
     }
@@ -737,21 +737,21 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     }
     let call = match (&gen.opts.tests, &gen.main_ret) {
         (Some(tests), _) => {
-            let mut code = String::from("switch (krait_test) {");
+            let mut code = String::from("switch (saanru_test) {");
             for (i, name) in tests.iter().enumerate() {
                 let is_bool = checked.fns.get(name).is_some_and(|f| f.ret == Type::Bool);
                 let _ = write!(code, " case {}: {}{}();{}", i, if is_bool { "return " } else { "" }, c_name(name), if is_bool { "" } else { " break;" });
             }
             code + " } return 1;"
         }
-        (None, t) if t.is_integer() => "return (int)krait_f_main();".to_string(),
+        (None, t) if t.is_integer() => "return (int)saanru_f_main();".to_string(),
         (None, t) if checked.main_fails => gen.failing_main(&t.clone())?,
-        _ => "krait_f_main(); return 0;".to_string(),
+        _ => "saanru_f_main(); return 0;".to_string(),
     };
     let tasks = !gen.forked.is_empty()
         || gen.opts.parallel && gen.opts.library.is_none() && !gen.opts.memoize
             && program.items.iter().any(|i| matches!(i, Item::Fn(f) if crate::split::Split::detect(f).is_some()));
-    // `krait run` gives the program a stack of its own: the interpreter allows
+    // `saanru run` gives the program a stack of its own: the interpreter allows
     // deep recursion and large local arrays, and the system's main stack is
     // small. C libraries may insist on the main thread, so programs that call
     // them stay on it.
@@ -768,16 +768,16 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     let blocks = !threads && gen.reg.langs.is_empty() && gen.opts.library.is_none() && !handed && !ports;
     let sole = blocks && externs(program).all(in_runtime);
     let mentions = |name: &str| [&gen.protos, &gen.closures, &gen.workers, &gen.bodies].iter().any(|c| c.contains(name));
-    let has_window = mentions("krait_win_");
+    let has_window = mentions("saanru_win_");
     out.push_str(&prelude(&gen.opts, threads, tasks, gen.unwinds, &gen.reg.langs, blocks, sole, has_window, gen.par_counter > 0));
     if gen.par_counter > 0 { out.push_str(LOOP_FAIL); }
     out.push('\n');
     if threads {
-        let _ = writeln!(out, "#define KRAIT_RUN_STACK ((size_t)256 << 20)\n#define KRAIT_THREAD_STACK {}", if own_stack { "KRAIT_RUN_STACK" } else { "krait_main_stack()" });
+        let _ = writeln!(out, "#define SAANRU_RUN_STACK ((size_t)256 << 20)\n#define SAANRU_THREAD_STACK {}", if own_stack { "SAANRU_RUN_STACK" } else { "saanru_main_stack()" });
         out.push_str(THREADS);
     }
     if gen.has_tasks {
-        out.push_str("#define KRAIT_TASKS 1\n");
+        out.push_str("#define SAANRU_TASKS 1\n");
         if ports {
             out.push_str(port::PORTS);
         }
@@ -789,43 +789,43 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
             out.push('\n');
         }
     }
-    if mentions("krait_exec(") || mentions("krait_exec_status(") {
+    if mentions("saanru_exec(") || mentions("saanru_exec_status(") {
         out.push_str(include_str!("../runtime/process.c"));
     }
-    if mentions("krait_list_dir(") || mentions("krait_dir_entries") {
+    if mentions("saanru_list_dir(") || mentions("saanru_dir_entries") {
         out.push_str(DIRECTORY);
         out.push('\n');
     }
-    if mentions("krait_app_") {
+    if mentions("saanru_app_") {
         out.push_str(include_str!("../runtime/app.c"));
         out.push('\n');
     }
-    if mentions("krait_disk_") {
+    if mentions("saanru_disk_") {
         out.push_str(DISK);
         out.push('\n');
     }
-    if mentions("krait_follow_") {
+    if mentions("saanru_follow_") {
         out.push_str(FOLLOW);
         out.push('\n');
     }
-    if mentions("krait_file_part(") || mentions("krait_remove_file(") {
+    if mentions("saanru_file_part(") || mentions("saanru_remove_file(") {
         out.push_str(FILES);
         out.push('\n');
     }
-    if mentions("krait_input_") || mentions("krait_read_line(") || mentions("krait_stdin_read_all(") {
+    if mentions("saanru_input_") || mentions("saanru_read_line(") || mentions("saanru_stdin_read_all(") {
         out.push_str(INPUT);
         out.push('\n');
     }
-    if mentions("krait_positions(") {
+    if mentions("saanru_positions(") {
         out.push_str(POSITIONS);
         out.push('\n');
     }
-    if mentions("krait_parse_float(") || mentions("krait_string_shortest(") {
+    if mentions("saanru_parse_float(") || mentions("saanru_string_shortest(") {
         out.push_str(FLOATS);
         out.push('\n');
     }
-    let tls = mentions("krait_tls_");
-    if tls || mentions("krait_net_") {
+    let tls = mentions("saanru_tls_");
+    if tls || mentions("saanru_net_") {
         out.push_str(NET);
         out.push('\n');
         if gen.opts.wasm {
@@ -837,11 +837,11 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push_str(TLS);
         out.push('\n');
     }
-    if mentions("krait_store_") {
+    if mentions("saanru_store_") {
         out.push_str(PAGE_STORE);
         out.push('\n');
     }
-    if has_window || mentions("krait_ui_") {
+    if has_window || mentions("saanru_ui_") {
         out.push_str(UI);
         out.push('\n');
     }
@@ -849,7 +849,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push_str(WINDOW);
         out.push('\n');
     }
-    if mentions("krait_page_") {
+    if mentions("saanru_page_") {
         out.push_str(PAGE);
         out.push('\n');
     }
@@ -871,7 +871,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     if let Some(g) = &on_gpu {
         out.push_str(&g.source);
         let kernels = include_str!("../runtime/gpu/kernels.metal");
-        let _ = writeln!(out, "#ifdef __APPLE__\nstatic const char kg_metal_source[] = {};\n#endif", c_string(&format!("{}{}", g.source, kernels)));
+        let _ = writeln!(out, "#ifdef __APPLE__\nstatic const char saanru_gpu_metal_source[] = {};\n#endif", c_string(&format!("{}{}", g.source, kernels)));
         out.push_str(include_str!("../runtime/gpu/host.c"));
         out.push_str(&g.wrappers);
     }
@@ -884,13 +884,13 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
             counts.insert(format!("{id} {hash}"), Vec::new());
         }
         for (at, comment) in guard_comments(&out) {
-            if let Some(key) = comment.strip_prefix("/* krait elided ").and_then(|s| s.strip_suffix(" */")) {
+            if let Some(key) = comment.strip_prefix("/* saanru elided ").and_then(|s| s.strip_suffix(" */")) {
                 if let Some(offsets) = counts.get_mut(key) { offsets.push(at); }
             }
         }
         // Counted back from here, because the build may still put lines at the top.
         let end = out.len() + 1;
-        out.push_str("\n/* krait lowering inventory v1\n");
+        out.push_str("\n/* saanru lowering inventory v1\n");
         for (key, offsets) in counts {
             for at in offsets { let _ = writeln!(out, "{key} {}", end - at); }
         }
@@ -902,19 +902,19 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     if gen.opts.library.is_none() {
         // Not inlined: its locals may need more stack than `main` has, and the
         // stack guard has to be up first.
-        let _ = writeln!(out, "__attribute__((noinline)) static int krait_main(void) {{ {} }}", call);
+        let _ = writeln!(out, "__attribute__((noinline)) static int saanru_main(void) {{ {} }}", call);
         if js {
             // Node.js loads this, and `launcher` is what starts.
             out.push_str("#endif\n");
             return Ok(out);
         }
-        out.push_str(if has_window && gen.opts.tests.is_none() { WINDOW_START } else if own_stack { OWN_STACK } else { "static int krait_start(void) { krait_stack_guard(0); return krait_main(); }\n" });
+        out.push_str(if has_window && gen.opts.tests.is_none() { WINDOW_START } else if own_stack { OWN_STACK } else { "static int saanru_start(void) { saanru_stack_guard(0); return saanru_main(); }\n" });
         out.push_str(if gen.opts.tests.is_some() {
             TEST_RUN
         } else if sole {
-            "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; krait_out_start(); return krait_start(); }\n"
+            "int main(int argc, char** argv) { saanru_argc = argc; saanru_argv = argv; saanru_out_start(); return saanru_start(); }\n"
         } else {
-            "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; return krait_start(); }\n"
+            "int main(int argc, char** argv) { saanru_argc = argc; saanru_argv = argv; return saanru_start(); }\n"
         });
         if gen.opts.tests.is_some() {
             if !gen.opts.test_records.is_empty() { out.push_str(include_str!("../runtime/test_cache.c")); }
@@ -983,17 +983,17 @@ fn guard_comments(source: &str) -> impl Iterator<Item = (usize, &str)> {
 /// The other half of a program that uses JavaScript, up to the `#else`: see
 /// `runtime/launch.c`.
 fn launcher(opts: &COptions) -> String {
-    let mut out = format!("#ifdef KRAIT_LAUNCHER\n{}\n", foreign::LAUNCHER);
+    let mut out = format!("#ifdef SAANRU_LAUNCHER\n{}\n", foreign::LAUNCHER);
     if let Some(tests) = &opts.tests {
         out.push_str("#include <signal.h>\n#include <sys/wait.h>\n");
         out.push_str(&run_mode(opts));
         out.push_str(&test_names(tests, opts));
         out.push_str(TEST_RESULT);
-        out.push_str("static void krait_test_run(int argc, char** argv) {\n    char which[16];\n    snprintf(which, sizeof which, \"%d\", krait_test);\n    setenv(\"KRAIT_TEST\", which, 1);\n    krait_launch(argc, argv);\n}\n");
+        out.push_str("static void saanru_test_run(int argc, char** argv) {\n    char which[16];\n    snprintf(which, sizeof which, \"%d\", saanru_test);\n    setenv(\"SAANRU_TEST\", which, 1);\n    saanru_launch(argc, argv);\n}\n");
         if !opts.test_records.is_empty() { out.push_str(include_str!("../runtime/test_cache.c")); }
         out.push_str(TEST_MAIN);
     } else {
-        out.push_str("int main(int argc, char** argv) { krait_launch(argc, argv); }\n");
+        out.push_str("int main(int argc, char** argv) { saanru_launch(argc, argv); }\n");
     }
     out + "#else\n"
 }
@@ -1001,8 +1001,8 @@ fn launcher(opts: &COptions) -> String {
 /// How the program says what went wrong.
 fn run_mode(opts: &COptions) -> &'static str {
     match opts.run {
-        Some(true) => "#define KRAIT_RUN 1\n#define KRAIT_RUN_JSON 1\n",
-        Some(false) => "#define KRAIT_RUN 1\n",
+        Some(true) => "#define SAANRU_RUN 1\n#define SAANRU_RUN_JSON 1\n",
+        Some(false) => "#define SAANRU_RUN 1\n",
         None => "",
     }
 }
@@ -1013,10 +1013,10 @@ fn test_names(tests: &[String], opts: &COptions) -> String {
     let mut prefix = String::new();
     if !records.is_empty() {
         let paths: Vec<_> = records.iter().map(|s| s.as_deref().map(c_string).unwrap_or_else(|| "NULL".into())).collect();
-        prefix = format!("#define KRAIT_TEST_REUSE 1\n#define KRAIT_TEST_LINKED {}\nstatic const char* const krait_test_records[] = {{ {} }};\n", i32::from(opts.tests_linked), paths.join(", "));
+        prefix = format!("#define SAANRU_TEST_REUSE 1\n#define SAANRU_TEST_LINKED {}\nstatic const char* const saanru_test_records[] = {{ {} }};\n", i32::from(opts.tests_linked), paths.join(", "));
     }
     format!(
-        "{prefix}#define KRAIT_TEST 1\nstatic const char* const krait_tests[] = {{ {}NULL }};\nstatic int krait_test;\nenum {{ KRAIT_TEST_OK = 96, KRAIT_TEST_FAILED = 97 }};\n",
+        "{prefix}#define SAANRU_TEST 1\nstatic const char* const saanru_tests[] = {{ {}NULL }};\nstatic int saanru_test;\nenum {{ SAANRU_TEST_OK = 96, SAANRU_TEST_FAILED = 97 }};\n",
         names.concat()
     )
 }
@@ -1062,107 +1062,107 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
     s.push_str("#include <sys/time.h>\n#include <time.h>\n#include <unistd.h>\n");
     s.push_str(CHECK_MEMORY);
     if sole {
-        s.push_str("#define KRAIT_SOLE 1\n");
+        s.push_str("#define SAANRU_SOLE 1\n");
     }
     s.push_str(if unwinds { crate::cc::UNWINDS } else { crate::cc::ENDS });
     // Declares a C function under another name.
-    s.push_str("#define KRAIT_TEXT_OF(x) #x\n#define KRAIT_TEXT(x) KRAIT_TEXT_OF(x)\n#define KRAIT_SYMBOL(name) __asm__(KRAIT_TEXT(__USER_LABEL_PREFIX__) name)\n");
+    s.push_str("#define SAANRU_TEXT_OF(x) #x\n#define SAANRU_TEXT(x) SAANRU_TEXT_OF(x)\n#define SAANRU_SYMBOL(name) __asm__(SAANRU_TEXT(__USER_LABEL_PREFIX__) name)\n");
     if threads {
         // Values shared between threads are counted atomically; a program
         // without threads does not pay for it.
-        s.push_str("#include <pthread.h>\n#define KRAIT_ATOMIC_RC 1\n");
+        s.push_str("#include <pthread.h>\n#define SAANRU_ATOMIC_RC 1\n");
     }
     s.push('\n');
     let mut files = vec![src.to_string()];
     files.extend(module_files().iter().skip(1).map(|f| c_string(f)));
-    let _ = writeln!(s, "static const char* const krait_files[] = {{ {} }};", files.join(", "));
+    let _ = writeln!(s, "static const char* const saanru_files[] = {{ {} }};", files.join(", "));
     if opts.library.is_some() {
         s.push_str(
-            "#define KRAIT_LIBRARY 1\n#include <setjmp.h>\nstatic _Thread_local jmp_buf* krait_catch;\nstatic _Thread_local int krait_failed;\nstatic _Thread_local char krait_error_text[1024];\n",
+            "#define SAANRU_LIBRARY 1\n#include <setjmp.h>\nstatic _Thread_local jmp_buf* saanru_catch;\nstatic _Thread_local int saanru_failed;\nstatic _Thread_local char saanru_error_text[1024];\n",
         );
     }
     // A host may call a library from several threads.
-    s.push_str(if threads || opts.library.is_some() { "#define KRAIT_PER_THREAD _Thread_local\n" } else { "#define KRAIT_ONE_THREAD 1\n#define KRAIT_PER_THREAD\n" });
-    s.push_str("#define KRAIT_SETTLE() ((void)0)\n#define KRAIT_THREAD_BEGIN() ((void)0)\n#define KRAIT_THREAD_END() ((void)0)\n");
+    s.push_str(if threads || opts.library.is_some() { "#define SAANRU_PER_THREAD _Thread_local\n" } else { "#define SAANRU_ONE_THREAD 1\n#define SAANRU_PER_THREAD\n" });
+    s.push_str("#define SAANRU_SETTLE() ((void)0)\n#define SAANRU_THREAD_BEGIN() ((void)0)\n#define SAANRU_THREAD_END() ((void)0)\n");
     // Python lets go of its lock while the program waits.
-    s.push_str(if langs.contains(&Lang::Python) { "static void krait_py_rest(void);\n#define KRAIT_WAITS() krait_py_rest()\n" } else { "#define KRAIT_WAITS() ((void)0)\n" });
+    s.push_str(if langs.contains(&Lang::Python) { "static void saanru_py_rest(void);\n#define SAANRU_WAITS() saanru_py_rest()\n" } else { "#define SAANRU_WAITS() ((void)0)\n" });
     s.push_str(if langs.contains(&Lang::Js) {
-        "static void krait_js_exit(int code);\n#define KRAIT_EXIT(code) krait_js_exit(code)\n"
+        "static void saanru_js_exit(int code);\n#define SAANRU_EXIT(code) saanru_js_exit(code)\n"
     } else if has_window {
-        "extern void kw_rest(void);\n#define KRAIT_EXIT(code) kw_rest()\n"
+        "extern void kw_rest(void);\n#define SAANRU_EXIT(code) kw_rest()\n"
     } else {
-        "#define KRAIT_EXIT(code) ((void)0)\n"
+        "#define SAANRU_EXIT(code) ((void)0)\n"
     });
     // Tasks report errors in serial order, and do not start threads of their own.
-    s.push_str(if tasks { "static void kr_settle(void);\nstatic _Thread_local int kr_pool_inside;\n#define KRAIT_IN_ORDER() kr_settle()\n" } else { "#define KRAIT_IN_ORDER() ((void)0)\n" });
+    s.push_str(if tasks { "static void saanru_cpu_settle(void);\nstatic _Thread_local int saanru_cpu_pool_inside;\n#define SAANRU_IN_ORDER() saanru_cpu_settle()\n" } else { "#define SAANRU_IN_ORDER() ((void)0)\n" });
     // Nor does what an error can end alone, unless it is `sure` that none comes up: nobody could
     // catch it on another thread.
     s.push_str(match (tasks, unwinds) {
-        (true, true) => "static bool krait_task_guarded(void);\n#define KRAIT_ALONE(sure) (kr_pool_inside || (!(sure) && krait_task_guarded()))\n",
-        (false, true) => "static bool krait_task_guarded(void);\n#define KRAIT_ALONE(sure) (!(sure) && krait_task_guarded())\n",
-        (true, false) => "#define KRAIT_ALONE(sure) kr_pool_inside\n",
-        (false, false) => "#define KRAIT_ALONE(sure) 0\n",
+        (true, true) => "static bool saanru_task_guarded(void);\n#define SAANRU_ALONE(sure) (saanru_cpu_pool_inside || (!(sure) && saanru_task_guarded()))\n",
+        (false, true) => "static bool saanru_task_guarded(void);\n#define SAANRU_ALONE(sure) (!(sure) && saanru_task_guarded())\n",
+        (true, false) => "#define SAANRU_ALONE(sure) saanru_cpu_pool_inside\n",
+        (false, false) => "#define SAANRU_ALONE(sure) 0\n",
     });
-    s.push_str("typedef struct { int file, line, col; } krait_site;\n");
+    s.push_str("typedef struct { int file, line, col; } saanru_site;\n");
     let mut tables = sites();
     if tables.is_empty() { tables.push(Vec::new()); }
     for (i, table) in tables.iter().enumerate() {
-        let _ = write!(s, "static const krait_site krait_sites_{i}[] = {{ {{0, 0, 0}}");
+        let _ = write!(s, "static const saanru_site saanru_sites_{i}[] = {{ {{0, 0, 0}}");
         for site in table {
             let _ = write!(s, ", {{{}, {}, {}}}", site.file, site.line, site.col);
         }
         s.push_str(" };\n");
     }
-    let names: Vec<String> = (0..tables.len()).map(|i| format!("krait_sites_{i}")).collect();
-    let _ = writeln!(s, "static const krait_site* const krait_sites[] = {{ {} }};\n#define KRAIT_SITE(at) krait_sites[(at) >> 16][(at) & 65535]", names.join(", "));
+    let names: Vec<String> = (0..tables.len()).map(|i| format!("saanru_sites_{i}")).collect();
+    let _ = writeln!(s, "static const saanru_site* const saanru_sites[] = {{ {} }};\n#define SAANRU_SITE(at) saanru_sites[(at) >> 16][(at) & 65535]", names.join(", "));
     s.push_str(run_mode(opts));
     if let Some(tests) = &opts.tests {
         s.push_str(&test_names(tests, opts));
     }
     s.push_str(
-        "__attribute__((noreturn)) static void krait_no_memory(void);\n\
-         typedef int64_t krait_unit;\n\
+        "__attribute__((noreturn)) static void saanru_no_memory(void);\n\
+         typedef int64_t saanru_unit;\n\
          /* An empty string may have no storage, and libc functions must not get NULL. */\n\
-         static inline void krait_copy(void* to, const void* from, size_t n) { if (n) memcpy(to, from, n); }\n\
+         static inline void saanru_copy(void* to, const void* from, size_t n) { if (n) memcpy(to, from, n); }\n\
          /* The same for text, which is mostly short: then a call takes longer than the copy. Two\n\
          \x20  parts that may overlap have all of it. (An array would get a canary on the stack.) */\n\
-         __attribute__((always_inline)) static inline void krait_copy_short(char* to, const char* from, size_t n) {\n\
+         __attribute__((always_inline)) static inline void saanru_copy_short(char* to, const char* from, size_t n) {\n\
          \x20   if (n > 32) { memcpy(to, from, n); return; }\n\
          \x20   if (n >= 16) { unsigned __int128 a, b; memcpy(&a, from, 16); memcpy(&b, from + n - 16, 16); memcpy(to, &a, 16); memcpy(to + n - 16, &b, 16); return; }\n\
          \x20   if (n >= 8) { uint64_t a, b; memcpy(&a, from, 8); memcpy(&b, from + n - 8, 8); memcpy(to, &a, 8); memcpy(to + n - 8, &b, 8); return; }\n\
          \x20   if (n >= 4) { uint32_t a, b; memcpy(&a, from, 4); memcpy(&b, from + n - 4, 4); memcpy(to, &a, 4); memcpy(to + n - 4, &b, 4); return; }\n\
          \x20   if (n) { to[0] = from[0]; to[n / 2] = from[n / 2]; to[n - 1] = from[n - 1]; }\n\
          }\n\
-         static inline void krait_copy_text(char* to, const char* from, size_t n) { krait_copy_short(to, from, n); }\n\
+         static inline void saanru_copy_text(char* to, const char* from, size_t n) { saanru_copy_short(to, from, n); }\n\
          /* The length of a text in the program is one that the C compiler knows. */\n\
-         #define KRAIT_COPY_TEXT(to, from, n) (__builtin_constant_p(n) ? (void)memcpy(to, from, n) : krait_copy_text(to, from, n))\n\
-         static inline int krait_cmp(const void* a, const void* b, size_t n) { return n ? memcmp(a, b, n) : 0; }\n\
-         static inline size_t krait_write(const void* p, size_t size, size_t n, FILE* f) { return n ? fwrite(p, size, n, f) : 0; }\n\
-         typedef uintptr_t krait_thread;\n\
-         typedef struct { const char* ptr; int64_t len; } krait_str;\n\
-         typedef struct { int64_t rc; } krait_hdr;\n\
-         #ifdef KRAIT_ATOMIC_RC\n\
-         #define KRAIT_RC_MORE(h) __atomic_add_fetch(&(h)->rc, 1, __ATOMIC_RELAXED)\n\
-         #define KRAIT_RC_LESS(h) __atomic_sub_fetch(&(h)->rc, 1, __ATOMIC_ACQ_REL)\n\
-         #define KRAIT_RC_READ(h) __atomic_load_n(&(h)->rc, __ATOMIC_ACQUIRE)\n\
+         #define SAANRU_COPY_TEXT(to, from, n) (__builtin_constant_p(n) ? (void)memcpy(to, from, n) : saanru_copy_text(to, from, n))\n\
+         static inline int saanru_cmp(const void* a, const void* b, size_t n) { return n ? memcmp(a, b, n) : 0; }\n\
+         static inline size_t saanru_write(const void* p, size_t size, size_t n, FILE* f) { return n ? fwrite(p, size, n, f) : 0; }\n\
+         typedef uintptr_t saanru_thread;\n\
+         typedef struct { const char* ptr; int64_t len; } saanru_str;\n\
+         typedef struct { int64_t rc; } saanru_hdr;\n\
+         #ifdef SAANRU_ATOMIC_RC\n\
+         #define SAANRU_RC_MORE(h) __atomic_add_fetch(&(h)->rc, 1, __ATOMIC_RELAXED)\n\
+         #define SAANRU_RC_LESS(h) __atomic_sub_fetch(&(h)->rc, 1, __ATOMIC_ACQ_REL)\n\
+         #define SAANRU_RC_READ(h) __atomic_load_n(&(h)->rc, __ATOMIC_ACQUIRE)\n\
          #else\n\
-         #define KRAIT_RC_MORE(h) (++(h)->rc)\n\
-         #define KRAIT_RC_LESS(h) (--(h)->rc)\n\
-         #define KRAIT_RC_READ(h) ((h)->rc)\n\
+         #define SAANRU_RC_MORE(h) (++(h)->rc)\n\
+         #define SAANRU_RC_LESS(h) (--(h)->rc)\n\
+         #define SAANRU_RC_READ(h) ((h)->rc)\n\
          #endif\n\
          /* The lower half counts the owners. More than it can count fill 32 GB, and then the program\n\
          \x20  ends as one of Rust does. A message would keep small functions from being inlined. */\n\
-         #define KRAIT_RC_INC(h) ((int32_t)KRAIT_RC_MORE(h) < 0 ? __builtin_trap() : (void)0)\n\
-         #define KRAIT_RC_DEC(h) (KRAIT_RC_LESS(h) <= 0)\n\
-         #define KRAIT_RC_SHARED(h) ((int32_t)KRAIT_RC_READ(h) > 1)\n\
+         #define SAANRU_RC_INC(h) ((int32_t)SAANRU_RC_MORE(h) < 0 ? __builtin_trap() : (void)0)\n\
+         #define SAANRU_RC_DEC(h) (SAANRU_RC_LESS(h) <= 0)\n\
+         #define SAANRU_RC_SHARED(h) ((int32_t)SAANRU_RC_READ(h) > 1)\n\
          /* Not even an array of JavaScript shows it, so it may move. Those count above the owners. */\n\
-         #define KRAIT_RC_ALONE(h) (KRAIT_RC_READ(h) == 1)\n\
-         static int64_t krait_clock_ms(void) {\n\
+         #define SAANRU_RC_ALONE(h) (SAANRU_RC_READ(h) == 1)\n\
+         static int64_t saanru_clock_ms(void) {\n\
          \x20   struct timeval tv = { 0, 0 };\n\
          \x20   gettimeofday(&tv, NULL);\n\
          \x20   return (int64_t)tv.tv_sec * 1000 + (int64_t)(tv.tv_usec / 1000);\n\
          }\n\
-         static int64_t krait_monotonic_ms(void) {\n\
+         static int64_t saanru_monotonic_ms(void) {\n\
          #ifdef CLOCK_UPTIME_RAW /* Stands still while a Mac sleeps, as the other does on Linux. */\n\
          \x20   clockid_t clock = CLOCK_UPTIME_RAW;\n\
          #else\n\
@@ -1172,21 +1172,21 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
          \x20   clock_gettime(clock, &ts);\n\
          \x20   return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);\n\
          }\n\
-         #ifdef KRAIT_WEB\n\
+         #ifdef SAANRU_WEB\n\
          /* A page has its turn meanwhile. Until something rings if `ms` is negative. */\n\
-         __attribute__((import_module(\"krait_web\"), import_name(\"wait\"))) void krait_web_wait(double ms);\n\
-         __attribute__((import_module(\"krait_web\"), import_name(\"now\"))) double krait_web_now(void);\n\
+         __attribute__((import_module(\"saanru_web\"), import_name(\"wait\"))) void saanru_web_wait(double ms);\n\
+         __attribute__((import_module(\"saanru_web\"), import_name(\"now\"))) double saanru_web_now(void);\n\
          /* With 0 ms it has one if it had none for a while. */\n\
-         static void krait_sleep_ms(int64_t ms) {\n\
+         static void saanru_sleep_ms(int64_t ms) {\n\
          \x20   static double breath;\n\
-         \x20   if (ms <= 0 && krait_web_now() - breath < 8) return;\n\
+         \x20   if (ms <= 0 && saanru_web_now() - breath < 8) return;\n\
          \x20   fflush(stdout);\n\
-         \x20   krait_web_wait(ms > 0 ? (double)ms : 0);\n\
-         \x20   breath = krait_web_now();\n\
+         \x20   saanru_web_wait(ms > 0 ? (double)ms : 0);\n\
+         \x20   breath = saanru_web_now();\n\
          }\n\
          #else\n\
-         static void krait_sleep_ms(int64_t ms) {\n\
-         \x20   KRAIT_WAITS();\n\
+         static void saanru_sleep_ms(int64_t ms) {\n\
+         \x20   SAANRU_WAITS();\n\
          \x20   while (ms > 0) {\n\
          \x20       int64_t chunk = ms > 999 ? 999 : ms;\n\
          \x20       usleep((useconds_t)(chunk * 1000));\n\
@@ -1194,8 +1194,8 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
          \x20   }\n\
          }\n\
          #endif\n\
-         static int64_t krait_rand_i64(int64_t lo, int64_t hi) {\n\
-         \x20   static KRAIT_PER_THREAD uint64_t state = 0;\n\
+         static int64_t saanru_rand_i64(int64_t lo, int64_t hi) {\n\
+         \x20   static SAANRU_PER_THREAD uint64_t state = 0;\n\
          \x20   if (state == 0) {\n\
          \x20       struct timeval tv = { 0, 0 };\n\
          \x20       gettimeofday(&tv, NULL);\n\
@@ -1212,25 +1212,25 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
     s.push_str(if blocks { BLOCKS } else { CALLS });
     if has_window { s.push_str(include_str!("../runtime/window/allocations.h")); }
     s.push_str(
-        "static void* krait_hdr_new(krait_hdr* h) {\n\
-         \x20   if (!h) krait_no_memory();\n\
+        "static void* saanru_hdr_new(saanru_hdr* h) {\n\
+         \x20   if (!h) saanru_no_memory();\n\
          \x20   h->rc = 1;\n\
          \x20   return (void*)(h + 1);\n\
          }\n\
          /* The size of a block with `bytes` in it. With addresses of 32 bits that can be more than\n\
          \x20  there is, and a size that lost its upper half would make a block that is too small. */\n\
-         static inline size_t krait_block_size(int64_t bytes) {\n\
+         static inline size_t saanru_block_size(int64_t bytes) {\n\
          #if SIZE_MAX < INT64_MAX\n\
-         \x20   if (bytes > (int64_t)(SIZE_MAX - sizeof(krait_hdr))) krait_no_memory();\n\
+         \x20   if (bytes > (int64_t)(SIZE_MAX - sizeof(saanru_hdr))) saanru_no_memory();\n\
          #endif\n\
-         \x20   return sizeof(krait_hdr) + (size_t)bytes;\n\
+         \x20   return sizeof(saanru_hdr) + (size_t)bytes;\n\
          }\n\
-         static void* krait_hdr_alloc(int64_t bytes) { return krait_hdr_new((krait_hdr*)krait_malloc(krait_block_size(bytes))); }\n\
+         static void* saanru_hdr_alloc(int64_t bytes) { return saanru_hdr_new((saanru_hdr*)saanru_malloc(saanru_block_size(bytes))); }\n\
          /* Pages that nobody writes to are never touched. */\n\
-         static void* krait_hdr_zeros(int64_t bytes) { return krait_hdr_new((krait_hdr*)krait_calloc(krait_block_size(bytes))); }\n\
+         static void* saanru_hdr_zeros(int64_t bytes) { return saanru_hdr_new((saanru_hdr*)saanru_calloc(saanru_block_size(bytes))); }\n\
          /* The same for the `n` bytes at `p`, which are in a block that is nobody else's. */\n\
-         static void krait_zero(char* p, size_t n) {\n\
-         #if !defined(KRAIT_CHECK_MEMORY) && (defined(MADV_ZERO) || defined(__linux__))\n\
+         static void saanru_zero(char* p, size_t n) {\n\
+         #if !defined(SAANRU_CHECK_MEMORY) && (defined(MADV_ZERO) || defined(__linux__))\n\
          #ifdef MADV_ZERO\n\
          \x20   int zeros = MADV_ZERO;\n\
          #else\n\
@@ -1248,30 +1248,30 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
          #endif\n\
          \x20   memset(p, 0, n);\n\
          }\n\
-         static void* krait_hdr_clone(void* data) {\n\
-         \x20   if (data) KRAIT_RC_INC((krait_hdr*)data - 1);\n\
+         static void* saanru_hdr_clone(void* data) {\n\
+         \x20   if (data) SAANRU_RC_INC((saanru_hdr*)data - 1);\n\
          \x20   return data;\n\
          }\n\
-         static void krait_hdr_drop(void* data) {\n\
+         static void saanru_hdr_drop(void* data) {\n\
          \x20   if (!data) return;\n\
-         \x20   krait_hdr* h = ((krait_hdr*)data) - 1;\n\
-         \x20   if (KRAIT_RC_DEC(h)) krait_free(h);\n\
+         \x20   saanru_hdr* h = ((saanru_hdr*)data) - 1;\n\
+         \x20   if (SAANRU_RC_DEC(h)) saanru_free(h);\n\
          }\n\
-         typedef struct { char* ptr; } krait_cstring;\n\
-         static int krait_str_cmp(krait_str a, krait_str b) {\n\
+         typedef struct { char* ptr; } saanru_cstring;\n\
+         static int saanru_str_cmp(saanru_str a, saanru_str b) {\n\
          \x20   int64_t n = a.len < b.len ? a.len : b.len;\n\
-         \x20   int c = krait_cmp(a.ptr, b.ptr, (size_t)n);\n\
+         \x20   int c = saanru_cmp(a.ptr, b.ptr, (size_t)n);\n\
          \x20   if (c != 0) return c;\n\
          \x20   return (a.len > b.len) - (a.len < b.len);\n\
          }\n\
-         static krait_cstring krait_cstring_from(const char* p, int64_t n) {\n\
-         \x20   char* b = (char*)krait_hdr_alloc(n + 1);\n\
-         \x20   krait_copy(b, p, (size_t)n);\n\
+         static saanru_cstring saanru_cstring_from(const char* p, int64_t n) {\n\
+         \x20   char* b = (char*)saanru_hdr_alloc(n + 1);\n\
+         \x20   saanru_copy(b, p, (size_t)n);\n\
          \x20   b[n] = 0;\n\
-         \x20   krait_cstring s = { b };\n\
+         \x20   saanru_cstring s = { b };\n\
          \x20   return s;\n\
          }\n\
-         static inline krait_cstring krait_cstring_of(krait_str s) { return krait_cstring_from(s.ptr, s.len); }\n\
+         static inline saanru_cstring saanru_cstring_of(saanru_str s) { return saanru_cstring_from(s.ptr, s.len); }\n\
 ",
     );
     if threads {
@@ -1280,122 +1280,122 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
     s.push_str(TEST_RESULT);
     s.push_str(REPORT);
     if loops {
-        if tasks { s.push_str("#define KRAIT_LOOP_POOL kr_pool_inside\n"); }
+        if tasks { s.push_str("#define SAANRU_LOOP_POOL saanru_cpu_pool_inside\n"); }
         s.push_str(LOOPS);
     }
-    s.push_str(if loops { "#define KRAIT_LEAVE_LOOP(kind, fn, msg, line) if (krait_loop_part) krait_loop_leave(kind, fn, msg, line)\n" } else { "#define KRAIT_LEAVE_LOOP(kind, fn, msg, line) ((void)0)\n" });
+    s.push_str(if loops { "#define SAANRU_LEAVE_LOOP(kind, fn, msg, line) if (saanru_loop_part) saanru_loop_leave(kind, fn, msg, line)\n" } else { "#define SAANRU_LEAVE_LOOP(kind, fn, msg, line) ((void)0)\n" });
     s.push_str(
         "/* Comes back unless the error ends only a task. */\n\
-         static void (*krait_fail_in_task)(const char* kind, const char* fn, const char* msg, int line);\n\
-         __attribute__((noreturn)) static void krait_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
-         \x20   KRAIT_LEAVE_LOOP(kind, fn, msg, line);\n\
-         #ifdef KRAIT_LIBRARY\n\
-         \x20   if (krait_catch) {\n\
-         \x20       snprintf(krait_error_text, sizeof krait_error_text, \"%s in `%s`: %s (%s:%d)\", kind, fn, msg, krait_files[KRAIT_SITE(line).file], KRAIT_SITE(line).line);\n\
-         \x20       krait_failed = 1;\n\
-         \x20       KRAIT_SETTLE();\n\
-         \x20       _longjmp(*krait_catch, 1);\n\
+         static void (*saanru_fail_in_task)(const char* kind, const char* fn, const char* msg, int line);\n\
+         __attribute__((noreturn)) static void saanru_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
+         \x20   SAANRU_LEAVE_LOOP(kind, fn, msg, line);\n\
+         #ifdef SAANRU_LIBRARY\n\
+         \x20   if (saanru_catch) {\n\
+         \x20       snprintf(saanru_error_text, sizeof saanru_error_text, \"%s in `%s`: %s (%s:%d)\", kind, fn, msg, saanru_files[SAANRU_SITE(line).file], SAANRU_SITE(line).line);\n\
+         \x20       saanru_failed = 1;\n\
+         \x20       SAANRU_SETTLE();\n\
+         \x20       _longjmp(*saanru_catch, 1);\n\
          \x20   }\n\
          #endif\n\
-         \x20   if (krait_fail_in_task) krait_fail_in_task(kind, fn, msg, line);\n\
-         \x20   KRAIT_IN_ORDER();\n\
-         \x20   krait_report(kind, fn, msg, line);\n\
-         \x20   KRAIT_EXIT(KRAIT_ERROR_EXIT);\n\
-         \x20   exit(KRAIT_ERROR_EXIT);\n\
+         \x20   if (saanru_fail_in_task) saanru_fail_in_task(kind, fn, msg, line);\n\
+         \x20   SAANRU_IN_ORDER();\n\
+         \x20   saanru_report(kind, fn, msg, line);\n\
+         \x20   SAANRU_EXIT(SAANRU_ERROR_EXIT);\n\
+         \x20   exit(SAANRU_ERROR_EXIT);\n\
          }\n\
          /* The same with a text from `malloc`, which nobody else gives back. */\n\
-         static void krait_text_free(char** text) { free(*text); *text = NULL; }\n\
-         __attribute__((noreturn)) static void krait_fail_with(const char* kind, const char* fn, char* made, int line) {\n\
-         #ifdef KRAIT_LIBRARY\n\
+         static void saanru_text_free(char** text) { free(*text); *text = NULL; }\n\
+         __attribute__((noreturn)) static void saanru_fail_with(const char* kind, const char* fn, char* made, int line) {\n\
+         #ifdef SAANRU_LIBRARY\n\
          \x20   /* A jump leaves this. */\n\
-         \x20   char text[sizeof krait_error_text];\n\
+         \x20   char text[sizeof saanru_error_text];\n\
          \x20   snprintf(text, sizeof text, \"%s\", made);\n\
          \x20   free(made);\n\
          #else\n\
-         \x20   char* text KRAIT_OWNER(krait_text_free) = made;\n\
+         \x20   char* text SAANRU_OWNER(saanru_text_free) = made;\n\
          #endif\n\
-         \x20   krait_fail(kind, fn, text, line);\n\
+         \x20   saanru_fail(kind, fn, text, line);\n\
          }\n\
-         /* A message for `krait_fail_with` with all of a text of the program in it, which ends before its\n\
+         /* A message for `saanru_fail_with` with all of a text of the program in it, which ends before its\n\
          \x20  first NUL, like all that C prints. */\n\
-         static char* krait_message(const char* before, krait_str s, const char* after) {\n\
+         static char* saanru_message(const char* before, saanru_str s, const char* after) {\n\
          \x20   const char* nul = s.len ? (const char*)memchr(s.ptr, 0, (size_t)s.len) : NULL;\n\
          \x20   size_t from = strlen(before), n = nul ? (size_t)(nul - s.ptr) : (size_t)s.len, rest = strlen(after) + 1;\n\
          \x20   char* made = (char*)malloc(from + n + rest);\n\
-         \x20   if (!made) krait_no_memory();\n\
+         \x20   if (!made) saanru_no_memory();\n\
          \x20   memcpy(made, before, from);\n\
-         \x20   krait_copy(made + from, s.ptr, n);\n\
+         \x20   saanru_copy(made + from, s.ptr, n);\n\
          \x20   memcpy(made + from + n, after, rest);\n\
          \x20   return made;\n\
          }\n\
          /* What comes after some work, also if an error leaves that. */\n\
-         typedef struct { krait_unit (*run)(void*); void* env; } krait_last;\n\
-         #ifdef KRAIT_UNWINDS\n\
-         static void krait_task_undo(void (*run)(void*, void*), void* of, void* with);\n\
-         static void krait_last_run(void* run, void* env) { ((krait_unit (*)(void*))run)(env); }\n\
-         static void krait_last_undo(krait_last* last) { if (last->run) krait_task_undo(krait_last_run, (void*)last->run, last->env); }\n\
+         typedef struct { saanru_unit (*run)(void*); void* env; } saanru_last;\n\
+         #ifdef SAANRU_UNWINDS\n\
+         static void saanru_task_undo(void (*run)(void*, void*), void* of, void* with);\n\
+         static void saanru_last_run(void* run, void* env) { ((saanru_unit (*)(void*))run)(env); }\n\
+         static void saanru_last_undo(saanru_last* last) { if (last->run) saanru_task_undo(saanru_last_run, (void*)last->run, last->env); }\n\
          #endif\n\
-         static krait_unit krait_finally(krait_unit (*work)(void*), void* env, krait_unit (*cleanup)(void*), void* with) {\n\
-         \x20   krait_last last KRAIT_OWNER(krait_last_undo) = { cleanup, with };\n\
+         static saanru_unit saanru_finally(saanru_unit (*work)(void*), void* env, saanru_unit (*cleanup)(void*), void* with) {\n\
+         \x20   saanru_last last SAANRU_OWNER(saanru_last_undo) = { cleanup, with };\n\
          \x20   work(env);\n\
          \x20   last.run = NULL;\n\
          \x20   return cleanup(with);\n\
          }\n\
-         __attribute__((noreturn)) static void krait_no_memory(void) {\n\
-         #ifdef KRAIT_LIBRARY\n\
-         \x20   if (krait_catch) {\n\
-         \x20       snprintf(krait_error_text, sizeof krait_error_text, \"out of memory\");\n\
-         \x20       krait_failed = 1;\n\
-         \x20       KRAIT_SETTLE();\n\
-         \x20       _longjmp(*krait_catch, 1);\n\
+         __attribute__((noreturn)) static void saanru_no_memory(void) {\n\
+         #ifdef SAANRU_LIBRARY\n\
+         \x20   if (saanru_catch) {\n\
+         \x20       snprintf(saanru_error_text, sizeof saanru_error_text, \"out of memory\");\n\
+         \x20       saanru_failed = 1;\n\
+         \x20       SAANRU_SETTLE();\n\
+         \x20       _longjmp(*saanru_catch, 1);\n\
          \x20   }\n\
          #endif\n\
-         \x20   KRAIT_IN_ORDER();\n\
+         \x20   SAANRU_IN_ORDER();\n\
          \x20   fputs(\"runtime error: out of memory\\n\", stderr);\n\
-         \x20   KRAIT_EXIT(2);\n\
+         \x20   SAANRU_EXIT(2);\n\
          \x20   exit(2);\n\
          }\n\
-         __attribute__((noreturn)) static void krait_assert_fail(const char* fn, krait_str msg, int line) {\n\
-         \x20   krait_fail_with(\"contract\", fn, krait_message(\"assertion failed: \", msg, \"\"), line);\n\
+         __attribute__((noreturn)) static void saanru_assert_fail(const char* fn, saanru_str msg, int line) {\n\
+         \x20   saanru_fail_with(\"contract\", fn, saanru_message(\"assertion failed: \", msg, \"\"), line);\n\
          }\n\
          /* What a check does when it fails stays out of the function that has the check, which\n\
          \x20  is then small enough to be inlined. `form` prints the index and the length. */\n\
-         __attribute__((noreturn, noinline, cold)) static void krait_outside(const char* form, int64_t i, int64_t n, const char* fn, int line) {\n\
+         __attribute__((noreturn, noinline, cold)) static void saanru_outside(const char* form, int64_t i, int64_t n, const char* fn, int line) {\n\
          \x20   char msg[128];\n\
          \x20   snprintf(msg, sizeof msg, form, (long long)i, (long long)n);\n\
-         \x20   krait_fail(\"bounds\", fn, msg, line);\n\
+         \x20   saanru_fail(\"bounds\", fn, msg, line);\n\
          }\n\
          /* In one comparison, as `n` is never negative. */\n\
-         static inline int krait_in(int64_t i, int64_t n) { return __builtin_expect((uint64_t)i < (uint64_t)n, 1); }\n\
-         static int64_t krait_room(int64_t n, const char* fn, int line) {\n\
-         \x20   if (n < 0) krait_outside(\"negative buffer length %lld\", n, 0, fn, line);\n\
-         \x20   if (n > INT64_C(4294967296)) krait_outside(\"buffer of %lld elements is too large\", n, 0, fn, line);\n\
+         static inline int saanru_in(int64_t i, int64_t n) { return __builtin_expect((uint64_t)i < (uint64_t)n, 1); }\n\
+         static int64_t saanru_room(int64_t n, const char* fn, int line) {\n\
+         \x20   if (n < 0) saanru_outside(\"negative buffer length %lld\", n, 0, fn, line);\n\
+         \x20   if (n > INT64_C(4294967296)) saanru_outside(\"buffer of %lld elements is too large\", n, 0, fn, line);\n\
          \x20   return n;\n\
          }\n\
-         __attribute__((noreturn, noinline, cold)) static void krait_bad_shift(int64_t n, const char* fn, int line) {\n\
+         __attribute__((noreturn, noinline, cold)) static void saanru_bad_shift(int64_t n, const char* fn, int line) {\n\
          \x20   char msg[80];\n\
          \x20   snprintf(msg, sizeof msg, \"shift amount %lld is outside 0..=63\", (long long)n);\n\
-         \x20   krait_fail(\"overflow\", fn, msg, line);\n\
+         \x20   saanru_fail(\"overflow\", fn, msg, line);\n\
          }\n\
-         static inline int64_t krait_shift(int64_t n, const char* fn, int line) {\n\
-         \x20   if (!krait_in(n, 64)) krait_bad_shift(n, fn, line);\n\
+         static inline int64_t saanru_shift(int64_t n, const char* fn, int line) {\n\
+         \x20   if (!saanru_in(n, 64)) saanru_bad_shift(n, fn, line);\n\
          \x20   return n;\n\
          }\n\n",
     );
     if opts.wasm {
-        s.push_str("/* A size for a function of C: one that its 32 bits cannot say is more than there is memory. */\nstatic inline void krait_c_size(int64_t n) { if (n < INT32_MIN || n > (int64_t)SIZE_MAX) krait_no_memory(); }\n");
+        s.push_str("/* A size for a function of C: one that its 32 bits cannot say is more than there is memory. */\nstatic inline void saanru_c_size(int64_t n) { if (n < INT32_MIN || n > (int64_t)SIZE_MAX) saanru_no_memory(); }\n");
         s.push_str(WEB_STACK);
     }
     s.push_str(STACK_GUARD);
     if opts.bounds_checks {
         s.push_str(
-            "static inline int64_t krait_idx(int64_t i, int64_t n, const char* fn, int line) {\n\
-             \x20   if (!krait_in(i, n)) krait_outside(\"index %lld out of bounds for array of length %lld\", i, n, fn, line);\n\
+            "static inline int64_t saanru_idx(int64_t i, int64_t n, const char* fn, int line) {\n\
+             \x20   if (!saanru_in(i, n)) saanru_outside(\"index %lld out of bounds for array of length %lld\", i, n, fn, line);\n\
              \x20   return i;\n\
              }\n",
         );
     } else {
-        s.push_str("static int64_t krait_idx(int64_t i, int64_t n, const char* fn, int line) { (void)n; (void)fn; (void)line; return i; }\n");
+        s.push_str("static int64_t saanru_idx(int64_t i, int64_t n, const char* fn, int line) { (void)n; (void)fn; (void)line; return i; }\n");
     }
     s.push_str(UNSIGNED);
     s.push_str(if opts.bounds_checks { UNSIGNED_INDEX } else { UNSIGNED_INDEX_FAST });
@@ -1410,25 +1410,25 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
     }
     if opts.parallel {
         s.push_str(
-            "#define KRAIT_MAX_THREADS 64\n\
-             static int64_t krait_threads(bool sure) {\n\
+            "#define SAANRU_MAX_THREADS 64\n\
+             static int64_t saanru_threads(bool sure) {\n\
              \x20   static _Thread_local int64_t cached = 0;\n\
              \x20   (void)sure;\n\
-             \x20   if (KRAIT_ALONE(sure)) return 1;\n\
+             \x20   if (SAANRU_ALONE(sure)) return 1;\n\
              \x20   if (cached > 0) return cached;\n\
              \x20   int64_t n = 1;\n\
-             \x20   const char* e = getenv(\"KRAIT_THREADS\");\n\
+             \x20   const char* e = getenv(\"SAANRU_THREADS\");\n\
              \x20   if (e && *e) { long v = strtol(e, NULL, 10); if (v > 0) n = v; }\n\
              \x20   else { long c = sysconf(_SC_NPROCESSORS_ONLN); if (c > 0) n = c; }\n\
-             \x20   if (n > KRAIT_MAX_THREADS) n = KRAIT_MAX_THREADS;\n\
+             \x20   if (n > SAANRU_MAX_THREADS) n = SAANRU_MAX_THREADS;\n\
              \x20   cached = n;\n\
              \x20   return n;\n\
              }\n\
-             static int64_t krait_thread_count(void) { return krait_threads(false); }\n\n",
+             static int64_t saanru_thread_count(void) { return saanru_threads(false); }\n\n",
         );
     }
     s.push_str(
-        "static int64_t krait_f2i(double x) {\n\
+        "static int64_t saanru_f2i(double x) {\n\
          \x20   if (x != x) return 0;\n\
          \x20   if (x >= 9223372036854775807.0) return INT64_MAX;\n\
          \x20   if (x <= -9223372036854775808.0) return INT64_MIN;\n\
@@ -1436,71 +1436,71 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
          }\n\n",
     );
     s.push_str(
-        r#"static inline int64_t krait_clamp(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : v > hi ? hi : v; }
-__attribute__((noreturn, noinline, cold)) static void krait_misfit(int64_t v, int64_t lo, int64_t hi, const char* fn, int line) {
+        r#"static inline int64_t saanru_clamp(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+__attribute__((noreturn, noinline, cold)) static void saanru_misfit(int64_t v, int64_t lo, int64_t hi, const char* fn, int line) {
     char msg[96];
     int bits = hi <= 255 ? 8 : hi <= 65535 ? 16 : hi <= 4294967295LL ? 32 : 64;
     snprintf(msg, sizeof msg, "integer overflow: %lld does not fit in `%c%d`", (long long)v, lo < 0 ? 'i' : 'u', bits);
-    krait_fail("overflow", fn, msg, line);
+    saanru_fail("overflow", fn, msg, line);
 }
-static inline int64_t krait_fit(int64_t v, int64_t lo, int64_t hi, const char* fn, int line) {
-    if (v < lo || v > hi) krait_misfit(v, lo, hi, fn, line);
+static inline int64_t saanru_fit(int64_t v, int64_t lo, int64_t hi, const char* fn, int line) {
+    if (v < lo || v > hi) saanru_misfit(v, lo, hi, fn, line);
     return v;
 }
-static inline int64_t krait_min_i(int64_t a, int64_t b) { return a < b ? a : b; }
-static inline int64_t krait_max_i(int64_t a, int64_t b) { return a > b ? a : b; }
-static inline double krait_min_d(double a, double b) { return a <= b ? a : b; }
-static inline double krait_max_d(double a, double b) { return a >= b ? a : b; }
-#ifdef KRAIT_SOLE
+static inline int64_t saanru_min_i(int64_t a, int64_t b) { return a < b ? a : b; }
+static inline int64_t saanru_max_i(int64_t a, int64_t b) { return a > b ? a : b; }
+static inline double saanru_min_d(double a, double b) { return a <= b ? a : b; }
+static inline double saanru_max_d(double a, double b) { return a >= b ? a : b; }
+#ifdef SAANRU_SOLE
 /* The C library takes 4 KB for a file, which means many calls of the system, and 64 KB for some
    devices. A person sees each line at once. */
-static void krait_out_start(void) {
+static void saanru_out_start(void) {
     static char room[16384];
     if (!isatty(1)) setvbuf(stdout, room, _IOFBF, sizeof room);
 }
 #endif
 /* What the program prints goes to the buffer of `stdout`, like what a C function prints. */
-static inline void krait_out(const char* p, size_t n) {
-#if defined(KRAIT_SOLE) && defined(__APPLE__)
+static inline void saanru_out(const char* p, size_t n) {
+#if defined(SAANRU_SOLE) && defined(__APPLE__)
     /* What `putc_unlocked` does. There is room only if `stdout` is not written by lines. */
     if (stdout->_w > 0 && (size_t)stdout->_w > n) {
-        KRAIT_COPY_TEXT((char*)stdout->_p, p, n);
+        SAANRU_COPY_TEXT((char*)stdout->_p, p, n);
         stdout->_p += n;
         stdout->_w -= (int)n;
         return;
     }
-#elif defined(KRAIT_SOLE) && defined(__GLIBC__)
+#elif defined(SAANRU_SOLE) && defined(__GLIBC__)
     /* The same. Here the end is before the place if it is written by lines. */
     if (stdout->_IO_write_end - stdout->_IO_write_ptr > (int64_t)n) {
-        KRAIT_COPY_TEXT(stdout->_IO_write_ptr, p, n);
+        SAANRU_COPY_TEXT(stdout->_IO_write_ptr, p, n);
         stdout->_IO_write_ptr += n;
         return;
     }
     if (n) fwrite_unlocked(p, 1, n, stdout);
     return;
-#elif defined(KRAIT_SOLE)
+#elif defined(SAANRU_SOLE)
     if (n) fwrite_unlocked(p, 1, n, stdout);
     return;
 #endif
-    krait_write(p, 1, n, stdout);
+    saanru_write(p, 1, n, stdout);
 }
-static inline void krait_put(krait_str s) { krait_out(s.ptr, (size_t)s.len); }
-static void krait_put_line(krait_str s) {
-#ifndef KRAIT_SOLE
+static inline void saanru_put(saanru_str s) { saanru_out(s.ptr, (size_t)s.len); }
+static void saanru_put_line(saanru_str s) {
+#ifndef SAANRU_SOLE
     /* In one go: it takes the lock of `stdout` once, and lines of threads do not mix. */
     char line[1024];
     if (s.len < (int64_t)sizeof line) {
-        krait_copy(line, s.ptr, (size_t)s.len);
+        saanru_copy(line, s.ptr, (size_t)s.len);
         line[s.len] = '\n';
-        krait_out(line, (size_t)s.len + 1);
+        saanru_out(line, (size_t)s.len + 1);
         return;
     }
 #endif
-    krait_put(s);
-    krait_out("\n", 1);
+    saanru_put(s);
+    saanru_out("\n", 1);
 }
 /* Writes `n` so that it ends before `end`, and gives its first digit. */
-static char* krait_digits(char* end, uint64_t n) {
+static char* saanru_digits(char* end, uint64_t n) {
     static const char pairs[] =
         "0001020304050607080910111213141516171819"
         "2021222324252627282930313233343536373839"
@@ -1513,18 +1513,18 @@ static char* krait_digits(char* end, uint64_t n) {
     return end;
 }
 /* The same for a number that may be below 0. */
-static char* krait_signed(char* end, int64_t n) {
-    char* p = krait_digits(end, n < 0 ? 0 - (uint64_t)n : (uint64_t)n);
+static char* saanru_signed(char* end, int64_t n) {
+    char* p = saanru_digits(end, n < 0 ? 0 - (uint64_t)n : (uint64_t)n);
     if (n < 0) *--p = '-';
     return p;
 }
-static void krait_put_i64(int64_t n) { char text[24], *end = text + sizeof text, *p = krait_signed(end, n); krait_out(p, (size_t)(end - p)); }
-static void krait_put_u64(uint64_t n) { char text[24], *end = text + sizeof text, *p = krait_digits(end, n); krait_out(p, (size_t)(end - p)); }
-static inline krait_str krait_bool_text(bool b) { return b ? (krait_str){ "true", 4 } : (krait_str){ "false", 5 }; }
-static inline void krait_put_bool(bool b) { krait_put(krait_bool_text(b)); }
+static void saanru_put_i64(int64_t n) { char text[24], *end = text + sizeof text, *p = saanru_signed(end, n); saanru_out(p, (size_t)(end - p)); }
+static void saanru_put_u64(uint64_t n) { char text[24], *end = text + sizeof text, *p = saanru_digits(end, n); saanru_out(p, (size_t)(end - p)); }
+static inline saanru_str saanru_bool_text(bool b) { return b ? (saanru_str){ "true", 4 } : (saanru_str){ "false", 5 }; }
+static inline void saanru_put_bool(bool b) { saanru_put(saanru_bool_text(b)); }
 /* `x` with that many decimals, and the length of the text. The host of a library may have
    set a locale with another decimal point. */
-static int krait_f64_text(char* out, size_t room, double x, int decimals) {
+static int saanru_f64_text(char* out, size_t room, double x, int decimals) {
     if (!isfinite(x)) return snprintf(out, room, "%s", x != x ? "nan" : x < 0 ? "-inf" : "inf");
     int n = snprintf(out, room, "%.*f", decimals, x), at = out[0] == '-';
     while (out[at] >= '0' && out[at] <= '9') at++;
@@ -1536,27 +1536,27 @@ static int krait_f64_text(char* out, size_t room, double x, int decimals) {
     }
     return n;
 }
-static void krait_put_f64(double x) {
+static void saanru_put_f64(double x) {
     char text[512];
-    krait_out(text, (size_t)krait_f64_text(text, sizeof text, x, 6));
+    saanru_out(text, (size_t)saanru_f64_text(text, sizeof text, x, 6));
 }
 /* `hash`: the interpreter has the same steps. */
-static inline uint64_t krait_mix(uint64_t h, uint64_t word) {
+static inline uint64_t saanru_mix(uint64_t h, uint64_t word) {
     unsigned __int128 p = (unsigned __int128)(h ^ word) * UINT64_C(0x9E3779B97F4A7C15);
     return (uint64_t)p ^ (uint64_t)(p >> 64);
 }
-static uint64_t krait_hash_text(uint64_t h, krait_str s) {
+static uint64_t saanru_hash_text(uint64_t h, saanru_str s) {
     int64_t i = 0;
     for (; i + 8 <= s.len; i += 8) {
         uint64_t word;
         memcpy(&word, s.ptr + i, 8);
-        h = krait_mix(h, word);
+        h = saanru_mix(h, word);
     }
     uint64_t last = 0;
     for (int64_t j = s.len; j-- > i;) last = last << 8 | (unsigned char)s.ptr[j];
-    return krait_mix(h, last | (uint64_t)(s.len & 255) << 56);
+    return saanru_mix(h, last | (uint64_t)(s.len & 255) << 56);
 }
-static inline bool krait_str_eq(krait_str a, krait_str b) {
+static inline bool saanru_str_eq(saanru_str a, saanru_str b) {
     if (a.len != b.len) return false;
     size_t n = (size_t)a.len;
     if (n > 16) return memcmp(a.ptr, b.ptr, n) == 0;
@@ -1580,91 +1580,91 @@ static inline bool krait_str_eq(krait_str a, krait_str b) {
     );
     s.push_str(
         r#"/* No more than two words, so that functions take and give it in registers. */
-typedef struct { char* ptr; int64_t len; } krait_string;
-static krait_string krait_string_new(void) { krait_string s = { NULL, 0 }; return s; }
+typedef struct { char* ptr; int64_t len; } saanru_string;
+static saanru_string saanru_string_new(void) { saanru_string s = { NULL, 0 }; return s; }
 /* What a block has room for that has room for `n` bytes. */
-static inline int64_t krait_string_cap(int64_t n) { return ((n > 0 ? n : 1) + 7) / 16 * 16 + 8; }
+static inline int64_t saanru_string_cap(int64_t n) { return ((n > 0 ? n : 1) + 7) / 16 * 16 + 8; }
 /* A new block for a text, with room for `cap` bytes. Above the count of its owners it has its size
    in steps of 16 bytes, or 0 if that is not known, as for 32 GB: then it counts as full. */
-static inline char* krait_string_block(void* block, int64_t cap) {
-    krait_hdr* h = (krait_hdr*)block;
+static inline char* saanru_string_block(void* block, int64_t cap) {
+    saanru_hdr* h = (saanru_hdr*)block;
     int64_t steps = (cap + (int64_t)sizeof *h) / 16;
-    if (!h) krait_no_memory();
+    if (!h) saanru_no_memory();
     h->rc = (steps >> 31 ? 0 : steps << 32) + 1;
     return (char*)(h + 1);
 }
 /* What the block of a text has room for, or less if it is not known, or not that of one owner. */
-static inline int64_t krait_string_own(const char* ptr) {
+static inline int64_t saanru_string_own(const char* ptr) {
     if (!ptr) return 0;
-    int64_t rc = KRAIT_RC_READ((const krait_hdr*)(const void*)ptr - 1);
-    return (int32_t)rc > 1 ? 0 : (rc >> 28) - (int64_t)sizeof(krait_hdr);
+    int64_t rc = SAANRU_RC_READ((const saanru_hdr*)(const void*)ptr - 1);
+    return (int32_t)rc > 1 ? 0 : (rc >> 28) - (int64_t)sizeof(saanru_hdr);
 }
-static inline krait_string krait_string_alloc(int64_t n) {
-    int64_t cap = krait_string_cap(n);
-    return (krait_string){ krait_string_block(krait_malloc(krait_block_size(cap)), cap), 0 };
+static inline saanru_string saanru_string_alloc(int64_t n) {
+    int64_t cap = saanru_string_cap(n);
+    return (saanru_string){ saanru_string_block(saanru_malloc(saanru_block_size(cap)), cap), 0 };
 }
-static krait_string krait_string_clone(krait_string s) { krait_hdr_clone(s.ptr); return s; }
-static void krait_string_drop(krait_string s) {
+static saanru_string saanru_string_clone(saanru_string s) { saanru_hdr_clone(s.ptr); return s; }
+static void saanru_string_drop(saanru_string s) {
     if (!s.ptr) return;
-    krait_hdr* h = (krait_hdr*)(void*)s.ptr - 1;
-    if ((int32_t)KRAIT_RC_LESS(h) <= 0) krait_free(h);
+    saanru_hdr* h = (saanru_hdr*)(void*)s.ptr - 1;
+    if ((int32_t)SAANRU_RC_LESS(h) <= 0) saanru_free(h);
 }
-static krait_string krait_string_from(const char* p, int64_t n) {
-    krait_string s = krait_string_alloc(n);
-    krait_copy_short(s.ptr, p, (size_t)n);
+static saanru_string saanru_string_from(const char* p, int64_t n) {
+    saanru_string s = saanru_string_alloc(n);
+    saanru_copy_short(s.ptr, p, (size_t)n);
     s.len = n;
     return s;
 }
 /* A text of `len` bytes in a block with room for `cap`, which is its own. */
-static char* krait_string_moved(char* ptr, int64_t len, int64_t cap) {
-    krait_hdr* h = ptr ? (krait_hdr*)(void*)ptr - 1 : NULL;
-    size_t size = krait_block_size(cap = krait_string_cap(cap));
+static char* saanru_string_moved(char* ptr, int64_t len, int64_t cap) {
+    saanru_hdr* h = ptr ? (saanru_hdr*)(void*)ptr - 1 : NULL;
+    size_t size = saanru_block_size(cap = saanru_string_cap(cap));
     /* A large block can grow without a copy, and without room for both. */
-    if (h && !KRAIT_RC_SHARED(h)) return krait_string_block(krait_grown(h, sizeof *h + (size_t)len, size), cap);
-    char* to = krait_string_block(krait_malloc(size), cap);
-    krait_copy(to, ptr, (size_t)len);
-    krait_string_drop((krait_string){ ptr, len });
+    if (h && !SAANRU_RC_SHARED(h)) return saanru_string_block(saanru_grown(h, sizeof *h + (size_t)len, size), cap);
+    char* to = saanru_string_block(saanru_malloc(size), cap);
+    saanru_copy(to, ptr, (size_t)len);
+    saanru_string_drop((saanru_string){ ptr, len });
     return to;
 }
 /* The same with room for `n` more bytes, and for some that may follow. */
-__attribute__((noinline)) static char* krait_string_room(char* ptr, int64_t len, int64_t n) {
+__attribute__((noinline)) static char* saanru_string_room(char* ptr, int64_t len, int64_t n) {
     int64_t cap = 24;
     while (cap < len + n) cap *= 2;
-    return krait_string_moved(ptr, len, cap);
+    return saanru_string_moved(ptr, len, cap);
 }
 /* What is at `p` is not in `s`, unless somebody else has `s` as well. */
-__attribute__((always_inline)) static inline void krait_string_add(krait_string* s, const char* p, int64_t n) {
+__attribute__((always_inline)) static inline void saanru_string_add(saanru_string* s, const char* p, int64_t n) {
     if (n == 0) return;
     char* to = s->ptr;
     int64_t len = s->len;
-    if (__builtin_expect(len + n > krait_string_own(to), 0)) s->ptr = to = krait_string_room(to, len, n);
+    if (__builtin_expect(len + n > saanru_string_own(to), 0)) s->ptr = to = saanru_string_room(to, len, n);
     s->len = len + n;
-    KRAIT_COPY_TEXT(to + len, p, (size_t)n);
+    SAANRU_COPY_TEXT(to + len, p, (size_t)n);
 }
-static inline krait_string krait_string_push(krait_string s, const char* p, int64_t n) { krait_string_add(&s, p, n); return s; }
+static inline saanru_string saanru_string_push(saanru_string s, const char* p, int64_t n) { saanru_string_add(&s, p, n); return s; }
 /* What is generated hands a text over in one piece: an operand that is written twice would run twice, as `words[next()]`. */
-static inline krait_str krait_string_lent(krait_string s) { return (krait_str){ s.ptr, s.len }; }
-static inline krait_string krait_string_of(krait_str s) { return krait_string_from(s.ptr, s.len); }
-static inline krait_string krait_string_with(krait_string s, krait_str more) { krait_string_add(&s, more.ptr, more.len); return s; }
-__attribute__((always_inline)) static inline void krait_string_grow(krait_string* s, krait_str more) { krait_string_add(s, more.ptr, more.len); }
-static krait_string krait_string_concat(krait_string a, krait_string b) {
-    a = krait_string_push(a, b.ptr, b.len);
-    krait_string_drop(b);
+static inline saanru_str saanru_string_lent(saanru_string s) { return (saanru_str){ s.ptr, s.len }; }
+static inline saanru_string saanru_string_of(saanru_str s) { return saanru_string_from(s.ptr, s.len); }
+static inline saanru_string saanru_string_with(saanru_string s, saanru_str more) { saanru_string_add(&s, more.ptr, more.len); return s; }
+__attribute__((always_inline)) static inline void saanru_string_grow(saanru_string* s, saanru_str more) { saanru_string_add(s, more.ptr, more.len); }
+static saanru_string saanru_string_concat(saanru_string a, saanru_string b) {
+    a = saanru_string_push(a, b.ptr, b.len);
+    saanru_string_drop(b);
     return a;
 }
 /* The `n` texts, one after the other. */
-static krait_string krait_join(int64_t n, const krait_str* parts) {
+static saanru_string saanru_join(int64_t n, const saanru_str* parts) {
     int64_t len = 0;
     for (int64_t i = 0; i < n; i++) len += parts[i].len;
-    krait_string s = krait_string_alloc(len);
+    saanru_string s = saanru_string_alloc(len);
     for (int64_t i = 0; i < n; i++) {
-        KRAIT_COPY_TEXT(s.ptr + s.len, parts[i].ptr, (size_t)parts[i].len);
+        SAANRU_COPY_TEXT(s.ptr + s.len, parts[i].ptr, (size_t)parts[i].len);
         s.len += parts[i].len;
     }
     return s;
 }
 /* How many bytes the first `most` characters of `s` take. */
-static int64_t krait_chars(krait_str s, int64_t most) {
+static int64_t saanru_chars(saanru_str s, int64_t most) {
     int64_t at = 0;
     for (; at < s.len; at++) {
         if ((s.ptr[at] & 0xC0) != 0x80 && most-- == 0) break;
@@ -1673,34 +1673,34 @@ static int64_t krait_chars(krait_str s, int64_t most) {
 }
 /* What stands behind the `:` of a value: see src/text.rs. `side` is one of `<^>`, `0` for zeros
    behind the sign, or `=` where nothing is said. */
-typedef struct { krait_str fill; char side; int64_t width, most; } krait_layout;
-static krait_string krait_laid(krait_string to, krait_str s, krait_layout l) {
-    if (l.most >= 0) s.len = krait_chars(s, l.most);
+typedef struct { saanru_str fill; char side; int64_t width, most; } saanru_layout;
+static saanru_string saanru_laid(saanru_string to, saanru_str s, saanru_layout l) {
+    if (l.most >= 0) s.len = saanru_chars(s, l.most);
     int64_t room = l.width;
     for (int64_t i = 0; i < s.len && room > 0; i++) room -= (s.ptr[i] & 0xC0) != 0x80;
     int64_t before = l.side == '>' || l.side == '0' ? room : l.side == '^' ? room / 2 : 0;
     if (l.side == '0' && s.len > 0 && (*s.ptr == '-' || *s.ptr == '+')) {
-        to = krait_string_push(to, s.ptr++, 1);
+        to = saanru_string_push(to, s.ptr++, 1);
         s.len--;
     }
-    for (int64_t i = 0; i < before; i++) to = krait_string_push(to, l.fill.ptr, l.fill.len);
-    to = krait_string_push(to, s.ptr, s.len);
-    for (int64_t i = before; i < room; i++) to = krait_string_push(to, l.fill.ptr, l.fill.len);
+    for (int64_t i = 0; i < before; i++) to = saanru_string_push(to, l.fill.ptr, l.fill.len);
+    to = saanru_string_push(to, s.ptr, s.len);
+    for (int64_t i = before; i < room; i++) to = saanru_string_push(to, l.fill.ptr, l.fill.len);
     return to;
 }
 /* The same for a text that nobody else has. */
-static krait_string krait_laid_own(krait_string s, krait_layout l) {
-    krait_string to = krait_laid(krait_string_new(), (krait_str){ s.ptr, s.len }, l);
-    krait_string_drop(s);
+static saanru_string saanru_laid_own(saanru_string s, saanru_layout l) {
+    saanru_string to = saanru_laid(saanru_string_new(), (saanru_str){ s.ptr, s.len }, l);
+    saanru_string_drop(s);
     return to;
 }
-static krait_string krait_laid_f64(double x, int decimals, krait_layout l) {
+static saanru_string saanru_laid_f64(double x, int decimals, saanru_layout l) {
     char text[512];
-    int n = krait_f64_text(text, sizeof text, x, decimals);
-    return krait_laid(krait_string_new(), (krait_str){ text, n }, l);
+    int n = saanru_f64_text(text, sizeof text, x, decimals);
+    return saanru_laid(saanru_string_new(), (saanru_str){ text, n }, l);
 }
 /* The number at `*at`, up to 1000, or -1 if there is none that is allowed. */
-static int64_t krait_layout_number(const char* p, int64_t* at, int64_t n) {
+static int64_t saanru_layout_number(const char* p, int64_t* at, int64_t n) {
     int64_t from = *at, value = 0;
     for (; *at < n && p[*at] >= '0' && p[*at] <= '9'; ++*at) {
         value = value * 10 + (p[*at] - '0');
@@ -1708,44 +1708,44 @@ static int64_t krait_layout_number(const char* p, int64_t* at, int64_t n) {
     }
     return *at == from || (p[from] == '0' && *at - from > 1) ? -1 : value;
 }
-static int64_t krait_utf8_end(const uint8_t* p, int64_t n);
-static bool krait_layout_read(krait_layout* l, const char* p, int64_t n) {
-    *l = (krait_layout){ { " ", 1 }, '=', 0, -1 };
-    int64_t at = 0, first = krait_chars((krait_str){ p, n }, 1);
-#define KRAIT_SIDE(c) ((c) == '<' || (c) == '^' || (c) == '>')
-    if (first < n && KRAIT_SIDE(p[first]) && krait_utf8_end((const uint8_t*)p, first) == first) {
-        l->fill = (krait_str){ p, first };
+static int64_t saanru_utf8_end(const uint8_t* p, int64_t n);
+static bool saanru_layout_read(saanru_layout* l, const char* p, int64_t n) {
+    *l = (saanru_layout){ { " ", 1 }, '=', 0, -1 };
+    int64_t at = 0, first = saanru_chars((saanru_str){ p, n }, 1);
+#define SAANRU_SIDE(c) ((c) == '<' || (c) == '^' || (c) == '>')
+    if (first < n && SAANRU_SIDE(p[first]) && saanru_utf8_end((const uint8_t*)p, first) == first) {
+        l->fill = (saanru_str){ p, first };
         l->side = p[first];
         at = first + 1;
-    } else if (n > 0 && KRAIT_SIDE(*p)) {
+    } else if (n > 0 && SAANRU_SIDE(*p)) {
         l->side = p[at++];
     } else if (n > 1 && *p == '0') {
-        l->fill = (krait_str){ p, 1 };
+        l->fill = (saanru_str){ p, 1 };
         l->side = p[at++];
     }
-#undef KRAIT_SIDE
-    if (at < n && p[at] != '.' && (l->width = krait_layout_number(p, &at, n)) <= 0) return false;
+#undef SAANRU_SIDE
+    if (at < n && p[at] != '.' && (l->width = saanru_layout_number(p, &at, n)) <= 0) return false;
     if (at < n && p[at] == '.') {
         at++;
-        if ((l->most = krait_layout_number(p, &at, n)) < 0) return false;
+        if ((l->most = saanru_layout_number(p, &at, n)) < 0) return false;
     }
     return at == n && (l->side != '0' || l->width > 0);
 }
-/* What `krait_put` and the others print, at the end of the text `to`. */
-static void krait_out_to(krait_string* to, const char* p, size_t n) { *to = krait_string_push(*to, p, (int64_t)n); }
-static void krait_put_to(krait_string* to, krait_str s) { krait_out_to(to, s.ptr, (size_t)s.len); }
-static void krait_put_to_i64(krait_string* to, int64_t n) { char text[24], *end = text + sizeof text, *p = krait_signed(end, n); krait_out_to(to, p, (size_t)(end - p)); }
-static void krait_put_to_u64(krait_string* to, uint64_t n) { char text[24], *end = text + sizeof text, *p = krait_digits(end, n); krait_out_to(to, p, (size_t)(end - p)); }
-static void krait_put_to_f64(krait_string* to, double x) { char text[512]; krait_out_to(to, text, (size_t)krait_f64_text(text, sizeof text, x, 6)); }
-static void krait_put_to_bool(krait_string* to, bool b) { krait_put_to(to, krait_bool_text(b)); }
-static void krait_put_to_ptr(krait_string* to, void* p) { char text[32]; krait_out_to(to, text, (size_t)snprintf(text, sizeof text, "%p", p)); }
-static krait_string krait_clone_string(krait_string v) { return krait_string_clone(v); }
-static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = krait_string_new(); }
+/* What `saanru_put` and the others print, at the end of the text `to`. */
+static void saanru_out_to(saanru_string* to, const char* p, size_t n) { *to = saanru_string_push(*to, p, (int64_t)n); }
+static void saanru_put_to(saanru_string* to, saanru_str s) { saanru_out_to(to, s.ptr, (size_t)s.len); }
+static void saanru_put_to_i64(saanru_string* to, int64_t n) { char text[24], *end = text + sizeof text, *p = saanru_signed(end, n); saanru_out_to(to, p, (size_t)(end - p)); }
+static void saanru_put_to_u64(saanru_string* to, uint64_t n) { char text[24], *end = text + sizeof text, *p = saanru_digits(end, n); saanru_out_to(to, p, (size_t)(end - p)); }
+static void saanru_put_to_f64(saanru_string* to, double x) { char text[512]; saanru_out_to(to, text, (size_t)saanru_f64_text(text, sizeof text, x, 6)); }
+static void saanru_put_to_bool(saanru_string* to, bool b) { saanru_put_to(to, saanru_bool_text(b)); }
+static void saanru_put_to_ptr(saanru_string* to, void* p) { char text[32]; saanru_out_to(to, text, (size_t)snprintf(text, sizeof text, "%p", p)); }
+static saanru_string saanru_clone_string(saanru_string v) { return saanru_string_clone(v); }
+static void saanru_drop_string(saanru_string* v) { saanru_string_drop(*v); *v = saanru_string_new(); }
 "#,
     );
     s.push_str(
         "/* Where `n` is in `s` from byte `i` on, or -1. */\n\
-         static int64_t krait_string_find(krait_str s, krait_str n, int64_t i) {\n\
+         static int64_t saanru_string_find(saanru_str s, saanru_str n, int64_t i) {\n\
          \x20   if (i < 0) i = 0;\n\
          \x20   if (n.len == 0) return i <= s.len ? i : -1;\n\
          \x20   while (i <= s.len - n.len) {\n\
@@ -1757,56 +1757,56 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   }\n\
          \x20   return -1;\n\
          }\n\
-         static inline krait_str krait_text(const krait_string* s) {\n\
-         \x20   return (krait_str){ s->ptr, s->len };\n\
+         static inline saanru_str saanru_text(const saanru_string* s) {\n\
+         \x20   return (saanru_str){ s->ptr, s->len };\n\
          }\n\
-         static inline int64_t krait_str_read(krait_str s, int64_t i) { return (unsigned char)s.ptr[i]; }\n\
-         static inline int64_t krait_str_byte(krait_str s, int64_t i, const char* fn, int line) {\n\
-         \x20   if (!krait_in(i, s.len)) krait_outside(\"byte %lld out of range for string of length %lld\", i, s.len, fn, line);\n\
-         \x20   return krait_str_read(s, i);\n\
+         static inline int64_t saanru_str_read(saanru_str s, int64_t i) { return (unsigned char)s.ptr[i]; }\n\
+         static inline int64_t saanru_str_byte(saanru_str s, int64_t i, const char* fn, int line) {\n\
+         \x20   if (!saanru_in(i, s.len)) saanru_outside(\"byte %lld out of range for string of length %lld\", i, s.len, fn, line);\n\
+         \x20   return saanru_str_read(s, i);\n\
          }\n\
-         __attribute__((noreturn, noinline, cold)) static void krait_no_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
+         __attribute__((noreturn, noinline, cold)) static void saanru_no_slice(saanru_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
          \x20   char msg[160];\n\
          \x20   if (a < 0 || b > s.len || a > b) snprintf(msg, sizeof msg, \"slice %lld..%lld out of range for string of length %lld\", (long long)a, (long long)b, (long long)s.len);\n\
          \x20   else snprintf(msg, sizeof msg, \"slice %lld..%lld splits a UTF-8 character\", (long long)a, (long long)b);\n\
-         \x20   krait_fail(\"bounds\", fn, msg, line);\n\
+         \x20   saanru_fail(\"bounds\", fn, msg, line);\n\
          }\n\
          /* Whether byte `i` looks like one inside a character. */\n\
-         static inline bool krait_continues(krait_str s, int64_t i) { return i < s.len && (s.ptr[i] & 0xC0) == 0x80; }\n\
+         static inline bool saanru_continues(saanru_str s, int64_t i) { return i < s.len && (s.ptr[i] & 0xC0) == 0x80; }\n\
          /* Whether it is inside one: a text that is no UTF-8 has bytes that only look like it. */\n\
-         __attribute__((noinline, cold)) static bool krait_inside(krait_str s, int64_t i) {\n\
+         __attribute__((noinline, cold)) static bool saanru_inside(saanru_str s, int64_t i) {\n\
          \x20   int64_t a = i;\n\
-         \x20   while (a > 0 && a > i - 3 && krait_continues(s, a)) a--;\n\
-         \x20   return krait_utf8_end((const uint8_t*)s.ptr + a, krait_min_i(s.len - a, 4)) > i - a;\n\
+         \x20   while (a > 0 && a > i - 3 && saanru_continues(s, a)) a--;\n\
+         \x20   return saanru_utf8_end((const uint8_t*)s.ptr + a, saanru_min_i(s.len - a, 4)) > i - a;\n\
          }\n\
-         static inline bool krait_splits(krait_str s, int64_t i) { return krait_continues(s, i) && krait_inside(s, i); }\n\
+         static inline bool saanru_splits(saanru_str s, int64_t i) { return saanru_continues(s, i) && saanru_inside(s, i); }\n\
          /* A part, which may begin and end inside a character. */\n\
-         static inline krait_str krait_str_raw_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
-         \x20   if (__builtin_expect(a < 0 || b > s.len || a > b, 0)) krait_no_slice(s, a, b, fn, line);\n\
-         \x20   return (krait_str){ a ? s.ptr + a : s.ptr, b - a };\n\
+         static inline saanru_str saanru_str_raw_slice(saanru_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   if (__builtin_expect(a < 0 || b > s.len || a > b, 0)) saanru_no_slice(s, a, b, fn, line);\n\
+         \x20   return (saanru_str){ a ? s.ptr + a : s.ptr, b - a };\n\
          }\n\
          /* The same if it does not. */\n\
-         static inline krait_str krait_str_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
-         \x20   krait_str part = krait_str_raw_slice(s, a, b, fn, line);\n\
-         \x20   if (__builtin_expect(krait_splits(s, a) || krait_splits(s, b), 0)) krait_no_slice(s, a, b, fn, line);\n\
+         static inline saanru_str saanru_str_slice(saanru_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   saanru_str part = saanru_str_raw_slice(s, a, b, fn, line);\n\
+         \x20   if (__builtin_expect(saanru_splits(s, a) || saanru_splits(s, b), 0)) saanru_no_slice(s, a, b, fn, line);\n\
          \x20   return part;\n\
          }\n\
-         static krait_string krait_string_raw_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
-         \x20   s = krait_str_raw_slice(s, a, b, fn, line);\n\
-         \x20   return krait_string_from(s.ptr, s.len);\n\
+         static saanru_string saanru_string_raw_slice(saanru_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   s = saanru_str_raw_slice(s, a, b, fn, line);\n\
+         \x20   return saanru_string_from(s.ptr, s.len);\n\
          }\n\
-         static krait_string krait_string_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
-         \x20   s = krait_str_slice(s, a, b, fn, line);\n\
-         \x20   return krait_string_from(s.ptr, s.len);\n\
+         static saanru_string saanru_string_slice(saanru_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   s = saanru_str_slice(s, a, b, fn, line);\n\
+         \x20   return saanru_string_from(s.ptr, s.len);\n\
          }\n\
-         static uint8_t* krait_bytes_of(krait_str s) {\n\
+         static uint8_t* saanru_bytes_of(saanru_str s) {\n\
          \x20   if (s.len == 0) return NULL;\n\
-         \x20   uint8_t* p = (uint8_t*)krait_hdr_alloc(s.len);\n\
+         \x20   uint8_t* p = (uint8_t*)saanru_hdr_alloc(s.len);\n\
          \x20   memcpy(p, s.ptr, (size_t)s.len);\n\
          \x20   return p;\n\
          }\n\
          /* How many of these bytes are UTF-8 before the first that are not. */\n\
-         static int64_t krait_utf8_end(const uint8_t* p, int64_t n) {\n\
+         static int64_t saanru_utf8_end(const uint8_t* p, int64_t n) {\n\
          \x20   const uint64_t high = UINT64_C(0x8080808080808080);\n\
          \x20   int64_t i = 0;\n\
          \x20   while (i < n) {\n\
@@ -1830,12 +1830,12 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   return n;\n\
          }\n\
          /* The text that the first `n` bytes are, or an empty one if they are none. */\n\
-         static krait_string krait_text_of(const uint8_t* p, int64_t len, int64_t n, const char* fn, int line) {\n\
-         \x20   if (n < 0 || n > len) krait_outside(\"length %lld out of range for buffer of length %lld\", n, len, fn, line);\n\
-         \x20   return krait_utf8_end(p, n) == n ? krait_string_from((const char*)p, n) : krait_string_new();\n\
+         static saanru_string saanru_text_of(const uint8_t* p, int64_t len, int64_t n, const char* fn, int line) {\n\
+         \x20   if (n < 0 || n > len) saanru_outside(\"length %lld out of range for buffer of length %lld\", n, len, fn, line);\n\
+         \x20   return saanru_utf8_end(p, n) == n ? saanru_string_from((const char*)p, n) : saanru_string_new();\n\
          }\n\
-         static krait_string krait_string_map(krait_str s, int upper) {\n\
-         \x20   krait_string out = krait_string_from(s.ptr, s.len);\n\
+         static saanru_string saanru_string_map(saanru_str s, int upper) {\n\
+         \x20   saanru_string out = saanru_string_from(s.ptr, s.len);\n\
          \x20   for (int64_t i = 0; i < out.len; i++) {\n\
          \x20       char c = out.ptr[i];\n\
          \x20       if (upper && c >= 'a' && c <= 'z') out.ptr[i] = (char)(c - 32);\n\
@@ -1843,39 +1843,39 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   }\n\
          \x20   return out;\n\
          }\n\
-         static int krait_ws(char c) { return c == ' ' || c == '\\t' || c == '\\n' || c == '\\r' || c == '\\f'; }\n\
-         static krait_str krait_str_trim(krait_str s) {\n\
+         static int saanru_ws(char c) { return c == ' ' || c == '\\t' || c == '\\n' || c == '\\r' || c == '\\f'; }\n\
+         static saanru_str saanru_str_trim(saanru_str s) {\n\
          \x20   int64_t a = 0, b = s.len;\n\
-         \x20   while (a < b && krait_ws(s.ptr[a])) a++;\n\
-         \x20   while (b > a && krait_ws(s.ptr[b - 1])) b--;\n\
-         \x20   return (krait_str){ a ? s.ptr + a : s.ptr, b - a };\n\
+         \x20   while (a < b && saanru_ws(s.ptr[a])) a++;\n\
+         \x20   while (b > a && saanru_ws(s.ptr[b - 1])) b--;\n\
+         \x20   return (saanru_str){ a ? s.ptr + a : s.ptr, b - a };\n\
          }\n\
-         static krait_string krait_string_trim(krait_str s) { s = krait_str_trim(s); return krait_string_from(s.ptr, s.len); }\n\
+         static saanru_string saanru_string_trim(saanru_str s) { s = saanru_str_trim(s); return saanru_string_from(s.ptr, s.len); }\n\
          /* How much of a text an error has room for. */\n\
-         static int krait_shown(krait_str s) {\n\
+         static int saanru_shown(saanru_str s) {\n\
          \x20   int n = (int)(s.len > 200 ? 200 : s.len);\n\
-         \x20   while (n > 0 && krait_splits(s, n)) n--;\n\
+         \x20   while (n > 0 && saanru_splits(s, n)) n--;\n\
          \x20   return n;\n\
          }\n\
-         __attribute__((noreturn)) static void krait_no_number(krait_str s, const char* what, const char* fn, int line) {\n\
+         __attribute__((noreturn)) static void saanru_no_number(saanru_str s, const char* what, const char* fn, int line) {\n\
          \x20   char msg[256];\n\
-         \x20   snprintf(msg, sizeof msg, \"cannot parse `%.*s` as %s\", krait_shown(s), s.ptr, what);\n\
-         \x20   krait_fail(\"type\", fn, msg, line);\n\
+         \x20   snprintf(msg, sizeof msg, \"cannot parse `%.*s` as %s\", saanru_shown(s), s.ptr, what);\n\
+         \x20   saanru_fail(\"type\", fn, msg, line);\n\
          }\n\
-         __attribute__((noreturn)) static void krait_no_key(krait_str key, const char* fn, int line) {\n\
+         __attribute__((noreturn)) static void saanru_no_key(saanru_str key, const char* fn, int line) {\n\
          \x20   char msg[256];\n\
-         \x20   snprintf(msg, sizeof msg, \"there is no key `%.*s`\", krait_shown(key), key.ptr);\n\
-         \x20   krait_fail(\"bounds\", fn, msg, line);\n\
+         \x20   snprintf(msg, sizeof msg, \"there is no key `%.*s`\", saanru_shown(key), key.ptr);\n\
+         \x20   saanru_fail(\"bounds\", fn, msg, line);\n\
          }\n\
-         __attribute__((noreturn)) static void krait_no_number_key(const char* form, uint64_t key, const char* fn, int line) {\n\
+         __attribute__((noreturn)) static void saanru_no_number_key(const char* form, uint64_t key, const char* fn, int line) {\n\
          \x20   char text[32];\n\
          \x20   int n = snprintf(text, sizeof text, form, key);\n\
-         \x20   krait_no_key((krait_str){ text, n }, fn, line);\n\
+         \x20   saanru_no_key((saanru_str){ text, n }, fn, line);\n\
          }\n\
-         static int64_t krait_string_parse_int(krait_str s, const char* fn, int line) {\n\
+         static int64_t saanru_string_parse_int(saanru_str s, const char* fn, int line) {\n\
          \x20   int64_t a = 0, b = s.len;\n\
-         \x20   while (a < b && krait_ws(s.ptr[a])) a++;\n\
-         \x20   while (b > a && krait_ws(s.ptr[b - 1])) b--;\n\
+         \x20   while (a < b && saanru_ws(s.ptr[a])) a++;\n\
+         \x20   while (b > a && saanru_ws(s.ptr[b - 1])) b--;\n\
          \x20   int minus = a < b && s.ptr[a] == '-';\n\
          \x20   if (minus || (a < b && s.ptr[a] == '+')) a++;\n\
          \x20   int ok = a < b;\n\
@@ -1886,179 +1886,179 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20       if (ok) v = v * 10 - d;\n\
          \x20   }\n\
          \x20   if (!minus && v == INT64_MIN) ok = 0;\n\
-         \x20   if (!ok) krait_no_number(s, \"an integer\", fn, line);\n\
+         \x20   if (!ok) saanru_no_number(s, \"an integer\", fn, line);\n\
          \x20   return minus ? v : -v;\n\
          }\n\
          /* A number as text, in the 24 bytes of `room`. */\n\
-         static krait_str krait_digits_u64(uint64_t* room, uint64_t n) { char *end = (char*)(room + 3), *p = krait_digits(end, n); return (krait_str){ p, end - p }; }\n\
-         static krait_str krait_digits_i64(uint64_t* room, int64_t n) { char *end = (char*)(room + 3), *p = krait_signed(end, n); return (krait_str){ p, end - p }; }\n\
-         static krait_string krait_string_from_u64(uint64_t n) { krait_str s = krait_digits_u64((uint64_t[3]){ 0 }, n); return krait_string_from(s.ptr, s.len); }\n\
-         static krait_string krait_string_from_i64(int64_t n) { krait_str s = krait_digits_i64((uint64_t[3]){ 0 }, n); return krait_string_from(s.ptr, s.len); }\n\
-         static int krait_decimals(int64_t n, const char* fn, int line) {\n\
-         \x20   if (!krait_in(n, 101)) krait_outside(\"%lld decimals, but 0 to %lld are possible\", n, 100, fn, line);\n\
+         static saanru_str saanru_digits_u64(uint64_t* room, uint64_t n) { char *end = (char*)(room + 3), *p = saanru_digits(end, n); return (saanru_str){ p, end - p }; }\n\
+         static saanru_str saanru_digits_i64(uint64_t* room, int64_t n) { char *end = (char*)(room + 3), *p = saanru_signed(end, n); return (saanru_str){ p, end - p }; }\n\
+         static saanru_string saanru_string_from_u64(uint64_t n) { saanru_str s = saanru_digits_u64((uint64_t[3]){ 0 }, n); return saanru_string_from(s.ptr, s.len); }\n\
+         static saanru_string saanru_string_from_i64(int64_t n) { saanru_str s = saanru_digits_i64((uint64_t[3]){ 0 }, n); return saanru_string_from(s.ptr, s.len); }\n\
+         static int saanru_decimals(int64_t n, const char* fn, int line) {\n\
+         \x20   if (!saanru_in(n, 101)) saanru_outside(\"%lld decimals, but 0 to %lld are possible\", n, 100, fn, line);\n\
          \x20   return (int)n;\n\
          }\n\
-         static krait_string krait_string_from_f64(double x, int decimals) { char buf[512]; int k = krait_f64_text(buf, sizeof buf, x, decimals); return krait_string_from(buf, k); }\n\
-         #ifdef KRAIT_UNWINDS\n\
-         __attribute__((noreturn, noinline, cold)) static void krait_no_format(krait_string out, krait_string* args, int64_t n, const char* msg, const char* fn, int line) {\n\
-         \x20   krait_string_drop(out);\n\
-         \x20   for (int64_t i = 0; i < n; i++) krait_string_drop(args[i]);\n\
-         \x20   krait_fail(\"type\", fn, msg, line);\n\
+         static saanru_string saanru_string_from_f64(double x, int decimals) { char buf[512]; int k = saanru_f64_text(buf, sizeof buf, x, decimals); return saanru_string_from(buf, k); }\n\
+         #ifdef SAANRU_UNWINDS\n\
+         __attribute__((noreturn, noinline, cold)) static void saanru_no_format(saanru_string out, saanru_string* args, int64_t n, const char* msg, const char* fn, int line) {\n\
+         \x20   saanru_string_drop(out);\n\
+         \x20   for (int64_t i = 0; i < n; i++) saanru_string_drop(args[i]);\n\
+         \x20   saanru_fail(\"type\", fn, msg, line);\n\
          }\n\
          #else\n\
-         #define krait_no_format(out, args, n, msg, fn, line) krait_fail(\"type\", fn, msg, line)\n\
+         #define saanru_no_format(out, args, n, msg, fn, line) saanru_fail(\"type\", fn, msg, line)\n\
          #endif\n\
-         static krait_string krait_format(krait_str tmpl, krait_string* args, int64_t n, const char* fn, int line) {\n\
+         static saanru_string saanru_format(saanru_str tmpl, saanru_string* args, int64_t n, const char* fn, int line) {\n\
          \x20   int64_t room = tmpl.len, ai = 0, from = 0;\n\
          \x20   for (int64_t i = 0; i < n; i++) room += args[i].len;\n\
-         \x20   krait_string out = krait_string_alloc(room);\n\
+         \x20   saanru_string out = saanru_string_alloc(room);\n\
          \x20   for (int64_t i = 0; i + 1 < tmpl.len; i++) {\n\
          \x20       char c = tmpl.ptr[i], next = tmpl.ptr[i + 1];\n\
          \x20       bool twice = next == c && (c == '{' || c == '}');\n\
          \x20       if (c == '{' && next == ':') {\n\
          \x20           const char* end = (const char*)memchr(tmpl.ptr + i, '}', (size_t)(tmpl.len - i));\n\
-         \x20           krait_layout l;\n\
-         \x20           if (!end || !krait_layout_read(&l, tmpl.ptr + i + 2, end - (tmpl.ptr + i + 2))) continue;\n\
-         \x20           out = krait_string_push(out, tmpl.ptr + from, i - from);\n\
+         \x20           saanru_layout l;\n\
+         \x20           if (!end || !saanru_layout_read(&l, tmpl.ptr + i + 2, end - (tmpl.ptr + i + 2))) continue;\n\
+         \x20           out = saanru_string_push(out, tmpl.ptr + from, i - from);\n\
          \x20           i = end - tmpl.ptr;\n\
          \x20           from = i + 1;\n\
-         \x20           if (ai >= n) krait_no_format(out, args, 0, \"format: not enough arguments\", fn, line);\n\
-         \x20           out = krait_laid(out, (krait_str){ args[ai].ptr, args[ai].len }, l);\n\
-         \x20           krait_string_drop(args[ai++]);\n\
+         \x20           if (ai >= n) saanru_no_format(out, args, 0, \"format: not enough arguments\", fn, line);\n\
+         \x20           out = saanru_laid(out, (saanru_str){ args[ai].ptr, args[ai].len }, l);\n\
+         \x20           saanru_string_drop(args[ai++]);\n\
          \x20           continue;\n\
          \x20       }\n\
          \x20       if (!twice && (c != '{' || next != '}')) continue;\n\
          \x20       /* Of `{{` the first one stays. */\n\
-         \x20       out = krait_string_push(out, tmpl.ptr + from, i + twice - from);\n\
+         \x20       out = saanru_string_push(out, tmpl.ptr + from, i + twice - from);\n\
          \x20       from = ++i + 1;\n\
          \x20       if (twice) continue;\n\
-         \x20       if (ai >= n) krait_no_format(out, args, 0, \"format: not enough arguments\", fn, line);\n\
-         \x20       out = krait_string_push(out, args[ai].ptr, args[ai].len);\n\
-         \x20       krait_string_drop(args[ai++]);\n\
+         \x20       if (ai >= n) saanru_no_format(out, args, 0, \"format: not enough arguments\", fn, line);\n\
+         \x20       out = saanru_string_push(out, args[ai].ptr, args[ai].len);\n\
+         \x20       saanru_string_drop(args[ai++]);\n\
          \x20   }\n\
-         \x20   if (ai != n) krait_no_format(out, args + ai, n - ai, \"format: too many arguments\", fn, line);\n\
-         \x20   return krait_string_push(out, tmpl.ptr + from, tmpl.len - from);\n\
+         \x20   if (ai != n) saanru_no_format(out, args + ai, n - ai, \"format: too many arguments\", fn, line);\n\
+         \x20   return saanru_string_push(out, tmpl.ptr + from, tmpl.len - from);\n\
          }\n\
-         static krait_str krait_ptr_read_str(void* p) {\n\
+         static saanru_str saanru_ptr_read_str(void* p) {\n\
          \x20   const char* c = (const char*)p;\n\
-         \x20   krait_str s = { c, c ? (int64_t)strlen(c) : 0 };\n\
+         \x20   saanru_str s = { c, c ? (int64_t)strlen(c) : 0 };\n\
          \x20   return s;\n\
          }\n\
          /* A file is as large as the system says, and one byte more shows that it ends there. */\n\
-         static krait_string krait_read_all(FILE* f) {\n\
+         static saanru_string saanru_read_all(FILE* f) {\n\
          \x20   struct stat st;\n\
          \x20   bool known = fstat(fileno(f), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;\n\
-         \x20   int64_t cap = krait_string_cap(known ? (int64_t)st.st_size + 1 : 65536);\n\
-         \x20   krait_string s = krait_string_alloc(cap);\n\
+         \x20   int64_t cap = saanru_string_cap(known ? (int64_t)st.st_size + 1 : 65536);\n\
+         \x20   saanru_string s = saanru_string_alloc(cap);\n\
          \x20   for (;;) {\n\
          \x20       int64_t room = cap - s.len, most = 1 << 30; /* `read` of macOS takes less than 2 GB */\n\
          \x20       size_t n = fread(s.ptr + s.len, 1, (size_t)(room < most ? room : most), f);\n\
          \x20       if (n == 0) return s;\n\
          \x20       s.len += (int64_t)n;\n\
-         \x20       if (s.len == cap) s.ptr = krait_string_moved(s.ptr, s.len, cap = krait_string_cap(2 * cap));\n\
+         \x20       if (s.len == cap) s.ptr = saanru_string_moved(s.ptr, s.len, cap = saanru_string_cap(2 * cap));\n\
          \x20   }\n\
          }\n\
-         static krait_string krait_env_var(krait_str name) {\n\
-         \x20   char* p = (char*)krait_malloc((size_t)name.len + 1);\n\
-         \x20   if (!p) krait_no_memory();\n\
-         \x20   krait_copy(p, name.ptr, (size_t)name.len);\n\
+         static saanru_string saanru_env_var(saanru_str name) {\n\
+         \x20   char* p = (char*)saanru_malloc((size_t)name.len + 1);\n\
+         \x20   if (!p) saanru_no_memory();\n\
+         \x20   saanru_copy(p, name.ptr, (size_t)name.len);\n\
          \x20   p[name.len] = 0;\n\
          \x20   const char* v = getenv(p);\n\
-         \x20   krait_free(p);\n\
-         \x20   if (!v) return krait_string_new();\n\
-         \x20   return krait_string_from(v, (int64_t)strlen(v));\n\
+         \x20   saanru_free(p);\n\
+         \x20   if (!v) return saanru_string_new();\n\
+         \x20   return saanru_string_from(v, (int64_t)strlen(v));\n\
          }\n\
-         static int krait_argc = 0;\n\
-         static char** krait_argv = NULL;\n\
-         static krait_str krait_arg(int64_t i) {\n\
-         \x20   if (i < 0 || i >= (int64_t)krait_argc) {\n\
+         static int saanru_argc = 0;\n\
+         static char** saanru_argv = NULL;\n\
+         static saanru_str saanru_arg(int64_t i) {\n\
+         \x20   if (i < 0 || i >= (int64_t)saanru_argc) {\n\
          \x20       char msg[96];\n\
-         \x20       snprintf(msg, sizeof msg, \"argument %lld out of range (%d arguments)\", (long long)i, krait_argc);\n\
-         \x20       krait_fail(\"bounds\", \"<builtin>\", msg, 0);\n\
+         \x20       snprintf(msg, sizeof msg, \"argument %lld out of range (%d arguments)\", (long long)i, saanru_argc);\n\
+         \x20       saanru_fail(\"bounds\", \"<builtin>\", msg, 0);\n\
          \x20   }\n\
-         \x20   const char* p = krait_argv[i];\n\
-         \x20   krait_str s = { p, (int64_t)strlen(p) };\n\
+         \x20   const char* p = saanru_argv[i];\n\
+         \x20   saanru_str s = { p, (int64_t)strlen(p) };\n\
          \x20   return s;\n\
          }\n\
-         static char* krait_cstr(krait_str s) {\n\
-         \x20   char* p = (char*)krait_malloc((size_t)s.len + 1);\n\
-         \x20   if (!p) krait_no_memory();\n\
-         \x20   krait_copy(p, s.ptr, (size_t)s.len); p[s.len] = 0;\n\
+         static char* saanru_cstr(saanru_str s) {\n\
+         \x20   char* p = (char*)saanru_malloc((size_t)s.len + 1);\n\
+         \x20   if (!p) saanru_no_memory();\n\
+         \x20   saanru_copy(p, s.ptr, (size_t)s.len); p[s.len] = 0;\n\
          \x20   return p;\n\
          }\n\
-         __attribute__((noreturn)) static void krait_file_fail(krait_str path, const char* fn, int line) {\n\
+         __attribute__((noreturn)) static void saanru_file_fail(saanru_str path, const char* fn, int line) {\n\
          \x20   char why[256];\n\
          \x20   snprintf(why, sizeof why, \": %s (os error %d)\", strerror(errno), errno);\n\
-         \x20   krait_fail_with(\"unsupported\", fn, krait_message(\"cannot read \", path, why), line);\n\
+         \x20   saanru_fail_with(\"unsupported\", fn, saanru_message(\"cannot read \", path, why), line);\n\
          }\n\
-         static krait_string krait_file_read(krait_str path, const char* fn, int line) {\n\
-         \x20   char* p = krait_cstr(path);\n\
+         static saanru_string saanru_file_read(saanru_str path, const char* fn, int line) {\n\
+         \x20   char* p = saanru_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"rb\");\n\
          \x20   if (!f) {\n\
-         \x20       int why = errno; krait_free(p); errno = why;\n\
-         \x20       krait_file_fail(path, fn, line);\n\
+         \x20       int why = errno; saanru_free(p); errno = why;\n\
+         \x20       saanru_file_fail(path, fn, line);\n\
          \x20   }\n\
-         \x20   krait_free(p);\n\
+         \x20   saanru_free(p);\n\
          \x20   setvbuf(f, NULL, _IONBF, 0); /* straight into the text */\n\
-         \x20   krait_string s = krait_read_all(f);\n\
+         \x20   saanru_string s = saanru_read_all(f);\n\
          \x20   if (ferror(f)) {\n\
-         \x20       int why = errno; fclose(f); krait_string_drop(s); errno = why;\n\
-         \x20       krait_file_fail(path, fn, line);\n\
+         \x20       int why = errno; fclose(f); saanru_string_drop(s); errno = why;\n\
+         \x20       saanru_file_fail(path, fn, line);\n\
          \x20   }\n\
          \x20   fclose(f);\n\
          \x20   return s;\n\
          }\n\
-         static bool krait_file_write(krait_str path, krait_str contents) {\n\
-         \x20   char* p = krait_cstr(path);\n\
+         static bool saanru_file_write(saanru_str path, saanru_str contents) {\n\
+         \x20   char* p = saanru_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"wb\");\n\
-         \x20   krait_free(p);\n\
+         \x20   saanru_free(p);\n\
          \x20   if (!f) return false;\n\
-         \x20   bool ok = krait_write(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
+         \x20   bool ok = saanru_write(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
          \x20   fclose(f);\n\
          \x20   return ok;\n\
          }\n\
-         static bool krait_file_exists(krait_str path) {\n\
-         \x20   char* p = krait_cstr(path);\n\
+         static bool saanru_file_exists(saanru_str path) {\n\
+         \x20   char* p = saanru_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"rb\");\n\
-         \x20   krait_free(p);\n\
+         \x20   saanru_free(p);\n\
          \x20   if (!f) return false;\n\
          \x20   fclose(f);\n\
          \x20   return true;\n\
          }\n\
-         static int64_t krait_file_size(krait_str path) {\n\
-         \x20   char* p = krait_cstr(path);\n\
+         static int64_t saanru_file_size(saanru_str path) {\n\
+         \x20   char* p = saanru_cstr(path);\n\
          \x20   struct stat st;\n\
          \x20   int rc = stat(p, &st);\n\
-         \x20   krait_free(p);\n\
+         \x20   saanru_free(p);\n\
          \x20   if (rc != 0) return -1;\n\
          \x20   return (int64_t)st.st_size;\n\
          }\n\
-         static bool krait_is_file(krait_str path) {\n\
-         \x20   char* p = krait_cstr(path);\n\
+         static bool saanru_is_file(saanru_str path) {\n\
+         \x20   char* p = saanru_cstr(path);\n\
          \x20   struct stat st;\n\
          \x20   int rc = stat(p, &st);\n\
-         \x20   krait_free(p);\n\
+         \x20   saanru_free(p);\n\
          \x20   return rc == 0 && S_ISREG(st.st_mode);\n\
          }\n\
-         static bool krait_is_dir(krait_str path) {\n\
-         \x20   char* p = krait_cstr(path);\n\
+         static bool saanru_is_dir(saanru_str path) {\n\
+         \x20   char* p = saanru_cstr(path);\n\
          \x20   struct stat st;\n\
          \x20   int rc = stat(p, &st);\n\
-         \x20   krait_free(p);\n\
+         \x20   saanru_free(p);\n\
          \x20   return rc == 0 && S_ISDIR(st.st_mode);\n\
          }\n\
-         static bool krait_create_dir(krait_str path) {\n\
-         \x20   char* p = krait_cstr(path);\n\
+         static bool saanru_create_dir(saanru_str path) {\n\
+         \x20   char* p = saanru_cstr(path);\n\
          \x20   int rc = mkdir(p, 0755);\n\
-         \x20   krait_free(p);\n\
+         \x20   saanru_free(p);\n\
          \x20   return rc == 0;\n\
          }\n\
-         static bool krait_file_append(krait_str path, krait_str contents) {\n\
-         \x20   char* p = krait_cstr(path);\n\
+         static bool saanru_file_append(saanru_str path, saanru_str contents) {\n\
+         \x20   char* p = saanru_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"ab\");\n\
-         \x20   krait_free(p);\n\
+         \x20   saanru_free(p);\n\
          \x20   if (!f) return false;\n\
-         \x20   bool ok = krait_write(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
+         \x20   bool ok = saanru_write(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
          \x20   fclose(f);\n\
          \x20   return ok;\n\
          }\n\n",
@@ -2066,48 +2066,48 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
     s
 }
 
-/// Runs `krait_main` on a large stack of its own.
+/// Runs `saanru_main` on a large stack of its own.
 /// The system wants its windows on the first thread, so the program gets one of its own.
-const WINDOW_START: &str = r#"#ifndef KRAIT_RUN_STACK
-#define KRAIT_RUN_STACK ((size_t)256 << 20)
+const WINDOW_START: &str = r#"#ifndef SAANRU_RUN_STACK
+#define SAANRU_RUN_STACK ((size_t)256 << 20)
 #endif
-static int krait_window_run(void) { krait_stack_guard(KRAIT_RUN_STACK); return krait_main(); }
-static int krait_start(void) { return kw_main(krait_window_run, KRAIT_RUN_STACK); }
+static int saanru_window_run(void) { saanru_stack_guard(SAANRU_RUN_STACK); return saanru_main(); }
+static int saanru_start(void) { return kw_main(saanru_window_run, SAANRU_RUN_STACK); }
 "#;
 
 const OWN_STACK: &str = r#"#include <pthread.h>
-#ifndef KRAIT_RUN_STACK
-#define KRAIT_RUN_STACK ((size_t)256 << 20)
+#ifndef SAANRU_RUN_STACK
+#define SAANRU_RUN_STACK ((size_t)256 << 20)
 #endif
-static void* krait_main_thread(void* code) { krait_stack_guard(KRAIT_RUN_STACK); *(int*)code = krait_main(); return NULL; }
-static int krait_start(void) {
+static void* saanru_main_thread(void* code) { saanru_stack_guard(SAANRU_RUN_STACK); *(int*)code = saanru_main(); return NULL; }
+static int saanru_start(void) {
     pthread_attr_t attr; pthread_t t; int code = 0;
-    if (pthread_attr_init(&attr) == 0 && pthread_attr_setstacksize(&attr, KRAIT_RUN_STACK) == 0 &&
-        pthread_create(&t, &attr, krait_main_thread, &code) == 0) { pthread_join(t, NULL); return code; }
-    krait_stack_guard(0);
-    return krait_main();
+    if (pthread_attr_init(&attr) == 0 && pthread_attr_setstacksize(&attr, SAANRU_RUN_STACK) == 0 &&
+        pthread_create(&t, &attr, saanru_main_thread, &code) == 0) { pthread_join(t, NULL); return code; }
+    saanru_stack_guard(0);
+    return saanru_main();
 }
 "#;
 
 /// Threads have as much stack as the program itself, since the system gives them little, and
 /// say when it is full.
-const THREADS: &str = r#"static size_t krait_main_stack(void) {
+const THREADS: &str = r#"static size_t saanru_main_stack(void) {
     struct rlimit lim;
-    if (getrlimit(RLIMIT_STACK, &lim) != 0 || lim.rlim_cur == RLIM_INFINITY || lim.rlim_cur > KRAIT_RUN_STACK) return KRAIT_RUN_STACK;
+    if (getrlimit(RLIMIT_STACK, &lim) != 0 || lim.rlim_cur == RLIM_INFINITY || lim.rlim_cur > SAANRU_RUN_STACK) return SAANRU_RUN_STACK;
     size_t page = 65536, size = ((size_t)lim.rlim_cur + page - 1) / page * page;
     return size < ((size_t)1 << 20) ? (size_t)1 << 20 : size;
 }
-#ifdef KRAIT_LIBRARY
+#ifdef SAANRU_LIBRARY
 /* What happens at a fault is up to the host. */
-#define KRAIT_THREAD_GUARD() ((void)0)
+#define SAANRU_THREAD_GUARD() ((void)0)
 #else
-#define KRAIT_THREAD_GUARD() krait_stack_guard(KRAIT_THREAD_STACK)
+#define SAANRU_THREAD_GUARD() saanru_stack_guard(SAANRU_THREAD_STACK)
 #endif
-__attribute__((unused)) static int krait_thread_new(pthread_t* t, void* (*run)(void*), void* arg) {
+__attribute__((unused)) static int saanru_thread_new(pthread_t* t, void* (*run)(void*), void* arg) {
     pthread_attr_t attr;
     int err = pthread_attr_init(&attr);
     if (err) return err;
-    err = pthread_attr_setstacksize(&attr, KRAIT_THREAD_STACK);
+    err = pthread_attr_setstacksize(&attr, SAANRU_THREAD_STACK);
     if (!err) err = pthread_create(t, &attr, run, arg);
     pthread_attr_destroy(&attr);
     return err;
@@ -2116,12 +2116,12 @@ __attribute__((unused)) static int krait_thread_new(pthread_t* t, void* (*run)(v
 
 /// What the process of one test does.
 const TEST_RUN: &str = r#"
-static void krait_test_run(int argc, char** argv) {
-    krait_argc = argc; krait_argv = argv;
-    int ok = krait_start();
-    krait_test_result(ok ? NULL : "returned false");
+static void saanru_test_run(int argc, char** argv) {
+    saanru_argc = argc; saanru_argv = argv;
+    int ok = saanru_start();
+    saanru_test_result(ok ? NULL : "returned false");
     fflush(stdout);
-    _exit(ok ? KRAIT_TEST_OK : KRAIT_TEST_FAILED);
+    _exit(ok ? SAANRU_TEST_OK : SAANRU_TEST_FAILED);
 }
 "#;
 
@@ -2130,42 +2130,42 @@ static void krait_test_run(int argc, char** argv) {
 /// parent speaks up when it could not.
 const TEST_MAIN: &str = r#"
 int main(int argc, char** argv) {
-    int count = (int)(sizeof krait_tests / sizeof krait_tests[0]) - 1, failed = 0;
-#ifdef KRAIT_TEST_REUSE
-    krait_test_linked_with();
+    int count = (int)(sizeof saanru_tests / sizeof saanru_tests[0]) - 1, failed = 0;
+#ifdef SAANRU_TEST_REUSE
+    saanru_test_linked_with();
 #endif
-    for (krait_test = 0; krait_test < count; krait_test++) {
-#ifdef KRAIT_TEST_REUSE
-        const char *record = krait_test_records[krait_test];
-        if (krait_test_hit(record)) {
-#ifdef KRAIT_RUN_JSON
-            printf("{\"test\":\"%s\",\"status\":\"ok\",\"cached\":true}\n", krait_tests[krait_test]);
+    for (saanru_test = 0; saanru_test < count; saanru_test++) {
+#ifdef SAANRU_TEST_REUSE
+        const char *record = saanru_test_records[saanru_test];
+        if (saanru_test_hit(record)) {
+#ifdef SAANRU_RUN_JSON
+            printf("{\"test\":\"%s\",\"status\":\"ok\",\"cached\":true}\n", saanru_tests[saanru_test]);
 #else
-            printf("test %s ... ok (cached)\n", krait_tests[krait_test]);
+            printf("test %s ... ok (cached)\n", saanru_tests[saanru_test]);
 #endif
             continue;
         }
 #endif
         fflush(stdout);
         pid_t pid = fork();
-        if (pid == 0) krait_test_run(argc, argv);
+        if (pid == 0) saanru_test_run(argc, argv);
         int st = 0;
         while (pid > 0 && waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-        if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == KRAIT_TEST_OK) {
-#ifdef KRAIT_TEST_REUSE
-            krait_test_save(record);
+        if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == SAANRU_TEST_OK) {
+#ifdef SAANRU_TEST_REUSE
+            saanru_test_save(record);
 #endif
             continue;
         }
         failed++;
-        if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == KRAIT_TEST_FAILED) continue;
+        if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == SAANRU_TEST_FAILED) continue;
         char why[96];
         if (pid < 0) snprintf(why, sizeof why, "cannot start a process");
         else if (WIFSIGNALED(st)) snprintf(why, sizeof why, "killed by signal %d (%s)", WTERMSIG(st), strsignal(WTERMSIG(st)));
         else snprintf(why, sizeof why, "the process exited with status %d", WEXITSTATUS(st));
-        krait_test_result(why);
+        saanru_test_result(why);
     }
-#ifdef KRAIT_RUN_JSON
+#ifdef SAANRU_RUN_JSON
     printf("{\"tests\":%d,\"failed\":%d}\n", count, failed);
 #else
     printf("%d test(s), %d failed\n", count, failed);
@@ -2176,8 +2176,8 @@ int main(int argc, char** argv) {
 
 /// Says how a test went.
 const TEST_RESULT: &str = r#"
-#ifdef KRAIT_RUN_JSON
-static void krait_json(const char* s) {
+#ifdef SAANRU_RUN_JSON
+static void saanru_json(const char* s) {
     for (; *s; s++) {
         unsigned char c = (unsigned char)*s;
         if (c == '"' || c == '\\') printf("\\%c", c);
@@ -2200,27 +2200,27 @@ static void krait_json(const char* s) {
     }
 }
 #endif
-#ifdef KRAIT_TEST
-#define KRAIT_ERROR_EXIT KRAIT_TEST_FAILED
-static void krait_test_result(const char* why) {
-#ifdef KRAIT_RUN_JSON
-    printf("{\"test\":\"%s\",\"status\":\"%s\"", krait_tests[krait_test], why ? "failed" : "ok");
-    if (why) { fputs(",\"message\":\"", stdout); krait_json(why); putchar('"'); }
+#ifdef SAANRU_TEST
+#define SAANRU_ERROR_EXIT SAANRU_TEST_FAILED
+static void saanru_test_result(const char* why) {
+#ifdef SAANRU_RUN_JSON
+    printf("{\"test\":\"%s\",\"status\":\"%s\"", saanru_tests[saanru_test], why ? "failed" : "ok");
+    if (why) { fputs(",\"message\":\"", stdout); saanru_json(why); putchar('"'); }
     fputs("}\n", stdout);
 #else
-    if (why) printf("test %s ... FAILED (%s)\n", krait_tests[krait_test], why);
-    else printf("test %s ... ok\n", krait_tests[krait_test]);
+    if (why) printf("test %s ... FAILED (%s)\n", saanru_tests[saanru_test], why);
+    else printf("test %s ... ok\n", saanru_tests[saanru_test]);
 #endif
 }
 #else
-#define KRAIT_ERROR_EXIT 2
+#define SAANRU_ERROR_EXIT 2
 #endif
 "#;
 
-/// Prints a runtime error the way the interpreter does. `krait run` adds the
+/// Prints a runtime error the way the interpreter does. `saanru run` adds the
 /// source line, or prints JSON with `--json`.
 const REPORT: &str = r#"
-static const char* krait_error_code(const char* kind) {
+static const char* saanru_error_code(const char* kind) {
     static const char* const codes[][2] = {
         { "bounds", "E_RUNTIME_BOUNDS" }, { "overflow", "E_RUNTIME_OVERFLOW" },
         { "division by zero", "E_RUNTIME_DIV_ZERO" }, { "contract", "E_RUNTIME_CONTRACT" },
@@ -2230,9 +2230,9 @@ static const char* krait_error_code(const char* kind) {
     for (size_t i = 0; i < sizeof codes / sizeof codes[0]; i++) if (strcmp(kind, codes[i][0]) == 0) return codes[i][1];
     return "E_RUNTIME_UNSUPPORTED";
 }
-#if defined(KRAIT_RUN_JSON) && !defined(KRAIT_TEST)
+#if defined(SAANRU_RUN_JSON) && !defined(SAANRU_TEST)
 /* The suggested fix, as `fix_in` in main.rs finds it: after the first semicolon that is not in backticks. */
-static const char* krait_fix_in(const char* msg) {
+static const char* saanru_fix_in(const char* msg) {
     for (int inside = 0; *msg; msg++) {
         if (*msg == '`') inside = !inside;
         else if (!inside && msg[0] == ';' && msg[1] == ' ') return msg + 2;
@@ -2241,39 +2241,39 @@ static const char* krait_fix_in(const char* msg) {
 }
 #endif
 // `fn` is NULL when the function is not known, `at` 0 when the place is not.
-static void krait_report(const char* kind, const char* fn, const char* msg, int at) {
-    krait_site site = KRAIT_SITE(at);
-    const char* file = krait_files[site.file];
-#if defined(KRAIT_TEST) && defined(KRAIT_RUN_JSON)
-    printf("{\"test\":\"%s\",\"status\":\"failed\",\"message\":\"", krait_tests[krait_test]);
-    if (fn) { krait_json(fn); fputs(": ", stdout); }
-    krait_json(msg);
-    printf("\",\"code\":\"%s\",\"file\":\"", krait_error_code(kind));
-    krait_json(file);
+static void saanru_report(const char* kind, const char* fn, const char* msg, int at) {
+    saanru_site site = SAANRU_SITE(at);
+    const char* file = saanru_files[site.file];
+#if defined(SAANRU_TEST) && defined(SAANRU_RUN_JSON)
+    printf("{\"test\":\"%s\",\"status\":\"failed\",\"message\":\"", saanru_tests[saanru_test]);
+    if (fn) { saanru_json(fn); fputs(": ", stdout); }
+    saanru_json(msg);
+    printf("\",\"code\":\"%s\",\"file\":\"", saanru_error_code(kind));
+    saanru_json(file);
     printf("\",\"line\":%d,\"col\":%d}\n", site.line, site.col);
     fflush(stdout);
-#elif defined(KRAIT_TEST)
-    printf("test %s ... FAILED (%s%s%s)\n", krait_tests[krait_test], fn ? fn : "", fn ? ": " : "", msg);
+#elif defined(SAANRU_TEST)
+    printf("test %s ... FAILED (%s%s%s)\n", saanru_tests[saanru_test], fn ? fn : "", fn ? ": " : "", msg);
     if (at) printf("  --> %s:%d:%d\n", file, site.line, site.col);
     fflush(stdout);
-#elif defined(KRAIT_RUN_JSON)
+#elif defined(SAANRU_RUN_JSON)
     fputs("{\"file\":\"", stdout);
-    krait_json(file);
-    printf("\",\"line\":%d,\"col\":%d,\"phase\":\"runtime\",\"code\":\"%s\",\"message\":\"", site.line, site.col, krait_error_code(kind));
-    if (fn) { krait_json(fn); fputs(": ", stdout); }
-    krait_json(msg);
-    const char* fix = krait_fix_in(msg);
-    if (fix) { fputs("\",\"hint\":\"", stdout); krait_json(fix); }
+    saanru_json(file);
+    printf("\",\"line\":%d,\"col\":%d,\"phase\":\"runtime\",\"code\":\"%s\",\"message\":\"", site.line, site.col, saanru_error_code(kind));
+    if (fn) { saanru_json(fn); fputs(": ", stdout); }
+    saanru_json(msg);
+    const char* fix = saanru_fix_in(msg);
+    if (fix) { fputs("\",\"hint\":\"", stdout); saanru_json(fix); }
     fputs("\"}\n", stdout);
     fflush(stdout);
 #else
     fflush(stdout);
-    fprintf(stderr, "runtime error[%s] (%s)", krait_error_code(kind), kind);
+    fprintf(stderr, "runtime error[%s] (%s)", saanru_error_code(kind), kind);
     if (fn) fprintf(stderr, " in `%s`", fn);
     fprintf(stderr, ": %s\n", msg);
     if (at == 0) return;
     fprintf(stderr, "  --> %s:%d:%d\n", file, site.line, site.col);
-#ifdef KRAIT_RUN
+#ifdef SAANRU_RUN
     FILE* f = fopen(file, "rb");
     if (!f) return;
     int c = 0;
@@ -2298,35 +2298,35 @@ const CALLED_AWAY: &str = "C called this on another thread than the one that gav
 
 /// Where C finds a closure that it was given, and on which thread. A variable of the thread costs a
 /// call on a Mac, and a program with one thread need not pay that: which one it is on says a register.
-const CALLBACKS: &str = r#"#if defined(KRAIT_ONE_THREAD) && defined(__APPLE__) && defined(__aarch64__)
-#define KRAIT_CB_SLOT
-static uintptr_t krait_cb_home;
-static inline uintptr_t krait_cb_thread(void) { uintptr_t at; __asm__("mrs %0, TPIDRRO_EL0" : "=r"(at)); return at & ~(uintptr_t)7; }
-#define KRAIT_CB_GIVEN() (void)(krait_cb_home = krait_cb_thread())
-#define KRAIT_CB_HERE(slot) __builtin_expect(krait_cb_home == krait_cb_thread(), 1)
+const CALLBACKS: &str = r#"#if defined(SAANRU_ONE_THREAD) && defined(__APPLE__) && defined(__aarch64__)
+#define SAANRU_CB_SLOT
+static uintptr_t saanru_cb_home;
+static inline uintptr_t saanru_cb_thread(void) { uintptr_t at; __asm__("mrs %0, TPIDRRO_EL0" : "=r"(at)); return at & ~(uintptr_t)7; }
+#define SAANRU_CB_GIVEN() (void)(saanru_cb_home = saanru_cb_thread())
+#define SAANRU_CB_HERE(slot) __builtin_expect(saanru_cb_home == saanru_cb_thread(), 1)
 #else
-#define KRAIT_CB_SLOT _Thread_local
-#define KRAIT_CB_GIVEN() ((void)0)
-#define KRAIT_CB_HERE(slot) __builtin_expect((slot).f != NULL, 1)
+#define SAANRU_CB_SLOT _Thread_local
+#define SAANRU_CB_GIVEN() ((void)0)
+#define SAANRU_CB_HERE(slot) __builtin_expect((slot).f != NULL, 1)
 #endif
 "#;
 
 /// Tools that look for errors with memory want every block from `malloc`, and all of them
 /// back before the program ends.
-const CHECK_MEMORY: &str = r#"#ifndef KRAIT_CHECK_MEMORY
+const CHECK_MEMORY: &str = r#"#ifndef SAANRU_CHECK_MEMORY
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-#define KRAIT_CHECK_MEMORY 1
+#define SAANRU_CHECK_MEMORY 1
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
-#define KRAIT_CHECK_MEMORY 1
+#define SAANRU_CHECK_MEMORY 1
 #endif
 #endif
 #endif
 /* What `main` still has at the end is not given back piece by piece. */
-#ifdef KRAIT_CHECK_MEMORY
-#define KRAIT_AT_END(drop) drop
+#ifdef SAANRU_CHECK_MEMORY
+#define SAANRU_AT_END(drop) drop
 #else
-#define KRAIT_AT_END(drop) ((void)0)
+#define SAANRU_AT_END(drop) ((void)0)
 #endif
 "#;
 
@@ -2334,41 +2334,41 @@ const CHECK_MEMORY: &str = r#"#ifndef KRAIT_CHECK_MEMORY
 /// that fails, and leaves its frames without dropping anything, gives it all
 /// back. A thread may still be using some of it: the last one out frees it.
 /// What an object of another language owns stays until that is gone.
-const CALLS: &str = r#"#ifdef KRAIT_LIBRARY
-typedef struct krait_block {
-    struct krait_block *prev, *next;
-    struct krait_call* call;
-    int64_t lent; /* its owners in another language, or what a function of Krait there is */
-} krait_block;
-enum { KRAIT_LENT_CODE = -1, KRAIT_LENT_DEAD = -2 };
-typedef struct krait_call {
-    krait_block blocks; /* the ends of a ring */
+const CALLS: &str = r#"#ifdef SAANRU_LIBRARY
+typedef struct saanru_block {
+    struct saanru_block *prev, *next;
+    struct saanru_call* call;
+    int64_t lent; /* its owners in another language, or what a function of Saanru there is */
+} saanru_block;
+enum { SAANRU_LENT_CODE = -1, SAANRU_LENT_DEAD = -2 };
+typedef struct saanru_call {
+    saanru_block blocks; /* the ends of a ring */
     int64_t running;    /* the call itself, and its threads */
     bool failed;
-#ifdef KRAIT_ATOMIC_RC
+#ifdef SAANRU_ATOMIC_RC
     pthread_mutex_t lock;
-    struct krait_spawned* threads; /* not joined yet */
+    struct saanru_spawned* threads; /* not joined yet */
 #endif
-} krait_call;
-static _Thread_local krait_call* krait_now;
-#ifdef KRAIT_ATOMIC_RC
-typedef struct krait_spawned { struct krait_spawned* next; krait_call* call; pthread_t t, lender; bool lends; } krait_spawned;
-#define KRAIT_LOCK(c) ((void)pthread_mutex_lock(&(c)->lock))
-#define KRAIT_UNLOCK(c) ((void)pthread_mutex_unlock(&(c)->lock))
+} saanru_call;
+static _Thread_local saanru_call* saanru_now;
+#ifdef SAANRU_ATOMIC_RC
+typedef struct saanru_spawned { struct saanru_spawned* next; saanru_call* call; pthread_t t, lender; bool lends; } saanru_spawned;
+#define SAANRU_LOCK(c) ((void)pthread_mutex_lock(&(c)->lock))
+#define SAANRU_UNLOCK(c) ((void)pthread_mutex_unlock(&(c)->lock))
 /* Taken before that of a call. */
-static pthread_mutex_t krait_lent_lock = PTHREAD_MUTEX_INITIALIZER;
-#define KRAIT_LENT_LOCK() ((void)pthread_mutex_lock(&krait_lent_lock))
-#define KRAIT_LENT_UNLOCK() ((void)pthread_mutex_unlock(&krait_lent_lock))
+static pthread_mutex_t saanru_lent_lock = PTHREAD_MUTEX_INITIALIZER;
+#define SAANRU_LENT_LOCK() ((void)pthread_mutex_lock(&saanru_lent_lock))
+#define SAANRU_LENT_UNLOCK() ((void)pthread_mutex_unlock(&saanru_lent_lock))
 #else
-#define KRAIT_LOCK(c) ((void)0)
-#define KRAIT_UNLOCK(c) ((void)0)
-#define KRAIT_LENT_LOCK() ((void)0)
-#define KRAIT_LENT_UNLOCK() ((void)0)
+#define SAANRU_LOCK(c) ((void)0)
+#define SAANRU_UNLOCK(c) ((void)0)
+#define SAANRU_LENT_LOCK() ((void)0)
+#define SAANRU_LENT_UNLOCK() ((void)0)
 #endif
 /* Without threads a call ends last, so its record can be in its frame. */
-static krait_call* krait_call_begin(krait_call* c) {
-#ifdef KRAIT_ATOMIC_RC
-    c = (krait_call*)malloc(sizeof *c);
+static saanru_call* saanru_call_begin(saanru_call* c) {
+#ifdef SAANRU_ATOMIC_RC
+    c = (saanru_call*)malloc(sizeof *c);
     if (!c) return NULL;
     pthread_mutex_init(&c->lock, NULL);
     c->threads = NULL;
@@ -2378,49 +2378,49 @@ static krait_call* krait_call_begin(krait_call* c) {
     c->failed = false;
     return c;
 }
-static void krait_call_gone(krait_call* c) {
-#ifdef KRAIT_ATOMIC_RC
+static void saanru_call_gone(saanru_call* c) {
+#ifdef SAANRU_ATOMIC_RC
     pthread_mutex_destroy(&c->lock);
     free(c);
 #else
     (void)c;
 #endif
 }
-static void* krait_own(krait_block* b) {
+static void* saanru_own(saanru_block* b) {
     if (!b) return NULL;
     b->lent = 0;
-    krait_call* c = b->call = krait_now;
+    saanru_call* c = b->call = saanru_now;
     if (c) {
-        KRAIT_LOCK(c);
+        SAANRU_LOCK(c);
         b->prev = &c->blocks;
         b->next = c->blocks.next;
         b->next->prev = b;
         c->blocks.next = b;
-        KRAIT_UNLOCK(c);
+        SAANRU_UNLOCK(c);
     }
     return b + 1;
 }
-static void* krait_malloc(size_t n) { return krait_own((krait_block*)malloc(sizeof(krait_block) + n)); }
-static void* krait_calloc(size_t n) { return krait_own((krait_block*)calloc(1, sizeof(krait_block) + n)); }
-static void krait_free(void* p) {
+static void* saanru_malloc(size_t n) { return saanru_own((saanru_block*)malloc(sizeof(saanru_block) + n)); }
+static void* saanru_calloc(size_t n) { return saanru_own((saanru_block*)calloc(1, sizeof(saanru_block) + n)); }
+static void saanru_free(void* p) {
     if (!p) return;
-    krait_block* b = (krait_block*)p - 1;
-    krait_call* c = b->call;
+    saanru_block* b = (saanru_block*)p - 1;
+    saanru_call* c = b->call;
     if (c) {
-        KRAIT_LOCK(c);
+        SAANRU_LOCK(c);
         b->prev->next = b->next;
         b->next->prev = b->prev;
         bool last = c->running == 0 && c->blocks.next == &c->blocks;
-        KRAIT_UNLOCK(c);
-        if (last) krait_call_gone(c);
+        SAANRU_UNLOCK(c);
+        if (last) saanru_call_gone(c);
     }
     free(b);
 }
-static void krait_call_leave(krait_call* c, bool failed) {
+static void saanru_call_leave(saanru_call* c, bool failed) {
     if (!c) return;
-    krait_block* rest = NULL;
-    KRAIT_LENT_LOCK();
-    KRAIT_LOCK(c);
+    saanru_block* rest = NULL;
+    SAANRU_LENT_LOCK();
+    SAANRU_LOCK(c);
     if (failed) c->failed = true;
     bool last = --c->running == 0;
     if (last && c->failed && c->blocks.next != &c->blocks) {
@@ -2428,20 +2428,20 @@ static void krait_call_leave(krait_call* c, bool failed) {
         c->blocks.prev->next = NULL;
         c->blocks.prev = c->blocks.next = &c->blocks;
     }
-#ifndef KRAIT_ATOMIC_RC
+#ifndef SAANRU_ATOMIC_RC
     /* Something that outlives its call must not point to the record. */
-    if (last) for (krait_block* b = c->blocks.next; b != &c->blocks; b = b->next) b->call = NULL;
+    if (last) for (saanru_block* b = c->blocks.next; b != &c->blocks; b = b->next) b->call = NULL;
 #endif
     bool gone = last && c->blocks.next == &c->blocks;
-#ifdef KRAIT_ATOMIC_RC
-    krait_spawned* ended = last ? c->threads : NULL;
+#ifdef SAANRU_ATOMIC_RC
+    saanru_spawned* ended = last ? c->threads : NULL;
     if (last) c->threads = NULL;
 #endif
-    KRAIT_UNLOCK(c);
-#ifdef KRAIT_ATOMIC_RC
+    SAANRU_UNLOCK(c);
+#ifdef SAANRU_ATOMIC_RC
     /* Nobody has the handles of these any more, and they have all left. */
     while (ended) {
-        krait_spawned* next = ended->next;
+        saanru_spawned* next = ended->next;
         if (pthread_equal(ended->t, pthread_self())) pthread_detach(ended->t);
         else pthread_join(ended->t, NULL);
         free(ended);
@@ -2449,123 +2449,123 @@ static void krait_call_leave(krait_call* c, bool failed) {
     }
 #endif
     while (rest) {
-        krait_block* next = rest->next;
+        saanru_block* next = rest->next;
         if (!rest->lent) free(rest);
         else {
             rest->call = NULL;
             /* The owners in the call are gone, and what a function captured is as well. */
-            if (rest->lent > 0) ((krait_hdr*)(rest + 1))->rc = rest->lent;
-            else rest->lent = KRAIT_LENT_DEAD;
+            if (rest->lent > 0) ((saanru_hdr*)(rest + 1))->rc = rest->lent;
+            else rest->lent = SAANRU_LENT_DEAD;
         }
         rest = next;
     }
-    KRAIT_LENT_UNLOCK();
-    if (gone) krait_call_gone(c);
+    SAANRU_LENT_UNLOCK();
+    if (gone) saanru_call_gone(c);
 }
-#ifdef KRAIT_ATOMIC_RC
-static krait_call* krait_call_enter(void) {
-    krait_call* c = krait_now;
+#ifdef SAANRU_ATOMIC_RC
+static saanru_call* saanru_call_enter(void) {
+    saanru_call* c = saanru_now;
     if (c) {
-        KRAIT_LOCK(c);
+        SAANRU_LOCK(c);
         c->running++;
-        KRAIT_UNLOCK(c);
+        SAANRU_UNLOCK(c);
     }
     return c;
 }
 #endif
 /* The block `p` of `old` bytes with room for `n`, or NULL. */
-static void* krait_grown(void* p, size_t old, size_t n) {
-    void* to = krait_malloc(n);
-    if (to) { memcpy(to, p, old < n ? old : n); krait_free(p); }
+static void* saanru_grown(void* p, size_t old, size_t n) {
+    void* to = saanru_malloc(n);
+    if (to) { memcpy(to, p, old < n ? old : n); saanru_free(p); }
     return to;
 }
 #else
-#define krait_malloc(n) malloc(n)
-#define krait_calloc(n) calloc(1, n)
-#define krait_free(p) free(p)
-#define krait_grown(p, old, n) realloc(p, n)
+#define saanru_malloc(n) malloc(n)
+#define saanru_calloc(n) calloc(1, n)
+#define saanru_free(p) free(p)
+#define saanru_grown(p, old, n) realloc(p, n)
 #endif
 "#;
 
 /// A failed call into a library leaves its frames, so it first waits for the
 /// threads that hold references into them.
 const LENT_THREADS: &str = r#"
-#ifdef KRAIT_LIBRARY
+#ifdef SAANRU_LIBRARY
 /* The new thread waits for the lock before it leaves, so it is in the list by then. */
-static krait_thread krait_spawned_new(krait_spawned* s, bool lends) {
-    krait_call* c = s->call;
+static saanru_thread saanru_spawned_new(saanru_spawned* s, bool lends) {
+    saanru_call* c = s->call;
     s->lends = lends;
     s->lender = pthread_self();
     s->next = c->threads;
     c->threads = s;
-    KRAIT_UNLOCK(c);
-    return (krait_thread)(uintptr_t)s | 1;
+    SAANRU_UNLOCK(c);
+    return (saanru_thread)(uintptr_t)s | 1;
 }
-static void krait_spawned_join(krait_spawned* s) {
+static void saanru_spawned_join(saanru_spawned* s) {
     /* A copy of a handle may be joined a second time. */
-    krait_call* c = krait_now;
-    KRAIT_LOCK(c);
-    krait_spawned** at = &c->threads;
+    saanru_call* c = saanru_now;
+    SAANRU_LOCK(c);
+    saanru_spawned** at = &c->threads;
     while (*at && *at != s) at = &(*at)->next;
     bool here = *at != NULL;
     if (here) *at = s->next;
-    KRAIT_UNLOCK(c);
+    SAANRU_UNLOCK(c);
     if (!here) return;
     pthread_join(s->t, NULL);
     free(s);
 }
-static void krait_settle(void) {
-    krait_call* c = krait_now;
+static void saanru_settle(void) {
+    saanru_call* c = saanru_now;
     while (c) {
-        KRAIT_LOCK(c);
-        krait_spawned* s = c->threads;
+        SAANRU_LOCK(c);
+        saanru_spawned* s = c->threads;
         while (s && !(s->lends && pthread_equal(s->lender, pthread_self()))) s = s->next;
-        KRAIT_UNLOCK(c);
+        SAANRU_UNLOCK(c);
         if (!s) return;
-        krait_spawned_join(s);
+        saanru_spawned_join(s);
     }
 }
-#undef KRAIT_SETTLE
-#define KRAIT_SETTLE() krait_settle()
+#undef SAANRU_SETTLE
+#define SAANRU_SETTLE() saanru_settle()
 #endif
 "#;
 
-/// Turns a fault next to the main stack's end into Krait's own error, since a
+/// Turns a fault next to the main stack's end into Saanru's own error, since a
 /// bare SIGSEGV says nothing about the runaway recursion behind it.
 const STACK_GUARD: &str = r#"
 #if defined(__has_feature)
 #if __has_feature(address_sanitizer)
-#define KRAIT_NO_STACK_GUARD 1
+#define SAANRU_NO_STACK_GUARD 1
 #endif
 #endif
 #if defined(__SANITIZE_ADDRESS__) || defined(__wasi__)
-#define KRAIT_NO_STACK_GUARD 1
+#define SAANRU_NO_STACK_GUARD 1
 #endif
-#ifndef KRAIT_NO_STACK_GUARD
-static KRAIT_PER_THREAD uintptr_t krait_stack_top, krait_stack_size;
-static bool (*krait_fault_in_task)(uintptr_t at);
-static void krait_on_fault(int sig, siginfo_t* info, void* ctx) {
+#ifndef SAANRU_NO_STACK_GUARD
+static SAANRU_PER_THREAD uintptr_t saanru_stack_top, saanru_stack_size;
+static bool (*saanru_fault_in_task)(uintptr_t at);
+static void saanru_on_fault(int sig, siginfo_t* info, void* ctx) {
     (void)ctx;
     uintptr_t at = (uintptr_t)info->si_addr;
     // A large local array faults well past the end, hence the wide margin.
-    if ((krait_fault_in_task && krait_fault_in_task(at)) || (at < krait_stack_top && krait_stack_top - at < krait_stack_size + ((uintptr_t)1 << 30))) {
-        KRAIT_IN_ORDER();
-        krait_report("stack", NULL, "stack overflow: recursion is too deep or a local array is too large", 0);
-        _exit(KRAIT_ERROR_EXIT);
+    if ((saanru_fault_in_task && saanru_fault_in_task(at)) || (at < saanru_stack_top && saanru_stack_top - at < saanru_stack_size + ((uintptr_t)1 << 30))) {
+        SAANRU_IN_ORDER();
+        saanru_report("stack", NULL, "stack overflow: recursion is too deep or a local array is too large", 0);
+        _exit(SAANRU_ERROR_EXIT);
     }
     signal(sig, SIG_DFL);
     raise(sig);
 }
 // Has the calling thread handle its faults on another stack than the one that is full.
-static void krait_fault_stack(void) {
-    static KRAIT_PER_THREAD char alt[65536];
+static void saanru_fault_stack(void) {
+    static SAANRU_PER_THREAD char alt[65536];
     stack_t ss;
     memset(&ss, 0, sizeof ss);
     ss.ss_sp = alt;
     ss.ss_size = sizeof alt;
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
-    sa.sa_sigaction = krait_on_fault;
+    sa.sa_sigaction = saanru_on_fault;
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigemptyset(&sa.sa_mask);
     if (sigaltstack(&ss, NULL) != 0) return;
@@ -2573,52 +2573,52 @@ static void krait_fault_stack(void) {
     sigaction(SIGBUS, &sa, NULL);
 }
 // `size` is the calling thread's stack, 0 for the main one.
-static void krait_stack_guard(size_t size) {
+static void saanru_stack_guard(size_t size) {
     int here = 0;
     struct rlimit lim;
     if (size == 0) {
         if (getrlimit(RLIMIT_STACK, &lim) != 0 || lim.rlim_cur == RLIM_INFINITY) return;
         size = (size_t)lim.rlim_cur;
     }
-    krait_stack_top = (uintptr_t)&here + 65536;
-    krait_stack_size = (uintptr_t)size + 65536;
-    krait_fault_stack();
+    saanru_stack_top = (uintptr_t)&here + 65536;
+    saanru_stack_size = (uintptr_t)size + 65536;
+    saanru_fault_stack();
 }
-#elif defined(KRAIT_WEB)
-static void krait_stack_guard(size_t size) { (void)size; krait_web_first(); }
+#elif defined(SAANRU_WEB)
+static void saanru_stack_guard(size_t size) { (void)size; saanru_web_first(); }
 #else
-static void krait_stack_guard(size_t size) { (void)size; }
+static void saanru_stack_guard(size_t size) { (void)size; }
 #endif
 
 "#;
 
 /// The same in a page. Nothing there faults next to the end of a stack for C, and that of a task
 /// ends in the middle of the memory. So `src/wasi.rs` has every function that makes its part of
-/// the stack look at `krait_web_floor`, and call `krait_web_over` below that. What the C library
+/// the stack look at `saanru_web_floor`, and call `saanru_web_over` below that. What the C library
 /// needs is left under it. A page also calls that when its own stack is full.
 const WEB_STACK: &str = r#"
 /* What a pointer becomes that goes to a function of C. C++ wants to know. */
 #ifdef __cplusplus
-struct krait_any { const volatile void* p; template <class T> operator T*() const { return (T*)p; } };
-#define KRAIT_ANY (krait_any)(const volatile void*)
+struct saanru_any { const volatile void* p; template <class T> operator T*() const { return (T*)p; } };
+#define SAANRU_ANY (saanru_any)(const volatile void*)
 namespace std { void terminate() noexcept { abort(); } }
 #else
-#define KRAIT_ANY (void*)
+#define SAANRU_ANY (void*)
 #endif
-#ifdef KRAIT_WEB
-#define KRAIT_WEB_MARGIN ((size_t)1 << 14)
+#ifdef SAANRU_WEB
+#define SAANRU_WEB_MARGIN ((size_t)1 << 14)
 extern char __stack_low, __stack_high;
-__asm__(".globaltype __stack_pointer, i32\n.globaltype krait_web_floor, i32\nkrait_web_floor:\n.globaltype krait_web_room, i32\nkrait_web_room:\n");
-#define KRAIT_WEB_TOP(p) __asm__ volatile("global.get __stack_pointer\nlocal.set %0" : "=r"(p))
-#define KRAIT_WEB_SET_TOP(p) __asm__ volatile("local.get %0\nglobal.set __stack_pointer" : : "r"(p))
+__asm__(".globaltype __stack_pointer, i32\n.globaltype saanru_web_floor, i32\nsaanru_web_floor:\n.globaltype saanru_web_room, i32\nsaanru_web_room:\n");
+#define SAANRU_WEB_TOP(p) __asm__ volatile("global.get __stack_pointer\nlocal.set %0" : "=r"(p))
+#define SAANRU_WEB_SET_TOP(p) __asm__ volatile("local.get %0\nglobal.set __stack_pointer" : : "r"(p))
 /* The stack in use may have `room` bytes from `floor` on. */
-__attribute__((always_inline)) static inline void krait_web_bounds(const char* floor, size_t room) {
-    __asm__ volatile("local.get %0\nglobal.set krait_web_floor\nlocal.get %1\nglobal.set krait_web_room" : : "r"(floor), "r"(room));
+__attribute__((always_inline)) static inline void saanru_web_bounds(const char* floor, size_t room) {
+    __asm__ volatile("local.get %0\nglobal.set saanru_web_floor\nlocal.get %1\nglobal.set saanru_web_room" : : "r"(floor), "r"(room));
 }
-__attribute__((always_inline)) static inline void krait_web_first(void) { krait_web_bounds(&__stack_low + KRAIT_WEB_MARGIN, (size_t)(&__stack_high - &__stack_low) - KRAIT_WEB_MARGIN); }
-__attribute__((noinline, noreturn)) static void krait_web_say(void) {
-    krait_report("stack", NULL, "stack overflow: recursion is too deep or a local array is too large", 0);
-    _exit(KRAIT_ERROR_EXIT);
+__attribute__((always_inline)) static inline void saanru_web_first(void) { saanru_web_bounds(&__stack_low + SAANRU_WEB_MARGIN, (size_t)(&__stack_high - &__stack_low) - SAANRU_WEB_MARGIN); }
+__attribute__((noinline, noreturn)) static void saanru_web_say(void) {
+    saanru_report("stack", NULL, "stack overflow: recursion is too deep or a local array is too large", 0);
+    _exit(SAANRU_ERROR_EXIT);
 }
 /* Where `malloc` has its memory from, in place of the one of the C library. A browser may look through all
    that JavaScript has each time that the memory grows, so it grows by an eighth at least. What nobody has
@@ -2638,110 +2638,110 @@ void* sbrk(intptr_t more) {
     return (void*)((given - need) * page);
 }
 /* Nothing goes on after this, so it can have the end of the first stack. */
-void krait_web_over(void) __asm__("krait_web_over");
-__attribute__((export_name("krait_web_over"), noinline, noreturn)) void krait_web_over(void) {
-    krait_web_bounds(NULL, SIZE_MAX);
-    KRAIT_WEB_SET_TOP(&__stack_low + 4 * KRAIT_WEB_MARGIN);
-    krait_web_say();
+void saanru_web_over(void) __asm__("saanru_web_over");
+__attribute__((export_name("saanru_web_over"), noinline, noreturn)) void saanru_web_over(void) {
+    saanru_web_bounds(NULL, SIZE_MAX);
+    SAANRU_WEB_SET_TOP(&__stack_low + 4 * SAANRU_WEB_MARGIN);
+    saanru_web_say();
 }
 #endif
 "#;
 
 /// Arithmetic on `u64`. An operation with a signed operand is computed in 128 bits.
-const UNSIGNED: &str = r#"__extension__ typedef __int128 krait_wide;
-static uint64_t krait_f2u(double x) {
+const UNSIGNED: &str = r#"__extension__ typedef __int128 saanru_wide;
+static uint64_t saanru_f2u(double x) {
     if (!(x > 0)) return 0;
     if (x >= 18446744073709551616.0) return UINT64_MAX;
     return (uint64_t)x;
 }
-static inline uint64_t krait_min_u(uint64_t a, uint64_t b) { return a < b ? a : b; }
-static inline uint64_t krait_max_u(uint64_t a, uint64_t b) { return a > b ? a : b; }
-static uint64_t krait_shift_u(uint64_t n, const char* fn, int line) {
+static inline uint64_t saanru_min_u(uint64_t a, uint64_t b) { return a < b ? a : b; }
+static inline uint64_t saanru_max_u(uint64_t a, uint64_t b) { return a > b ? a : b; }
+static uint64_t saanru_shift_u(uint64_t n, const char* fn, int line) {
     if (__builtin_expect(n > 63, 0)) {
         char msg[80];
         snprintf(msg, sizeof msg, "shift amount %llu is outside 0..=63", (unsigned long long)n);
-        krait_fail("overflow", fn, msg, line);
+        saanru_fail("overflow", fn, msg, line);
     }
     return n;
 }
-static uint64_t krait_div_u(uint64_t a, uint64_t b, const char* fn, int line) {
-    if (b == 0) krait_fail("division by zero", fn, "integer division by zero", line);
+static uint64_t saanru_div_u(uint64_t a, uint64_t b, const char* fn, int line) {
+    if (b == 0) saanru_fail("division by zero", fn, "integer division by zero", line);
     return a / b;
 }
-static uint64_t krait_rem_u(uint64_t a, uint64_t b, const char* fn, int line) {
-    if (b == 0) krait_fail("division by zero", fn, "integer remainder by zero", line);
+static uint64_t saanru_rem_u(uint64_t a, uint64_t b, const char* fn, int line) {
+    if (b == 0) saanru_fail("division by zero", fn, "integer remainder by zero", line);
     return a % b;
 }
-static krait_wide krait_exact(krait_wide a, char op, krait_wide b, const char* fn, int line) {
-    if (b == 0 && op == '/') krait_fail("division by zero", fn, "integer division by zero", line);
-    if (b == 0 && op == '%') krait_fail("division by zero", fn, "integer remainder by zero", line);
+static saanru_wide saanru_exact(saanru_wide a, char op, saanru_wide b, const char* fn, int line) {
+    if (b == 0 && op == '/') saanru_fail("division by zero", fn, "integer division by zero", line);
+    if (b == 0 && op == '%') saanru_fail("division by zero", fn, "integer remainder by zero", line);
     return op == '+' ? a + b : op == '-' ? a - b : op == '*' ? a * b : op == '/' ? a / b : a % b;
 }
 "#;
 
-const UNSIGNED_INDEX: &str = r#"static int64_t krait_index_u(uint64_t i, const char* fn, int line) {
+const UNSIGNED_INDEX: &str = r#"static int64_t saanru_index_u(uint64_t i, const char* fn, int line) {
     if (__builtin_expect(i > INT64_MAX, 0)) {
         char msg[80];
         snprintf(msg, sizeof msg, "index %llu out of bounds", (unsigned long long)i);
-        krait_fail("bounds", fn, msg, line);
+        saanru_fail("bounds", fn, msg, line);
     }
     return (int64_t)i;
 }
 "#;
 
-const UNSIGNED_INDEX_FAST: &str = "static int64_t krait_index_u(uint64_t i, const char* fn, int line) { (void)fn; (void)line; return (int64_t)i; }\n";
+const UNSIGNED_INDEX_FAST: &str = "static int64_t saanru_index_u(uint64_t i, const char* fn, int line) { (void)fn; (void)line; return (int64_t)i; }\n";
 
-const UNSIGNED_CHECKED: &str = r#"__attribute__((noreturn, noinline, cold)) static void krait_overflow_u(krait_wide a, char op, krait_wide b, int u, const char* fn, int line) {
+const UNSIGNED_CHECKED: &str = r#"__attribute__((noreturn, noinline, cold)) static void saanru_overflow_u(saanru_wide a, char op, saanru_wide b, int u, const char* fn, int line) {
     char x[24], y[24], msg[128];
     snprintf(x, sizeof x, a < 0 ? "%lld" : "%llu", (unsigned long long)a);
     snprintf(y, sizeof y, b < 0 ? "%lld" : "%llu", (unsigned long long)b);
     snprintf(msg, sizeof msg, "integer overflow: %s %c %s does not fit in `%s`", x, op, y, u ? "u64" : "i64");
-    krait_fail("overflow", fn, msg, line);
+    saanru_fail("overflow", fn, msg, line);
 }
-static uint64_t krait_add_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_add_overflow(a, b, &r)) krait_overflow_u(a, '+', b, 1, fn, line); return r; }
-static uint64_t krait_sub_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_sub_overflow(a, b, &r)) krait_overflow_u(a, '-', b, 1, fn, line); return r; }
-static uint64_t krait_mul_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_mul_overflow(a, b, &r)) krait_overflow_u(a, '*', b, 1, fn, line); return r; }
-static uint64_t krait_mix_u(krait_wide a, char op, krait_wide b, const char* fn, int line) {
-    krait_wide r = krait_exact(a, op, b, fn, line);
-    if (r < 0 || r > (krait_wide)UINT64_MAX) krait_overflow_u(a, op, b, 1, fn, line);
+static uint64_t saanru_add_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_add_overflow(a, b, &r)) saanru_overflow_u(a, '+', b, 1, fn, line); return r; }
+static uint64_t saanru_sub_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_sub_overflow(a, b, &r)) saanru_overflow_u(a, '-', b, 1, fn, line); return r; }
+static uint64_t saanru_mul_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_mul_overflow(a, b, &r)) saanru_overflow_u(a, '*', b, 1, fn, line); return r; }
+static uint64_t saanru_mix_u(saanru_wide a, char op, saanru_wide b, const char* fn, int line) {
+    saanru_wide r = saanru_exact(a, op, b, fn, line);
+    if (r < 0 || r > (saanru_wide)UINT64_MAX) saanru_overflow_u(a, op, b, 1, fn, line);
     return (uint64_t)r;
 }
-static int64_t krait_mix_i(krait_wide a, char op, krait_wide b, const char* fn, int line) {
-    krait_wide r = krait_exact(a, op, b, fn, line);
-    if (r < (krait_wide)INT64_MIN || r > (krait_wide)INT64_MAX) krait_overflow_u(a, op, b, 0, fn, line);
+static int64_t saanru_mix_i(saanru_wide a, char op, saanru_wide b, const char* fn, int line) {
+    saanru_wide r = saanru_exact(a, op, b, fn, line);
+    if (r < (saanru_wide)INT64_MIN || r > (saanru_wide)INT64_MAX) saanru_overflow_u(a, op, b, 0, fn, line);
     return (int64_t)r;
 }
 "#;
 
-const UNSIGNED_FAST: &str = r#"static uint64_t krait_add_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a + b; }
-static uint64_t krait_sub_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a - b; }
-static uint64_t krait_mul_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a * b; }
-static uint64_t krait_mix_u(krait_wide a, char op, krait_wide b, const char* fn, int line) { return (uint64_t)krait_exact(a, op, b, fn, line); }
-static int64_t krait_mix_i(krait_wide a, char op, krait_wide b, const char* fn, int line) { return (int64_t)(uint64_t)krait_exact(a, op, b, fn, line); }
+const UNSIGNED_FAST: &str = r#"static uint64_t saanru_add_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a + b; }
+static uint64_t saanru_sub_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a - b; }
+static uint64_t saanru_mul_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a * b; }
+static uint64_t saanru_mix_u(saanru_wide a, char op, saanru_wide b, const char* fn, int line) { return (uint64_t)saanru_exact(a, op, b, fn, line); }
+static int64_t saanru_mix_i(saanru_wide a, char op, saanru_wide b, const char* fn, int line) { return (int64_t)(uint64_t)saanru_exact(a, op, b, fn, line); }
 "#;
 
 fn arith_checked() -> String {
     let mut s = String::new();
     s.push_str(
-        "__attribute__((noreturn, noinline, cold)) static void krait_overflow(int64_t a, char op, int64_t b, const char* fn, int line) {\n\
+        "__attribute__((noreturn, noinline, cold)) static void saanru_overflow(int64_t a, char op, int64_t b, const char* fn, int line) {\n\
          \x20   char msg[96];\n\
          \x20   snprintf(msg, sizeof msg, \"integer overflow: %lld %c %lld\", (long long)a, op, (long long)b);\n\
-         \x20   krait_fail(\"overflow\", fn, msg, line);\n\
+         \x20   saanru_fail(\"overflow\", fn, msg, line);\n\
          }\n\
-         static int64_t krait_add_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_add_overflow(a, b, &r)) krait_overflow(a, '+', b, fn, line); return r; }\n\
-         static int64_t krait_sub_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_sub_overflow(a, b, &r)) krait_overflow(a, '-', b, fn, line); return r; }\n\
-         static int64_t krait_mul_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_mul_overflow(a, b, &r)) krait_overflow(a, '*', b, fn, line); return r; }\n",
+         static int64_t saanru_add_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_add_overflow(a, b, &r)) saanru_overflow(a, '+', b, fn, line); return r; }\n\
+         static int64_t saanru_sub_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_sub_overflow(a, b, &r)) saanru_overflow(a, '-', b, fn, line); return r; }\n\
+         static int64_t saanru_mul_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_mul_overflow(a, b, &r)) saanru_overflow(a, '*', b, fn, line); return r; }\n",
     );
     s.push_str(
-        "static int64_t krait_abs_i(int64_t a, const char* fn, int line) { if (a == INT64_MIN) krait_fail(\"overflow\", fn, \"integer overflow: abs(-9223372036854775808)\", line); return a < 0 ? -a : a; }\n\
-         static int64_t krait_div_i(int64_t a, int64_t b, const char* fn, int line) {\n\
-         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer division by zero\", line);\n\
-         \x20   if (a == INT64_MIN && b == -1) krait_overflow(a, '/', b, fn, line);\n\
+        "static int64_t saanru_abs_i(int64_t a, const char* fn, int line) { if (a == INT64_MIN) saanru_fail(\"overflow\", fn, \"integer overflow: abs(-9223372036854775808)\", line); return a < 0 ? -a : a; }\n\
+         static int64_t saanru_div_i(int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) saanru_fail(\"division by zero\", fn, \"integer division by zero\", line);\n\
+         \x20   if (a == INT64_MIN && b == -1) saanru_overflow(a, '/', b, fn, line);\n\
          \x20   return a / b;\n\
          }\n\
-         static int64_t krait_rem_i(int64_t a, int64_t b, const char* fn, int line) {\n\
-         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer remainder by zero\", line);\n\
-         \x20   if (a == INT64_MIN && b == -1) krait_overflow(a, '%', b, fn, line);\n\
+         static int64_t saanru_rem_i(int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) saanru_fail(\"division by zero\", fn, \"integer remainder by zero\", line);\n\
+         \x20   if (a == INT64_MIN && b == -1) saanru_overflow(a, '%', b, fn, line);\n\
          \x20   return a % b;\n\
          }\n",
     );
@@ -2751,19 +2751,19 @@ fn arith_checked() -> String {
 fn arith_fast() -> String {
     let mut s = String::new();
     s.push_str(
-        "static int64_t krait_add_i(int64_t a, int64_t b, const char* fn, int line) { (void)fn; (void)line; return (int64_t)((uint64_t)a + (uint64_t)b); }\n\
-         static int64_t krait_sub_i(int64_t a, int64_t b, const char* fn, int line) { (void)fn; (void)line; return (int64_t)((uint64_t)a - (uint64_t)b); }\n\
-         static int64_t krait_mul_i(int64_t a, int64_t b, const char* fn, int line) { (void)fn; (void)line; return (int64_t)((uint64_t)a * (uint64_t)b); }\n",
+        "static int64_t saanru_add_i(int64_t a, int64_t b, const char* fn, int line) { (void)fn; (void)line; return (int64_t)((uint64_t)a + (uint64_t)b); }\n\
+         static int64_t saanru_sub_i(int64_t a, int64_t b, const char* fn, int line) { (void)fn; (void)line; return (int64_t)((uint64_t)a - (uint64_t)b); }\n\
+         static int64_t saanru_mul_i(int64_t a, int64_t b, const char* fn, int line) { (void)fn; (void)line; return (int64_t)((uint64_t)a * (uint64_t)b); }\n",
     );
     s.push_str(
-        "static int64_t krait_abs_i(int64_t a, const char* fn, int line) { (void)fn; (void)line; return a < 0 ? (int64_t)(0 - (uint64_t)a) : a; }\n\
-         static int64_t krait_div_i(int64_t a, int64_t b, const char* fn, int line) {\n\
-         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer division by zero\", line);\n\
+        "static int64_t saanru_abs_i(int64_t a, const char* fn, int line) { (void)fn; (void)line; return a < 0 ? (int64_t)(0 - (uint64_t)a) : a; }\n\
+         static int64_t saanru_div_i(int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) saanru_fail(\"division by zero\", fn, \"integer division by zero\", line);\n\
          \x20   if (a == INT64_MIN && b == -1) return INT64_MIN;\n\
          \x20   return a / b;\n\
          }\n\
-         static int64_t krait_rem_i(int64_t a, int64_t b, const char* fn, int line) {\n\
-         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer remainder by zero\", line);\n\
+         static int64_t saanru_rem_i(int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) saanru_fail(\"division by zero\", fn, \"integer remainder by zero\", line);\n\
          \x20   if (a == INT64_MIN && b == -1) return 0;\n\
          \x20   return a % b;\n\
          }\n",
@@ -2923,7 +2923,7 @@ fn compute_impure(program: &Program) -> HashSet<String> {
 /// Builtins that touch the outside world. A function calling one is impure:
 /// never memoized, and loops containing one are never parallelized.
 /// Builtins without observable effects. Anything not listed here and not a
-/// known Krait function is treated as an effect, so a new builtin is safe by
+/// known Saanru function is treated as an effect, so a new builtin is safe by
 /// default (it just blocks parallelization and memoization until listed).
 pub fn is_pure_builtin(name: &str) -> bool {
     matches!(
@@ -3001,10 +3001,10 @@ fn block_calls_self(b: &Block, name: &str) -> bool {
     calls.iter().any(|c| c == name)
 }
 
-/// Turns a Krait name into a C identifier. Every character outside
-/// `[A-Za-z0-9]` becomes `_<hex>_`, which is injective: distinct Krait names
+/// Turns a Saanru name into a C identifier. Every character outside
+/// `[A-Za-z0-9]` becomes `_<hex>_`, which is injective: distinct Saanru names
 /// (including generic specializations like `id<i64>`) never collide.
-/// The generated C function for a Krait function.
+/// The generated C function for a Saanru function.
 /// The C type of a `Buffer` element that is stored narrower than its value.
 fn packed(t: &Type) -> Option<&'static str> {
     Some(match t {
@@ -3019,13 +3019,13 @@ fn packed(t: &Type) -> Option<&'static str> {
 }
 
 pub fn c_name(name: &str) -> String {
-    format!("krait_f_{}", mangle(name))
+    format!("saanru_f_{}", mangle(name))
 }
 
 /// What the generated C calls the C function that a program declares as `name`. It is
 /// no other's: a header may have the function with other types, and so may a module.
 pub fn extern_name(name: &str) -> String {
-    format!("krait_c_{}", mangle(name))
+    format!("saanru_c_{}", mangle(name))
 }
 
 /// The same for the C function that an `extern type` is cloned or dropped with.
@@ -3048,7 +3048,7 @@ pub fn mangle(name: &str) -> String {
 /// A statement that prints this text.
 /// C that prints `s`, or puts it at the end of the text `to`.
 fn print_text(s: &str, into: bool) -> String {
-    format!("        {}{}, {});\n", if into { "krait_out_to(to, " } else { "krait_out(" }, c_string(s), s.len())
+    format!("        {}{}, {});\n", if into { "saanru_out_to(to, " } else { "saanru_out(" }, c_string(s), s.len())
 }
 
 pub fn c_string(s: &str) -> String {
@@ -3083,7 +3083,7 @@ fn c_int(n: i128) -> String {
     }
 }
 
-/// C types for values crossing the C ABI. Krait stores every integer in
+/// C types for values crossing the C ABI. Saanru stores every integer in
 /// 64 bits internally; extern declarations must name the real widths.
 fn abi_ctype(t: &Type) -> String {
     match t {
@@ -3108,7 +3108,7 @@ fn abi_ctype(t: &Type) -> String {
             }
         }
         Type::Unit => "void".to_string(),
-        Type::Named(n) => format!("krait_s_{}", mangle(n)),
+        Type::Named(n) => format!("saanru_s_{}", mangle(n)),
         Type::Ref(inner, m) => {
             let ic = abi_ctype(inner);
             if *m {
@@ -3117,7 +3117,7 @@ fn abi_ctype(t: &Type) -> String {
                 format!("const {}*", ic)
             }
         }
-        other => format!("krait_abi_{}", mangle(&other.to_string())),
+        other => format!("saanru_abi_{}", mangle(&other.to_string())),
     }
 }
 
@@ -3125,14 +3125,14 @@ const BLOCKS: &str = include_str!("../runtime/blocks.c");
 const FLOATS: &str = include_str!("../runtime/floats.c");
 const DIRECTORY: &str = include_str!("../runtime/directory.c");
 const DISK: &str = include_str!("../runtime/disk.c");
-/// Its functions are `krait_follow_*`; on macOS it needs CoreServices, which `packages::native` links.
+/// Its functions are `saanru_follow_*`; on macOS it needs CoreServices, which `packages::native` links.
 pub const FOLLOW: &str = include_str!("../runtime/follow.c");
 const FILES: &str = include_str!("../runtime/files.c");
 const INPUT: &str = include_str!("../runtime/input.c");
 const POSITIONS: &str = include_str!("../runtime/positions.c");
 const TASKS: &str = include_str!("../runtime/task.c");
 const LOOPS: &str = include_str!("../runtime/cpu/loop.c");
-const LOOP_FAIL: &str = "/* The error of a part, which nothing before it had. */\n__attribute__((noreturn)) static void krait_loop_fail(krait_loop_error* e) { if (!e->message) krait_no_memory(); krait_fail_with(e->kind, e->fn, e->message, e->line); }\n";
+const LOOP_FAIL: &str = "/* The error of a part, which nothing before it had. */\n__attribute__((noreturn)) static void saanru_loop_fail(saanru_loop_error* e) { if (!e->message) saanru_no_memory(); saanru_fail_with(e->kind, e->fn, e->message, e->line); }\n";
 const NET: &str = include_str!("../runtime/net.c");
 const TLS: &str = include_str!("../runtime/tls.c");
 /// What `NET` does not have for a page. Its other half is `runtime/web_net.js`.
@@ -3153,12 +3153,12 @@ pub fn without_runtimes(c: &str) -> String {
 /// Whether a C function comes with the runtime, in the file that calls it. Such a function
 /// can also take a `str` or a `&mut String`, and return a `String`.
 pub fn in_runtime(symbol: &str) -> bool {
-    ["krait_input_", "krait_disk_", "krait_follow_", "krait_store_", "krait_app_", "krait_ui_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p)) || symbol == "krait_dir_entries" || on_tasks(symbol)
+    ["saanru_input_", "saanru_disk_", "saanru_follow_", "saanru_store_", "saanru_app_", "saanru_ui_", "saanru_win_", "saanru_page_"].iter().any(|p| symbol.starts_with(p)) || symbol == "saanru_dir_entries" || on_tasks(symbol)
 }
 
 /// Whether it needs `task.c`, too.
 fn on_tasks(symbol: &str) -> bool {
-    ["krait_task_", "krait_port_", "krait_net_", "krait_tls_", "krait_win_", "krait_page_"].iter().any(|p| symbol.starts_with(p))
+    ["saanru_task_", "saanru_port_", "saanru_net_", "saanru_tls_", "saanru_win_", "saanru_page_"].iter().any(|p| symbol.starts_with(p))
 }
 
 /// How C sees a type: an `extern type` is a pointer there.
@@ -3409,7 +3409,7 @@ impl<'a> CGen<'a> {
             return code;
         }
         if matches!(to, Type::Str) && matches!(from, Type::String) {
-            return format!("krait_string_lent({})", code);
+            return format!("saanru_string_lent({})", code);
         }
         if let Type::Dyn(trait_name) = to {
             let same = matches!(from, Type::Dyn(t) if t == trait_name);
@@ -3466,11 +3466,11 @@ impl<'a> CGen<'a> {
                 if !(f.ret == Type::Unit || scalar(&f.ret)) || !f.params.iter().all(|(_, t)| scalar(t)) {
                     return Err(format!("Wasm host import `{symbol}` takes and returns only scalar numbers, bool or a unit result"));
                 }
-                let _ = writeln!(self.protos, "extern {ret} {name}({params}) __attribute__((import_module(\"krait_host\"), import_name(\"{symbol}\")));");
+                let _ = writeln!(self.protos, "extern {ret} {name}({params}) __attribute__((import_module(\"saanru_host\"), import_name(\"{symbol}\")));");
                 return Ok(());
             }
             let decl = crate::libc::wrapper(f, symbol, name, &ret, &params, self.opts.wasm)
-                .unwrap_or_else(|| format!("extern {} {}({}) KRAIT_SYMBOL(\"{}\");", ret, name, params, symbol));
+                .unwrap_or_else(|| format!("extern {} {}({}) SAANRU_SYMBOL(\"{}\");", ret, name, params, symbol));
             let _ = writeln!(self.protos, "{}", decl);
             return Ok(());
         }
@@ -3509,7 +3509,7 @@ impl<'a> CGen<'a> {
         let mut params_str = params_str;
         if self.forking {
             impl_name.push_str("_par");
-            params.insert(0, "kr_scope* krait_s, int krait_d".to_string());
+            params.insert(0, "saanru_cpu_scope* saanru_s, int saanru_d".to_string());
             params_str = params.join(", ");
             self.protos.push_str(&format!("static {} {}({});\n", ret_c, impl_name, params_str));
         } else {
@@ -3535,7 +3535,7 @@ impl<'a> CGen<'a> {
                 let text = c_string(&format!("precondition violated in `{}`: requires {{ {} }}", f.name, crate::check::expr_source(c)));
                 let _ = writeln!(
                     body,
-                    "    if (!({})) krait_fail(\"contract\", \"{}\", {}, {});",
+                    "    if (!({})) saanru_fail(\"contract\", \"{}\", {}, {});",
                     cond,
                     f.name,
                     text,
@@ -3550,7 +3550,7 @@ impl<'a> CGen<'a> {
         // Fall-through epilogue.
         if f.ret == Type::Unit {
             body.push_str("    {\n");
-            body.push_str("        krait_unit __kresult = 0;\n");
+            body.push_str("        saanru_unit __kresult = 0;\n");
             self.ensures_into(f, &mut body)?;
             let params_scope = self.locals.first().cloned().unwrap_or_default();
             self.emit_drops(&mut body, "        ", &params_scope)?;
@@ -3561,7 +3561,7 @@ impl<'a> CGen<'a> {
             let _ = writeln!(body, "    return {}; /* unreachable: checker requires a return on every path */", zero);
         }
         body.push_str("}\n\n");
-        if ["krait_buf_grown_", "krait_file_"].iter().any(|c| body[head..].contains(c)) {
+        if ["saanru_buf_grown_", "saanru_file_"].iter().any(|c| body[head..].contains(c)) {
             // Runs seldom, and callers such as `push` are small enough to be inlined without it.
             body.insert_str(head, "__attribute__((noinline)) ");
         } else if !self.forking {
@@ -3598,15 +3598,15 @@ impl<'a> CGen<'a> {
         for i in 0..n {
             s.push_str(&format!("    int64_t p{};\n", i));
         }
-        s.push_str(&format!("    {} r;\n    bool used;\n}} krait_memo_{}_t;\n", ret_c, id));
-        s.push_str(&format!("static KRAIT_PER_THREAD krait_memo_{0}_t krait_memo_{0}[4096];\n", id));
+        s.push_str(&format!("    {} r;\n    bool used;\n}} saanru_memo_{}_t;\n", ret_c, id));
+        s.push_str(&format!("static SAANRU_PER_THREAD saanru_memo_{0}_t saanru_memo_{0}[4096];\n", id));
         s.push_str(&format!("static {} {}({}) {{\n", ret_c, self.fn_c(id), params_str));
         s.push_str("    uint64_t h = 1469598103934665603ULL;\n");
         for (pname, _) in &f.params {
             s.push_str(&format!("    h = (h ^ (uint64_t)v_{}) * 1099511628211ULL;\n", pname));
         }
         s.push_str("    h ^= h >> 32;\n");
-        s.push_str(&format!("    krait_memo_{0}_t* e = &krait_memo_{0}[h & 4095u];\n", id));
+        s.push_str(&format!("    saanru_memo_{0}_t* e = &saanru_memo_{0}[h & 4095u];\n", id));
         let conds: Vec<String> = (0..n).map(|i| format!("e->p{} == (int64_t)v_{}", i, f.params[i].0)).collect();
         s.push_str(&format!(
             "    if (e->used && e->h == h && {}) return e->r;\n",
@@ -3670,7 +3670,7 @@ impl<'a> CGen<'a> {
             let text = c_string(&format!("postcondition violated in `{}`: ensures {{ {} }}", f.name, crate::check::expr_source(c)));
             let _ = writeln!(
                 out,
-                "        if (!({})) krait_fail(\"contract\", \"{}\", {}, {});",
+                "        if (!({})) saanru_fail(\"contract\", \"{}\", {}, {});",
                 cond,
                 f.name,
                 text,
@@ -3812,7 +3812,7 @@ impl<'a> CGen<'a> {
                         code
                     };
                     self.hide(name, out);
-                    let owner = if self.unwinds && !loop_end(name, &final_ty).is_empty() { " KRAIT_OWNER(krait_js_loop_undo)".to_string() } else { self.owner(&final_ty)? };
+                    let owner = if self.unwinds && !loop_end(name, &final_ty).is_empty() { " SAANRU_OWNER(saanru_js_loop_undo)".to_string() } else { self.owner(&final_ty)? };
                     let _ = writeln!(out, "        {} v_{}{} = {};", ct, name, owner, code);
                     self.declare_local(name, final_ty);
                 }
@@ -3829,7 +3829,7 @@ impl<'a> CGen<'a> {
                         part = self.hoist_named(&Type::Str, part)?;
                     }
                     let place = self.lvalue(target)?;
-                    let _ = writeln!(out, "        krait_string_grow(&({}), {});", place, part);
+                    let _ = writeln!(out, "        saanru_string_grow(&({}), {});", place, part);
                 } else if self.owns(&tt) {
                     // Take the new value first (it may read the old one), then
                     // drop the old value and store the new.
@@ -3860,7 +3860,7 @@ impl<'a> CGen<'a> {
                     let _ = writeln!(out, "        {} = {};", place, code);
                     if let ExprKind::Var(n) = &target.kind {
                         if self.shared_sums.get(n) == Some(&true) {
-                            let _ = writeln!(out, "        __seen_{n} |= krait_loop_far(v_{n});");
+                            let _ = writeln!(out, "        __seen_{n} |= saanru_loop_far(v_{n});");
                         }
                     }
                 }
@@ -3872,7 +3872,7 @@ impl<'a> CGen<'a> {
                 let code = self.borrowed_expr(e, Some(&t))?;
                 if matches!(&e.kind, ExprKind::Call(n, _) if n == "spawn") {
                     // Nobody can join it.
-                    let _ = writeln!(out, "        krait_thread_leave({});", code);
+                    let _ = writeln!(out, "        saanru_thread_leave({});", code);
                 } else {
                     let _ = writeln!(out, "        (void)({});", code);
                 }
@@ -3993,7 +3993,7 @@ impl<'a> CGen<'a> {
                                             .unwrap_or_default();
                                         let _ = writeln!(
                                             out,
-                                            "        case krait_tag_{}_{}: {{",
+                                            "        case saanru_tag_{}_{}: {{",
                                             mangle(&enum_name),
                                             mangle(variant)
                                         );
@@ -4040,7 +4040,7 @@ impl<'a> CGen<'a> {
                     }
                     Type::Str | Type::String => {
                         let _ = writeln!(out, "        {{");
-                        let _ = writeln!(out, "            krait_str {t} = {e};", t = tmp, e = self.coerce(scrut, &st, &Type::Str));
+                        let _ = writeln!(out, "            saanru_str {t} = {e};", t = tmp, e = self.coerce(scrut, &st, &Type::Str));
                         let mut first = true;
                         let mut has_wildcard = false;
                         // Non-wildcard arms first; a wildcard arm matches everything after them.
@@ -4054,7 +4054,7 @@ impl<'a> CGen<'a> {
                                     Pattern::Lit(e) => {
                                         let lit = self.expr(e, Some(&Type::Str))?;
                                         conds.push(format!(
-                                            "(({t}).len == ({l}).len && krait_cmp(({t}).ptr, ({l}).ptr, (size_t)({t}).len) == 0)",
+                                            "(({t}).len == ({l}).len && saanru_cmp(({t}).ptr, ({l}).ptr, (size_t)({t}).len) == 0)",
                                             t = tmp,
                                             l = lit
                                         ));
@@ -4091,7 +4091,7 @@ impl<'a> CGen<'a> {
                         if !has_wildcard && first {
                             let _ = writeln!(
                                 out,
-                                "            krait_fail(\"type\", \"{}\", \"no match arm matched\", {});",
+                                "            saanru_fail(\"type\", \"{}\", \"no match arm matched\", {});",
                                 self.cur_fn, s.span.code()
                             );
                         }
@@ -4138,7 +4138,7 @@ impl<'a> CGen<'a> {
                         if !has_wildcard {
                             let _ = writeln!(
                                 out,
-                                "        default: krait_fail(\"type\", \"{}\", \"no match arm matched\", {});",
+                                "        default: saanru_fail(\"type\", \"{}\", \"no match arm matched\", {});",
                                 self.cur_fn, s.span.code()
                             );
                         }
@@ -4153,7 +4153,7 @@ impl<'a> CGen<'a> {
                 self.emit_loop_exit_drops(out)?;
                 match self.loop_stack.last().cloned() {
                     Some((_, _, id)) => {
-                        let _ = writeln!(out, "        goto __krait_break_{};", id);
+                        let _ = writeln!(out, "        goto __saanru_break_{};", id);
                     }
                     None => out.push_str("        break;\n"),
                 }
@@ -4162,7 +4162,7 @@ impl<'a> CGen<'a> {
                 self.emit_loop_exit_drops(out)?;
                 match self.loop_stack.last().cloned() {
                     Some((_, _, id)) => {
-                        let _ = writeln!(out, "        goto __krait_continue_{};", id);
+                        let _ = writeln!(out, "        goto __saanru_continue_{};", id);
                     }
                     None => out.push_str("        continue;\n"),
                 }
@@ -4274,11 +4274,11 @@ impl<'a> CGen<'a> {
         let i = self.index_code(idx, e.span)?;
         let place = format!("\"{}\", {}", self.cur_fn, e.span.code());
         if let Type::Array(_, n) = bt {
-            return Ok(format!("krait_idx((int64_t)({i}), {n}, {place})"));
+            return Ok(format!("saanru_idx((int64_t)({i}), {n}, {place})"));
         }
         let helper = self.vec_helper(&bt, e.span)?;
         let base = self.place_code(base)?;
-        Ok(format!("krait_in{helper}(&({base}), (int64_t)({i}), {place})"))
+        Ok(format!("saanru_in{helper}(&({base}), (int64_t)({i}), {place})"))
     }
 
     /// C for the number in `idx`.
@@ -4287,7 +4287,7 @@ impl<'a> CGen<'a> {
         if self.type_of(idx) != Type::U64 {
             return Ok(code);
         }
-        Ok(format!("krait_index_u({}, \"{}\", {})", code, self.cur_fn, span.code()))
+        Ok(format!("saanru_index_u({}, \"{}\", {})", code, self.cur_fn, span.code()))
     }
 
     fn place_code(&mut self, e: &'a Expr) -> Result<String, String> {
@@ -4388,7 +4388,7 @@ impl<'a> CGen<'a> {
                 _ => format!("((int64_t)({})({}))", abi_ctype(ty), code),
             };
         }
-        format!("krait_fit({}, {}, {}, \"{}\", {})", code, c_int(lo), c_int(hi), self.cur_fn, span.code())
+        format!("saanru_fit({}, {}, {}, \"{}\", {})", code, c_int(lo), c_int(hi), self.cur_fn, span.code())
     }
 
     /// Whether evaluating `e` can do something other code notices: print, write
@@ -4468,25 +4468,25 @@ impl<'a> CGen<'a> {
     /// The function that makes (`new`) or drops (`drop`) the box of a `t`, or
     /// gives a box storage of its own (`own`).
     fn box_fn(&mut self, what: &str, t: &Type) -> Result<String, String> {
-        let name = format!("krait_box_{}_{}", what, mangle(&t.to_string()));
+        let name = format!("saanru_box_{}_{}", what, mangle(&t.to_string()));
         if !self.emitted_clone.insert(name.clone()) {
             return Ok(name);
         }
         let ct = self.reg.ctype(t);
         let body = match what {
-            "new" => format!("static void* {name}({ct} v) {{ {ct}* p = ({ct}*)krait_hdr_alloc((int64_t)sizeof v); *p = v; return p; }}"),
+            "new" => format!("static void* {name}({ct} v) {{ {ct}* p = ({ct}*)saanru_hdr_alloc((int64_t)sizeof v); *p = v; return p; }}"),
             "drop" => {
                 let _ = writeln!(self.protos, "static void {name}(void** p);");
                 let inner = self.drop_fn(t)?.map_or(String::new(), |f| format!("{f}(({ct}*)*p); "));
                 format!(
-                    "static void {name}(void** p) {{ if (!*p) return; krait_hdr* h = (krait_hdr*)*p - 1; if (KRAIT_RC_DEC(h)) {{ {inner}krait_free(h); }} *p = NULL; }}"
+                    "static void {name}(void** p) {{ if (!*p) return; saanru_hdr* h = (saanru_hdr*)*p - 1; if (SAANRU_RC_DEC(h)) {{ {inner}saanru_free(h); }} *p = NULL; }}"
                 )
             }
             _ => {
                 let (new, drop) = (self.box_fn("new", t)?, self.box_fn("drop", t)?);
                 let copy = self.clone_fn(t)?.map_or(String::new(), |f| f.to_string());
                 format!(
-                    "static void {name}(void** p) {{ if (*p && KRAIT_RC_SHARED((krait_hdr*)*p - 1)) {{ void* n = {new}({copy}(*({ct}*)*p)); {drop}(p); *p = n; }} }}"
+                    "static void {name}(void** p) {{ if (*p && SAANRU_RC_SHARED((saanru_hdr*)*p - 1)) {{ void* n = {new}({copy}(*({ct}*)*p)); {drop}(p); *p = n; }} }}"
                 )
             }
         };
@@ -4715,7 +4715,7 @@ impl<'a> CGen<'a> {
 
     /// C for the length `n` of a new buffer of `e`, looked at.
     fn room(&mut self, e: &Expr, n: String) -> Result<String, String> {
-        let code = format!("krait_room({}, \"{}\", {})", n, self.cur_fn, e.span.code());
+        let code = format!("saanru_room({}, \"{}\", {})", n, self.cur_fn, e.span.code());
         if self.unwinds && !self.hoist_stack.is_empty() { self.hoist_named(&Type::I64, code) } else { Ok(code) }
     }
 
@@ -4766,7 +4766,7 @@ impl<'a> CGen<'a> {
             self.guard_shapes.borrow_mut().insert((id.clone(), hash.clone()));
             // C compilers do not take any number of parentheses, so those that are there will do.
             let inside = c.strip_prefix('(').filter(|_| in_parentheses(&c));
-            format!("(/* krait elided {id} {hash} */ {}", inside.map_or_else(|| format!("{c})"), str::to_string))
+            format!("(/* saanru elided {id} {hash} */ {}", inside.map_or_else(|| format!("{c})"), str::to_string))
         } else { c }
     }
 
@@ -4856,10 +4856,10 @@ impl<'a> CGen<'a> {
                 let key = self.borrowed_expr(&args[0], Some(&of))?;
                 let place = format!("\"{}\", {}", self.cur_fn, e.span.code());
                 let stop = match &of {
-                    Type::Str | Type::String => format!("krait_no_key({}, {})", self.coerce(key, &of, &Type::Str), place),
-                    Type::U64 => format!("krait_no_number_key(\"%llu\", (uint64_t)({}), {})", key, place),
-                    t if t.is_integer() => format!("krait_no_number_key(\"%lld\", (uint64_t)({}), {})", key, place),
-                    _ => format!("(void)({}), krait_fail(\"bounds\", \"{}\", \"there is no such key\", {})", key, self.cur_fn, e.span.code()),
+                    Type::Str | Type::String => format!("saanru_no_key({}, {})", self.coerce(key, &of, &Type::Str), place),
+                    Type::U64 => format!("saanru_no_number_key(\"%llu\", (uint64_t)({}), {})", key, place),
+                    t if t.is_integer() => format!("saanru_no_number_key(\"%lld\", (uint64_t)({}), {})", key, place),
+                    _ => format!("(void)({}), saanru_fail(\"bounds\", \"{}\", \"there is no such key\", {})", key, self.cur_fn, e.span.code()),
                 };
                 // Its type comes from where it goes.
                 let ty = expected.cloned().unwrap_or(Type::Unit);
@@ -4874,12 +4874,12 @@ impl<'a> CGen<'a> {
             }
             ExprKind::Big(n) => c_int((*n).into()),
             ExprKind::Float(x) => format!("{:?}", x),
-            ExprKind::Str(s) => format!("(krait_str){{ {}, {} }}", c_string(s), s.len()),
+            ExprKind::Str(s) => format!("(saanru_str){{ {}, {} }}", c_string(s), s.len()),
             ExprKind::Bool(b) => if *b { "true".to_string() } else { "false".to_string() },
             ExprKind::Var(n) => {
                 if let Some((enum_name, variant, _)) = self.variants.get(n).cloned() {
                     format!(
-                        "(krait_s_{}){{ .tag = krait_tag_{}_{} }}",
+                        "(saanru_s_{}){{ .tag = saanru_tag_{}_{} }}",
                         mangle(&enum_name),
                         mangle(&enum_name),
                         mangle(&variant)
@@ -4898,7 +4898,7 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Borrow(place, _) => format!("(&{})", self.lvalue(place)?),
-            ExprKind::TupleLit(items) if items.is_empty() => "((krait_unit)0)".to_string(),
+            ExprKind::TupleLit(items) if items.is_empty() => "((saanru_unit)0)".to_string(),
             ExprKind::TupleLit(items) => {
                 let ct = self.reg.ctype(&t);
                 let mut parts = Vec::new();
@@ -4947,7 +4947,7 @@ impl<'a> CGen<'a> {
                         let is_place = matches!(base.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..));
                         if **inner == Type::String && (bt == Type::Str || !*want_mut && self.is_view(base)) {
                             // A `str` receiver calling a `String` method: lend a
-                            // temporary `krait_string` view over the same bytes.
+                            // temporary `saanru_string` view over the same bytes.
                             // The view owns nothing; the original value keeps
                             // the buffer alive for the duration of the call.
                             parts.push(self.str_receiver_view(base)?);
@@ -4957,7 +4957,7 @@ impl<'a> CGen<'a> {
                         } else {
                             // A temporary receiver has no address to lend, so call a
                             // by-value wrapper that evaluates it exactly once.
-                            let helper = format!("krait_tmp_{}", mangle(&fn_name));
+                            let helper = format!("saanru_tmp_{}", mangle(&fn_name));
                             if self.emitted_call_helpers.insert(helper.clone()) {
                                 let (recv, entry) = self.parameter(&bt, "recv")?;
                                 let mut wparams = vec![recv];
@@ -5020,7 +5020,7 @@ impl<'a> CGen<'a> {
                     } else {
                         let line = e.span.code();
                         let f = self.cur_fn.clone();
-                        format!("krait_sub_i(0, {}, \"{}\", {})", c, f, line)
+                        format!("saanru_sub_i(0, {}, \"{}\", {})", c, f, line)
                     }
                 }
                 UnOp::Not => {
@@ -5059,7 +5059,7 @@ impl<'a> CGen<'a> {
                     let c = self.owned_expr(x, ty.ok_or_else(|| format!("unknown field {} at line {}", field, e.span.line))?)?;
                     parts.push(format!(".{}{} = {}", if raw { "" } else { "v_" }, field, c));
                 }
-                format!("(krait_s_{}){{ {} }}", mangle(name), parts.join(", "))
+                format!("(saanru_s_{}){{ {} }}", mangle(name), parts.join(", "))
             }
             ExprKind::ArrayLit(els) => {
                 let elem_ty = match &t {
@@ -5095,12 +5095,12 @@ impl<'a> CGen<'a> {
             ExprKind::Cast(inner, Type::Named(n)) if matches!(self.type_of(inner), Type::Fn(..)) => {
                 let ft = self.type_of(inner);
                 let (f, ct) = (self.owned_expr(inner, &ft)?, self.reg.ctype(&ft));
-                format!("({{ {ct} __f = {f}; {}(krait_net_function_new((void (*)(void))__f.f, __f.env, __f.drop)); }})", self.taken_fn(n))
+                format!("({{ {ct} __f = {f}; {}(saanru_net_function_new((void (*)(void))__f.f, __f.env, __f.drop)); }})", self.taken_fn(n))
             }
             ExprKind::Cast(inner, ft @ Type::Fn(..)) => {
                 let from = self.type_of(inner);
                 let (kept, ct) = (self.borrowed_expr(inner, Some(&from))?, self.reg.ctype(ft));
-                format!("({{ krait_net_function* __k = (krait_net_function*)krait_net_function_get(({kept}).p); ({ct}){{ (__typeof__((({ct}*)0)->f))__k->f, __k->env, __k->drop }}; }})")
+                format!("({{ saanru_net_function* __k = (saanru_net_function*)saanru_net_function_get(({kept}).p); ({ct}){{ (__typeof__((({ct}*)0)->f))__k->f, __k->env, __k->drop }}; }})")
             }
             ExprKind::Cast(inner, ty) if matches!(ty, Type::Foreign(_)) || matches!(self.type_of(inner), Type::Foreign(_)) => {
                 return self.object_cast(e, inner, ty)?.ok_or_else(|| "internal: no object to convert".to_string());
@@ -5128,14 +5128,14 @@ impl<'a> CGen<'a> {
                     }
                 } else if ty.is_integer() {
                     if from.is_float() && *ty == Type::U64 {
-                        format!("krait_f2u({})", c)
+                        format!("saanru_f2u({})", c)
                     } else if from.is_float() {
                         // Saturates at the target type's range; NaN is 0.
                         match crate::check::int_type_range(ty) {
                             Some((lo, hi)) if *ty != Type::I64 => {
-                                format!("krait_clamp(krait_f2i({}), {}, {})", c, c_int(lo), c_int(hi))
+                                format!("saanru_clamp(saanru_f2i({}), {}, {})", c, c_int(lo), c_int(hi))
                             }
-                            _ => format!("(krait_f2i({}))", c),
+                            _ => format!("(saanru_f2i({}))", c),
                         }
                     } else if *ty == Type::U64 {
                         format!("((uint64_t)({}))", c)
@@ -5169,7 +5169,7 @@ impl<'a> CGen<'a> {
             ExprKind::Binary(op, l, r) if !matches!(op, BinOp::And | BinOp::Or) => (*op, l, r),
             ExprKind::Unary(UnOp::Neg, x) => {
                 let c = self.expr(x, Some(&Type::U64))?;
-                return Ok(format!("krait_sub_u(0, {}, {})", c, at));
+                return Ok(format!("saanru_sub_u(0, {}, {})", c, at));
             }
             // `abs`, `min`, `max`: one of their arguments.
             _ => return self.expr(inner, Some(&Type::U64)),
@@ -5186,7 +5186,7 @@ impl<'a> CGen<'a> {
         }
         // `x + -1`
         if !self.never_negative(l) || !self.never_negative(r) {
-            return Ok(format!("krait_mix_u({}, '{}', {}, {})", self.widened(lc, l), text, self.widened(rc, r), at));
+            return Ok(format!("saanru_mix_u({}, '{}', {}, {})", self.widened(lc, l), text, self.widened(rc, r), at));
         }
         let divides = matches!(op, BinOp::Div | BinOp::Rem);
         let guard = if divides { inner } else { e };
@@ -5200,7 +5200,7 @@ impl<'a> CGen<'a> {
             BinOp::Div => "div",
             _ => "rem",
         };
-        Ok(format!("krait_{}_u({}, {}, {})", name, lc, rc, at))
+        Ok(format!("saanru_{}_u({}, {}, {})", name, lc, rc, at))
     }
 
     /// Whether the type of an operand says that it is not below 0.
@@ -5214,7 +5214,7 @@ impl<'a> CGen<'a> {
     /// An integer in 128 bits.
     fn widened(&self, code: String, e: &Expr) -> String {
         let ty = if self.type_of(e) == Type::U64 { "uint64_t" } else { "int64_t" };
-        format!("(krait_wide)({})({})", ty, code)
+        format!("(saanru_wide)({})({})", ty, code)
     }
 
     fn shift_amount(&self, code: String, e: &Expr, proved: bool, ptr: usize, span: Span) -> String {
@@ -5222,7 +5222,7 @@ impl<'a> CGen<'a> {
             return self.elided(ptr, "arithmetic", format!("(int64_t)({})", code));
         }
         let of = if self.type_of(e) == Type::U64 { "_u" } else { "" };
-        format!("krait_shift{}({}, \"{}\", {})", of, code, self.cur_fn, span.code())
+        format!("saanru_shift{}({}, \"{}\", {})", of, code, self.cur_fn, span.code())
     }
 
     fn binary(&mut self, op: BinOp, l: &'a Expr, r: &'a Expr, span: Span, ptr: usize) -> Result<String, String> {
@@ -5264,7 +5264,7 @@ impl<'a> CGen<'a> {
                 {
                     let lc = self.read_operand(l, &Type::Str, acts)?;
                     let rc = self.read_operand(r, &Type::Str, acts)?;
-                    Ok(format!("(krait_str_cmp({}, {}) {} 0)", lc, rc, sym))
+                    Ok(format!("(saanru_str_cmp({}, {}) {} 0)", lc, rc, sym))
                 } else if matches!(lt, Type::Array(..) | Type::Tuple(..) | Type::Named(..))
                     && matches!(op, BinOp::Eq | BinOp::Ne)
                 {
@@ -5283,7 +5283,7 @@ impl<'a> CGen<'a> {
                     let lc = self.read_operand(l, &Type::Str, acts)?;
                     let rc = self.read_operand(r, &Type::Str, acts)?;
                     let not = if op == BinOp::Eq { "" } else { "!" };
-                    Ok(format!("({}krait_str_eq({}, {}))", not, lc, rc))
+                    Ok(format!("({}saanru_str_eq({}, {}))", not, lc, rc))
                 } else {
                     let lc = self.borrowed_expr(l, Some(&Type::I64))?;
                     let rc = self.borrowed_expr(r, Some(&Type::I64))?;
@@ -5322,7 +5322,7 @@ impl<'a> CGen<'a> {
                     let lc = self.expr(l, Some(&Type::I64))?;
                     let rc = self.expr(r, Some(&Type::I64))?;
                     let (lc, rc) = (self.widened(lc, l), self.widened(rc, r));
-                    Ok(format!("krait_mix_i({}, '{}', {}, \"{}\", {})", lc, crate::check::op_text(op), rc, self.cur_fn, span.code()))
+                    Ok(format!("saanru_mix_i({}, '{}', {}, \"{}\", {})", lc, crate::check::op_text(op), rc, self.cur_fn, span.code()))
                 } else {
                     // The range analysis proved this cannot overflow.
                     if self.checked.proved_arith.contains(&ptr) {
@@ -5354,7 +5354,7 @@ impl<'a> CGen<'a> {
                         _ => "rem",
                     };
                     let f = self.cur_fn.clone();
-                    Ok(format!("krait_{}_i({}, {}, \"{}\", {})", name, lc, rc, f, span.code()))
+                    Ok(format!("saanru_{}_i({}, {}, \"{}\", {})", name, lc, rc, f, span.code()))
                 }
             }
         }
@@ -5382,10 +5382,10 @@ impl<'a> CGen<'a> {
                 parts.push(format!(".f{} = {}", j, c));
             }
             if parts.is_empty() {
-                return Ok(format!("(krait_s_{}){{ .tag = krait_tag_{}_{} }}", ename, ename, vname));
+                return Ok(format!("(saanru_s_{}){{ .tag = saanru_tag_{}_{} }}", ename, ename, vname));
             }
             return Ok(format!(
-                "(krait_s_{}){{ .tag = krait_tag_{}_{}, .u.{} = {{ {} }} }}",
+                "(saanru_s_{}){{ .tag = saanru_tag_{}_{}, .u.{} = {{ {} }} }}",
                 ename,
                 ename,
                 vname,
@@ -5414,14 +5414,14 @@ impl<'a> CGen<'a> {
         match name {
             "print" | "println" => {
                 if args.is_empty() {
-                    return Ok(if name == "println" { "(krait_out(\"\\n\", 1), (krait_unit)0)".to_string() } else { "(krait_unit)0".to_string() });
+                    return Ok(if name == "println" { "(saanru_out(\"\\n\", 1), (saanru_unit)0)".to_string() } else { "(saanru_unit)0".to_string() });
                 }
                 let mut parts = Vec::new();
                 for (i, a) in args.iter().enumerate() {
                     let at = self.type_of(a);
                     let c = self.borrowed_expr(a, Some(&at))?;
                     if i > 0 {
-                        parts.push("krait_out(\" \", 1)".to_string());
+                        parts.push("saanru_out(\" \", 1)".to_string());
                     }
                     let last = i + 1 == args.len();
                     let code = self.print_code(&at, &c, name == "println" && last)?;
@@ -5457,7 +5457,7 @@ impl<'a> CGen<'a> {
                 let seed = self.owned_expr(&args[1], &elem)?;
                 let m = self.buffer_helpers(&elem);
                 let n = if inside { self.elided(e as *const Expr as usize, "bounds", n) } else { self.room(e, n)? };
-                Ok(format!("krait_buf_filled_{}({}, {})", m, n, seed))
+                Ok(format!("saanru_buf_filled_{}({}, {})", m, n, seed))
             }
             "buffer_grow" => {
                 let bt = self.type_of(e);
@@ -5466,17 +5466,17 @@ impl<'a> CGen<'a> {
                 let b = self.owned_expr(&args[0], &bt)?;
                 let n = self.expr(&args[1], Some(&Type::I64))?;
                 if self.checked.vacant.contains_key(&(e as *const Expr as usize)) {
-                    return Ok(format!("krait_buf_grown_{}({}, {})", m, b, self.room(e, n)?));
+                    return Ok(format!("saanru_buf_grown_{}({}, {})", m, b, self.room(e, n)?));
                 }
                 let x = self.owned_expr(&args[2], &elem)?;
-                Ok(format!("krait_buf_grown_with_{}({}, {}, {})", m, b, self.room(e, n)?, x))
+                Ok(format!("saanru_buf_grown_with_{}({}, {}, {})", m, b, self.room(e, n)?, x))
             }
             "buffer_len" => {
                 let bt = self.type_of(&args[0]);
                 let elem = self.buffer_elem_of(&bt).ok_or_else(|| "buffer_len expects a Buffer".to_string())?;
                 let m = self.buffer_helpers(&elem);
                 let code = self.read_buffer(&args[0], &bt)?;
-                Ok(format!("krait_buf_len_{}({})", m, code))
+                Ok(format!("saanru_buf_len_{}({})", m, code))
             }
             "buffer_get" => {
                 let bt = self.type_of(&args[0]);
@@ -5486,10 +5486,10 @@ impl<'a> CGen<'a> {
                 let code = self.kept_buffer(&args[0], &elem, code)?;
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 if inside {
-                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("krait_buf_read_{}({}, {})", m, code, i)));
+                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("saanru_buf_read_{}({}, {})", m, code, i)));
                 }
                 let f = self.cur_fn.clone();
-                Ok(format!("krait_buf_get_{}({}, {}, \"{}\", {})", m, code, i, f, span.code()))
+                Ok(format!("saanru_buf_get_{}({}, {}, \"{}\", {})", m, code, i, f, span.code()))
             }
             "buffer_set" => {
                 let bt = self.type_of(&args[0]);
@@ -5503,17 +5503,17 @@ impl<'a> CGen<'a> {
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 let v = self.owned_expr(&args[2], &elem)?;
                 if inside {
-                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("krait_buf_write_{}((krait_buf_{}*)&{}, {}, {})", m, m, place, i, v)));
+                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("saanru_buf_write_{}((saanru_buf_{}*)&{}, {}, {})", m, m, place, i, v)));
                 }
                 let f = self.cur_fn.clone();
-                Ok(format!("krait_buf_set_{}((krait_buf_{}*)&{}, {}, {}, \"{}\", {})", m, m, place, i, v, f, span.code()))
+                Ok(format!("saanru_buf_set_{}((saanru_buf_{}*)&{}, {}, {}, \"{}\", {})", m, m, place, i, v, f, span.code()))
             }
             "cstr_from" => {
-                Ok(format!("krait_cstring_of({})", self.borrowed_str_expr(&args[0])?))
+                Ok(format!("saanru_cstring_of({})", self.borrowed_str_expr(&args[0])?))
             }
             "cstr_from_string" => {
                 let c = self.borrowed_expr(&args[0], Some(&Type::String))?;
-                Ok(format!("krait_cstring_of(krait_string_lent({}))", c))
+                Ok(format!("saanru_cstring_of(saanru_string_lent({}))", c))
             }
             "spawn" => {
                 let ft = Type::Fn(Vec::new(), Box::new(Type::Unit));
@@ -5529,27 +5529,27 @@ impl<'a> CGen<'a> {
             }
             "join" | "thread_await" => {
                 let c = self.expr(&args[0], Some(&Type::Thread))?;
-                Ok(format!("krait_{}({})", if name == "join" { "thread_join" } else { "thread_await" }, c))
+                Ok(format!("saanru_{}({})", if name == "join" { "thread_join" } else { "thread_await" }, c))
             }
             "task_start" => {
                 let ft = Type::Fn(Vec::new(), Box::new(Type::Unit));
                 let work = self.owned_expr(&args[0], &ft)?;
                 let lends = self.expr(&args[1], Some(&Type::Bool))?;
                 let ct = self.reg.ctype(&ft);
-                Ok(format!("({{ {ct} __f = {work}; krait_task_start(__f.f, __f.env, __f.drop, {lends}); }})"))
+                Ok(format!("({{ {ct} __f = {work}; saanru_task_start(__f.f, __f.env, __f.drop, {lends}); }})"))
             }
             "task_attempt" => {
                 let ft = Type::Fn(Vec::new(), Box::new(Type::Unit));
                 let work = self.owned_expr(&args[0], &ft)?;
                 let ct = self.reg.ctype(&ft);
-                Ok(format!("({{ {ct} __f = {work}; krait_task_attempt(__f.f, __f.env, __f.drop); }})"))
+                Ok(format!("({{ {ct} __f = {work}; saanru_task_attempt(__f.f, __f.env, __f.drop); }})"))
             }
             "task_finally" => {
                 let ft = Type::Fn(Vec::new(), Box::new(Type::Unit));
                 let work = self.borrowed_expr(&args[0], Some(&ft))?;
                 let cleanup = self.borrowed_expr(&args[1], Some(&ft))?;
                 let ct = self.reg.ctype(&ft);
-                Ok(format!("({{ {ct} __w = {work}, __c = {cleanup}; krait_finally(__w.f, __w.env, __c.f, __c.env); }})"))
+                Ok(format!("({{ {ct} __w = {work}, __c = {cleanup}; saanru_finally(__w.f, __w.env, __c.f, __c.env); }})"))
             }
             "port_new" | "port_send" | "port_take" => self.port_op(e, name, args),
             "null_ptr" => Ok("((void*)0)".to_string()),
@@ -5575,20 +5575,20 @@ impl<'a> CGen<'a> {
             }
             "ptr_read_str" => {
                 let p = self.expr(&args[0], Some(&Type::Ptr))?;
-                Ok(format!("krait_ptr_read_str({})", p))
+                Ok(format!("saanru_ptr_read_str({})", p))
             }
             "ptr_is_null" => {
                 let c = self.expr(&args[0], Some(&Type::Ptr))?;
                 Ok(format!("(({}) == NULL)", c))
             }
-            "stdin_read_all" => Ok(format!("krait_stdin_read_all(\"{}\", {})", self.cur_fn, span.code())),
+            "stdin_read_all" => Ok(format!("saanru_stdin_read_all(\"{}\", {})", self.cur_fn, span.code())),
             "exec" => {
                 let c = self.borrowed_str_expr(&args[0])?;
-                Ok(format!("krait_exec({})", c))
+                Ok(format!("saanru_exec({})", c))
             }
             "exec_status" => {
                 let c = self.borrowed_str_expr(&args[0])?;
-                Ok(format!("krait_exec_status({})", c))
+                Ok(format!("saanru_exec_status({})", c))
             }
             "assert" => {
                 let c = self.expr(&args[0], Some(&Type::Bool))?;
@@ -5598,7 +5598,7 @@ impl<'a> CGen<'a> {
                 let m = self.borrowed_str_expr(&args[1]);
                 self.hoist_enabled = saved;
                 let frame = self.hoist_stack.pop().unwrap();
-                let fail = format!("krait_assert_fail(\"{}\", {}, {})", self.cur_fn, m?, span.code());
+                let fail = format!("saanru_assert_fail(\"{}\", {}, {})", self.cur_fn, m?, span.code());
                 if frame.decls.is_empty() {
                     return Ok(format!("(({}) || ({}, 0))", c, fail));
                 }
@@ -5606,23 +5606,23 @@ impl<'a> CGen<'a> {
                 Ok(format!("(({}) || ({{ {}{}; 0; }}))", c, first, fail))
             }
             "process_id" => Ok("((int64_t)getpid())".to_string()),
-            "clock_ms" => Ok("krait_clock_ms()".to_string()),
-            "monotonic_ms" => Ok("krait_monotonic_ms()".to_string()),
+            "clock_ms" => Ok("saanru_clock_ms()".to_string()),
+            "monotonic_ms" => Ok("saanru_monotonic_ms()".to_string()),
             "sleep_ms" => {
                 let c = self.expr(&args[0], Some(&Type::I64))?;
-                Ok(format!("{}({})", if self.has_tasks { "krait_task_sleep" } else { "krait_sleep_ms" }, c))
+                Ok(format!("{}({})", if self.has_tasks { "saanru_task_sleep" } else { "saanru_sleep_ms" }, c))
             }
             "rand_i64" => {
                 let lo = self.expr(&args[0], Some(&Type::I64))?;
                 let hi = self.expr(&args[1], Some(&Type::I64))?;
-                Ok(format!("krait_rand_i64({}, {})", lo, hi))
+                Ok(format!("saanru_rand_i64({}, {})", lo, hi))
             }
             "env" => {
                 let c = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                Ok(format!("krait_env_var({})", c))
+                Ok(format!("saanru_env_var({})", c))
             }
             crate::ast::JOIN | crate::ast::ADD => {
-                let [first, ..] = args else { return Ok("krait_string_new()".to_string()) };
+                let [first, ..] = args else { return Ok("saanru_string_new()".to_string()) };
                 // One that is new already is the whole.
                 if args.len() == 1 && matches!(&first.kind, ExprKind::Call(n, _) if n == crate::ast::SHOW) {
                     return self.owned_expr(first, &Type::String);
@@ -5632,24 +5632,24 @@ impl<'a> CGen<'a> {
                     parts.push(self.borrowed_str_expr(a)?);
                 }
                 Ok(match parts.as_slice() {
-                    [one] => format!("krait_string_of({})", one),
-                    all => format!("krait_join({}, (krait_str[]){{ {} }})", all.len(), all.join(", ")),
+                    [one] => format!("saanru_string_of({})", one),
+                    all => format!("saanru_join({}, (saanru_str[]){{ {} }})", all.len(), all.join(", ")),
                 })
             }
             crate::ast::SHOW => self.shown(e, args),
-            "str_new" => Ok("krait_string_new()".to_string()),
+            "str_new" => Ok("saanru_string_new()".to_string()),
             "str_from" => {
-                Ok(format!("krait_string_of({})", self.borrowed_str_expr(&args[0])?))
+                Ok(format!("saanru_string_of({})", self.borrowed_str_expr(&args[0])?))
             }
             "str_push" => {
                 let a = self.owned_expr(&args[0], &Type::String)?;
                 let b = self.expr_str(&args[1])?;
-                Ok(format!("krait_string_with({}, {})", a, b))
+                Ok(format!("saanru_string_with({}, {})", a, b))
             }
             "str_concat" => {
                 let a = self.owned_expr(&args[0], &Type::String)?;
                 let b = self.owned_expr(&args[1], &Type::String)?;
-                Ok(format!("krait_string_concat({}, {})", a, b))
+                Ok(format!("saanru_string_concat({}, {})", a, b))
             }
             "str_len" => {
                 let a = self.read_text(args, 0)?;
@@ -5659,21 +5659,21 @@ impl<'a> CGen<'a> {
                 let a = self.read_text(args, 0)?;
                 let b = self.expr(&args[1], Some(&Type::I64))?;
                 let c = self.expr(&args[2], Some(&Type::I64))?;
-                let of = if self.views.contains(&(e as *const Expr as usize)) { "krait_str" } else { "krait_string" };
+                let of = if self.views.contains(&(e as *const Expr as usize)) { "saanru_str" } else { "saanru_string" };
                 Ok(format!("{}{}({}, {}, {}, \"{}\", {})", of, &name["str".len()..], a, b, c, self.cur_fn, span.code()))
             }
             "str_byte" => {
                 let a = self.read_text(args, 0)?;
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 if inside {
-                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("krait_str_read({}, {})", a, i)));
+                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("saanru_str_read({}, {})", a, i)));
                 }
-                Ok(format!("krait_str_byte({}, {}, \"{}\", {})", a, i, self.cur_fn, span.code()))
+                Ok(format!("saanru_str_byte({}, {}, \"{}\", {})", a, i, self.cur_fn, span.code()))
             }
             "str_bytes" => {
                 let a = self.read_text(args, 0)?;
                 let ct = self.reg.ctype(&crate::check::bytes_type());
-                Ok(format!("({{ krait_str __s = {a}; ({ct}){{ krait_bytes_of(__s), __s.len }}; }})"))
+                Ok(format!("({{ saanru_str __s = {a}; ({ct}){{ saanru_bytes_of(__s), __s.len }}; }})"))
             }
             "str_positions" => {
                 let a = self.read_text(args, 0)?;
@@ -5681,29 +5681,29 @@ impl<'a> CGen<'a> {
                 let from = self.expr(&args[2], Some(&Type::I64))?;
                 let to = self.expr(&args[3], Some(&Type::I64))?;
                 let ct = self.reg.ctype(&crate::check::positions_type());
-                Ok(format!("({{ {ct} __b; __b.data = krait_positions({a}, {b}, {from}, {to}, &__b.len); __b; }})"))
+                Ok(format!("({{ {ct} __b; __b.data = saanru_positions({a}, {b}, {from}, {to}, &__b.len); __b; }})"))
             }
             "str_valid_up_to" => {
                 let a = self.read_text(args, 0)?;
-                Ok(format!("({{ krait_str __s = {a}; krait_utf8_end((const uint8_t*)__s.ptr, __s.len); }})"))
+                Ok(format!("({{ saanru_str __s = {a}; saanru_utf8_end((const uint8_t*)__s.ptr, __s.len); }})"))
             }
             "str_from_bytes" => {
                 let bt = crate::check::bytes_type();
                 let b = self.read_buffer(&args[0], &bt)?;
                 let n = self.expr(&args[1], Some(&Type::I64))?;
                 let ct = self.reg.ctype(&bt);
-                Ok(format!("({{ {ct} __b = {b}; krait_text_of(__b.data, __b.len, {n}, \"{}\", {}); }})", self.cur_fn, span.code()))
+                Ok(format!("({{ {ct} __b = {b}; saanru_text_of(__b.data, __b.len, {n}, \"{}\", {}); }})", self.cur_fn, span.code()))
             }
             "str_find" => {
                 let a = self.read_text(args, 0)?;
                 let b = self.read_text(args, 1)?;
                 let from = args.get(2).map_or(Ok("0".to_string()), |n| self.expr(n, Some(&Type::I64)))?;
-                Ok(format!("krait_string_find({}, {}, {})", a, b, from))
+                Ok(format!("saanru_string_find({}, {}, {})", a, b, from))
             }
             "str_contains" => {
                 let a = self.read_text(args, 0)?;
                 let b = self.read_text(args, 1)?;
-                Ok(format!("(krait_string_find({}, {}, 0) >= 0)", a, b))
+                Ok(format!("(saanru_string_find({}, {}, 0) >= 0)", a, b))
             }
             "hash" => {
                 let t = self.type_of(&args[0]);
@@ -5715,49 +5715,49 @@ impl<'a> CGen<'a> {
             "str_eq" => {
                 let a = self.read_text(args, 0)?;
                 let b = self.read_text(args, 1)?;
-                Ok(format!("krait_str_eq({}, {})", a, b))
+                Ok(format!("saanru_str_eq({}, {})", a, b))
             }
             "str_upper" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                Ok(format!("krait_string_map({}, 1)", a))
+                Ok(format!("saanru_string_map({}, 1)", a))
             }
             "str_lower" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                Ok(format!("krait_string_map({}, 0)", a))
+                Ok(format!("saanru_string_map({}, 0)", a))
             }
             "str_trim" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                let part = if self.views.contains(&(e as *const Expr as usize)) { "krait_str_trim" } else { "krait_string_trim" };
+                let part = if self.views.contains(&(e as *const Expr as usize)) { "saanru_str_trim" } else { "saanru_string_trim" };
                 Ok(format!("{}({})", part, a))
             }
             "str_parse_int" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 let f = self.cur_fn.clone();
-                Ok(format!("krait_string_parse_int({}, \"{}\", {})", a, f, span.code()))
+                Ok(format!("saanru_string_parse_int({}, \"{}\", {})", a, f, span.code()))
             }
             "str_parse_float" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                Ok(format!("krait_parse_float({}, \"{}\", {})", a, self.cur_fn, span.code()))
+                Ok(format!("saanru_parse_float({}, \"{}\", {})", a, self.cur_fn, span.code()))
             }
             "int_to_str" => {
                 let a = self.expr(&args[0], Some(&Type::I64))?;
                 let kind = if self.type_of(&args[0]) == Type::U64 { "u64" } else { "i64" };
                 if self.views.contains(&(e as *const Expr as usize)) {
-                    return Ok(format!("krait_digits_{}((uint64_t[3]){{ 0 }}, {})", kind, a));
+                    return Ok(format!("saanru_digits_{}((uint64_t[3]){{ 0 }}, {})", kind, a));
                 }
-                Ok(format!("krait_string_from_{}({})", kind, a))
+                Ok(format!("saanru_string_from_{}({})", kind, a))
             }
             "float_to_str" => {
                 let a = self.expr(&args[0], Some(&Type::F64))?;
                 let decimals = match args.get(1) {
-                    Some(n) => format!("krait_decimals((int64_t)({}), \"{}\", {})", self.expr(n, Some(&Type::I64))?, self.cur_fn, span.code()),
+                    Some(n) => format!("saanru_decimals((int64_t)({}), \"{}\", {})", self.expr(n, Some(&Type::I64))?, self.cur_fn, span.code()),
                     None => "6".to_string(),
                 };
-                Ok(format!("krait_string_from_f64((double)({}), {})", a, decimals))
+                Ok(format!("saanru_string_from_f64((double)({}), {})", a, decimals))
             }
             "float_shortest" => {
                 let a = self.expr(&args[0], Some(&Type::F64))?;
-                Ok(format!("krait_string_shortest((double)({}))", a))
+                Ok(format!("saanru_string_shortest((double)({}))", a))
             }
             "format" => {
                 let tmpl = self.borrowed_str_expr(&args[0])?;
@@ -5768,61 +5768,61 @@ impl<'a> CGen<'a> {
                     _ => 0,
                 };
                 let f = self.cur_fn.clone();
-                Ok(format!("krait_format({}, ({}).data, {}, \"{}\", {})", tmpl, arr, n, f, span.code()))
+                Ok(format!("saanru_format({}, ({}).data, {}, \"{}\", {})", tmpl, arr, n, f, span.code()))
             }
-            "arg_count" => Ok("((int64_t)krait_argc)".to_string()),
+            "arg_count" => Ok("((int64_t)saanru_argc)".to_string()),
             "arg" => {
                 let i = self.expr(&args[0], Some(&Type::I64))?;
-                Ok(format!("krait_arg((int64_t)({}))", i))
+                Ok(format!("saanru_arg((int64_t)({}))", i))
             }
             "file_read" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 let f = self.cur_fn.clone();
-                let Some(from) = args.get(1) else { return Ok(format!("krait_file_read({}, \"{}\", {})", a, f, span.code())) };
+                let Some(from) = args.get(1) else { return Ok(format!("saanru_file_read({}, \"{}\", {})", a, f, span.code())) };
                 let from = self.expr(from, Some(&Type::I64))?;
                 let size = args.get(2).map_or(Ok("INT64_MAX".to_string()), |n| self.expr(n, Some(&Type::I64)))?;
-                let end = args.get(3).map_or(Ok("(krait_str){ \"\\n\", 1 }".to_string()), |s| self.borrowed_expr(s, Some(&Type::Str)))?;
-                Ok(format!("krait_file_part({}, {}, {}, {}, \"{}\", {})", a, from, size, end, f, span.code()))
+                let end = args.get(3).map_or(Ok("(saanru_str){ \"\\n\", 1 }".to_string()), |s| self.borrowed_expr(s, Some(&Type::Str)))?;
+                Ok(format!("saanru_file_part({}, {}, {}, {}, \"{}\", {})", a, from, size, end, f, span.code()))
             }
             "file_write" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 let b = self.borrowed_expr(&args[1], Some(&Type::Str))?;
-                Ok(format!("krait_file_write({}, {})", a, b))
+                Ok(format!("saanru_file_write({}, {})", a, b))
             }
             "list_dir" => {
                 let a = self.borrowed_str_expr(&args[0])?;
-                Ok(format!("krait_list_dir({})", a))
+                Ok(format!("saanru_list_dir({})", a))
             }
             "remove_file" => {
                 let a = self.borrowed_str_expr(&args[0])?;
-                Ok(format!("krait_remove_file({})", a))
+                Ok(format!("saanru_remove_file({})", a))
             }
             "file_size" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                Ok(format!("krait_file_size({})", a))
+                Ok(format!("saanru_file_size({})", a))
             }
             "is_file" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                Ok(format!("krait_is_file({})", a))
+                Ok(format!("saanru_is_file({})", a))
             }
             "is_dir" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                Ok(format!("krait_is_dir({})", a))
+                Ok(format!("saanru_is_dir({})", a))
             }
             "create_dir" => {
                 let a = self.borrowed_str_expr(&args[0])?;
-                Ok(format!("krait_create_dir({})", a))
+                Ok(format!("saanru_create_dir({})", a))
             }
             "file_append" => {
                 let a = self.borrowed_str_expr(&args[0])?;
                 let b = self.borrowed_expr(&args[1], Some(&Type::Str))?;
-                Ok(format!("krait_file_append({}, {})", a, b))
+                Ok(format!("saanru_file_append({}, {})", a, b))
             }
             "file_exists" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                Ok(format!("krait_file_exists({})", a))
+                Ok(format!("saanru_file_exists({})", a))
             }
-            "read_line" => Ok(format!("krait_read_line(\"{}\", {})", self.cur_fn, span.code())),
+            "read_line" => Ok(format!("saanru_read_line(\"{}\", {})", self.cur_fn, span.code())),
             "sqrt" | "floor" | "sin" | "cos" => {
                 let c = self.expr(&args[0], Some(&Type::F64))?;
                 let at = self.type_of(&args[0]);
@@ -5844,7 +5844,7 @@ impl<'a> CGen<'a> {
                 if at == Type::U64 {
                     Ok(c)
                 } else if at.is_integer() {
-                    Ok(format!("krait_abs_i({}, \"{}\", {})", c, self.cur_fn, span.code()))
+                    Ok(format!("saanru_abs_i({}, \"{}\", {})", c, self.cur_fn, span.code()))
                 } else {
                     Ok(format!("fabs({})", c))
                 }
@@ -5866,7 +5866,7 @@ impl<'a> CGen<'a> {
                     Type::U64 => "u",
                     _ => "i",
                 };
-                Ok(format!("krait_{}_{}({}, {})", name, suffix, a, b))
+                Ok(format!("saanru_{}_{}({}, {})", name, suffix, a, b))
             }
             _ => {
                 let sig = self.checked.fns.get(name).cloned().ok_or_else(|| format!("unknown function `{}`", name))?;
@@ -5878,7 +5878,7 @@ impl<'a> CGen<'a> {
                         continue;
                     }
                     if pt == Type::Str && self.is_lent_text(a) {
-                        parts.push(format!("krait_text(&{})", self.lvalue(a)?));
+                        parts.push(format!("saanru_text(&{})", self.lvalue(a)?));
                         continue;
                     }
                     parts.push(self.owned_expr(a, &pt)?);
@@ -5902,19 +5902,19 @@ impl<'a> CGen<'a> {
         }
     }
 
-    /// The end of the names of the functions that look at an index of a `bt`, a `Vec`. `krait_at`
-    /// gives the element, and `krait_in` the index.
+    /// The end of the names of the functions that look at an index of a `bt`, a `Vec`. `saanru_at`
+    /// gives the element, and `saanru_in` the index.
     fn vec_helper(&mut self, bt: &Type, span: Span) -> Result<String, String> {
         let elem = self.indexable_elem_of(bt).ok_or_else(|| format!("cannot index `{}` (line {})", bt, span.line))?;
         let (vc, ec) = (self.reg.ctype(bt), self.reg.stored_ctype(&elem));
         let helper = format!("_{}", mangle(&bt.to_string()));
-        if self.emitted_call_helpers.insert(format!("krait_at{helper}")) {
+        if self.emitted_call_helpers.insert(format!("saanru_at{helper}")) {
             let has_len = matches!(&bt, Type::Named(n) if self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(f, t)| f == "len" && t.is_integer())));
             let len = if has_len { "v->v_len < v->v_buf.len ? v->v_len : v->v_buf.len" } else { "v->v_buf.len" };
-            let _ = writeln!(self.closures, "static inline int64_t krait_in{helper}(const {vc}* v, int64_t i, const char* fn, int line) {{");
+            let _ = writeln!(self.closures, "static inline int64_t saanru_in{helper}(const {vc}* v, int64_t i, const char* fn, int line) {{");
             let _ = writeln!(self.closures, "    int64_t n = {len};");
-            self.closures.push_str("    if (!krait_in(i, n)) krait_outside(\"index %lld out of bounds for Vec of length %lld\", i, n, fn, line);\n    return i;\n}\n");
-            let _ = writeln!(self.closures, "static inline {ec}* krait_at{helper}(const {vc}* v, int64_t i, const char* fn, int line) {{ return &v->v_buf.data[krait_in{helper}(v, i, fn, line)]; }}");
+            self.closures.push_str("    if (!saanru_in(i, n)) saanru_outside(\"index %lld out of bounds for Vec of length %lld\", i, n, fn, line);\n    return i;\n}\n");
+            let _ = writeln!(self.closures, "static inline {ec}* saanru_at{helper}(const {vc}* v, int64_t i, const char* fn, int line) {{ return &v->v_buf.data[saanru_in{helper}(v, i, fn, line)]; }}");
         }
         Ok(helper)
     }
@@ -5925,7 +5925,7 @@ impl<'a> CGen<'a> {
         let helper = self.vec_helper(&self.type_of(base), span)?;
         let base_code = self.place_code(base)?;
         let it = self.index_code(idx, span)?;
-        Ok(format!("(*krait_at{}(&({}), (int64_t)({}), \"{}\", {}))", helper, base_code, it, self.cur_fn, span.code()))
+        Ok(format!("(*saanru_at{}(&({}), (int64_t)({}), \"{}\", {}))", helper, base_code, it, self.cur_fn, span.code()))
     }
 
     /// Per-element-type heap buffer helpers, emitted once.
@@ -5943,15 +5943,15 @@ impl<'a> CGen<'a> {
 
         // Construction: the seed is owned by this function (callers clone at
         // the call site) and every element gets its own reference.
-        let _ = writeln!(code, "static {} krait_buf_filled_{}(int64_t n, {} seed) {{", bt, m, ec);
+        let _ = writeln!(code, "static {} saanru_buf_filled_{}(int64_t n, {} seed) {{", bt, m, ec);
         let _ = writeln!(code, "    {} b;", bt);
         code.push_str("    b.len = n;\n");
         if elem.is_integer() || *elem == Type::Bool {
-            let _ = writeln!(code, "    if (n > 0 && seed == 0) {{ b.data = ({}*)krait_hdr_zeros((int64_t)sizeof({}) * n); return b; }}", sc, sc);
+            let _ = writeln!(code, "    if (n > 0 && seed == 0) {{ b.data = ({}*)saanru_hdr_zeros((int64_t)sizeof({}) * n); return b; }}", sc, sc);
         }
         let _ = writeln!(
             code,
-            "    b.data = n > 0 ? ({}*)krait_hdr_alloc((int64_t)sizeof({}) * n) : NULL;",
+            "    b.data = n > 0 ? ({}*)saanru_hdr_alloc((int64_t)sizeof({}) * n) : NULL;",
             sc, sc
         );
         if let Some(cl) = &clone {
@@ -5964,20 +5964,20 @@ impl<'a> CGen<'a> {
 
         // The same elements in a storage of its own, with room for `n`. If nobody else has
         // them they move there. What the new places hold is only zeros, or copies of `x`.
-        let _ = writeln!(code, "__attribute__((noinline)) static {bt} krait_buf_grown_{m}({bt} b, int64_t n) {{");
+        let _ = writeln!(code, "__attribute__((noinline)) static {bt} saanru_buf_grown_{m}({bt} b, int64_t n) {{");
         let _ = writeln!(code, "    int64_t size = (int64_t)sizeof({sc});\n    if (n < b.len) n = b.len;\n    {bt} to = {{ NULL, n }};\n    if (n == 0) return to;");
-        let _ = writeln!(code, "    if (!b.data) {{ to.data = ({sc}*)krait_hdr_zeros(n * size); return to; }}\n    krait_hdr* h = (krait_hdr*)b.data - 1;\n    if (!KRAIT_RC_ALONE(h)) {{\n        to.data = ({sc}*)krait_hdr_alloc(n * size);");
+        let _ = writeln!(code, "    if (!b.data) {{ to.data = ({sc}*)saanru_hdr_zeros(n * size); return to; }}\n    saanru_hdr* h = (saanru_hdr*)b.data - 1;\n    if (!SAANRU_RC_ALONE(h)) {{\n        to.data = ({sc}*)saanru_hdr_alloc(n * size);");
         match &clone {
             Some(cl) => {
                 let _ = writeln!(code, "        for (int64_t i = 0; i < b.len; i++) to.data[i] = {cl}(b.data[i]);");
             }
-            None => code.push_str("        krait_copy(to.data, b.data, (size_t)(b.len * size));\n"),
+            None => code.push_str("        saanru_copy(to.data, b.data, (size_t)(b.len * size));\n"),
         }
         let buffer_drop = self.drop_fn(&Type::App("Buffer".to_string(), vec![elem.clone()])).unwrap_or(None).unwrap_or_default();
         let _ = writeln!(code, "        {}(&({bt}){{ b.data, b.len }});", buffer_drop);
-        let _ = writeln!(code, "    }} else {{\n        h = (krait_hdr*)krait_grown(h, sizeof *h + (size_t)(b.len * size), krait_block_size(n * size));\n        if (!h) krait_no_memory();\n        to.data = ({sc}*)(h + 1);\n    }}");
-        code.push_str("    krait_zero((char*)(to.data + b.len), (size_t)((n - b.len) * size));\n    return to;\n}\n");
-        let _ = writeln!(code, "static {bt} krait_buf_grown_with_{m}({bt} b, int64_t n, {ec} x) {{\n    {bt} to = krait_buf_grown_{m}(b, n);");
+        let _ = writeln!(code, "    }} else {{\n        h = (saanru_hdr*)saanru_grown(h, sizeof *h + (size_t)(b.len * size), saanru_block_size(n * size));\n        if (!h) saanru_no_memory();\n        to.data = ({sc}*)(h + 1);\n    }}");
+        code.push_str("    saanru_zero((char*)(to.data + b.len), (size_t)((n - b.len) * size));\n    return to;\n}\n");
+        let _ = writeln!(code, "static {bt} saanru_buf_grown_with_{m}({bt} b, int64_t n, {ec} x) {{\n    {bt} to = saanru_buf_grown_{m}(b, n);");
         match (&clone, &drop) {
             (Some(cl), Some(d)) => {
                 let _ = writeln!(code, "    for (int64_t i = b.len; i < to.len; i++) to.data[i] = {cl}(x);\n    {d}(&x);");
@@ -5986,33 +5986,33 @@ impl<'a> CGen<'a> {
         }
         code.push_str("    return to;\n}\n");
 
-        let _ = writeln!(code, "static int64_t krait_buf_len_{}({} b) {{ return b.len; }}", m, bt);
+        let _ = writeln!(code, "static int64_t saanru_buf_len_{}({} b) {{ return b.len; }}", m, bt);
 
         // Reading an element returns an owned value.
         let clone = clone.unwrap_or_default();
-        let _ = writeln!(code, "static inline {} krait_buf_read_{}({} b, int64_t i) {{ return {}(b.data[i]); }}", ec, m, bt, clone);
-        let _ = writeln!(code, "static inline {} krait_buf_get_{}({} b, int64_t i, const char* fn, int line) {{", ec, m, bt);
-        code.push_str("    if (!krait_in(i, b.len)) krait_outside(\"index %lld out of bounds for buffer of length %lld\", i, b.len, fn, line);\n");
-        let _ = writeln!(code, "    return krait_buf_read_{}(b, i);\n}}", m);
+        let _ = writeln!(code, "static inline {} saanru_buf_read_{}({} b, int64_t i) {{ return {}(b.data[i]); }}", ec, m, bt, clone);
+        let _ = writeln!(code, "static inline {} saanru_buf_get_{}({} b, int64_t i, const char* fn, int line) {{", ec, m, bt);
+        code.push_str("    if (!saanru_in(i, b.len)) saanru_outside(\"index %lld out of bounds for buffer of length %lld\", i, b.len, fn, line);\n");
+        let _ = writeln!(code, "    return saanru_buf_read_{}(b, i);\n}}", m);
 
         // Writing an element takes ownership of `v` and releases the old one.
-        let _ = writeln!(code, "static inline void krait_buf_write_{}({}* b, int64_t i, {} v) {{", m, bt, ec);
+        let _ = writeln!(code, "static inline void saanru_buf_write_{}({}* b, int64_t i, {} v) {{", m, bt, ec);
         match &drop {
             // Mostly there was none, as in a `Vec` that grows.
-            Some(_) if *elem == Type::String => code.push_str("    krait_string old = b->data[i];\n    b->data[i] = v;\n    if (old.ptr) krait_string_drop(old);\n}\n"),
+            Some(_) if *elem == Type::String => code.push_str("    saanru_string old = b->data[i];\n    b->data[i] = v;\n    if (old.ptr) saanru_string_drop(old);\n}\n"),
             Some(d) => { let _ = writeln!(code, "    {}(&b->data[i]);\n    b->data[i] = v;\n}}", d); }
             None => code.push_str("    b->data[i] = v;\n}\n"),
         }
-        let _ = writeln!(code, "static inline void krait_buf_set_{}({}* b, int64_t i, {} v, const char* fn, int line) {{", m, bt, ec);
+        let _ = writeln!(code, "static inline void saanru_buf_set_{}({}* b, int64_t i, {} v, const char* fn, int line) {{", m, bt, ec);
         // Nobody else would give `v` back.
         let undo = drop.as_ref().filter(|_| self.unwinds).map_or(String::new(), |d| format!("{ec} x = v; {d}(&x); "));
-        let _ = writeln!(code, "    if (!krait_in(i, b->len)) {{ {undo}krait_outside(\"index %lld out of bounds for buffer of length %lld\", i, b->len, fn, line); }}");
-        let _ = writeln!(code, "    krait_buf_write_{}(b, i, v);\n}}", m);
+        let _ = writeln!(code, "    if (!saanru_in(i, b->len)) {{ {undo}saanru_outside(\"index %lld out of bounds for buffer of length %lld\", i, b->len, fn, line); }}");
+        let _ = writeln!(code, "    saanru_buf_write_{}(b, i, v);\n}}", m);
         self.closures.push_str(&code);
         m
     }
 
-    /// Converts a Krait argument into what the C ABI expects.
+    /// Converts a Saanru argument into what the C ABI expects.
     fn abi_arg(&mut self, pt: &Type, a: &'a Expr) -> Result<String, String> {
         if let Some(port) = self.port_arg(pt, a)? {
             return Ok(port);
@@ -6050,8 +6050,8 @@ impl<'a> CGen<'a> {
                 let id = self.callback_counter;
                 self.callback_counter += 1;
                 let sig_c = self.reg.ctype(&ft);
-                let slot = format!("krait_cb_slot_{}", id);
-                let tramp = format!("krait_cb_{}", id);
+                let slot = format!("saanru_cb_slot_{}", id);
+                let tramp = format!("saanru_cb_{}", id);
                 let abi_ret = abi_ctype(ret);
                 let abi_params: Vec<String> =
                     params.iter().enumerate().map(|(i, t)| format!("{} a{}", abi_ctype(t), i)).collect();
@@ -6059,9 +6059,9 @@ impl<'a> CGen<'a> {
                 if self.callback_counter == 1 {
                     self.closures.push_str(CALLBACKS);
                 }
-                let mut code = format!("static KRAIT_CB_SLOT {} {};\n", sig_c, slot);
+                let mut code = format!("static SAANRU_CB_SLOT {} {};\n", sig_c, slot);
                 // Its values are counted, and its tasks have their turns, as if no other thread had them.
-                let away = format!("if (!KRAIT_CB_HERE({slot})) krait_fail(\"unsupported\", \"{}\", {}, {});", self.cur_fn, c_string(CALLED_AWAY), a.span.code());
+                let away = format!("if (!SAANRU_CB_HERE({slot})) saanru_fail(\"unsupported\", \"{}\", {}, {});", self.cur_fn, c_string(CALLED_AWAY), a.span.code());
                 if **ret == Type::Unit {
                     let _ = writeln!(
                         code,
@@ -6089,7 +6089,7 @@ impl<'a> CGen<'a> {
                 // A temporary closure is dropped at the end of the statement
                 // (after the synchronous C call); a variable stays owned by it.
 let closure_code = self.borrowed_expr(a, Some(&ft))?;
-                Ok(format!("({} = {}, KRAIT_CB_GIVEN(), {})", slot, closure_code, tramp))
+                Ok(format!("({} = {}, SAANRU_CB_GIVEN(), {})", slot, closure_code, tramp))
             }
             _ => {
                 let at = self.type_of(a);
@@ -6100,16 +6100,16 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
     }
 
     /// The receiver of a `String` method called on a `str` value: a temporary
-    /// `krait_string` over the borrowed bytes.
+    /// `saanru_string` over the borrowed bytes.
     /// `String`
     /// methods take `&self` and only read through it; the buffer stays owned by
     /// the original value.
     fn str_receiver_view(&mut self, base: &'a Expr) -> Result<String, String> {
         let code = self.expr_str(base)?;
         if let Some(name) = self.hoist(&Type::Str, code.clone()) {
-            return Ok(format!("(&(krait_string){{ (char*){0}.ptr, {0}.len }})", name));
+            return Ok(format!("(&(saanru_string){{ (char*){0}.ptr, {0}.len }})", name));
         }
-        Ok(format!("(&(krait_string){{ (char*)({0}).ptr, ({0}).len }})", code))
+        Ok(format!("(&(saanru_string){{ (char*)({0}).ptr, ({0}).len }})", code))
     }
 
     /// The same for what looks at the bytes: they are where a `Vec<u8>` has them.
@@ -6144,7 +6144,7 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
             .ok_or_else(|| format!("trait `{}` has no method `{}`", trait_name, method))?;
         let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
         let dyn_c = self.reg.ctype(bt);
-        let helper = format!("krait_vcall_{}_{}", mangle(trait_name), mangle(method));
+        let helper = format!("saanru_vcall_{}_{}", mangle(trait_name), mangle(method));
 
         if self.emitted_vcalls.insert(helper.clone()) {
             let ret_c = self.reg.ctype(&sig.ret);
@@ -6477,7 +6477,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             ConstValue::Bool(b) => (if *b { "true" } else { "false" }).to_string(),
             ConstValue::Str(v) => {
                 let _ = ty;
-                format!("(krait_str){{ {}, {} }}", c_string(v), v.len())
+                format!("(saanru_str){{ {}, {} }}", c_string(v), v.len())
             }
         }
     }
@@ -6488,75 +6488,75 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         let call = self.call_helper(ft)?;
         let drop = self.drop_fn(ft)?.unwrap_or_default();
         let ct = self.reg.ctype(ft);
-        let name = format!("krait_thread_spawn_{}", mangle(&ft.to_string()));
+        let name = format!("saanru_thread_spawn_{}", mangle(&ft.to_string()));
         if self.emitted_call_helpers.insert(name.clone()) {
             let mut code = String::new();
             code.push_str("typedef struct { ");
             code.push_str(&ct);
-            code.push_str(" c;\n#ifdef KRAIT_LIBRARY\n    krait_call* call;\n#endif\n} krait_thread_box;\n");
-            code.push_str("static void* krait_thread_start(void* arg) {\n");
-            code.push_str("    krait_thread_box* b = (krait_thread_box*)arg;\n    KRAIT_THREAD_GUARD();\n");
-            code.push_str("#ifdef KRAIT_LIBRARY\n    krait_now = b->call;\n#endif\n");
+            code.push_str(" c;\n#ifdef SAANRU_LIBRARY\n    saanru_call* call;\n#endif\n} saanru_thread_box;\n");
+            code.push_str("static void* saanru_thread_start(void* arg) {\n");
+            code.push_str("    saanru_thread_box* b = (saanru_thread_box*)arg;\n    SAANRU_THREAD_GUARD();\n");
+            code.push_str("#ifdef SAANRU_LIBRARY\n    saanru_now = b->call;\n#endif\n");
             code.push_str(&format!("    {}(b->c);\n", call));
             if !drop.is_empty() {
                 code.push_str(&format!("    {}(&b->c);\n", drop));
             }
-            code.push_str("    KRAIT_THREAD_END();\n");
-            code.push_str("    krait_free(b);\n#ifdef KRAIT_LIBRARY\n    krait_call_leave(krait_now, false);\n#endif\n    return NULL;\n}\n");
-            code.push_str(&format!("static krait_thread {}({} c, bool lends) {{\n", name, ct));
-            code.push_str("    KRAIT_THREAD_BEGIN();\n    krait_thread_box* b = (krait_thread_box*)krait_malloc(sizeof(krait_thread_box));\n");
-            code.push_str("    if (!b) krait_no_memory();\n");
-            code.push_str("    b->c = c;\n#ifdef KRAIT_LIBRARY\n    b->call = krait_call_enter();\n#endif\n");
+            code.push_str("    SAANRU_THREAD_END();\n");
+            code.push_str("    saanru_free(b);\n#ifdef SAANRU_LIBRARY\n    saanru_call_leave(saanru_now, false);\n#endif\n    return NULL;\n}\n");
+            code.push_str(&format!("static saanru_thread {}({} c, bool lends) {{\n", name, ct));
+            code.push_str("    SAANRU_THREAD_BEGIN();\n    saanru_thread_box* b = (saanru_thread_box*)saanru_malloc(sizeof(saanru_thread_box));\n");
+            code.push_str("    if (!b) saanru_no_memory();\n");
+            code.push_str("    b->c = c;\n#ifdef SAANRU_LIBRARY\n    b->call = saanru_call_enter();\n#endif\n");
             let undo = if drop.is_empty() { String::new() } else { format!("{}(&b->c); ", drop) };
             let _ = write!(
                 code,
-                r#"#ifdef KRAIT_LIBRARY
+                r#"#ifdef SAANRU_LIBRARY
     if (b->call) {{
-        krait_spawned* s = (krait_spawned*)malloc(sizeof *s);
+        saanru_spawned* s = (saanru_spawned*)malloc(sizeof *s);
         bool ok = false;
         if (s) {{
             s->call = b->call;
-            KRAIT_LOCK(s->call);
-            ok = krait_thread_new(&s->t, krait_thread_start, b) == 0;
-            if (ok) return krait_spawned_new(s, lends);
-            KRAIT_UNLOCK(s->call);
+            SAANRU_LOCK(s->call);
+            ok = saanru_thread_new(&s->t, saanru_thread_start, b) == 0;
+            if (ok) return saanru_spawned_new(s, lends);
+            SAANRU_UNLOCK(s->call);
             free(s);
         }}
-        {undo}krait_free(b);
-        krait_call_leave(krait_now, false);
-        krait_fail("unsupported", "spawn", "cannot start thread", 0);
+        {undo}saanru_free(b);
+        saanru_call_leave(saanru_now, false);
+        saanru_fail("unsupported", "spawn", "cannot start thread", 0);
     }}
 #endif
     (void)lends;
     pthread_t th;
-    if (krait_thread_new(&th, krait_thread_start, b) != 0) {{
-        {undo}krait_free(b);
-        krait_fail("unsupported", "spawn", "cannot start thread", 0);
+    if (saanru_thread_new(&th, saanru_thread_start, b) != 0) {{
+        {undo}saanru_free(b);
+        saanru_fail("unsupported", "spawn", "cannot start thread", 0);
     }}
-#ifdef KRAIT_UNWINDS
-    if (lends) krait_task_lend_thread(th);
+#ifdef SAANRU_UNWINDS
+    if (lends) saanru_task_lend_thread(th);
 #endif
-    return (krait_thread)(uintptr_t)th;
+    return (saanru_thread)(uintptr_t)th;
 }}
 "#
             );
             // The system takes back its stack when it ends. What a library has started is counted elsewhere.
-            code.push_str("__attribute__((unused)) static void krait_thread_leave(krait_thread t) {\n#ifdef KRAIT_LIBRARY\n    if (t & 1) return;\n#endif\n    pthread_detach((pthread_t)t);\n}\n");
-            code.push_str("static void krait_thread_join(krait_thread t) {\n");
-            code.push_str("#ifdef KRAIT_LIBRARY\n    if (t & 1) { krait_spawned_join((krait_spawned*)(t - 1)); return; }\n#endif\n");
+            code.push_str("__attribute__((unused)) static void saanru_thread_leave(saanru_thread t) {\n#ifdef SAANRU_LIBRARY\n    if (t & 1) return;\n#endif\n    pthread_detach((pthread_t)t);\n}\n");
+            code.push_str("static void saanru_thread_join(saanru_thread t) {\n");
+            code.push_str("#ifdef SAANRU_LIBRARY\n    if (t & 1) { saanru_spawned_join((saanru_spawned*)(t - 1)); return; }\n#endif\n");
             code.push_str("    pthread_t th = (pthread_t)t;\n");
-            code.push_str("    KRAIT_WAITS();\n    pthread_join(th, NULL);\n#ifdef KRAIT_UNWINDS\n    krait_task_thread_back(th);\n#endif\n");
+            code.push_str("    SAANRU_WAITS();\n    pthread_join(th, NULL);\n#ifdef SAANRU_UNWINDS\n    saanru_task_thread_back(th);\n#endif\n");
             if self.has_ports {
                 // What the thread has sent comes before what this one does next, as in the interpreter.
-                code.push_str("    if (krait_here) krait_ports_rung(krait_here);\n");
+                code.push_str("    if (saanru_here) saanru_ports_rung(saanru_here);\n");
             }
             code.push_str("}\n");
             if self.has_tasks {
                 // Another thread waits for it, and this one goes on with other tasks. The errand ends in any case before an
                 // error leaves, so nobody else has to wait for the thread from here on.
-                code.push_str("static void krait_thread_ends(void* t) { pthread_join(*(pthread_t*)t, NULL); }\n");
-                code.push_str("__attribute__((unused)) static void krait_thread_await(krait_thread t) {\n    pthread_t th = (pthread_t)t;\n");
-                code.push_str("#ifdef KRAIT_UNWINDS\n    krait_task_thread_back(th);\n#endif\n    KRAIT_WAITS();\n    krait_task_errand(krait_thread_ends, &th);\n}\n");
+                code.push_str("static void saanru_thread_ends(void* t) { pthread_join(*(pthread_t*)t, NULL); }\n");
+                code.push_str("__attribute__((unused)) static void saanru_thread_await(saanru_thread t) {\n    pthread_t th = (pthread_t)t;\n");
+                code.push_str("#ifdef SAANRU_UNWINDS\n    saanru_task_thread_back(th);\n#endif\n    SAANRU_WAITS();\n    saanru_task_errand(saanru_thread_ends, &th);\n}\n");
             }
             self.closures.push_str(&code);
         }
@@ -6571,7 +6571,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             other => return Err(format!("cannot call `{}`", other)),
         };
         let sig_c = self.reg.ctype(ft);
-        let helper = format!("krait_call_{}", mangle(&ft.to_string()));
+        let helper = format!("saanru_call_{}", mangle(&ft.to_string()));
         if self.emitted_call_helpers.insert(helper.clone()) {
             let ret_c = self.reg.ctype(&ret);
             let decl_params: String =
@@ -6630,7 +6630,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             return Ok(None);
         }
         let own = what == "own";
-        let name = format!("krait_{}_{}", what, mangle(&t.to_string()));
+        let name = format!("saanru_{}_{}", what, mangle(&t.to_string()));
         if !self.emitted_own.insert(name.clone()) {
             return Ok(Some(name));
         }
@@ -6645,16 +6645,16 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 let inner = self.each_buffer(what, &args[0])?;
                 body.push_str("    if (!v->data) return");
                 body.push_str(if own { ";\n" } else { " true;\n" });
-                let shared = "KRAIT_RC_SHARED((krait_hdr*)v->data - 1)";
+                let shared = "SAANRU_RC_SHARED((saanru_hdr*)v->data - 1)";
                 if own {
                     let copy = match self.clone_fn(&args[0])? {
                         Some(f) => format!("for (int64_t i = 0; i < n.len; i++) n.data[i] = {}(v->data[i]);", f),
-                        None => "krait_copy(n.data, v->data, (size_t)n.len * sizeof *n.data);".to_string(),
+                        None => "saanru_copy(n.data, v->data, (size_t)n.len * sizeof *n.data);".to_string(),
                     };
                     let drop = self.drop_fn(t)?.unwrap();
                     let _ = writeln!(
                         body,
-                        "    if ({shared}) {{\n        {ct} n = {{ (__typeof__(v->data))krait_hdr_alloc(v->len * (int64_t)sizeof *v->data), v->len }};\n        {copy}\n        {drop}(v);\n        *v = n;\n    }}"
+                        "    if ({shared}) {{\n        {ct} n = {{ (__typeof__(v->data))saanru_hdr_alloc(v->len * (int64_t)sizeof *v->data), v->len }};\n        {copy}\n        {drop}(v);\n        *v = n;\n    }}"
                     );
                 } else {
                     let _ = writeln!(body, "    if ({}) return false;", shared);
@@ -6683,12 +6683,12 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 }
                 body.push_str("    }\n");
             }
-            Type::Named(n) if n == crate::check::port::PORT_END => body.push_str(if own { "    krait_port_move(&v->p);\n" } else { "    if (v->p) return false;\n" }),
+            Type::Named(n) if n == crate::check::port::PORT_END => body.push_str(if own { "    saanru_port_move(&v->p);\n" } else { "    if (v->p) return false;\n" }),
             Type::Named(n) => {
                 if let Some(variants) = self.enums.get(n).cloned() {
                     body.push_str("    switch (v->tag) {\n");
                     for (vn, payload) in &variants {
-                        let _ = write!(body, "    case krait_tag_{}_{}:", mangle(n), mangle(vn));
+                        let _ = write!(body, "    case saanru_tag_{}_{}:", mangle(n), mangle(vn));
                         for (j, pt) in payload.iter().enumerate() {
                             if let Some(f) = self.each_buffer(what, pt)? {
                                 if self.is_boxed(n, vn, j) {
@@ -6696,7 +6696,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                                     let alone = if own {
                                         format!("{}(&{});", self.box_fn("own", pt)?, slot)
                                     } else {
-                                        format!("if (KRAIT_RC_SHARED((krait_hdr*){} - 1)) return false;", slot)
+                                        format!("if (SAANRU_RC_SHARED((saanru_hdr*){} - 1)) return false;", slot)
                                     };
                                     let _ = write!(body, " {}", alone);
                                 }
@@ -6753,7 +6753,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         }
 
         // Environment struct.
-        let env_name = format!("krait_env_{}", id);
+        let env_name = format!("saanru_env_{}", id);
         let mut fields = String::new();
         let mut deps = Vec::new();
         for (n, t) in &caps {
@@ -6771,7 +6771,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         }
         self.reg.add(
             env_name.clone(),
-            format!("typedef struct {{\n    krait_hdr hdr;\n{}}} {};", fields, env_name),
+            format!("typedef struct {{\n    saanru_hdr hdr;\n{}}} {};", fields, env_name),
             deps,
         );
 
@@ -6789,9 +6789,9 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 format!("v_{}", n)
             });
         }
-        let _ = writeln!(pre, "static void* krait_env_new_{}({}) {{", id, env_params.join(", "));
-        let _ = writeln!(pre, "    {}* e = ({}*)krait_malloc(sizeof({}));", env_name, env_name, env_name);
-        pre.push_str("    if (!e) krait_no_memory();\n");
+        let _ = writeln!(pre, "static void* saanru_env_new_{}({}) {{", id, env_params.join(", "));
+        let _ = writeln!(pre, "    {}* e = ({}*)saanru_malloc(sizeof({}));", env_name, env_name, env_name);
+        pre.push_str("    if (!e) saanru_no_memory();\n");
         pre.push_str("    e->hdr.rc = 1;\n");
         for (n, t) in &caps {
             match self.clone_fn(t)? {
@@ -6833,7 +6833,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         }
         pre.push_str("    return e;\n}\n");
         // Freer: drops the captured values and the environment itself.
-        let _ = writeln!(pre, "static void krait_env_free_{}(void* env) {{", id);
+        let _ = writeln!(pre, "static void saanru_env_free_{}(void* env) {{", id);
         let _ = writeln!(pre, "    {}* e = ({}*)env;", env_name, env_name);
         for (n, t) in &caps {
             if let Some(d) = self.drop_fn(t)? {
@@ -6845,12 +6845,12 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 }
             }
         }
-        pre.push_str("    krait_free(e);\n}\n");
+        pre.push_str("    saanru_free(e);\n}\n");
 
         // The closure function itself.
         let ret_c = self.reg.ctype(&cl.ret);
         let (params_c, entry) = self.parameters(&cl.params)?;
-        let mut sig = format!("static {} krait_clo_{}(void* env_", ret_c, id);
+        let mut sig = format!("static {} saanru_clo_{}(void* env_", ret_c, id);
         for p in &params_c {
             sig.push_str(", ");
             sig.push_str(p);
@@ -6925,7 +6925,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         let sig_ty = Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()));
         let sig_c = self.reg.ctype(&sig_ty);
         Ok(format!(
-            "({}){{ .f = krait_clo_{}, .env = krait_env_new_{}({}), .drop = krait_env_free_{} }}",
+            "({}){{ .f = saanru_clo_{}, .env = saanru_env_new_{}({}), .drop = saanru_env_free_{} }}",
             sig_c,
             id,
             id,
@@ -6945,7 +6945,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         let drop = self.drop_fn(t)?.map_or(String::new(), |d| format!("{}(&r); ", d));
         let code = if ok.is_integer() { "(int)r.u.Ok.f0" } else { "0" };
         Ok(format!(
-            "{} r = krait_f_main(); int code = 1; if (r.tag == krait_tag_{}_Err) {{ fflush(stdout); dup2(2, 1); printf(\"error: \"); {}; printf(\"\\n\"); fflush(stdout); }} else {{ code = {}; }} {}return code;",
+            "{} r = saanru_f_main(); int code = 1; if (r.tag == saanru_tag_{}_Err) {{ fflush(stdout); dup2(2, 1); printf(\"error: \"); {}; printf(\"\\n\"); fflush(stdout); }} else {{ code = {}; }} {}return code;",
             self.reg.ctype(t),
             mangle(name),
             print,
@@ -6961,7 +6961,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
 
     /// The same, or with `into` one that adds it to the text that `to` points to.
     fn put(&mut self, t: &Type, code: &str, into: bool) -> Result<String, String> {
-        let put = |kind: &str, code: &str| if into { format!("krait_put_to{}(to, {})", kind, code) } else { format!("krait_put{}({})", kind, code) };
+        let put = |kind: &str, code: &str| if into { format!("saanru_put_to{}(to, {})", kind, code) } else { format!("saanru_put{}({})", kind, code) };
         match t {
             Type::U64 => Ok(put("_u64", code)),
             t if t.is_integer() => Ok(put("_i64", code)),
@@ -6971,13 +6971,13 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 let view = self.coerce(code.to_string(), t, &Type::Str);
                 Ok(put("", &view))
             }
-            Type::CStr if into => Ok(put("", &format!("krait_ptr_read_str((void*)({}).ptr)", code))),
+            Type::CStr if into => Ok(put("", &format!("saanru_ptr_read_str((void*)({}).ptr)", code))),
             Type::CStr => Ok(format!("fputs(({}).ptr, stdout)", code)),
             Type::Ptr if into => Ok(put("_ptr", code)),
             Type::Ptr => Ok(format!("printf(\"%p\", {})", code)),
             Type::Foreign(lang) => Ok(format!("{}_put({})", foreign::prefix(*lang), code)),
             // The code may be a call.
-            Type::Unit => Ok(format!("((void)({}), {}\"()\", 2))", code, if into { "krait_out_to(to, " } else { "krait_out(" })),
+            Type::Unit => Ok(format!("((void)({}), {}\"()\", 2))", code, if into { "saanru_out_to(to, " } else { "saanru_out(" })),
             Type::Array(..) | Type::Named(_) | Type::Tuple(_) | Type::Dyn(_) => {
                 let f = self.render_fn(t, into)?;
                 Ok(format!("{}({}{})", f, if into { "to, " } else { "" }, code))
@@ -7006,50 +7006,50 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             };
             let fill = l.fill.to_string();
             let most = l.most.filter(|_| !number).map_or(-1, |n| n as i64);
-            format!("(krait_layout){{ {{ {}, {} }}, '{}', {}, {} }}", c_string(&fill), fill.len(), side, l.width, most)
+            format!("(saanru_layout){{ {{ {}, {} }}, '{}', {}, {} }}", c_string(&fill), fill.len(), side, l.width, most)
         });
-        // `krait_put_to(to, view)`, or a view that is laid out.
+        // `saanru_put_to(to, view)`, or a view that is laid out.
         let view = match &t {
             Type::Str | Type::String => Some(self.borrowed_expr(&args[0], Some(&Type::Str))?),
-            Type::Bool => Some(format!("krait_bool_text({})", self.expr(&args[0], Some(&t))?)),
-            Type::U64 => Some(format!("krait_digits_u64((uint64_t[3]){{ 0 }}, {})", self.expr(&args[0], Some(&t))?)),
-            t if t.is_integer() => Some(format!("krait_digits_i64((uint64_t[3]){{ 0 }}, {})", self.expr(&args[0], Some(&Type::I64))?)),
+            Type::Bool => Some(format!("saanru_bool_text({})", self.expr(&args[0], Some(&t))?)),
+            Type::U64 => Some(format!("saanru_digits_u64((uint64_t[3]){{ 0 }}, {})", self.expr(&args[0], Some(&t))?)),
+            t if t.is_integer() => Some(format!("saanru_digits_i64((uint64_t[3]){{ 0 }}, {})", self.expr(&args[0], Some(&Type::I64))?)),
             _ => None,
         };
         let is_view = self.views.contains(&(e as *const Expr as usize));
         Ok(match (view, laid, &t) {
             (Some(view), None, _) if is_view => view,
-            (Some(view), None, _) => format!("krait_string_of({})", view),
-            (Some(view), Some(laid), _) => format!("krait_laid(krait_string_new(), {}, {})", view, laid),
+            (Some(view), None, _) => format!("saanru_string_of({})", view),
+            (Some(view), Some(laid), _) => format!("saanru_laid(saanru_string_new(), {}, {})", view, laid),
             (None, laid, Type::F32 | Type::F64) => {
                 let decimals = layout.and_then(|l| l.most).unwrap_or(6);
                 let x = self.expr(&args[0], Some(&Type::F64))?;
                 match laid.filter(|_| layout.is_some_and(|l| l.width > 0)) {
-                    Some(laid) => format!("krait_laid_f64((double)({}), {}, {})", x, decimals, laid),
-                    None => format!("krait_string_from_f64((double)({}), {})", x, decimals),
+                    Some(laid) => format!("saanru_laid_f64((double)({}), {}, {})", x, decimals, laid),
+                    None => format!("saanru_string_from_f64((double)({}), {})", x, decimals),
                 }
             }
             (None, laid, _) => {
                 let code = self.borrowed_expr(&args[0], Some(&t))?;
-                let whole = format!("({{ krait_string __text = krait_string_new(), *to = &__text; {}; __text; }})", self.put(&t, &code, true)?);
-                laid.map_or(whole.clone(), |laid| format!("krait_laid_own({}, {})", whole, laid))
+                let whole = format!("({{ saanru_string __text = saanru_string_new(), *to = &__text; {}; __text; }})", self.put(&t, &code, true)?);
+                laid.map_or(whole.clone(), |laid| format!("saanru_laid_own({}, {})", whole, laid))
             }
         })
     }
 
     fn print_code(&mut self, t: &Type, code: &str, newline: bool) -> Result<String, String> {
         let stmt = self.print_stmt(t, code)?;
-        Ok(match (newline, stmt.strip_prefix("krait_put(")) {
-            (true, Some(text)) => format!("(krait_put_line({}, (krait_unit)0)", text),
-            (true, None) => format!("({}, krait_out(\"\\n\", 1), (krait_unit)0)", stmt),
-            (false, _) => format!("({}, (krait_unit)0)", stmt),
+        Ok(match (newline, stmt.strip_prefix("saanru_put(")) {
+            (true, Some(text)) => format!("(saanru_put_line({}, (saanru_unit)0)", text),
+            (true, None) => format!("({}, saanru_out(\"\\n\", 1), (saanru_unit)0)", stmt),
+            (false, _) => format!("({}, (saanru_unit)0)", stmt),
         })
     }
 
     /// Emits (once) a `bool f(T a, T b)` that compares two values of type
     /// `t` structurally, and returns its name.
     fn eq_fn(&mut self, t: &Type) -> Result<String, String> {
-        let name = format!("krait_eq_{}", mangle(&t.to_string()));
+        let name = format!("saanru_eq_{}", mangle(&t.to_string()));
         if !self.emitted_eq.insert(name.clone()) {
             return Ok(name);
         }
@@ -7063,7 +7063,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 body.push_str("    return a == b;\n");
             }
             Type::Str | Type::String => {
-                body.push_str("    return a.len == b.len && krait_cmp(a.ptr, b.ptr, (size_t)a.len) == 0;\n");
+                body.push_str("    return a.len == b.len && saanru_cmp(a.ptr, b.ptr, (size_t)a.len) == 0;\n");
             }
             Type::Array(elem, n) => {
                 let inner = self.eq_fn(elem)?;
@@ -7085,7 +7085,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 if let Some(variants) = self.enums.get(n).cloned() {
                     body.push_str("    if (a.tag != b.tag) return false;\n    switch (a.tag) {\n");
                     for (vname, payload) in &variants {
-                        let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
+                        let _ = writeln!(body, "    case saanru_tag_{}_{}: {{", mangle(n), mangle(vname));
                         for (j, pt) in payload.iter().enumerate() {
                             let inner = self.eq_fn(pt)?;
                             let (x, y) = (self.payload_at("a", n, vname, j, pt), self.payload_at("b", n, vname, j, pt));
@@ -7125,9 +7125,9 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
     /// A C expression for the hash of `v`, which has type `t`, after what `h` stands for.
     fn hash_code(&mut self, t: &Type, h: &str, v: &str) -> Result<String, String> {
         Ok(match t {
-            Type::Str | Type::String => format!("krait_hash_text({}, {})", h, self.coerce(v.to_string(), t, &Type::Str)),
+            Type::Str | Type::String => format!("saanru_hash_text({}, {})", h, self.coerce(v.to_string(), t, &Type::Str)),
             Type::Unit => format!("((void)({}), {})", v, h),
-            t if t.is_integer() || *t == Type::Bool => format!("krait_mix({}, (uint64_t)({}))", h, v),
+            t if t.is_integer() || *t == Type::Bool => format!("saanru_mix({}, (uint64_t)({}))", h, v),
             _ => format!("{}({}, {})", self.hash_fn(t)?, h, v),
         })
     }
@@ -7135,7 +7135,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
     /// Emits (once) a `uint64_t f(uint64_t h, T v)` that hashes an aggregate the way the
     /// interpreter does, and returns its name.
     fn hash_fn(&mut self, t: &Type) -> Result<String, String> {
-        let name = format!("krait_hash_{}", mangle(&t.to_string()));
+        let name = format!("saanru_hash_{}", mangle(&t.to_string()));
         if !self.emitted_hash.insert(name.clone()) {
             return Ok(name);
         }
@@ -7159,8 +7159,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                     body.push_str("    switch (v.tag) {\n");
                     for (vname, payload) in &variants {
                         // The name of a variant counts, not its number.
-                        let _ = writeln!(body, "    case krait_tag_{}_{}:", mangle(n), mangle(vname));
-                        let _ = writeln!(body, "        h = krait_hash_text(h, (krait_str){{ \"{}\", {} }});", vname, vname.len());
+                        let _ = writeln!(body, "    case saanru_tag_{}_{}:", mangle(n), mangle(vname));
+                        let _ = writeln!(body, "        h = saanru_hash_text(h, (saanru_str){{ \"{}\", {} }});", vname, vname.len());
                         for (j, pt) in payload.iter().enumerate() {
                             let at = self.payload_at("v", n, vname, j, pt);
                             let code = self.hash_code(pt, "h", &at)?;
@@ -7189,13 +7189,13 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
     /// Emits (once) a `void f(T v)` that prints an aggregate the same way the
     /// interpreter renders it, and returns its name.
     fn render_fn(&mut self, t: &Type, into: bool) -> Result<String, String> {
-        let name = format!("krait_{}_{}", if into { "t" } else { "p" }, mangle(&t.to_string()));
+        let name = format!("saanru_{}_{}", if into { "t" } else { "p" }, mangle(&t.to_string()));
         if !self.emitted_prints.insert(name.clone()) {
             return Ok(name);
         }
         let ct = self.reg.ctype(t);
         // A type may contain itself through a `Buffer`.
-        let to = if into { "krait_string* to, " } else { "" };
+        let to = if into { "saanru_string* to, " } else { "" };
         let _ = writeln!(self.protos, "static void {}({}{} v);", name, to, ct);
         let mut body = format!("static void {}({}{} v) {{\n", name, to, ct);
         match t {
@@ -7234,7 +7234,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 if let Some(variants) = self.enums.get(n).cloned() {
                     body.push_str("    switch (v.tag) {\n");
                     for (vname, payload) in &variants {
-                        let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
+                        let _ = writeln!(body, "    case saanru_tag_{}_{}: {{", mangle(n), mangle(vname));
                         body.push_str(&print_text(&format!("{}::{}{}", n, vname, if payload.is_empty() { "" } else { "(" }), into));
                         for (j, pt) in payload.iter().enumerate() {
                             if j > 0 {
@@ -7436,7 +7436,7 @@ impl<'a> CGen<'a> {
             if frame.decls.is_empty() {
                 let _ = writeln!(out, "        while ({}) {{ {{", c);
                 self.block_into_inline(body, out)?;
-                let _ = writeln!(out, "            }} __krait_continue_{}: ;", loop_id);
+                let _ = writeln!(out, "            }} __saanru_continue_{}: ;", loop_id);
                 out.push_str("        }\n");
                 return Ok(());
             }
@@ -7450,13 +7450,13 @@ impl<'a> CGen<'a> {
             }
             out.push_str("            if (!__c) break; {\n");
             self.block_into_inline(body, out)?;
-            let _ = writeln!(out, "            }} __krait_continue_{}: ;", loop_id);
+            let _ = writeln!(out, "            }} __saanru_continue_{}: ;", loop_id);
             out.push_str("        }\n");
             Ok(())
         })();
         self.loop_stack.pop();
         result?;
-        let _ = writeln!(out, "        __krait_break_{}: ;", loop_id);
+        let _ = writeln!(out, "        __saanru_break_{}: ;", loop_id);
         Ok(())
     }
 
@@ -7880,13 +7880,13 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             let _ = writeln!(w, "    int64_t acc_{name};");
             if *open { let _ = writeln!(w, "    uint64_t seen_{name};"); }
         }
-        w.push_str("    krait_loop_error error;\n");
-        w.push_str(&format!("}} krait_par_{}_task;\n", k));
-        let _ = writeln!(w, "static void krait_par_{k}_part(void* arg);\nstatic void* krait_par_{k}_worker(void* arg);");
+        w.push_str("    saanru_loop_error error;\n");
+        w.push_str(&format!("}} saanru_par_{}_task;\n", k));
+        let _ = writeln!(w, "static void saanru_par_{k}_part(void* arg);\nstatic void* saanru_par_{k}_worker(void* arg);");
         self.protos.push_str(&w);
         w.clear();
-        w.push_str(&format!("static void krait_par_{}_part(void* arg) {{\n", k));
-        w.push_str(&format!("    krait_par_{0}_task* t = (krait_par_{0}_task*)arg;\n", k));
+        w.push_str(&format!("static void saanru_par_{}_part(void* arg) {{\n", k));
+        w.push_str(&format!("    saanru_par_{0}_task* t = (saanru_par_{0}_task*)arg;\n", k));
         w.push_str(&format!("    int64_t v_{} = t->start;\n", ind));
         for (name, ty) in &plan.captured {
             w.push_str(&format!("    {} v_{} = {}t->cap_{};\n", self.reg.ctype(ty), name, if is_wide(ty) { "*" } else { "" }, name));
@@ -7902,7 +7902,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             w.push_str(&format!("    t->acc_{} = v_{};\n", name, name));
             if *open { let _ = writeln!(w, "    t->seen_{name} = __seen_{name};"); }
         }
-        let _ = writeln!(w, "}}\nstatic void* krait_par_{k}_worker(void* arg) {{\n    KRAIT_THREAD_GUARD();\n    krait_loop_run(krait_par_{k}_part, arg, &((krait_par_{k}_task*)arg)->error);\n    return NULL;\n}}\n");
+        let _ = writeln!(w, "}}\nstatic void* saanru_par_{k}_worker(void* arg) {{\n    SAANRU_THREAD_GUARD();\n    saanru_loop_run(saanru_par_{k}_part, arg, &((saanru_par_{k}_task*)arg)->error);\n    return NULL;\n}}\n");
         self.workers.push_str(&w);
 
         let bound_code = self.self_contained(plan.bound, &Type::I64)?;
@@ -7919,7 +7919,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             "            if (__end_{0} > __start_{0} && __span_{0} >= 64 && __span_{0} <= (UINT64_C(1) << 40)) {{\n",
             k
         ));
-        let _ = writeln!(out, "                __t_{k} = {};", if self.block_may_stop(plan.body) { "krait_thread_count()" } else { "krait_threads(true)" });
+        let _ = writeln!(out, "                __t_{k} = {};", if self.block_may_stop(plan.body) { "saanru_thread_count()" } else { "saanru_threads(true)" });
         for name in &plan.written {
             // Reads elsewhere in the loop could reach the same storage.
             let Some(Type::Ref(t, _)) = self.local_ty(name) else { continue };
@@ -7935,11 +7935,11 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
         let _ = writeln!(out, "            bool __alone_{k} = __t_{k} <= 1;");
         let _ = writeln!(out, "            if (!__alone_{k}) {{");
         out.push_str(&format!(
-            "                krait_par_{0}_task __tasks_{0}[KRAIT_MAX_THREADS];\n",
+            "                saanru_par_{0}_task __tasks_{0}[SAANRU_MAX_THREADS];\n",
             k
         ));
         out.push_str(&format!(
-            "                pthread_t __threads_{0}[KRAIT_MAX_THREADS];\n                bool __ran_{0}[KRAIT_MAX_THREADS];\n",
+            "                pthread_t __threads_{0}[SAANRU_MAX_THREADS];\n                bool __ran_{0}[SAANRU_MAX_THREADS];\n",
             k
         ));
         out.push_str(&format!("                for (int64_t __j_{0} = 0; __j_{0} < __t_{0}; __j_{0}++) {{\n", k));
@@ -7955,7 +7955,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             out.push_str(&format!("                    __tasks_{}[__j_{}].cap_{} = {}v_{};\n", k, k, name, if is_wide(ty) { "&" } else { "" }, name));
         }
         out.push_str(&format!(
-            "                    __ran_{0}[__j_{0}] = krait_thread_new(&__threads_{0}[__j_{0}], krait_par_{0}_worker, &__tasks_{0}[__j_{0}]) != 0;\n                    if (__ran_{0}[__j_{0}]) krait_loop_run(krait_par_{0}_part, &__tasks_{0}[__j_{0}], &__tasks_{0}[__j_{0}].error);\n",
+            "                    __ran_{0}[__j_{0}] = saanru_thread_new(&__threads_{0}[__j_{0}], saanru_par_{0}_worker, &__tasks_{0}[__j_{0}]) != 0;\n                    if (__ran_{0}[__j_{0}]) saanru_loop_run(saanru_par_{0}_part, &__tasks_{0}[__j_{0}], &__tasks_{0}[__j_{0}].error);\n",
             k
         ));
         out.push_str("                }\n");
@@ -7972,11 +7972,11 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
         if again {
             let _ = writeln!(out, "                    if ({task}.error.failed) __alone_{k} = true;");
         } else {
-            let _ = writeln!(out, "                    if ({task}.error.failed) krait_loop_fail(&{task}.error);");
+            let _ = writeln!(out, "                    if ({task}.error.failed) saanru_loop_fail(&{task}.error);");
         }
         for (name, op, open) in &plan.reductions {
             let _ = if *open {
-                let add = if *op == BinOp::Mul { "krait_loop_mul" } else { "krait_loop_add" };
+                let add = if *op == BinOp::Mul { "saanru_loop_mul" } else { "saanru_loop_add" };
                 writeln!(out, "                    if (!__alone_{k} && !{add}(&__acc_{name}, {task}.acc_{name}, {task}.seen_{name})) __alone_{k} = true;")
             } else {
                 let sign = match op { BinOp::Mul => "*", BinOp::BitAnd => "&", BinOp::BitOr => "|", _ => "+" };
@@ -8040,12 +8040,12 @@ impl<'a> CGen<'a> {
         })
     }
 
-    /// The function that makes Krait the owner of a pointer from C, for an `extern type`.
+    /// The function that makes Saanru the owner of a pointer from C, for an `extern type`.
     fn taken_fn(&mut self, n: &str) -> String {
-        let name = format!("krait_taken_{}", mangle(n));
+        let name = format!("saanru_taken_{}", mangle(n));
         if self.emitted_clone.insert(name.clone()) {
             let ct = self.reg.ctype(&Type::Named(n.to_string()));
-            let owners = if self.checked.opaque[n].clone.is_none() { ", krait_hdr_alloc(0)" } else { "" };
+            let owners = if self.checked.opaque[n].clone.is_none() { ", saanru_hdr_alloc(0)" } else { "" };
             let _ = writeln!(self.protos, "static {ct} {name}(void* p);");
             let _ = writeln!(self.closures, "static {ct} {name}(void* p) {{ {ct} v = {{ p{owners} }}; return v; }}");
         }
@@ -8059,7 +8059,7 @@ impl<'a> CGen<'a> {
         }
         let name = keeper_name(symbol);
         if self.emitted_drop.insert(name.clone()) {
-            let _ = writeln!(self.protos, "extern void {}(void* p) KRAIT_SYMBOL(\"{}\");", name, symbol);
+            let _ = writeln!(self.protos, "extern void {}(void* p) SAANRU_SYMBOL(\"{}\");", name, symbol);
         }
         name
     }
@@ -8067,7 +8067,7 @@ impl<'a> CGen<'a> {
     /// Fills an array with one value. A loop, since an initializer would list
     /// every element of `[0; 1000000]` in the C source.
     fn repeat_fn(&mut self, t: &Type, elem: &Type, n: usize) -> Result<String, String> {
-        let name = format!("krait_repeat_{}", mangle(&t.to_string()));
+        let name = format!("saanru_repeat_{}", mangle(&t.to_string()));
         if self.emitted_clone.insert(name.clone()) {
             let ct = self.reg.ctype(t);
             let et = self.reg.ctype(elem);
@@ -8084,7 +8084,7 @@ impl<'a> CGen<'a> {
         if !self.owns(t) {
             return Ok(None);
         }
-        let name = format!("krait_clone_{}", mangle(&t.to_string()));
+        let name = format!("saanru_clone_{}", mangle(&t.to_string()));
         if !self.emitted_clone.insert(name.clone()) {
             return Ok(Some(name));
         }
@@ -8092,21 +8092,21 @@ impl<'a> CGen<'a> {
         let mut body = String::new();
         match t {
             Type::String => {
-                let _ = writeln!(body, "static krait_string {}(krait_string v) {{ return krait_string_clone(v); }}", name);
+                let _ = writeln!(body, "static saanru_string {}(saanru_string v) {{ return saanru_string_clone(v); }}", name);
             }
             Type::CStr => {
-                let _ = writeln!(body, "static krait_cstring {}(krait_cstring v) {{ krait_hdr_clone(v.ptr); return v; }}", name);
+                let _ = writeln!(body, "static saanru_cstring {}(saanru_cstring v) {{ saanru_hdr_clone(v.ptr); return v; }}", name);
             }
             Type::Foreign(_) => {
                 let _ = writeln!(body, "static {ct} {name}({ct} v) {{ return {ct}_clone(v); }}");
             }
             Type::App(_, _) => {
-                let _ = writeln!(body, "static {} {}({} v) {{ krait_hdr_clone(v.data); return v; }}", ct, name, ct);
+                let _ = writeln!(body, "static {} {}({} v) {{ saanru_hdr_clone(v.data); return v; }}", ct, name, ct);
             }
             Type::Fn(_, _) => {
                 let _ = writeln!(
                     body,
-                    "static {} {}({} v) {{ if (v.env) KRAIT_RC_INC((krait_hdr*)v.env); return v; }}",
+                    "static {} {}({} v) {{ if (v.env) SAANRU_RC_INC((saanru_hdr*)v.env); return v; }}",
                     ct, name, ct
                 );
             }
@@ -8144,7 +8144,7 @@ impl<'a> CGen<'a> {
             Type::Named(n) if self.checked.opaque.contains_key(n) => {
                 let count = match self.checked.opaque[n].clone.clone() {
                     Some(f) => format!("if (v.p) {}(v.p);", self.keeper(&f)),
-                    None => "krait_hdr_clone(v.owners);".to_string(),
+                    None => "saanru_hdr_clone(v.owners);".to_string(),
                 };
                 let _ = writeln!(body, "static {ct} {name}({ct} v) {{ {count} return v; }}");
             }
@@ -8153,10 +8153,10 @@ impl<'a> CGen<'a> {
                     let _ = writeln!(body, "static {} {}({} v) {{", ct, name, ct);
                     body.push_str("    switch (v.tag) {\n");
                     for (vname, payload) in &variants {
-                        let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
+                        let _ = writeln!(body, "    case saanru_tag_{}_{}: {{", mangle(n), mangle(vname));
                         for (j, pt) in payload.iter().enumerate() {
                             if self.is_boxed(n, vname, j) {
-                                let _ = writeln!(body, "        krait_hdr_clone(v.u.{}.f{});", mangle(vname), j);
+                                let _ = writeln!(body, "        saanru_hdr_clone(v.u.{}.f{});", mangle(vname), j);
                             } else if let Some(inner) = self.clone_fn(pt)? {
                                 let _ = writeln!(
                                     body,
@@ -8191,7 +8191,7 @@ impl<'a> CGen<'a> {
         if !self.owns(t) {
             return Ok(None);
         }
-        let name = format!("krait_drop_{}", mangle(&t.to_string()));
+        let name = format!("saanru_drop_{}", mangle(&t.to_string()));
         if !self.emitted_drop.insert(name.clone()) {
             return Ok(Some(name));
         }
@@ -8212,10 +8212,10 @@ impl<'a> CGen<'a> {
         };
         match t {
             Type::String => {
-                let _ = writeln!(body, "static void {}(krait_string* v) {{ krait_drop_string(v); }}", name);
+                let _ = writeln!(body, "static void {}(saanru_string* v) {{ saanru_drop_string(v); }}", name);
             }
             Type::CStr => {
-                let _ = writeln!(body, "static void {}(krait_cstring* v) {{ krait_hdr_drop(v->ptr); v->ptr = NULL; }}", name);
+                let _ = writeln!(body, "static void {}(saanru_cstring* v) {{ saanru_hdr_drop(v->ptr); v->ptr = NULL; }}", name);
             }
             Type::Foreign(_) => {
                 let _ = writeln!(body, "static void {name}({ct}* v) {{ {ct}_drop(v); }}");
@@ -8231,13 +8231,13 @@ impl<'a> CGen<'a> {
                 };
                 let _ = writeln!(body, "static void {}({t}* v) {{", name, t = ct);
                 body.push_str("    if (!v->data) return;\n");
-                body.push_str("    krait_hdr* h = ((krait_hdr*)v->data) - 1;\n");
-                body.push_str("    if (KRAIT_RC_DEC(h)) {\n");
+                body.push_str("    saanru_hdr* h = ((saanru_hdr*)v->data) - 1;\n");
+                body.push_str("    if (SAANRU_RC_DEC(h)) {\n");
                 if let Some(ed) = elem_drop {
-                    let each = if matches!(elem, Some(Type::String)) { "krait_string_drop(v->data[i])".to_string() } else { format!("{ed}(&v->data[i])") };
+                    let each = if matches!(elem, Some(Type::String)) { "saanru_string_drop(v->data[i])".to_string() } else { format!("{ed}(&v->data[i])") };
                     let _ = writeln!(body, "        for (int64_t i = 0, n = v->len; i < n; i++) {each};");
                 }
-                body.push_str("        krait_free(h);\n    }\n");
+                body.push_str("        saanru_free(h);\n    }\n");
                 body.push_str("    v->data = NULL;\n    v->len = 0;\n}\n");
             }
             Type::Dyn(trait_name) => {
@@ -8253,8 +8253,8 @@ impl<'a> CGen<'a> {
             }
             Type::Fn(_, _) => {
                 let _ = writeln!(body, "static void {}({t}* v) {{", name, t = ct);
-                body.push_str("    if (v->env) {\n        krait_hdr* h = (krait_hdr*)v->env;\n");
-                body.push_str("        if (KRAIT_RC_DEC(h)) v->drop(v->env);\n    }\n");
+                body.push_str("    if (v->env) {\n        saanru_hdr* h = (saanru_hdr*)v->env;\n");
+                body.push_str("        if (SAANRU_RC_DEC(h)) v->drop(v->env);\n    }\n");
                 body.push_str("    v->env = NULL;\n}\n");
             }
             Type::Array(elem, n) => {
@@ -8283,7 +8283,7 @@ impl<'a> CGen<'a> {
                 } else {
                     let _ = writeln!(
                         body,
-                        "    if (!v->owners) return;\n    krait_hdr* h = (krait_hdr*)v->owners - 1;\n    if (KRAIT_RC_DEC(h)) {{\n        if (v->p) {free}(v->p);\n        krait_free(h);\n    }}\n    v->p = v->owners = NULL;\n}}"
+                        "    if (!v->owners) return;\n    saanru_hdr* h = (saanru_hdr*)v->owners - 1;\n    if (SAANRU_RC_DEC(h)) {{\n        if (v->p) {free}(v->p);\n        saanru_free(h);\n    }}\n    v->p = v->owners = NULL;\n}}"
                     );
                 }
             }
@@ -8300,7 +8300,7 @@ impl<'a> CGen<'a> {
                     }
                     body.push_str("    switch (v->tag) {\n");
                     for ((vname, payload), round) in variants.iter().zip(&rounds) {
-                        let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
+                        let _ = writeln!(body, "    case saanru_tag_{}_{}: {{", mangle(n), mangle(vname));
                         for (j, pt) in payload.iter().enumerate() {
                             if *round == Some(j) {
                                 let _ = writeln!(body, "        rest = v->u.{0}.f{1}; v->u.{0}.f{1} = NULL;", mangle(vname), j);
@@ -8320,7 +8320,7 @@ impl<'a> CGen<'a> {
                     if loops {
                         let _ = writeln!(
                             body,
-                            "    if (!rest) return;\n    krait_hdr* h = (krait_hdr*)rest - 1;\n    if (!KRAIT_RC_DEC(h)) return;\n    next = *({ct}*)rest;\n    krait_free(h);\n    v = &next;\n    }}"
+                            "    if (!rest) return;\n    saanru_hdr* h = (saanru_hdr*)rest - 1;\n    if (!SAANRU_RC_DEC(h)) return;\n    next = *({ct}*)rest;\n    saanru_free(h);\n    v = &next;\n    }}"
                         );
                     }
                     body.push_str("}\n");
@@ -8367,12 +8367,12 @@ impl<'a> CGen<'a> {
                 let mut looks = Vec::new();
                 for (variant, payload) in variants {
                     if (0..payload.len()).any(|j| self.is_boxed(n, variant, j)) {
-                        looks.push(format!("{}.tag == krait_tag_{}_{}", v, mangle(n), mangle(variant)));
+                        looks.push(format!("{}.tag == saanru_tag_{}_{}", v, mangle(n), mangle(variant)));
                         continue;
                     }
                     let inside = any(&mut payload.iter().enumerate().map(|(j, t)| (t, format!("{}.u.{}.f{}", v, mangle(variant), j))))?;
                     if inside != "0" {
-                        looks.push(format!("{}.tag == krait_tag_{}_{} && ({})", v, mangle(n), mangle(variant), inside));
+                        looks.push(format!("{}.tag == saanru_tag_{}_{} && ({})", v, mangle(n), mangle(variant), inside));
                     }
                 }
                 Some(if looks.is_empty() { "0".to_string() } else { looks.iter().map(|x| format!("({})", x)).collect::<Vec<_>>().join(" || ") })
@@ -8542,21 +8542,21 @@ impl<'a> CGen<'a> {
     /// What the declaration of a C variable that owns a `t` ends with. An error that the
     /// program catches leaves the function where it is, without the drops at its ends. The C
     /// compiler knows what every call would leave, and has that dropped on the way: see
-    /// `krait_task_stop`. So a value that something owns is in such a variable whenever an
+    /// `saanru_task_stop`. So a value that something owns is in such a variable whenever an
     /// error can come up, and a variable that gave its value away has only zeros.
     fn owner(&mut self, t: &Type) -> Result<String, String> {
         if !self.unwinds {
             return Ok(String::new());
         }
         let Some(drop) = self.drop_fn(t)? else { return Ok(String::new()) };
-        let Some(look) = self.quick_look(t) else { return Ok(format!(" KRAIT_OWNER({drop})")) };
-        let name = drop.replacen("krait_drop_", "krait_undo_", 1);
+        let Some(look) = self.quick_look(t) else { return Ok(format!(" SAANRU_OWNER({drop})")) };
+        let name = drop.replacen("saanru_drop_", "saanru_undo_", 1);
         if self.emitted_drop.insert(name.clone()) {
             // Where a function ends as it should the C compiler knows that nothing is left.
             let ct = self.reg.ctype(t);
             let _ = writeln!(self.protos, "static inline void {name}({ct}* v) {{ if ({look}) {drop}(v); }}");
         }
-        Ok(format!(" KRAIT_OWNER({name})"))
+        Ok(format!(" SAANRU_OWNER({name})"))
     }
 
     /// `holds_some`, if it is short.
@@ -8699,7 +8699,7 @@ impl<'a> CGen<'a> {
             return self.borrowed_expr(e, Some(want));
         }
         let place = self.lvalue(e)?;
-        Ok(if (&t, want) == (&Type::String, &Type::Str) { format!("krait_text(&{})", place) } else { self.coerce(place, &t, want) })
+        Ok(if (&t, want) == (&Type::String, &Type::Str) { format!("saanru_text(&{})", place) } else { self.coerce(place, &t, want) })
     }
 
     /// `borrowed_expr` for text.
@@ -8747,7 +8747,7 @@ impl<'a> CGen<'a> {
             _ => false,
         };
         if self.ending && !crate::check::type_contains(ty, &self.checked.structs, &self.checked.enums, &more) {
-            format!("KRAIT_AT_END({drop}(&{name}));{}", self.emptied(ty, name, true))
+            format!("SAANRU_AT_END({drop}(&{name}));{}", self.emptied(ty, name, true))
         } else {
             format!("{drop}(&{name});{}", self.emptied(ty, name, false))
         }
@@ -8828,7 +8828,7 @@ impl<'a> CGen<'a> {
                 if !seen.insert(name.clone()) {
                     let old = self.hidden.iter().find(|(at, _, n, _)| *at == i && n == name).map(|h| h.3.clone());
                     if let (Some(old), Some(d)) = (old, self.drop_fn(ty)?) {
-                        let _ = writeln!(out, "            {}{}({});", if loop_end(name, ty).is_empty() { String::new() } else { format!("krait_js_loop_end({old}); ") }, d, old);
+                        let _ = writeln!(out, "            {}{}({});", if loop_end(name, ty).is_empty() { String::new() } else { format!("saanru_js_loop_end({old}); ") }, d, old);
                     }
                     continue;
                 }
@@ -8858,5 +8858,5 @@ fn is_wide(ty: &Type) -> bool {
 /// What the end of a loop over an object of JavaScript does first: a loop that is left early
 /// tells the iterator, so that a generator gets to its `finally`.
 fn loop_end(name: &str, ty: &Type) -> &'static str {
-    if name == "__for_arr" && *ty == Type::Foreign(Lang::Js) { "krait_js_loop_end(&v___for_arr); " } else { "" }
+    if name == "__for_arr" && *ty == Type::Foreign(Lang::Js) { "saanru_js_loop_end(&v___for_arr); " } else { "" }
 }

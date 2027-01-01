@@ -1,8 +1,8 @@
 """A page as people write it with Tailwind, for `class_compare.py --page`.
 
-`page.css` is what `krait ui css` made of it. After a change, with npm on the PATH:
+`page.css` is what `saanru ui css` made of it. After a change, with npm on the PATH:
 
-    python3 tests/ui/page.py target/release/krait
+    python3 tests/ui/page.py target/release/saanru
 """
 
 import os
@@ -62,16 +62,16 @@ def page(state):
 def main():
     from class_compare import program
 
-    krait = os.path.abspath(sys.argv[1])
+    saanru = os.path.abspath(sys.argv[1])
     with tempfile.TemporaryDirectory() as tmp:
         os.mkdir(os.path.join(tmp, "src"))
-        for name, text in [("krait.toml", '[package]\nname = "page"\n\n[ui]\ntailwind = "src/app.css"\n'), ("src/app.css", '@import "tailwindcss";\n'), ("src/main.kr", program([page(None)]))]:
+        for name, text in [("saanru.toml", '[package]\nname = "page"\n\n[ui]\ntailwind = "src/app.css"\n'), ("src/app.css", '@import "tailwindcss";\n'), ("src/main.snru", program([page(None)]))]:
             with open(os.path.join(tmp, name), "w") as f:
                 f.write(text)
         for package in ["tailwindcss@4.3.5", "@tailwindcss/cli@4.3.5"]:
-            subprocess.run([krait, "install", "npm", package], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
-        subprocess.run([krait, "ui", "css"], cwd=tmp, check=True)
-        subprocess.run([krait, "check", "src/main.kr"], cwd=tmp, check=True)
+            subprocess.run([saanru, "install", "npm", package], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([saanru, "ui", "css"], cwd=tmp, check=True)
+        subprocess.run([saanru, "check", "src/main.snru"], cwd=tmp, check=True)
         shutil.copy(os.path.join(tmp, "src/app.tailwind.css"), PAGE_CSS)
 
 

@@ -246,7 +246,7 @@ fn wild(list: &mut Vec<Guess>, seed: i128) {
 impl Evidence for Finder {
     fn guesses(&mut self, place: usize, head: bool) -> Vec<Guess> {
         // Asked for by tests/proof_fuzz.py: guesses that are mostly wrong.
-        if let Some(seed) = std::env::var("KRAIT_WILD_GUESSES").ok().and_then(|s| s.parse().ok()) {
+        if let Some(seed) = std::env::var("SAANRU_WILD_GUESSES").ok().and_then(|s| s.parse().ok()) {
             wild(self.guesses.entry((place, head)).or_default(), seed);
         }
         self.guesses.get(&(place, head)).cloned().unwrap_or_default()
@@ -616,13 +616,13 @@ pub fn collect(program: &Program, checked: &Checked, root: &str) -> Json {
             ("answers", Json::Arr(recorder.answers)),
         ]));
     }
-    Json::obj(vec![("krait_evidence", Json::Num(1.0)), ("functions", Json::Arr(out))])
+    Json::obj(vec![("saanru_evidence", Json::Num(1.0)), ("functions", Json::Arr(out))])
 }
 
 /// Goes through the program with the evidence of a file alone. The result is how
 /// many proofs hold, or everything that is wrong.
 pub fn verify(program: &Program, checked: &Checked, file: &Json) -> Result<usize, Vec<String>> {
-    if file.get("krait_evidence") != Some(&Json::Num(1.0)) {
+    if file.get("saanru_evidence") != Some(&Json::Num(1.0)) {
         return Err(vec!["not a file of evidence, or one of another version".to_string()]);
     }
     let entries = file.get("functions").and_then(list).unwrap_or(&[]);

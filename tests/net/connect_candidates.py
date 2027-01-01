@@ -8,31 +8,31 @@ import tempfile
 
 compiler = Path(sys.argv[1]).resolve()
 hooks = {
-    "krait_task_now": "sim_now", "krait_net_find": "sim_find",
-    "freeaddrinfo": "sim_freeaddrinfo", "krait_net_start": "sim_start",
-    "krait_net_connected": "sim_connected", "krait_net_free": "sim_free",
-    "krait_watch_register": "sim_register", "krait_timer_add": "sim_timer",
-    "krait_task_park": "sim_park", "krait_net_mind": "sim_mind",
+    "saanru_task_now": "sim_now", "saanru_net_find": "sim_find",
+    "freeaddrinfo": "sim_freeaddrinfo", "saanru_net_start": "sim_start",
+    "saanru_net_connected": "sim_connected", "saanru_net_free": "sim_free",
+    "saanru_watch_register": "sim_register", "saanru_timer_add": "sim_timer",
+    "saanru_task_park": "sim_park", "saanru_net_mind": "sim_mind",
 }
 declarations = """
 static int64_t sim_now(void);
-static bool sim_find(krait_net_place*, const char*);
+static bool sim_find(saanru_net_place*, const char*);
 static void sim_freeaddrinfo(struct addrinfo*);
-static krait_net* sim_start(const struct sockaddr*, socklen_t, int*);
-static int sim_connected(krait_net*);
-static void sim_free(krait_net*);
-static void sim_register(krait_loop*, krait_watch*, bool);
-static void sim_timer(krait_loop*, krait_task*, int64_t);
-static void sim_park(krait_loop*);
+static saanru_net* sim_start(const struct sockaddr*, socklen_t, int*);
+static int sim_connected(saanru_net*);
+static void sim_free(saanru_net*);
+static void sim_register(saanru_loop*, saanru_watch*, bool);
+static void sim_timer(saanru_loop*, saanru_task*, int64_t);
+static void sim_park(saanru_loop*);
 static void sim_mind(void);
 """
 with tempfile.TemporaryDirectory() as tmp:
     at = Path(tmp)
     source, exe = at / "race.c", at / "race"
-    (at / "main.kr").write_text('mod std;\nfn main() { let result = std::net::connect("127.0.0.1:0"); }\n')
-    subprocess.run([compiler, "build", at / "main.kr", "--emit-c", source, "-o", exe], check=True)
+    (at / "main.snru").write_text('mod std;\nfn main() { let result = std::net::connect("127.0.0.1:0"); }\n')
+    subprocess.run([compiler, "build", at / "main.snru", "--emit-c", source, "-o", exe], check=True)
     c = source.read_text()
-    start = c.index("static krait_net* krait_net_race(")
+    start = c.index("static saanru_net* saanru_net_race(")
     end = c.index("/* Whether a connection that nobody used", start)
     race = re.sub(r"\b(" + "|".join(hooks) + r")\b", lambda m: hooks[m[0]], c[start:end])
     c = c[:start] + declarations + race + c[end:]

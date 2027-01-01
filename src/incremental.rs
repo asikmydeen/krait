@@ -12,7 +12,7 @@ thread_local!(static ENABLED: Cell<bool> = const { Cell::new(false) });
 pub fn enable() { ENABLED.set(true); }
 
 const LIMIT: usize = 8 * 1024 * 1024;
-const SCHEMA: &str = "krait-interface-reads-v3";
+const SCHEMA: &str = "saanru-interface-reads-v3";
 const BUCKETS: usize = 32;
 
 struct Record { stamp: String, reads: Vec<String> }
@@ -147,7 +147,7 @@ impl Index {
     }
 
     pub fn save(mut self) {
-        if std::env::var_os("KRAIT_DEBUG").is_some() {
+        if std::env::var_os("SAANRU_DEBUG").is_some() {
             eprintln!("[incremental] reused {} of {} declaration read sets", self.reused, self.next.len());
         }
         self.dirty.extend(self.previous.keys().map(|id| Self::bucket(id)));

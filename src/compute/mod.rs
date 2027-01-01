@@ -10,7 +10,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "krait compute FILE --map NAME[,NAME...] [-o FILE] [--lib]
+const HELP: &str = "saanru compute FILE --map NAME[,NAME...] [-o FILE] [--lib]
   --backend serial|cpu|metal|auto|mixed|cuda   default cpu
   --emit-wasm -o FILE [--wasm-buffer]    WebAssembly scalar export, optional in-place batch
   --gpu-percent N                        mixed backend, 1..99 (default 50)
@@ -76,7 +76,7 @@ impl Opt {
             let mut value = || {
                 args.next()
                     .filter(|v| !v.starts_with('-'))
-                    .ok_or_else(|| format!("`{flag}` needs a value; see krait compute --help"))
+                    .ok_or_else(|| format!("`{flag}` needs a value; see saanru compute --help"))
             };
             let mut number = || {
                 let text = value()?;
@@ -105,7 +105,7 @@ impl Opt {
                 "--emit-wasm" => o.wasm = true,
                 "--wasm-buffer" => o.wasm_buffer = true,
                 _ if flag.starts_with('-') => return Err(crate::flags::unknown_in(HELP, flag)),
-                _ => return Err(format!("`krait compute` takes one file, and `{flag}` is another; run it once for each")),
+                _ => return Err(format!("`saanru compute` takes one file, and `{flag}` is another; run it once for each")),
             }
         }
         if o.wasm_buffer && !o.wasm { return Err("`--wasm-buffer` requires `--emit-wasm`".into()); }
@@ -172,17 +172,17 @@ fn metal(core: &Core, zip: bool) -> String {
     } else {
         "src[i]"
     };
-    format!("#include <metal_stdlib>\nusing namespace metal;\ninline uint kr_scalar({params}) {{\n{body}}}\nkernel void kr_map(device const uint *src [[buffer(0)]], device uint *dst [[buffer(1)]], constant uint &count [[buffer(2)]], uint i [[thread_position_in_grid]]) {{ if (i < count) dst[i] = kr_scalar({input}); }}\n")
+    format!("#include <metal_stdlib>\nusing namespace metal;\ninline uint saanru_compute_scalar({params}) {{\n{body}}}\nkernel void saanru_compute_map(device const uint *src [[buffer(0)]], device uint *dst [[buffer(1)]], constant uint &count [[buffer(2)]], uint i [[thread_position_in_grid]]) {{ if (i < count) dst[i] = saanru_compute_scalar({input}); }}\n")
 }
 
 fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
-    if out.extension().is_some_and(|v| v == "kr")
+    if out.extension().is_some_and(|v| v == "snru")
         || out
             .canonicalize()
             .ok()
             .is_some_and(|p| Some(p) == Path::new(&o.file).canonicalize().ok())
     {
-        return Err("refusing to overwrite Krait source".into());
+        return Err("refusing to overwrite Saanru source".into());
     }
     let scratch = crate::Scratch::beside(out, "compute")?;
     let dir = &scratch.0;
@@ -219,7 +219,7 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
         ("FORK_JOIN", o.fork_join),
     ] {
         if name != "LIBRARY" || v {
-            src.push_str(&format!("#define KR_{name} {}\n", u8::from(v)));
+            src.push_str(&format!("#define SAANRU_COMPUTE_{name} {}\n", u8::from(v)));
         }
     }
     for (name, v) in [
@@ -231,14 +231,14 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
         ("CPU_MIN", o.cpu_min.unwrap_or(1)),
         ("GPU_PERCENT", o.gpu_percent.unwrap_or(50)),
     ] {
-        src.push_str(&format!("#define KR_{name} {v}u\n"));
+        src.push_str(&format!("#define SAANRU_COMPUTE_{name} {v}u\n"));
     }
     src.push_str(&format!(
-        "static inline unsigned int kr_scalar({params}) {{\n{body}}}\n"
+        "static inline unsigned int saanru_compute_scalar({params}) {{\n{body}}}\n"
     ));
     if metal_enabled {
         src.push_str(&format!(
-            "static const char *kr_source = {:?};\n",
+            "static const char *saanru_compute_source = {:?};\n",
             metal(core, zip)
         ));
     }
@@ -264,7 +264,7 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
     invoke(&mut host)?;
     let mut link = if o.backend == "cuda" {
         let gpu = format!(
-            "#define KR_STRIDE {stride}\n__device__ inline unsigned int kr_scalar({params}) {{\n{body}}}\n{}",
+            "#define SAANRU_COMPUTE_STRIDE {stride}\n__device__ inline unsigned int saanru_compute_scalar({params}) {{\n{body}}}\n{}",
             include_str!("../../runtime/cuda/map.cu")
         );
         write("map.cu", &gpu)?;
@@ -278,21 +278,21 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
             fs::create_dir(dir.join("metal")).map_err(|e| e.to_string())?;
             write("compute.h", include_str!("../../runtime/compute.h"))?;
             if resident {
-                c.arg(format!("-DKR_RESIDENT_LIMIT={}u", o.limit));
+                c.arg(format!("-DSAANRU_COMPUTE_RESIDENT_LIMIT={}u", o.limit));
             }
             write(
                 "metal/map.m",
-                include_str!("../../runtime/metal/krait_metal.m"),
+                include_str!("../../runtime/metal/saanru_metal.m"),
             )?;
             if o.backend != "mixed" && matches!(o.op.as_str(), "sum" | "scan") {
                 let shader = include_str!("../../runtime/metal/reduce.metal");
-                write("metal/reduce.h", &format!("#define KR_SHADER {shader:?}\n"))?;
-                c.arg(format!("-DKR_PREFIX={}", u8::from(o.op == "scan")));
+                write("metal/reduce.h", &format!("#define SAANRU_COMPUTE_SHADER {shader:?}\n"))?;
+                c.arg(format!("-DSAANRU_COMPUTE_PREFIX={}", u8::from(o.op == "scan")));
             }
             if core.single_split().is_some() {
-                c.arg("-DKR_TREE_GROUP=32");
+                c.arg("-DSAANRU_COMPUTE_TREE_GROUP=32");
             }
-            c.arg(format!("-DKR_STRIDE={stride}"));
+            c.arg(format!("-DSAANRU_COMPUTE_STRIDE={stride}"));
             c.args([
                 "-O3",
                 "-fobjc-arc",

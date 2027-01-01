@@ -10,8 +10,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-BIN = Path(__file__).resolve().parent.parent / "target/release/krait"
-WORDS = ["", "a", "ab", "krait", "é", "日本語", "-12", "+3", "x y", "{}", "a longer text of some words", "😀!"]
+BIN = Path(__file__).resolve().parent.parent / "target/release/saanru"
+WORDS = ["", "a", "ab", "saanru", "é", "日本語", "-12", "+3", "x y", "{}", "a longer text of some words", "😀!"]
 INTS = {"i64": (-(2**63), 2**63 - 1), "u8": (0, 255), "i16": (-(2**15), 2**15 - 1), "u64": (0, 2**64 - 1)}
 LAYOUT = re.compile(r"(?:(?P<fill>.)(?P<at>[<^>])|(?P<side>[<^>])|(?P<zeros>0)(?=.))?(?P<width>[1-9][0-9]*)?(?:\.(?P<most>0|[1-9][0-9]*))?", re.S)
 
@@ -175,7 +175,7 @@ def main():
     first = int(sys.argv[2]) if len(sys.argv) > 2 else 0
     lines = 0
     with tempfile.TemporaryDirectory() as tmp:
-        path, exe = Path(tmp) / "case.kr", Path(tmp) / "case"
+        path, exe = Path(tmp) / "case.snru", Path(tmp) / "case"
         for seed in range(first, first + runs):
             text, want = Case(seed).program()
             path.write_text(text, encoding="utf-8")

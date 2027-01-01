@@ -1,4 +1,4 @@
-"""Black-box agent protocol checks. Pass the path of a built krait binary."""
+"""Black-box agent protocol checks. Pass the path of a built saanru binary."""
 
 import json
 from pathlib import Path
@@ -32,8 +32,8 @@ def call(*args, error=None):
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    root = Path(tmp) / 'a"b.kr'
-    dep = root.with_name("helper.kr")
+    root = Path(tmp) / 'a"b.snru'
+    dep = root.with_name("helper.snru")
     dep.write_text("fn zero() -> i64 ensures { result == 0 } { 0 }")
     for ending in ("\n", "\r\n", "\r"):
         raw = SOURCE.replace("\n", ending).encode()
@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert call("edit", root, "value", "--revision", rev, "--body-file", candidate_file,
                 "--apply", error="body")[-1]["message"] == message
     assert root.read_bytes() == SOURCE.encode()
-    alias = root.with_name("link.kr")
+    alias = root.with_name("link.snru")
     alias.symlink_to(root)
     call("edit", alias, "value", "--revision", rev, "--body", declaration, "--apply", error="target")
     edit(declaration, "--apply", revision="stale", error="stale_revision")
@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory() as tmp:
     body = "{ 0 }"
     preview = edit(body, "--dry-run", "--require-proved")[-1]
     assert not preview["applied"] and preview["changed"]
-    sibling = root.with_suffix(".kr.agent-tmp")
+    sibling = root.with_suffix(".snru.agent-tmp")
     sibling.write_text("busy")
     edit(body, "--apply", error="io")
     assert sibling.read_text() == "busy"
@@ -115,7 +115,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert root.read_text() == SOURCE.replace(value["body"], body)
     assert receipt["candidate_revision"] == preview["candidate_revision"] == call("symbols", root)[-1]["revision"]
     edit(body, "--apply", error="stale_revision")
-    for file in ("LAWS.kr", "PROOFS.kr"):
+    for file in ("LAWS.snru", "PROOFS.snru"):
         protected = root.with_name(file)
         protected.write_text(SOURCE)
         token = call("symbols", protected)[-1]["revision"]
@@ -134,12 +134,12 @@ print("agent edit checks passed")
 with tempfile.TemporaryDirectory() as tmp:
     example = Path(__file__).resolve().parents[2] / 'examples' / 'laws'
     project = Path(tmp)
-    for name in ['LAWS.kr', 'numbers.kr']:
+    for name in ['LAWS.snru', 'numbers.snru']:
         (project / name).write_bytes((example / name).read_bytes())
-    impl = project / 'numbers.kr'
+    impl = project / 'numbers.snru'
     original = impl.read_bytes()
     token = call("symbol", impl, "clamp")[-1]["revision"]
-    opts = ['--revision', token, '--apply', '--laws', project / 'LAWS.kr',
+    opts = ['--revision', token, '--apply', '--laws', project / 'LAWS.snru',
             '--require', 'floor_zero,keep_positive']
     call('edit', impl, 'clamp', '--body', '{ 0 }', *opts, error='law')
     assert impl.read_bytes() == original

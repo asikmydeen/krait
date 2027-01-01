@@ -2,7 +2,7 @@
 
 `Map<K, V>` from keys to values, in order of insertion. The first uses decide the types.
 
-```krait
+```saanru
 mod std;
 use std::map::Map;
 use std::result::Maybe;

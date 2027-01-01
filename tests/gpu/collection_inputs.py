@@ -16,14 +16,14 @@ def build(path, name):
 
 def run(mode, **settings):
     return subprocess.run([exe], capture_output=True, timeout=60,
-                          env=dict(os.environ, KRAIT_GPU=mode, KRAIT_GPU_REPORT="1", **settings))
+                          env=dict(os.environ, SAANRU_GPU=mode, SAANRU_GPU_REPORT="1", **settings))
 
 
 with tempfile.TemporaryDirectory() as temp:
     exe = Path(temp) / "test"
-    fixture = Path(temp) / "case.kr"
+    fixture = Path(temp) / "case.snru"
     for filename, name, calls in [("inputs", "total", 3), ("captures", "calc", 2)]:
-        source = (root / "tests/gpu" / (filename + ".kr")).read_text()
+        source = (root / "tests/gpu" / (filename + ".snru")).read_text()
         fixture.write_text(source)
         build(fixture, name)
         expected = run("off")

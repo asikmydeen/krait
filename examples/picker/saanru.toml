@@ -1,0 +1,7 @@
+[package]
+name = "picker"
+entry = "src/main.snru"
+
+[dependencies]
+terminal = "../../registry-saanru/terminal/0.2.0"
+fuzzy = "../../registry-saanru/fuzzy/0.2.0"

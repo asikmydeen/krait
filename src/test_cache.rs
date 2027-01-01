@@ -1,4 +1,4 @@
-//! Optional reuse of local passing test verdicts for deterministic scalar Krait.
+//! Optional reuse of local passing test verdicts for deterministic scalar Saanru.
 //! Type checking, contract checking and evidence are independent of these records.
 //! Any construct outside the allowlist executes normally.
 

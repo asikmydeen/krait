@@ -31,17 +31,17 @@ fn main() {
 '''
 
 
-def build(krait, work):
-    stream = HERE / 'stream.kr'
+def build(saanru, work):
+    stream = HERE / 'stream.snru'
     text = stream.read_text()
     # Compile exactly the same row renderer in both controls.
     begin = text.index('// Width 40')
     end = text.index('// When the first read')
-    whole = work / 'whole.kr'
+    whole = work / 'whole.snru'
     whole.write_text(text[begin:end] + WHOLE_MAIN.lstrip('\n'))
-    sources = dict(stock=COWSAY / 'experiments' / 'baseline' / 'main.kr', whole=whole, stream=stream)
+    sources = dict(stock=COWSAY / 'experiments' / 'baseline' / 'main.snru', whole=whole, stream=stream)
     for name, src in sources.items():
-        subprocess.run([krait, 'build', src, '--opt-level', '2', '-o', work / name],
+        subprocess.run([saanru, 'build', src, '--opt-level', '2', '-o', work / name],
                        stdout=sys.stderr, check=True)
     return {k: digest(v.read_bytes()) for k, v in sources.items()}
 
@@ -129,7 +129,7 @@ def measure(work, name, sets):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--krait', type=Path, required=True)
+    parser.add_argument('--saanru', type=Path, required=True)
     parser.add_argument('--oracle', type=Path, required=True)
     parser.add_argument('--perl', type=Path, default=Path('/usr/bin/perl'))
     parser.add_argument('--check-only', action='store_true', help='verify output without timing')
@@ -139,8 +139,8 @@ def main():
         parser.error('--sets must be positive')
     with tempfile.TemporaryDirectory(prefix='cowsay-input-') as temp:
         work = Path(temp)
-        krait = args.krait.resolve()
-        sources = build(krait, work)
+        saanru = args.saanru.resolve()
+        sources = build(saanru, work)
         checks = parity(work, args.oracle.resolve(), args.perl)
         measurements = {} if args.check_only else {
             name: measure(work, name, args.sets) for name in ('ten-mb', 'all-narrow')
@@ -149,8 +149,8 @@ def main():
     if sys.platform == 'darwin':
         cpu = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
     result = dict(host=platform.platform(), cpu=cpu,
-                  krait=subprocess.check_output([krait, '--version'], text=True).strip(),
-                  compiler_sha256=digest(krait.read_bytes()), source_sha256=sources,
+                  saanru=subprocess.check_output([saanru, '--version'], text=True).strip(),
+                  compiler_sha256=digest(saanru.read_bytes()), source_sha256=sources,
                   cc=subprocess.check_output([os.environ.get('CC', 'cc'), '--version'], text=True).splitlines()[0],
                   perl=subprocess.check_output([args.perl, '-e', 'print $^V'], text=True),
                   text_wrap=subprocess.check_output([args.perl, '-MText::Wrap', '-e', 'print $Text::Wrap::VERSION'], text=True),

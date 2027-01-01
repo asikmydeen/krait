@@ -1,13 +1,13 @@
-# Developing Krait
+# Developing Saanru
 
-This is the reference for changing and extending the Krait compiler: what each
+This is the reference for changing and extending the Saanru compiler: what each
 file does, how the pipeline fits together, the invariants any change must keep,
 and step-by-step recipes for common additions.
 
 ## Repository layout
 
 ```
-krait/
+saanru/
   src/                  the compiler, written in Rust (no dependencies)
     main.rs             CLI, pipeline driver, diagnostics
     output.rs           `println!` and the like, for when nobody reads the output
@@ -43,7 +43,7 @@ krait/
     interp/input.rs     files and stdin piece by piece, as `runtime/input.c` has them
     codegen_c.rs        C11 backend, runtime, optimizations (memoize, parallel)
     foreign.rs          objects of other languages in C, and conversions from and to them
-    raw.rs              where code of another language in a `.kr` file ends
+    raw.rs              where code of another language in a `.snru` file ends
     glue.rs             the crate that rustc compiles for `extern rust`
     libc.rs             the functions of the C library: their headers and types
     port.rs             the values in ports, in C: what needs their type
@@ -53,34 +53,34 @@ krait/
     gpu.rs              recursion as a state machine for the GPU (`--gpu`)
     split.rs            one closed form of recursion, for native and compute code
     export.rs           shared library, C header and Python module (`--lib`)
-    cache.rs            compiled programs kept for `krait run`
+    cache.rs            compiled programs kept for `saanru run`
     parts.rs            the C of a large program in parts, for `run` and `test`
     cores.rs            questions about many functions, answered on all cores
-    bundle.rs           `krait bundle`, and what `[app]` in krait.toml says
-    link.rs             `[link]` of krait.toml, and the commands that link a program
+    bundle.rs           `saanru bundle`, and what `[app]` in saanru.toml says
+    link.rs             `[link]` of saanru.toml, and the commands that link a program
     objects.rs          sources of packages and the window, compiled alone and kept
     inputs.rs           the files that something in the cache was made from
     cc.rs               finds the C compiler, or says what to install
     packages/           npm, pip and Cargo installation, which Python and Node.js to use;
                         rust.rs: building with Cargo; crates.rs: modules for crates;
-                        needs.rs: what packages of Krait need of the three
+                        needs.rs: what packages of Saanru need of the three
     audit.rs            reads the generated C: where it may stop, what effects it has
-    laws.rs laws/       named project laws (`krait laws`)
-    agent.rs            queries and edits of typed functions (`krait agent`)
-    lock.rs             record of the inputs of a build (`krait lock`)
-    compute/            maps over u32 for CPU and GPU (`krait compute`)
-    fmt.rs              formatter (`krait fmt`)
-    guide.rs            the pages of `krait guide`, from docs/
-    docgen.rs           Markdown docs from doc comments (`krait doc`)
-    lsp.rs              language server (`krait lsp`)
-    bind.rs             parser for C declarations (`krait bind`)
-    toml.rs             the part of TOML that krait.toml and packages.lock use
-    manifest.rs         what is in krait.toml
-    registry/           packages: `krait install`, `remove`, `update`, `search`, `publish`
-  std/                  the standard library, in Krait itself (mod.kr imports the rest)
-    vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr io.kr json.kr task.kr py.kr node.kr
-    dirs.kr, and settings.kr with settings_disk.kr (settings_page.kr for pages)
-    net.kr tls.kr http.kr with link.kr (link_page.kr for pages), and wire.kr, which reads HTTP and is proved
+    laws.rs laws/       named project laws (`saanru laws`)
+    agent.rs            queries and edits of typed functions (`saanru agent`)
+    lock.rs             record of the inputs of a build (`saanru lock`)
+    compute/            maps over u32 for CPU and GPU (`saanru compute`)
+    fmt.rs              formatter (`saanru fmt`)
+    guide.rs            the pages of `saanru guide`, from docs/
+    docgen.rs           Markdown docs from doc comments (`saanru doc`)
+    lsp.rs              language server (`saanru lsp`)
+    bind.rs             parser for C declarations (`saanru bind`)
+    toml.rs             the part of TOML that saanru.toml and packages.lock use
+    manifest.rs         what is in saanru.toml
+    registry/           packages: `saanru install`, `remove`, `update`, `search`, `publish`
+  std/                  the standard library, in Saanru itself (mod.snru imports the rest)
+    vec.snru str.snru map.snru set.snru result.snru path.snru fs.snru io.snru json.snru task.snru py.snru node.snru
+    dirs.snru, and settings.snru with settings_disk.snru (settings_page.snru for pages)
+    net.snru tls.snru http.snru with link.snru (link_page.snru for pages), and wire.snru, which reads HTTP and is proved
   runtime/              C, Metal and CUDA sources that go into the programs built
     blocks.c            memory for small values, where all values stay on one thread
     floats.c            floats as text and text as floats
@@ -90,27 +90,27 @@ krait/
     input.c             `std::io::Reader`, `read_line` and `stdin_read_all`: one buffer for each input
     task.c              tasks: stacks, who is next, timers and descriptors
     cpu/loop.c          loops that several threads run (`--parallel`), with the sums and errors of one thread
-    port.c              queues between threads, and what C calls of them: `include/krait_port.h`
+    port.c              queues between threads, and what C calls of them: `include/saanru_port.h`
     net.c tls.c         sockets, files to send, signals; TLS with the OpenSSL of the system
     web.js              what a page and Node.js give a program for the web: its start, clock, files and the stacks of tasks
     web_net.c web_net.js   requests and WebSockets of a page, in place of the sockets in `net.c`
     web_store.c web_store.js   what `std::settings` keeps in a page
     foreign.c           what Python and JavaScript have in common
     python.c            CPython, opened when it is first used
-    glue.rs rust.c      what Rust and Krait hand each other, on both sides
+    glue.rs rust.c      what Rust and Saanru hand each other, on both sides
     js.c js_help.js     JavaScript, for a program that `node` loads as an addon
     launch.c            what the user starts of such a program
   tests/
     run.sh              the main suite: the language, both backends and the tools
-    compute/            suite.sh, the second suite: `krait compute`, laws, agent edits,
+    compute/            suite.sh, the second suite: `saanru compute`, laws, agent edits,
                         locks and refinements, with the cases in agent_edits/ laws/ locks/
                         compute_evidence/ compute_hosts/ cpu_pool/ metal_runtime/ refinements/
-    pass/               *.kr + *.out: must run and print the recorded output
-    fail/               *.kr: must be rejected by the compiler, with the codes in codes.txt
-    runtime_fail/       *.kr: must compile but fail at run time (exit 2)
-    native/             *.kr + *.out: native-only programs (C libraries, pointers, Python,
+    pass/               *.snru + *.out: must run and print the recorded output
+    fail/               *.snru: must be rejected by the compiler, with the codes in codes.txt
+    runtime_fail/       *.snru: must compile but fail at run time (exit 2)
+    native/             *.snru + *.out: native-only programs (C libraries, pointers, Python,
                         JavaScript, Rust, the order of tasks)
-    native_fail/        *.kr + *.out: native-only programs that stop with an error (exit 2)
+    native_fail/        *.snru + *.out: native-only programs that stop with an error (exit 2)
     real_test.py        the programs of benchmarks/real, against references in Python
     libc_check.py       src/libc.rs against the headers of the system
     try.sh              a binary as a user has it, without the repository; for releases
@@ -118,19 +118,19 @@ krait/
     modules/            multi-file module test
     packages/           two-package path-dependency workspace
     *_packages.py       offline PyPI wheel, npm module and Cargo crate integration tests
-    crates/             the crates for that, a small tokio among them, and shop.kr, which uses them
+    crates/             the crates for that, a small tokio among them, and shop.snru, which uses them
     policies/           programs for what `check`, `contracts` and `audit` report
     library/            shared libraries, called from C and from Python
     recursion/ gpu/     recursion with `--parallel` and with `--gpu`, each with a fuzzer
-    doc/                documented sample for `krait doc`
-    bind/               a C header for `krait bind`, its library, and a program that calls it
-    ui/                 layout against a browser: css_compare.py, font.py, places.kr, and trees.txt with
+    doc/                documented sample for `saanru doc`
+    bind/               a C header for `saanru bind`, its library, and a program that calls it
+    ui/                 layout against a browser: css_compare.py, font.py, places.snru, and trees.txt with
                         trees.out for tests/run.sh
-    fmt/                layout.kr, which `krait fmt` has to leave as it is, and members.kr
-    runner/             pass/fail test files for `krait test`
+    fmt/                layout.snru, which `saanru fmt` has to leave as it is, and members.snru
+    runner/             pass/fail test files for `saanru test`
     docker/             Dockerfile with a Linux gcc toolchain
-    proofs_open.kr      claims that must never be called proved
-    proofs_must_trap.kr programs that must stop with an error
+    proofs_open.snru      claims that must never be called proved
+    proofs_must_trap.snru programs that must stop with an error
     fuzz.py *_fuzz.py *_model.py   random programs, see "What each harness checks"
     test_clock.h        time that passes only while every task waits, for task_fuzz.py
     web/tasks.py        programs with tasks as a page runs them, in Node.js, against native code
@@ -152,18 +152,18 @@ krait/
     stream_test.py      files, stdin and pipes piece by piece, and the memory for a large log
     files_test.py       folders and settings of a program, and what a crash leaves of them
     follow_test.py      what a program is told of the changes in a folder
-    audit_check.py      every run-time error the tests hit must be listed by `krait audit`
+    audit_check.py      every run-time error the tests hit must be listed by `saanru audit`
     linux_check.sh      compiles and runs the generated C on Linux (docker)
     leak_check.sh       runs every pass program under macOS leaks --atExit
     sanitize_check.sh   builds and runs every pass program under ASan + UBSan
   formal/               Z3 checks of the proof checker's rules for linear facts
   tools/                checkers of evidence that do not use the compiler, and helpers
-  benchmarks/           tasks.kr and foreign/: what tasks and calls of other languages cost;
+  benchmarks/           tasks.snru and foreign/: what tasks and calls of other languages cost;
                         packages/: those of the registry against libraries of other languages;
-                        equal-algorithm .kr/.py/.c programs + bench.py + results.json,
+                        equal-algorithm .snru/.py/.c programs + bench.py + results.json,
                         and recorded measurements of audits, kernels and agents
   examples/             runnable sample programs, which the tests use too
-  skills/krait/         a skill for agents that write Krait; it leads to `krait guide`
+  skills/saanru/         a skill for agents that write Saanru; it leads to `saanru guide`
   docs/                 references and guides (the README lists most), this file, and
                         records of audits, trials and plans
   install.sh            installer for Linux and macOS (release download, SHA-256
@@ -177,10 +177,10 @@ krait/
 ## Build and run
 
 ```sh
-cargo build --release                      # builds ./target/release/krait
-./target/release/krait run file.kr
+cargo build --release                      # builds ./target/release/saanru
+./target/release/saanru run file.snru
 tests/run.sh -j 12                         # main test suite (needs cc), 12 cases at once
-sh tests/compute/suite.sh target/release/krait   # second suite (needs cc, c++, rustc, node)
+sh tests/compute/suite.sh target/release/saanru   # second suite (needs cc, c++, rustc, node)
 python3 benchmarks/bench.py               # benchmark table
 tests/linux_check.sh                      # Linux container check (needs docker)
 python3 tests/fuzz.py --runs 200          # long differential fuzz
@@ -188,14 +188,14 @@ python3 tests/prove_fuzz.py --runs 200    # prover soundness fuzz
 ```
 
 The compiler has no dependencies, so `cargo build` is the only setup step.
-The suites expect `./target/release/krait` to exist already and do not build it.
+The suites expect `./target/release/saanru` to exist already and do not build it.
 `std/`, `runtime/`, `docs/AGENT.md` and `docs/guide/` are compiled in: build again after a
 change there.
 
 ## The pipeline
 
 ```
-source .kr files
+source .snru files
       │  loader.rs: lex + parse each file, follow `mod`, resolve `use` and paths
       ▼
 Program (one flat AST, item names qualified as "mod::name")
@@ -211,8 +211,8 @@ monomorphic Program
       │            proof.rs accepts or refuses them
       ▼
 Checked + Program
-      ├── interp.rs  (krait run --interp)   reference semantics
-      └── codegen_c.rs (krait build, krait run)   C11 source -> cc -> native binary
+      ├── interp.rs  (saanru run --interp)   reference semantics
+      └── codegen_c.rs (saanru build, saanru run)   C11 source -> cc -> native binary
 ```
 
 `main.rs` coordinates this in `analyze_overlay`. `monomorphize` and `check` repeat while
@@ -276,9 +276,9 @@ and `//!` become doc tokens.
 ### `src/loader.rs`
 - `load(root, source, graph, overlay)`. `source` is the text of the first file if an editor
   has it; `graph` is what `registry::graph::of` found.
-- Module search for `mod name;` (`Tops::find`): next to the file (`name.kr` or
-  `name/mod.kr`), then the working directory, then the dependencies of the package the file
-  is in, then `KRAIT_PATH` entries. A package skips the working directory. `std` is looked
+- Module search for `mod name;` (`Tops::find`): next to the file (`name.snru` or
+  `name/mod.snru`), then the working directory, then the dependencies of the package the file
+  is in, then `SAANRU_PATH` entries. A package skips the working directory. `std` is looked
   up once, for the first file; the last place is the binary (`STD`).
 - A file is one `Unit`, however many `mod` lead to it (`by_file`). The program, each package
   and `std` are trees: `Modules::outwards` looks for a path in a module and those around it,
@@ -289,7 +289,7 @@ and `//!` become doc tokens.
   every name in expressions, types and patterns (tracking local scopes so
   variables are left alone). A plain name that is left as it is means an item of the
   program, so in a package that is an error.
-- Hooks: `KRAIT_DEBUG=1` prints the unit/module table to stderr.
+- Hooks: `SAANRU_DEBUG=1` prints the unit/module table to stderr.
 
 ### `src/ui.rs`
 
@@ -298,17 +298,17 @@ function that returns a `Ui<M>` gets a `&mut Frame<M>` and a slot as its first p
 returns nothing; the types of functions change in the same way. `ExprKind::Ui` is gone after that.
 
 - A new element or property goes into `ELEMENTS`. Each property needs a `set_NAME` in
-  `std/ui/mod.kr`, and `shown` in `std/ui/test.kr` has to print it, or no comparison sees it.
+  `std/ui/mod.snru`, and `shown` in `std/ui/test.snru` has to print it, or no comparison sees it.
 - What the checker says about the new code goes through `ui::plain`, which puts the words of the
-  program back. `tests/names_test.py` has the messages of `tests/fail/ui_*.kr`.
+  program back. `tests/names_test.py` has the messages of `tests/fail/ui_*.snru`.
 - Type arguments that are inferred go by function and place. So new code writes its own
   (`Maybe::No<T>()`), because it has the place of what it was made from.
-- `tests/pass/ui_blocks.kr` changes a window 400 times at random. `std::ui::test` compares it with
+- `tests/pass/ui_blocks.snru` changes a window 400 times at random. `std::ui::test` compares it with
   a new one each time.
 - Closures that `ui.rs` makes, and handlers, have `lends`: what they capture does not count as moved.
 - Icons: `Icons` in `ui.rs` finds the file or one of `ui/icons.rs`, `ui/svg.rs` makes numbers of it, and `lower` puts them into `std::ui::pictures`. Those of
-  `ui/icons.rs` were drawn for Krait. A new one is the `d` of a path on 24 x 24, and a unit test sees that it stays inside.
-- Images: `std/ui/pictures.kr` reads their size for tests. A window asks `runtime/window.m`, which tells it with an event when it knows. Who has the `Frame` gives it the size
+  `ui/icons.rs` were drawn for Saanru. A new one is the `d` of a path on 24 x 24, and a unit test sees that it stays inside.
+- Images: `std/ui/pictures.snru` reads their size for tests. A window asks `runtime/window.m`, which tells it with an event when it knows. Who has the `Frame` gives it the size
   (`set_natural`), since the frame itself must read no files.
 - Pictures from others (`Picture::resized`, `to_jpeg`, `to_png`): `runtime/window/remake.c` makes them larger and smaller, the same on every system, between `sys_decode` and
   `sys_encode` of the system. `web_ui.js` has a canvas for it, and the program stops there until that is done.
@@ -316,26 +316,26 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
   gives a row for each combination of states and widths, and `lower` puts the table into
   `std::ui::style::table_text`. An error of the checker about a computed property is named by its
   place (`names`), since `set_pixels` is for many of them.
-- The window: `std/ui/window.kr` has the loop and draws, `runtime/window.m` is the system on macOS and `runtime/window/linux.c` on Linux. `runtime/window/shared.h` says which part does what. A program that mentions `krait_win_`
+- The window: `std/ui/window.snru` has the loop and draws, `runtime/window.m` is the system on macOS and `runtime/window/linux.c` on Linux. `runtime/window/shared.h` says which part does what. A program that mentions `saanru_win_`
   gets `window.c`, starts through `kw_main`, and is linked with the object of `src/packages/window.rs`, which `src/objects.rs` keeps in the cache.
-- Several windows: what is about one of them is in a `Pane` of the `Frame`, a `Pane` of `window.kr`, and a `kw_win` of `shared.h` with a `KWOwn` or `sys_window` of the system. In all four one is chosen, and what follows is
+- Several windows: what is about one of them is in a `Pane` of the `Frame`, a `Pane` of `window.snru`, and a `kw_win` of `shared.h` with a `KWOwn` or `sys_window` of the system. In all four one is chosen, and what follows is
   about that. Code that goes through all elements has to ask `is_here`, or it lays them out for a window that is not theirs.
-- What every element can hear of (`HEARD` in `ui.rs`) goes through `std/ui/pointer.kr`. A window, a page and a test put what happened into the `Frame` (`hovered`, `focused`, `top`, the pointer), and
-  ask `next`, `next_scrolled`, `next_frame` and `is_lost` who has to be told until nobody is left. A new event is a bit there, next to `POINTER` in `mod.kr` and `OF_POINTER` in `web_ui.js`.
-- Files that are dropped: `takers` of the `Frame` are the elements with an `on_drop`, and `std/ui/drop.kr` finds the one around the pointer. `runtime/window/drop.c` has the two events and what the program
+- What every element can hear of (`HEARD` in `ui.rs`) goes through `std/ui/pointer.snru`. A window, a page and a test put what happened into the `Frame` (`hovered`, `focused`, `top`, the pointer), and
+  ask `next`, `next_scrolled`, `next_frame` and `is_lost` who has to be told until nobody is left. A new event is a bit there, next to `POINTER` in `mod.snru` and `OF_POINTER` in `web_ui.js`.
+- Files that are dropped: `takers` of the `Frame` are the elements with an `on_drop`, and `std/ui/drop.snru` finds the one around the pointer. `runtime/window/drop.c` has the two events and what the program
   answers, `system.m` the side of macOS, and `carry.c` that of Wayland and X11. The system asks at once whether a file may be dropped, on another thread than the program, so it gets the last answer. In a page
   `web_ui.js` decides that itself, by a bit of the state of each element.
-- A `canvas`: `ui.rs` turns the colors in calls on a `Canvas` into numbers (`PAINTS` says which arguments they are). A new call is a number in `canvas.kr` with its place in `COUNTS`, `name_of` and `written`, the same in `runtime/window/canvas.c` and in
+- A `canvas`: `ui.rs` turns the colors in calls on a `Canvas` into numbers (`PAINTS` says which arguments they are). A new call is a number in `canvas.snru` with its place in `COUNTS`, `name_of` and `written`, the same in `runtime/window/canvas.c` and in
   `runtime/web_canvas.js`, and a line in the scenes of `tests/ui/picture_compare.py`.
 - Fonts: `css.rs` reads `@font-face`, `style.rs` finds the names of a `font-family`, `fonts.rs` gives them numbers, and `files.rs` has the bytes. `runtime/window/fonts.c` reads the table that `fonts.rs` writes.
-- `slider`, `progress`, `tabs` and `tip`: what they do is in `std/ui/{gauge,tabs,tip}.kr`, for a window, a page and a test, and how they look in a page in `runtime/web_controls.css` with the same numbers. `lower` puts `false` into
+- `slider`, `progress`, `tabs` and `tip`: what they do is in `std/ui/{gauge,tabs,tip}.snru`, for a window, a page and a test, and how they look in a page in `runtime/web_controls.css` with the same numbers. `lower` puts `false` into
   `is_used` of each file whose element the program does not have, so that `prune` leaves the rest out. Their parts in CSS (`PARTS` in `ui/css.rs`) are looks of their own in the table, behind that of the element. The numbers of an
   element are a `Gauge` of the `Frame`, which is gone with it: who has told `update` something asks `gauge::is_there` before it goes on.
-- What the system and the program say to each other outside of the windows is in `std/ui/app.kr`. The `Inbox` has it as `ties`: who wants to hear something, and functions that tell the system something. A window, a
+- What the system and the program say to each other outside of the windows is in `std/ui/app.snru`. The `Inbox` has it as `ties`: who wants to hear something, and functions that tell the system something. A window, a
   page and a test each put their own there, so a test sees it all. `runtime/window/told.c` has what is the same on both systems, `system.m` the side of macOS, and `session.c` all of it on Linux, which is D-Bus: notifications,
-  `StatusNotifierItem` with `com.canonical.dbusmenu`, and `org.freedesktop.Application` for a second start. A `tray` is a node like a `menu` (`std/ui/menu.kr`), and a choice in it is the event of a menu.
-- Rows of a `list` with several heights, and headers: `rows.kr` finds them and says where they are, and `stuck.kr` moves what stays at an edge after everything has its place. `lower` puts `false` into
-  the `is_used` of both when no element needs them, so other programs do not have that code. `tiles.kr` and `clip.kr` have one too.
+  `StatusNotifierItem` with `com.canonical.dbusmenu`, and `org.freedesktop.Application` for a second start. A `tray` is a node like a `menu` (`std/ui/menu.snru`), and a choice in it is the event of a menu.
+- Rows of a `list` with several heights, and headers: `rows.snru` finds them and says where they are, and `stuck.snru` moves what stays at an edge after everything has its place. `lower` puts `false` into
+  the `is_used` of both when no element needs them, so other programs do not have that code. `tiles.snru` and `clip.snru` have one too.
   `leave_out` in `ui.rs` knows each function that says `false` then by its name in `switches`. Write the call itself in the condition: a `let` hides it.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
@@ -437,7 +437,7 @@ Fourier-Motzkin linear prover over the rationals described in
   (obligations: contracts, invariants, asserts, array indexes, integer arithmetic) and
   what is known there (facts). It adds up the proofs it is offered and never searches.
 - It asks for them through the trait `Evidence`: `Finder` searches, `Recorder` also
-  writes the answers down, `Replay` reads them from a file (`krait proofs --verify`).
+  writes the answers down, `Replay` reads them from a file (`saanru proofs --verify`).
 - `logic::functions` says which functions a proof may replace by their definition.
 - `proof.rs` and `logic.rs` are trusted, see [TRUST.md](TRUST.md). `formal/check.py`
   holds hashes of `Lin` and `View`: after a change there, review its equations before
@@ -449,8 +449,8 @@ Fourier-Motzkin linear prover over the rationals described in
 `Ref(Rc<RefCell<Value>>)`, `Closure(Rc<ClosureData>)`, `Tuple`, `Thread`, `Task`, `Line`, `Input`, `Unit`.
 - `Text`, which `Str` and `OwnedStr` have, is bytes, and so is the message of a `RuntimeError`: what comes from
   outside need not be UTF-8, and has to stay as it is. `telling` puts such a text into a message, `os_text` gives
-  it to the system. Only JSON makes it UTF-8 (`from_utf8_lossy`, and `krait_json` in C, which has to do the same).
-  `splits` (`krait_splits` in C) says whether a place is inside a character, where a slice stops. A byte from 128
+  it to the system. Only JSON makes it UTF-8 (`from_utf8_lossy`, and `saanru_json` in C, which has to do the same).
+  `splits` (`saanru_splits` in C) says whether a place is inside a character, where a slice stops. A byte from 128
   to 191 may also be in none: `continues` only says that it looks like it. `str_raw_slice` cuts anywhere, for `split`
   and `replace`.
 - `Env` is a flat slot vector with `Cow` keys (names borrowed from the AST when
@@ -478,7 +478,7 @@ arguments as `str` at the `str` parameter positions.
   same: a change in one of them needs one in the other.
 - `Walk` evaluates what may have to wait, and calls `Interp` for everything else. An expression
   that has parts needs an arm in `Walk::expr`: what waits below `Interp::eval` ends the program
-  with "extern function `krait_task_...` is not available".
+  with "extern function `saanru_task_...` is not available".
 - `Waits` finds what may wait before the program runs: calls of functions and closures that
   do, and all code that may give up the last `Handle` of a task. If that uses variables of
   others, whoever had it waits for the end of the task (`settle`). In a program without
@@ -486,18 +486,18 @@ arguments as `str` at the `str` parameter positions.
 - A value in a variable stays there until its block ends, also after the variable has handed it over. Nobody
   notices, except for a task and for an open file (`holds`). `Takes` finds the variables that hand over one of
   those, the same ones as `takes_of` of the C backend, and they give it up.
-- With `KRAIT_TEST_CLOCK=1` time passes only while every task waits. `tests/test_clock.h` does
+- With `SAANRU_TEST_CLOCK=1` time passes only while every task waits. `tests/test_clock.h` does
   that for native code, so timers end in the same order every time.
 
 ### Ports: `runtime/port.c`, `src/interp/port.rs`, `src/port.rs`, `src/check/port.rs`
 - A `Port` has a `PortEnd`, an `extern type`. Natively each thread has one end of its own, and all handles there are
   that one, so a loop knows whether somebody else can still send. `spawn` makes the end for a thread where it gives other
-  values their own storage (`own_fn`, `krait_port_move`). C counts apart, with `krait_port_keep`.
+  values their own storage (`own_fn`, `saanru_port_move`). C counts apart, with `saanru_port_keep`.
 - A task that waits stands in a queue of its end, which only its thread touches. Another thread puts the value in, puts the end
   on the list `rung` of that loop and rings its bell. The loop then has as many tasks go on as there are values. It is one
   list for each loop, so 1,000,000 values that come while the program is awake ring it only once.
-- `krait_ports_hear` keeps `krait_poll` from saying that there is a deadlock.
-- The builtins `port_new`, `port_send` and `port_take` are for `std/task.kr` alone. They know the type of a value, `port.c` only its size.
+- `saanru_ports_hear` keeps `saanru_poll` from saying that there is a deadlock.
+- The builtins `port_new`, `port_send` and `port_take` are for `std/task.snru` alone. They know the type of a value, `port.c` only its size.
 - The interpreter has one thread, so its port is a list. What a thread sends always has room, because nobody could make some
   before that thread ends.
 - An error about what cannot go through a port belongs to who calls `Port::new`, and not to the library: `called_from`.
@@ -510,7 +510,7 @@ arguments as `str` at the `str` parameter positions.
 - A call takes what the buffer has, and asks for more until it has all of a line or a chunk. So a long line
   grows in the text that the program gets, and the buffer does not.
 - One reads at a time (`busy`, `turns`, and a lock for the stdin of several threads). When a run-time error
-  stops it, what it had goes back into the buffer (`krait_input_left`, `give_back`).
+  stops it, what it had goes back into the buffer (`saanru_input_left`, `give_back`).
 - Only what is no file on a disk can keep a program waiting (`slow`). Natively a task then waits for the
   descriptor, as in `net.c`. In the interpreter it asks the file, which says at once when nothing is there
   (`Input::there`), and asks again a little later (`Walk::look`). So only the readers have the file, and it is
@@ -522,9 +522,9 @@ arguments as `str` at the `str` parameter positions.
   what a cancelled read has brought, and nobody else reads at a place while a thread does. That
   thread gets a millisecond. What came later than it was asked for gives the other tasks a turn, or input that
   is always a little late would keep them out.
-- `krait_task_cancel_input` stops the reads of a task. What it runs in an `attempt` is a task of its own, marked as `attempt`, and
+- `saanru_task_cancel_input` stops the reads of a task. What it runs in an `attempt` is a task of its own, marked as `attempt`, and
   gets that as well, also when it begins later.
-- `krait_input_gave` says how the last call went. Nothing may come between the two.
+- `saanru_input_gave` says how the last call went. Nothing may come between the two.
 
 ### `src/codegen_c.rs`
 - `generate(program, checked, COptions) -> Result<String, String>`: emits the
@@ -539,7 +539,7 @@ arguments as `str` at the `str` parameter positions.
 the local scope stack (`locals`, mirrored by `finalizers` and `hoist_stack`),
 and the type/helper tables.
 - Key methods:
-  - `function()`: one Krait function -> one C function, plus contract checks and
+  - `function()`: one Saanru function -> one C function, plus contract checks and
   a fall-through epilogue.
 Params are dropped at the exit.
 - `stmt_into()` / `stmt_into_inner()`: statements.
@@ -549,20 +549,20 @@ Params are dropped at the exit.
 Notable rewrites:
     `for`/tuple `let` are already gone (parser-desugared); `match` becomes a
     switch or an if-chain, or with guards what `src/matches.rs` writes; methods become calls to `Type::method`; `dyn` methods
-    become `krait_vcall_*`; closures become `krait_clo_N` + `krait_env_N`.
+    become `saanru_vcall_*`; closures become `saanru_clo_N` + `saanru_env_N`.
 - Ownership/drop machinery: `owns`, `clone_fn`, `drop_fn`, `owned_expr`,
 `emit_drops`, `emit_all_drops`, `emit_scope_end`.
 - Temporaries: `hoist_named` / `borrowed_expr` / `borrowed_str_expr` plus the
 `hoist_stack` frames; `serial_while` creates and drops condition temporaries per
 iteration.
 - Errors that `attempt` catches: a program without one has none of this (`catches`). With one, each
-  variable that owns something ends with what `owner` gives, a `cleanup` of C, and `krait_task_stop`
+  variable that owns something ends with what `owner` gives, a `cleanup` of C, and `saanru_task_stop`
   leaves the functions with `_Unwind_ForcedUnwind`, which calls those on the way. `handed` takes the
   value out of such a variable and leaves zeros, and `parameters` puts what comes in into some. The
   difficult part is what is in no variable yet, such as the first argument of a call while
   the second one is computed: where one part of an expression may stop (`may_stop`) and another one is
   owned, `hold` gives them names. A new expression that takes owned values from several parts needs that
-  too. No error leaves functions of Python, JavaScript or Rust that way: `krait_task_visit` ends it before
+  too. No error leaves functions of Python, JavaScript or Rust that way: `saanru_task_visit` ends it before
   them, and it comes up again after the operation.
 - Aggregates: `eq_fn` (structural equality), `render_fn` / `print_stmt`
 (printing), `buffer_helpers` (per-element-type buffer functions), `spawn_helper`
@@ -574,14 +574,14 @@ iteration.
   as text, which somebody only looks at, needs no storage. `rests` and `may_lose` decide
   whether the text it is a part of stays until the statement ends. All of them say no when in
   doubt, and then there is a copy.
-- Memory: a text or `Buffer` that grows stays where it is, if `KRAIT_RC_ALONE` says that nobody
-  else has the block. That is not the same as `!KRAIT_RC_SHARED`: an array of JavaScript shows
+- Memory: a text or `Buffer` that grows stays where it is, if `SAANRU_RC_ALONE` says that nobody
+  else has the block. That is not the same as `!SAANRU_RC_SHARED`: an array of JavaScript shows
   the storage of a `Vec` without being an owner. New places of a large `Buffer` are zeros that
-  take no memory before somebody writes to them (`krait_zero`).
+  take no memory before somebody writes to them (`saanru_zero`).
 - Where no thread, library or other language can get at a value, `generate` takes
   `runtime/blocks.c`, whose blocks come from pages with one size each. Tools that look for
   memory errors need every block from `malloc`: a sanitizer turns that on by itself, and
-  `-DKRAIT_CHECK_MEMORY` does it for others, as in `tests/leak_check.sh`. Then `main` drops
+  `-DSAANRU_CHECK_MEMORY` does it for others, as in `tests/leak_check.sh`. Then `main` drops
   what it still has, too; otherwise the end of the program does (`last_drop`).
 - Automatic parallelization: `plan_parallel` (analysis of `Facts`) and
 `gen_parallel` (worker function, thread management in the driver, serial fallback).
@@ -604,45 +604,45 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
   `runtime/python.c` and `runtime/js.c`. `into_object` and `from_object` emit a function for each type
   that is converted. JavaScript gets the operations of an expression as one script, since each
   way to Node.js costs about 80 ns.
-- `src/glue.rs`: `generate` writes a crate root and a module for each `.kr` file with Rust in it, whose
+- `src/glue.rs`: `generate` writes a crate root and a module for each `.snru` file with Rust in it, whose
   first lines are those of the file, so that messages of rustc have the right ones. For each function
-  there is one with a C interface. It takes pointers to values of Krait, and `Take` and `Give` in
+  there is one with a C interface. It takes pointers to values of Saanru, and `Take` and `Give` in
   `runtime/glue.rs` convert them; that file has a type with the same layout for each kind of value. `For` says how long a
   parameter has to live, `Handle` which values are gone. `wait` polls a future on the stack of the task.
 - `src/packages/crates.rs`: `Docs` reads the JSON of rustdoc and answers what a type is and has. `Gen`
-  writes the modules: `taken` and `given` are how a type crosses in each direction, as a type of Krait
+  writes the modules: `taken` and `given` are how a type crosses in each direction, as a type of Saanru
   and code around `$`. `look` in `rust.rs` compiles the result and leaves out what rustc refuses.
 - `src/packages/rust.rs`: `build` runs Cargo on the project with the generated crate root. Each set of
-  functions has a folder of its own in `interop/rust/target/krait`, which is only built again when
+  functions has a folder of its own in `interop/rust/target/saanru`, which is only built again when
   something in it has changed. `tokio` finds the library of tokio that the crates of the project use.
 - `src/raw.rs`: `length` finds the brace that closes code of another language. `give_bodies` in
   `loader.rs` puts the code of a file together, each piece at its own line, and gives an
   `extern python fn` a body that calls it.
-- `src/cache.rs`: `executable` builds or finds the program that `krait run` starts. One that is nothing but its C
+- `src/cache.rs`: `executable` builds or finds the program that `saanru run` starts. One that is nothing but its C
   fits as long as the compiler and the C are the same. Any other also has a file `inputs` next to it.
 - `src/link.rs`: `Link` is `[link]` of one package, `Linked` what all packages of a program come to on one system.
   `Make` has the commands of the last step for `run` and `build`. `traced` reads what a linker says with `-t`, and `watched` adds
   the places where it would have found a library earlier. `missing_frameworks` looks into the `.tbd` files of the SDK.
-- `src/objects.rs`: `compile` gives an object file, from the cache or a new one. What Krait offers to C is in the table
+- `src/objects.rs`: `compile` gives an object file, from the cache or a new one. What Saanru offers to C is in the table
   `HEADERS`: a new header is a file in `runtime/include/` and a line there, and every source file can include it.
-- `src/parts.rs`: `of` hands the functions in the C of a large program out to several files. `krait run` and `krait test` compile those at once
+- `src/parts.rs`: `of` hands the functions in the C of a large program out to several files. `saanru run` and `saanru test` compile those at once
   and keep their objects, so an edit costs one or two small files and the linker. It reads C only as `codegen_c.rs` and `runtime/` write it: declarations
   that end in `;`, functions, and lines for the preprocessor. What keeps something is in one part, and so is a function with a `static` variable or one whose
   address is taken. Short functions are copied to where they are called, and one that a single function calls is compiled next to it: in parts
   `view` and layout of a program with a window ran 2.8% more instructions than in one piece. What it does not understand, or what the C
-  compiler refuses, is compiled in one piece, as `krait build` does. `KRAIT_DEBUG=1` says why, and with `KRAIT_PARTS=all` it is an error.
+  compiler refuses, is compiled in one piece, as `saanru build` does. `SAANRU_DEBUG=1` says why, and with `SAANRU_PARTS=all` it is an error.
   It works because an edit leaves the C of other functions as it is: `codegen_c.rs` counts names anew in each function, and the place
   of an error is a number in a table of its file (`Sites` in `src/ast.rs`), so lines that move only change the tables.
 - `src/inputs.rs`: `Inputs` collects files, and `same` says whether they are as they were. It goes by size and times, and by
   the content for files that were younger than two seconds. A build whose files change meanwhile is not kept.
-- `src/audit.rs` reads the generated C. It relies on the names `krait_f_*`,
-  `krait_clo_*` and `krait_c_*`, on `krait_fail("kind", "function", message, place)` and on calls of
+- `src/audit.rs` reads the generated C. It relies on the names `saanru_f_*`,
+  `saanru_clo_*` and `saanru_c_*`, on `saanru_fail("kind", "function", message, place)` and on calls of
   helpers that end in `"function", place`.
-- `src/compute/` is a compiler of its own for `krait compute`, with `src/split.rs` for
+- `src/compute/` is a compiler of its own for `saanru compute`, with `src/split.rs` for
   recursion ([COMPUTE.md](COMPUTE.md)).
 
 ### Other commands
-- `src/laws.rs`, `src/agent.rs`, `src/lock.rs`: `krait laws`, `agent` and `lock`, see
+- `src/laws.rs`, `src/agent.rs`, `src/lock.rs`: `saanru laws`, `agent` and `lock`, see
   [LAWS.md](LAWS.md), [AGENT_EDITS.md](AGENT_EDITS.md) and [LOCK.md](LOCK.md).
 - `src/fmt.rs`: `format_program(&Program, &str) -> String`.
 - `src/docgen.rs`: `render(file, &Program) -> String`.
@@ -666,7 +666,7 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
 - `resolve.rs`: the search for one version of each package, with a jump back to the last choice
   that had to do with a conflict. It gets versions from the trait `Offer`.
 - `project.rs`: `Sources` is the `Offer` of a project. `Project::change` does all of `install`,
-  `remove` and `update`: choose, write into `.krait/packages/new`, move into place, and at the
+  `remove` and `update`: choose, write into `.saanru/packages/new`, move into place, and at the
   end write the manifest and the lock.
 - `source.rs`: a registry in a folder or a repository. `git.rs`: the cache has a bare, shallow
   repository without files; `prefetch` gets the ones that are needed by their hashes. Nothing
@@ -691,13 +691,13 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
    what only a solver proves (`smt`), so it has to be sound too: when unsure, widen to
    "any value" and prove nothing. Never use a value's pre-branch or pre-loop interval as
    a bound unless the branch/loop logic justifies it. Verified by:
-   - `tests/fail/invariant_unsound.kr` (a false contract after a loop must not be
+   - `tests/fail/invariant_unsound.snru` (a false contract after a loop must not be
      reported proved),
-   - `tests/pass/integer_contracts.kr` + a non-strict negative check,
+   - `tests/pass/integer_contracts.snru` + a non-strict negative check,
    - `tests/prove_fuzz.py` (random programs: proved clauses must hold on random
      inputs at run time),
-   - `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `tests/proofs_open.kr` and
-     `tests/proofs_must_trap.kr` for the proof checker.
+   - `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `tests/proofs_open.snru` and
+     `tests/proofs_must_trap.snru` for the proof checker.
 3. **Ownership and drops.** In the C backend every variable of an owning type
    owns exactly one heap reference. Cloning happens when a *place* is transferred
    into another owner (`owned_expr`); scope exit, assignment and `return` drop
@@ -718,7 +718,7 @@ a later part of the statement leaves (`return` inside an `if` value).
    one with a check inside of an argument, such as how far to shift, has to say so
    (`own`).
 4. **Purity is conservative by default.** A call to a name that is neither a
-   known Krait function nor listed in `is_pure_builtin` is an effect: it blocks
+   known Saanru function nor listed in `is_pure_builtin` is an effect: it blocks
 parallelization and memoization. New effectful builtins go in
 `is_effectful_builtin`.
 5. **Parallelization is conservative.** Any analysis doubt falls back to a
@@ -816,7 +816,7 @@ Remember that headers included in the prelude can clash with user
    - Classify it: add to `is_pure_builtin` if it has no effects, or
 `is_effectful_builtin` if it does (print, files, env, exec, spawn, ...).
 Anything unclassified is treated as an effect.
-4. `src/audit.rs` `effect_of`: add the C functions that a new helper calls, or `krait audit`
+4. `src/audit.rs` `effect_of`: add the C functions that a new helper calls, or `saanru audit`
    reports them as the effect `extern`.
 5. `src/range.rs` `eval()`: optionally teach it the return range (e.g. `len`). A proof can
    use it once `call` in `src/proof.rs`, which is trusted, knows it as well.
@@ -826,38 +826,38 @@ and add a test in `tests/pass/` with its `.out`.
 
 ### Adding a function to the standard library
 
-1. Edit the relevant file in `std/` (e.g. `std/vec.kr`) - it is ordinary Krait code -
-   and build the compiler again. A new module also needs `mod name;` in `std/mod.kr` and
+1. Edit the relevant file in `std/` (e.g. `std/vec.snru`) - it is ordinary Saanru code -
+   and build the compiler again. A new module also needs `mod name;` in `std/mod.snru` and
    a line in `STD` in `src/loader.rs`. If no other module of `std` uses it, its name goes into
    `ON_DEMAND` there: then only programs with that name in them load it.
-2. Add an example or a `tests/pass/*.kr` program using it, and record its output:
-   `./target/release/krait run --interp tests/pass/my_test.kr > tests/pass/my_test.out 2>&1`.
+2. Add an example or a `tests/pass/*.snru` program using it, and record its output:
+   `./target/release/saanru run --interp tests/pass/my_test.snru > tests/pass/my_test.out 2>&1`.
    A generic function that nothing calls is not even checked.
 3. Add it to `docs/STDLIB.md`, `docs/GUIDE.md` and its topic in `docs/guide/`.
 4. The suite automatically builds every pass test with both backends.
 
 ### Adding a test
 
-- **Positive**: `tests/pass/name.kr` plus `tests/pass/name.out` with the exact expected
+- **Positive**: `tests/pass/name.snru` plus `tests/pass/name.out` with the exact expected
   output, stderr included (create with
-  `krait run --interp tests/pass/name.kr > tests/pass/name.out 2>&1`, and read it).
-- **Compile error**: `tests/fail/name.kr` (any input that must fail to compile), and a
+  `saanru run --interp tests/pass/name.snru > tests/pass/name.out 2>&1`, and read it).
+- **Compile error**: `tests/fail/name.snru` (any input that must fail to compile), and a
   line with its codes in `tests/fail/codes.txt`, which is sorted by name.
-- **Run-time error**: `tests/runtime_fail/name.kr` (must exit 2).
-- **Native-only** (C library, pointers, threads with nondeterminism): `tests/native/name.kr`
+- **Run-time error**: `tests/runtime_fail/name.snru` (must exit 2).
+- **Native-only** (C library, pointers, threads with nondeterminism): `tests/native/name.snru`
   plus `tests/native/name.out`; add `// link: <lib>` in a comment for link flags
   (the harness picks it up). The interpreter must reject such a program with exit 2.
-- **Test-runner tests**: `tests/runner/*.kr` run by `krait test` (checked by `tests/run.sh`).
-- **Laws, agent edits, locks, refinements, `krait compute`**: the script in that
+- **Test-runner tests**: `tests/runner/*.snru` run by `saanru test` (checked by `tests/run.sh`).
+- **Laws, agent edits, locks, refinements, `saanru compute`**: the script in that
   directory of `tests/`, which `tests/compute/suite.sh` runs.
 - **Prover**: put functions with contracts in `tests/pass/` and add assertions in
-  `tests/run.sh` on `krait contracts` output (see the invariant/linear/integer sections).
+  `tests/run.sh` on `saanru contracts` output (see the invariant/linear/integer sections).
 - **More random testing**: add a template to `tests/fuzz.py` and keep the weights
   summing to 1.0 (the script checks this).
 
 ### Adding a benchmark
 
-1. Add `benchmarks/<name>.kr`, `.py` and `.c` implementing the same algorithm and
+1. Add `benchmarks/<name>.snru`, `.py` and `.c` implementing the same algorithm and
    printing the same result.
 2. Add `<name>` to `BENCHES` in `benchmarks/bench.py`.
 3. Run `python3 benchmarks/bench.py <name>`; results are written to
@@ -871,8 +871,8 @@ Run these after any change:
 
 ```sh
 tests/run.sh -j 12                    # both backends, LSP, fmt, short runs of the fuzzers
-tests/run.sh pass/hello.kr            # only the cases with this in their name
-sh tests/compute/suite.sh target/release/krait  # laws, agent edits, locks, refinements, compute
+tests/run.sh pass/hello.snru            # only the cases with this in their name
+sh tests/compute/suite.sh target/release/saanru  # laws, agent edits, locks, refinements, compute
 python3 tests/fuzz.py --runs 100     # more random differential testing
 python3 tests/prove_fuzz.py --runs 100  # more prover soundness fuzzing
 tests/linux_check.sh                 # generated C must compile and run on Linux
@@ -884,21 +884,21 @@ python3 formal/check.py              # rules of the proof checker (needs z3-solv
 
 What each harness checks:
 
-- **`tests/run.sh`**: `tests/pass/*.kr` against recorded `.out`; `tests/fail/*.kr`
-must fail compilation; `tests/runtime_fail/*.kr` must exit 2; multi-file modules;
-`KRAIT_PATH`; manifest `[link]` libraries; path dependencies; every pass program
+- **`tests/run.sh`**: `tests/pass/*.snru` against recorded `.out`; `tests/fail/*.snru`
+must fail compilation; `tests/runtime_fail/*.snru` must exit 2; multi-file modules;
+`SAANRU_PATH`; manifest `[link]` libraries; path dependencies; every pass program
 rebuilt with the C backend and diffed against the interpreter; every native test
 built/run and rejected by the interpreter; watch daemon; guide snippets; random
-differential fuzzing (short run); the cached `krait run` (reuse, edits, damaged
-entries, races, missing compiler); `stdin_read_all`; `krait test` runner;
+differential fuzzing (short run); the cached `saanru run` (reuse, edits, damaged
+entries, races, missing compiler); `stdin_read_all`; `saanru test` runner;
 exit-status parity; prover soundness fuzzing (short run); formatter idempotence
 and behaviour preservation; loop invariants; proof explanations and JSON schema;
 linear/integer proving with negative checks; modular preconditions; bounds/overflow
-check elimination; LSP session; `krait bind`; `krait doc`; `--json`
+check elimination; LSP session; `saanru bind`; `saanru doc`; `--json`
 diagnostics; targets. What it cannot test on a machine it lists at the end, and with
-`KRAIT_REQUIRE_ALL=1`, as in CI, that is a failure.
+`SAANRU_REQUIRE_ALL=1`, as in CI, that is a failure.
 - **`tests/compute/suite.sh`**: what `tests/run.sh` leaves out: laws, agent edits, locks,
-  refinements, `krait compute` with its evidence and host languages, and the CPU pool.
+  refinements, `saanru compute` with its evidence and host languages, and the CPU pool.
   `--metal` adds the tests that need an Apple GPU.
 - **`tests/compute/branches.py`, `tests/compute/fuzz.py`**: maps with branches, `min` and
   `max`, and random maps, against references in Python: `--eval`, the replayed
@@ -911,7 +911,7 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/ui_fuzz.py`**: random `ui { }` with components, branches and rows, and random events. The
   script works out what the window has to show after each one, for the interpreter and for native
   code under ASan + UBSan. An event that leaves the model as it was must change no element.
-- **`tests/ui/css_compare.py`**: random trees of boxes, laid out by `std/ui/layout.kr` and by Chrome or
+- **`tests/ui/css_compare.py`**: random trees of boxes, laid out by `std/ui/layout.snru` and by Chrome or
   Chromium, with a font that `font.py` makes. A tree that differs is made smaller first. With `--save` it keeps
   the trees that are right for `tests/run.sh`, which needs no browser. With `--sticky` they are boxes that scroll,
   with some in them that are `position: sticky`, and go through a whole `ui { }`. With `--shapes` it is about where
@@ -919,7 +919,7 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/ui/class_compare.py`**: random elements with random classes of `tests/ui/tailwind.css`, as a
   program and as a page in Chrome or Chromium: places, colors, borders, corners, shadows and texts,
   also in states such as `:hover`. `tailwind_classes.py` says how that file was made. With `--page` it
-  compares the page in `page.py`, whose `page.css` comes from `krait ui css`.
+  compares the page in `page.py`, whose `page.css` comes from `saanru ui css`.
 - **`tests/fault_test.py`**: the test programs and random ones, where one check, call or wait after
   the other fails although nothing is wrong. After each error the bytes in use, the open files and the
   objects of Python or JavaScript have to be what they were. `--keep DIR` keeps the C, with the questions
@@ -954,21 +954,21 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/data_fuzz.py`**: random functions over trees, and random code with claims about
   them. What is not proved is taken out, the rest has to hold in the interpreter.
 - **`tests/proof_fuzz.py`**: random functions whose proved checks still run in the
-  interpreter, which reports "wrong proof" when one fails. `KRAIT_WILD_GUESSES=<seed>`
+  interpreter, which reports "wrong proof" when one fails. `SAANRU_WILD_GUESSES=<seed>`
   makes the compiler offer its own checker wrong facts. When you change `proof.rs`,
   also break it on purpose and see that this, `cargo test` or
-  `tests/proofs_must_trap.kr` notices.
+  `tests/proofs_must_trap.snru` notices.
 - **`tests/watch_test.py`**: `check --watch` prints what `check` prints, for every policy
   and kind of change.
 - **`tests/cli_test.py`**: every command refuses flags it does not know and values that are
   missing, the usage text lists the flags there are, arguments reach the program byte for byte,
-  names that are not UTF-8 are refused, and `krait run` says why it interprets.
+  names that are not UTF-8 are refused, and `saanru run` says why it interprets.
   `linked_programs` changes everything that goes into a program with `[link]`, and counts the calls of
   the C compiler.
 - **`tests/parts_test.py`**: after an edit only the parts are compiled that it changes, every variable of a program is in one of its objects,
   and a C compiler that refuses a part gets the program in one piece. With `--all` each program of `tests/` prints in parts
   what it prints in one piece. `tests/run.sh` has a case for each of `tests/pass`, which are too small to have parts otherwise.
-- **`tests/link_fuzz.py`**: `krait run` prints what the files say now after each random change of a source file, a header, a
+- **`tests/link_fuzz.py`**: `saanru run` prints what the files say now after each random change of a source file, a header, a
   library or a flag, also when the new file has the length and the time of the old one. Without a change it needs no C compiler.
 - **`tests/names_test.py`**: the signatures of the builtins hold, a wrong name gets the
   closest ones, names and syntax of other languages get advice that compiles (`ELSEWHERE`
@@ -977,7 +977,7 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   Python on 127.0.0.1: every limit and every rule for requests, workers and signals, broken
   requests against a second reader in Python, and the program in `examples/web`. `--short` is
   what `tests/run.sh` runs.
-- **`tests/web/net.py`**: `net.kr` asks `tests/net/app.kr` as a native program, in Node.js and in Chrome, and prints the same: methods,
+- **`tests/web/net.py`**: `net.snru` asks `tests/net/app.snru` as a native program, in Node.js and in Chrome, and prints the same: methods,
   bytes, streams, timeouts, 100 requests at once, a task that is stopped, and WebSockets with how they end. What only a page does in
   another way is a list in the script. Then what is refused with its place, a page that was built twice behind a server that says nothing
   about caches, and `examples/web/notes` with clicks. `--measure` compares it with plain JavaScript.
@@ -1031,7 +1031,7 @@ compiles and runs them inside a Debian container, for the machine Docker runs on
 - **`tests/sanitize_check.sh`**: builds every `tests/pass` program with the C
   backend under `-fsanitize=address,undefined`, runs it, and requires the
 output to match the recorded `.out` with no sanitizer report.
-`heap_free.kr` and `heap_free_errors.kr`
+`heap_free.snru` and `heap_free_errors.snru`
   (an RSS threshold) are skipped because sanitizer overhead makes it meaningless.
   The same for the programs of `tests/native` with tasks, C, Python, Rust and, on Linux,
   JavaScript. Those run with `detect_stack_use_after_return=1`: Node.js goes on while a
@@ -1040,13 +1040,13 @@ output to match the recorded `.out` with no sanitizer report.
 - **`tests/guide_check.py`**: compiles every complete program embedded in the files of
   its list `DOCS`: the README, the guides and references for users, this file and the
   agent skill, and of `docs/guide/`. Blocks containing `fragment` are skipped; those marked
-  `krait proved`, `krait error CODE` or `krait map NAME` have to be proved, rejected with
-  that code, or accepted by `krait compute`. It does what the topics `ffi` and `lib` say,
+  `saanru proved`, `saanru error CODE` or `saanru map NAME` have to be proved, rejected with
+  that code, or accepted by `saanru compute`. It does what the topics `ffi` and `lib` say,
   with `tests/guide/shop.c`, and fails when `docs/AGENT.md` and `SKILL.md` together are
   longer than 9,000 bytes or a topic is longer than 2,500.
-- **`tests/lsp_test.py`**: drives `krait lsp` with framed JSON-RPC messages.
+- **`tests/lsp_test.py`**: drives `saanru lsp` with framed JSON-RPC messages.
 - **`tests/audit_check.py`**: every run-time error that the test programs stop with must
-  be among the places `krait audit` lists.
+  be among the places `saanru audit` lists.
 - **`formal/check.py`, `formal/test_guards.py`**: Z3 checks of the proof checker's rules
   for linear facts, see [FORMAL.md](FORMAL.md).
 
@@ -1058,16 +1058,16 @@ Emit the C with `--emit-c /tmp/out.c`, inspect it, and compile with
 `cc -std=c11 -O0 -g /tmp/out.c -lm -o /tmp/out` to get precise line numbers, with `-fexceptions` if the program uses
 `attempt`.
 - Backends disagree - run the failing program with both
-  `./target/release/krait run --interp x.kr` and `./target/release/krait build x.kr -o /tmp/x && /tmp/x`
-  (`krait run` without `--interp` is native code as well).
+  `./target/release/saanru run --interp x.snru` and `./target/release/saanru build x.snru -o /tmp/x && /tmp/x`
+  (`saanru run` without `--interp` is native code as well).
 Check that a Value variant conversion or ownership rule differs.
 The differential fuzzer prints the program that failed; the same `--seed` makes it again.
 - `wrong proof: ...` from the interpreter - the proof checker accepted a proof that is
   false. Native code runs without that check.
 - A contract that should be proved is only `runtime-checked` - check the rule with
-  `krait contracts x.kr`; try `--json`; add loop invariants for loops; remember
+  `saanru contracts x.snru`; try `--json`; add loop invariants for loops; remember
   non-strict assumptions do not imply strict conclusions.
-  For nonlinear arithmetic, set `KRAIT_SMT=/path/to/z3` (or have `z3` on
+  For nonlinear arithmetic, set `SAANRU_SMT=/path/to/z3` (or have `z3` on
   `PATH`); the rule then reports `proved: smt`.
 - A memory leak - run `leaks --atExit -- /tmp/program` on a native build; look for
   missing drops (temporaries at borrowing positions, values consumed inside

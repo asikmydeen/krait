@@ -1,9 +1,9 @@
 # Calling C
 
-Declare the functions, and link the library or its source. `krait bind shop.h --out shop.kr`
-does it for a whole header, also `sqlite3.h`; then `mod shop;`.
+Declare the functions, and link the library or its source. `saanru bind shop.h --out shop.snru`
+binds the header. Then write `mod shop;`.
 
-```krait
+```saanru
 extern fn shop_open(name: CStr, out: &mut Ptr) -> i32;        // struct shop **out
 extern fn shop_find(s: Ptr, what: CStr, out: &mut Item) -> i32;    // item *out
 extern fn shop_total(s: Ptr, sum: Ptr) -> i32;                // int64_t *sum
@@ -33,12 +33,12 @@ fn main() {
 }
 ```
 
-    krait run f.kr --cc-flags "shop.c"  or --link shop --cc-flags "-L/opt/lib"
+    saanru run f.snru --cc-flags "shop.c"  or --link shop --cc-flags "-L/opt/lib"
 
-In a project `[link]` in `krait.toml` has it: `sources = ["interop/shop.c"]`,
+In a project `[link]` in `saanru.toml` has it: `sources = ["interop/shop.c"]`,
 `libs`, `flags`; in `[link.macos]` also `frameworks`.
 
-| C | Krait |
+| C | Saanru |
 |---|---|
 | `int`, `int64_t`, `size_t`, `double`, `bool` | `i32`, `i64`, `u64`, `f64`, `bool` |
 | `const char *` parameter | `CStr`, from `cstr_from(text)` |
@@ -50,7 +50,7 @@ In a project `[link]` in `krait.toml` has it: `sources = ["interop/shop.c"]`,
 | `int (*f)(void *)` | `fn(Ptr) -> i32`; pass a closure |
 
 - C must not touch closures and `CStr`s after the call. Nothing frees what C allocated.
-- Other threads of C send to a `&std::task::Port<i64>`: `krait_port.h`.
+- Other threads of C send to a `&std::task::Port<i64>`: `saanru_port.h`.
 - To read memory: `ptr_offset(p, bytes)`, `ptr_read_i64`, `ptr_read_ptr`.
 - Functions of the C library (`open`) are known: a wrong declaration is refused, with
   the right one. Others are trusted; wrap one with `...` in C.

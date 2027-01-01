@@ -13,9 +13,9 @@ grader uses the standard library and local compilers. Its author smoke test also
 uses the POSIX `patch` command.
 
 ```sh
-python3 -B grade.py --krait /path/to/krait --blood /path/to/blood --rust rustc smoke
-python3 -B grade.py stage krait /tmp/widest-krait
-python3 -B grade.py --krait /path/to/krait --seed 8107 grade krait /tmp/widest-krait
+python3 -B grade.py --saanru /path/to/saanru --blood /path/to/blood --rust rustc smoke
+python3 -B grade.py stage saanru /tmp/widest-saanru
+python3 -B grade.py --saanru /path/to/saanru --seed 8107 grade saanru /tmp/widest-saanru
 ```
 
 `stage` creates a new directory. To stage the other languages, use `blood` or
@@ -23,7 +23,7 @@ python3 -B grade.py --krait /path/to/krait --seed 8107 grade krait /tmp/widest-k
 
 | Language | Command |
 | --- | --- |
-| Krait | `krait build main.kr -o program` |
+| Saanru | `saanru build main.snru -o program` |
 | Blood | `blood build --release -o program` |
 | Rust | `rustc --edition=2021 -C overflow-checks=yes main.rs -o program` |
 

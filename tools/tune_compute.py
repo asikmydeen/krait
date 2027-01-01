@@ -1,4 +1,4 @@
-"""Offline, output-checked placement for a fused u32 Krait map."""
+"""Offline, output-checked placement for a fused u32 Saanru map."""
 from array import array
 import argparse
 import hashlib
@@ -14,7 +14,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime/adapters"))
-from krait_compute import Compute
+from saanru_compute import Compute
 
 
 def choose(rows):

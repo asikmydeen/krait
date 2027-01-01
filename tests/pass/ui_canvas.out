@@ -20,7 +20,7 @@ canvas label="Level"
   stroke 0.5 gradient 2
   align center
   font 12 600
-  text "Krait" 150 90 #ffffff
+  text "Saanru" 150 90 #ffffff
   save
   translate 200 50
   rotate 45
@@ -90,7 +90,7 @@ canvas label="Level"
   stroke 0.5 gradient 2
   align center
   font 12 600
-  text "Krait" 150 90 #ffffff
+  text "Saanru" 150 90 #ffffff
   save
   translate 200 50
   rotate 45

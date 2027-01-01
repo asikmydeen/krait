@@ -21,14 +21,14 @@ impl Entry {
 
     pub fn for_file(file: &str, need_main: bool) -> Option<Self> {
         if cfg!(not(unix)) || Path::new(file).starts_with(crate::loader::BUNDLED)
-            || ["KRAIT_DEBUG", "KRAIT_WILD_GUESSES", "KRAIT_SMT"].iter().any(|v| std::env::var_os(v).is_some()) {
+            || ["SAANRU_DEBUG", "SAANRU_WILD_GUESSES", "SAANRU_SMT"].iter().any(|v| std::env::var_os(v).is_some()) {
             return None;
         }
         let exe = std::env::current_exe().ok()?;
         let id = crate::cc::file_identity(&exe)?;
         let cwd = std::env::current_dir().ok()?;
         let solver_available = crate::range::has_solver();
-        let key = sha256(format!("v2 {id} {cwd:?} {file:?} {need_main} {solver_available} {:?}", std::env::var_os("KRAIT_PATH")).as_bytes());
+        let key = sha256(format!("v2 {id} {cwd:?} {file:?} {need_main} {solver_available} {:?}", std::env::var_os("SAANRU_PATH")).as_bytes());
         Some(Self(cache::root()?.join("plain-check-v1").join(key)))
     }
 

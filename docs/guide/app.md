@@ -1,6 +1,6 @@
 # What an app keeps and gets: files, settings, the system
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 
@@ -44,11 +44,11 @@ Settings are one JSON file, in a page `localStorage`. `s.problem` says why it wa
 Files dropped on any element: `column(class = "zone", on_drop = Msg::Added)` for a variant
 `Added(Vec<String>)`. CSS: `.zone:drop-target { .. }`.
 
-`std::ui::app`, the first two before `run_with`:
+`std::ui::app`, call the first two before `run_with`:
 
     on_open(&inbox, |what: Vec<String>| -> Msg { Msg::Added(what) })    "Open with", links
     on_reopen(&inbox, || -> Msg { Msg::Again })     to_front(&inbox)    quit(&inbox)
     notify(&inbox, title, text) -> bool             badge(&inbox, n) -> bool
 
 `tray("Name", icon = "music") { item("Quit", on_click = Msg::Quit) }`, outermost in `view`:
-an icon beside the clock. `krait bundle` makes the app.
+a tray icon. `saanru bundle` packages the app.

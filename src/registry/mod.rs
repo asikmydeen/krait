@@ -1,7 +1,7 @@
-//! Packages of other people: `krait install`, `remove`, `update`, `search` and `publish`.
+//! Packages of other people: `saanru install`, `remove`, `update`, `search` and `publish`.
 //!
 //! `source.rs` reads a registry and `git.rs` a repository, `resolve.rs` chooses the versions,
-//! `project.rs` writes `packages.lock` and `.krait/packages`. Everything else in the compiler
+//! `project.rs` writes `packages.lock` and `.saanru/packages`. Everything else in the compiler
 //! only sees `graph.rs`, which reads those two. Nothing that a package brings along runs
 //! here.
 
@@ -25,7 +25,7 @@ use std::process::ExitCode;
 
 /// Names that no package can have: they are the language's own, or begin the path to
 /// something of another language.
-const RESERVED: [&str; 5] = ["std", "krait", "self", "js", "python"];
+const RESERVED: [&str; 5] = ["std", "saanru", "self", "js", "python"];
 
 /// Whether `mod NAME;` can be written.
 pub fn is_module_name(name: &str) -> bool {
@@ -51,7 +51,7 @@ pub fn package_name(name: &str) -> Result<(), String> {
 
 /// Whether nothing may be fetched.
 pub fn is_offline(line: &flags::Line) -> bool {
-    line.has("--offline") || std::env::var("KRAIT_OFFLINE").is_ok_and(|v| !v.is_empty() && v != "0")
+    line.has("--offline") || std::env::var("SAANRU_OFFLINE").is_ok_and(|v| !v.is_empty() && v != "0")
 }
 
 /// Whether `path` leads to something inside of a package.
@@ -67,7 +67,7 @@ pub fn command(name: &str, args: &[OsString]) -> ExitCode {
     };
     if name == "why" {
         let json = line.has("--json");
-        let Some(target) = line.files.first() else { return crate::refuse(json, "`krait why` needs a dependency name") };
+        let Some(target) = line.files.first() else { return crate::refuse(json, "`saanru why` needs a dependency name") };
         let graph = match graph::of(std::path::Path::new(".")) {
             Ok(graph) => graph,
             Err(e) => {
@@ -76,7 +76,7 @@ pub fn command(name: &str, args: &[OsString]) -> ExitCode {
             }
         };
         let Some(path) = graph.why(target) else {
-            return crate::refuse(json, &format!("no Krait dependency named `{}` in this project", target));
+            return crate::refuse(json, &format!("no Saanru dependency named `{}` in this project", target));
         };
         if json {
             let names: Vec<_> = path.iter().map(|n| crate::json_str(n)).collect();

@@ -1,15 +1,15 @@
 //! The packages of a project as they are on disk, for everything that reads a program. It
-//! writes nothing and needs no network: what is missing is for `krait install`.
+//! writes nothing and needs no network: what is missing is for `saanru install`.
 
 use super::lock::{self, Locked, Source};
 use crate::link::{Link, Linked};
 use crate::loader::seen;
-use crate::manifest::{self, Dependency, Manifest, Origin};
+use crate::manifest::{self, Dependency, Manifest, Origin, MANIFEST_FILE};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Where a project has the packages that are not in a folder of their own.
-pub const INSTALLED: &str = ".krait/packages";
+pub const INSTALLED: &str = ".saanru/packages";
 
 pub struct Package {
     pub name: String,
@@ -20,15 +20,15 @@ pub struct Package {
     pub effects: Option<Vec<String>>,
     pub requires: Vec<String>,
     pub exports: Option<std::collections::BTreeSet<String>>,
-    /// The CSS files for its `ui { }`, each with the line of its `krait.toml` that names it.
+    /// The CSS files for its `ui { }`, each with the line of its `saanru.toml` that names it.
     pub styles: Vec<(PathBuf, usize)>,
-    /// Whether the first of them is what `krait ui css` writes.
+    /// Whether the first of them is what `saanru ui css` writes.
     pub has_tailwind: bool,
     /// The folder with its icons, and the line that names it.
     pub icons: Option<(PathBuf, usize)>,
 }
 
-/// The first is the project itself. Without a `krait.toml` it is the only one.
+/// The first is the project itself. Without a `saanru.toml` it is the only one.
 pub struct Graph {
     pub packages: Vec<Package>,
 }
@@ -42,11 +42,11 @@ pub struct Problem {
 
 impl Problem {
     fn new(m: &Manifest, line: usize, msg: String) -> Problem {
-        Problem { file: m.dir.join("krait.toml"), line, msg }
+        Problem { file: m.dir.join(MANIFEST_FILE), line, msg }
     }
 }
 
-/// The folder whose lock and whose `.krait` count for the package in `dir`. An installed
+/// The folder whose lock and whose `.saanru` count for the package in `dir`. An installed
 /// package that somebody opens in an editor belongs to the project around it.
 pub fn project(dir: &Path) -> &Path {
     match dir.parent() {
@@ -139,11 +139,11 @@ impl Walk {
             _ => l.name == dep.package(),
         });
         let Some(locked) = locked.cloned() else {
-            return Err(problem(self, format!("`{}` is not installed; run `krait install`", dep.alias)));
+            return Err(problem(self, format!("`{}` is not installed; run `saanru install`", dep.alias)));
         };
         if let Origin::Registry(wanted) = &dep.from {
             if !locked.number().is_some_and(|v| wanted.fits(&v)) {
-                let msg = format!("`{}` {} is in {}, and `{}` is wanted here; run `krait install`", locked.name, locked.version, lock::FILE, wanted);
+                let msg = format!("`{}` {} is in {}, and `{}` is wanted here; run `saanru install`", locked.name, locked.version, lock::FILE, wanted);
                 return Err(problem(self, msg));
             }
         }
@@ -156,11 +156,11 @@ impl Walk {
         }
         let seal = seal(&dir);
         seen::note(&seal);
-        seen::note(&dir.join("krait.toml"));
-        if crate::watch::read_to_string(&seal).ok() != locked.sha256 || !crate::watch::is_file(&dir.join("krait.toml")) {
-            return Err(problem(self, format!("`{}` {} is not installed; run `krait install`", locked.name, locked.version)));
+        seen::note(&dir.join(MANIFEST_FILE));
+        if crate::watch::read_to_string(&seal).ok() != locked.sha256 || !crate::watch::is_file(&dir.join(MANIFEST_FILE)) {
+            return Err(problem(self, format!("`{}` {} is not installed; run `saanru install`", locked.name, locked.version)));
         }
-        let m = load(&dir.join("krait.toml"), manifest::load)?;
+        let m = load(&dir.join(MANIFEST_FILE), manifest::load)?;
         Ok(self.add(locked.name, m))
     }
 
@@ -170,7 +170,7 @@ impl Walk {
         if let Some(at) = self.by_dir.get(&package_dir(&dir)) {
             return Ok(*at);
         }
-        let path = dir.join("krait.toml");
+        let path = dir.join(MANIFEST_FILE);
         let m = if seen::exists(&path) {
             load(&path, manifest::load)?
         } else {
@@ -214,7 +214,7 @@ impl Walk {
         let taken: HashSet<&str> = self.packages[1..].iter().filter(|p| installed(p)).map(|p| p.name.as_str()).collect();
         match self.packages[1..].iter().find(|p| !installed(p) && taken.contains(p.name.as_str())) {
             Some(p) => {
-                let msg = format!("`{}` is in {} and also installed from elsewhere; run `krait install`", p.name, p.dir.display());
+                let msg = format!("`{}` is in {} and also installed from elsewhere; run `saanru install`", p.name, p.dir.display());
                 Err(Problem::new(&self.manifests[0], 0, msg))
             }
             None => Ok(()),
@@ -274,7 +274,7 @@ impl Graph {
 /// The name and the folder of every package that the project in `root` uses, also through
 /// others, sorted.
 pub fn installed(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
-    if !root.join("krait.toml").is_file() {
+    if !root.join(MANIFEST_FILE).is_file() {
         return Ok(Vec::new());
     }
     let graph = of(root).map_err(|p| match p.line {

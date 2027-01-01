@@ -1,65 +1,65 @@
 error[E_UI_STYLE]: no CSS has a class `bg-blue-50O`; did you mean `bg-blue-50`?
-  --> wrong.kr:7:27
+  --> wrong.snru:7:27
   |
 7 |         text("a", class = "p-4 bg-blue-50O")
   |                           ^
 error[E_UI_STYLE]: the class `floats` cannot be used: `float`: this property is not supported (own.css:10)
-  --> wrong.kr:8:27
+  --> wrong.snru:8:27
   |
 8 |         text("b", class = "floats")
   |                           ^
 error[E_UI_STYLE]: the class `item` cannot be used: it depends on other elements around it (own.css:12)
-  --> wrong.kr:9:37
+  --> wrong.snru:9:37
   |
 9 |         text("c", class = if true { "item" } else { "before" })
   |                                     ^
 error[E_UI_STYLE]: the class `before` cannot be used: `::before` is not supported (own.css:13)
-  --> wrong.kr:9:53
+  --> wrong.snru:9:53
   |
 9 |         text("c", class = if true { "item" } else { "before" })
   |                                                     ^
 error[E_UI_STYLE]: the class `spins` cannot be used: `animation`: no CSS has `@keyframes spun`; did you mean `spin`? (own.css:14)
-  --> wrong.kr:10:27
+  --> wrong.snru:10:27
    |
 10 |         text("d", class = "spins")
    |                           ^
 error[E_UI_STYLE]: the class `grows` cannot be used: `animation`: `width` in `@keyframes wider`: this is for layout, which an animation cannot change; there are `translate`, `scale` and what is only drawn (own.css:22)
-  --> wrong.kr:11:27
+  --> wrong.snru:11:27
    |
 11 |         text("f", class = "grows")
    |                           ^
 error[E_UI_STYLE]: no CSS has a class `nothing-like-it`
-  --> wrong.kr:12:27
+  --> wrong.snru:12:27
    |
 12 |         text("e", class = "p-4 nothing-like-it")
    |                           ^
 error[E_UI_STYLE]: the font `Web` cannot be used: `web.woff2` is a WOFF file, which only browsers read; take the font as TTF or OTF, or make that of it: `pip install fonttools brotli`, `python3 -c "from fontTools.ttLib import TTFont; f = TTFont('web.woff2'); f.flavor = None; f.save('web.ttf')"` (own.css:25)
-  --> wrong.kr:13:27
+  --> wrong.snru:13:27
    |
 13 |         text("g", class = "in-web")
    |                           ^
 error[E_UI_STYLE]: the font `Gone` cannot be used: there is no file `fonts/gone.ttf`, as seen from the CSS (own.css:26)
-  --> wrong.kr:14:27
+  --> wrong.snru:14:27
    |
 14 |         text("g", class = "in-gone")
    |                           ^
 error[E_UI_STYLE]: the font `Odd` cannot be used: `own.css` is no font; it has to be a TTF or OTF file (own.css:27)
-  --> wrong.kr:15:27
+  --> wrong.snru:15:27
    |
 15 |         text("g", class = "in-odd")
    |                           ^
 error[E_UI_STYLE]: the font `Some` cannot be used: `unicode-range`: this is not supported; take the font in one file with all its signs (own.css:28)
-  --> wrong.kr:16:27
+  --> wrong.snru:16:27
    |
 16 |         text("g", class = "in-some")
    |                           ^
 error[E_UI_STYLE]: the font `Local` cannot be used: its `src` names no file; write `src: url("fonts/Inter.ttf")`, with the path as seen from the CSS (own.css:29)
-  --> wrong.kr:17:27
+  --> wrong.snru:17:27
    |
 17 |         text("g", class = "in-local")
    |                           ^
 error[E_UI_STYLE]: the class `in-none` cannot be used: `font-family`: it needs `sans-serif`, `serif` or `monospace` in it, or a font that an `@font-face` names (own.css:35)
-  --> wrong.kr:18:27
+  --> wrong.snru:18:27
    |
 18 |         text("g", class = "in-none")
    |                           ^

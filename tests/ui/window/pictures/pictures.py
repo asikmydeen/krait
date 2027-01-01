@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The pictures for `main.kr`, and whether they look right in the window.
+"""The pictures for `main.snru`, and whether they look right in the window.
 
 usage: python3 pictures.py make FOLDER | python3 pictures.py check SHOT.png
 """

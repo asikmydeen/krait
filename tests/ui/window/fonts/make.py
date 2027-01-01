@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the fonts of `fonts.kr`, so that no font has to be in the repository: `fonts.py make FOLDER`. They are TTF files with simple
+"""Makes the fonts of `fonts.snru`, so that no font has to be in the repository: `fonts.py make FOLDER`. They are TTF files with simple
 shapes. No two letters are as wide, and neither are two files, so a text says by its width which font it has.
 
     Plain.ttf                                   one file alone

@@ -1,0 +1,408 @@
+//! SQLite: a database in one file, or in memory.
+//!
+//!     let db = sqlite::open("shop.db")?;
+//!     db.run("create table if not exists items(id integer primary key, name text, price integer)")?;
+//!
+//!     let add = db.prepare("insert into items(name, price) values (?, ?)")?;
+//!     add.bind_text(1, "Tea");
+//!     add.bind_int(2, 1250);
+//!     add.run()?;
+//!
+//!     let cheap = db.prepare("select id, name from items where price < ?")?;
+//!     cheap.bind_int(1, 2000);
+//!     while cheap.next()? { println(cheap.get_int("id")?, cheap.get_text("name")?); }
+//!
+//! Both are closed when their variables end.
+mod std;
+use std::result::{Maybe, Result};
+use std::task::Shared;
+use std::vec::Vec;
+
+extern type Connection { drop: sqlite3_close_v2 }
+
+extern type Compiled { drop: sqlite3_finalize }
+
+extern fn sqlite3_open_v2(path: CStr, db: &mut Connection, flags: i32, system: Ptr) -> i32;
+extern fn sqlite3_busy_timeout(db: &Connection, ms: i32) -> i32;
+extern fn sqlite3_errmsg(db: Ptr) -> Ptr;
+extern fn sqlite3_exec(db: &Connection, sql: CStr, each: Ptr, arg: Ptr, error: Ptr) -> i32;
+extern fn sqlite3_last_insert_rowid(db: &Connection) -> i64;
+extern fn sqlite3_changes(db: &Connection) -> i32;
+extern fn sqlite3_prepare_v2(db: &Connection, sql: CStr, size: i32, s: &mut Compiled, rest: Ptr) -> i32;
+extern fn sqlite3_sql(s: &Compiled) -> Ptr;
+extern fn sqlite3_db_handle(s: &Compiled) -> Ptr;
+extern fn sqlite3_stmt_status(s: &Compiled, what: i32, reset: i32) -> i32;
+extern fn sqlite3_stmt_busy(s: &Compiled) -> i32;
+extern fn sqlite3_step(s: &Compiled) -> i32;
+extern fn sqlite3_reset(s: &Compiled) -> i32;
+extern fn sqlite3_bind_parameter_index(s: &Compiled, name: CStr) -> i32;
+extern fn sqlite3_bind_int64(s: &Compiled, i: i32, value: i64) -> i32;
+extern fn sqlite3_bind_double(s: &Compiled, i: i32, value: f64) -> i32;
+extern fn sqlite3_bind_null(s: &Compiled, i: i32) -> i32;
+extern fn sqlite3_bind_text64(s: &Compiled, i: i32, text: CStr, size: u64, free: i64, encoding: u8) -> i32;
+extern fn sqlite3_bind_blob64(s: &Compiled, i: i32, data: Ptr, size: u64, free: i64) -> i32;
+extern fn sqlite3_bind_zeroblob(s: &Compiled, i: i32, size: i32) -> i32;
+extern fn sqlite3_column_count(s: &Compiled) -> i32;
+extern fn sqlite3_column_name(s: &Compiled, i: i32) -> Ptr;
+extern fn sqlite3_data_count(s: &Compiled) -> i32;
+extern fn sqlite3_column_type(s: &Compiled, i: i32) -> i32;
+extern fn sqlite3_column_int64(s: &Compiled, i: i32) -> i64;
+extern fn sqlite3_column_double(s: &Compiled, i: i32) -> f64;
+extern fn sqlite3_column_text(s: &Compiled, i: i32) -> Ptr;
+extern fn sqlite3_column_blob(s: &Compiled, i: i32) -> Ptr;
+extern fn sqlite3_column_bytes(s: &Compiled, i: i32) -> i32;
+extern fn memcpy(to: Ptr, from: Ptr, n: i64) -> Ptr;
+
+// Results of `sqlite3_step`.
+const ROW: i32 = 100;
+
+const DONE: i32 = 101;
+
+// The result of a `bind` for a `?` that is not there.
+const OUT_OF_RANGE: i32 = 25;
+
+// For `sqlite3_open_v2`.
+const READ_ONLY: i32 = 1;
+
+const READ_WRITE_CREATE: i32 = 6;
+
+// For `sqlite3_stmt_status`: how often SQLite compiled the statement again.
+const REPREPARED: i32 = 5;
+
+/// `SQLITE_TRANSIENT`, a pointer with all bits set: SQLite makes a copy before the call ends.
+const COPY: i64 = -1;
+
+const UTF8: u8 = 1;
+
+/// What a column of a row has.
+enum Value { Null, Int(i64), Float(f64), Text(String), Blob(Vec<u8>) }
+
+impl Value {
+    fn is_null(&self) -> bool {
+        match self { Value::Null => true, _ => false }
+    }
+
+    /// Also for `3.0`, up to 2^53.
+    fn as_int(&self) -> Maybe<i64> {
+        match self {
+            Value::Int(n) => Maybe::Yes(n),
+            Value::Float(x) => if x == floor(x) && abs(x) <= 9007199254740992.0 { Maybe::Yes(x as i64) } else { Maybe::No },
+            _ => Maybe::No,
+        }
+    }
+
+    /// Any number.
+    fn as_float(&self) -> Maybe<f64> {
+        match self {
+            Value::Int(n) => Maybe::Yes(n as f64),
+            Value::Float(x) => Maybe::Yes(x),
+            _ => Maybe::No,
+        }
+    }
+
+    fn as_text(&self) -> Maybe<String> {
+        match self { Value::Text(s) => Maybe::Yes(s.clone()), _ => Maybe::No }
+    }
+
+    fn as_blob(&self) -> Maybe<Vec<u8>> {
+        match self { Value::Blob(b) => Maybe::Yes(b.slice(0, b.len())), _ => Maybe::No }
+    }
+
+    /// What this is, for a message.
+    fn describe(&self) -> String {
+        match self {
+            Value::Null => str_from("NULL"),
+            Value::Int(n) => int_to_str(n),
+            Value::Float(x) => float_shortest(x),
+            Value::Text(_) => str_from("a text"),
+            Value::Blob(_) => str_from("a blob"),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- databases
+
+/// An open database. A copy made with `clone` is the same one.
+struct Database {
+    handle: Connection,
+    process: i64,                   // the one that opened it
+}
+
+/// Opens the database in a file, and makes the file if there is none. `":memory:"` is one in
+/// memory. If another process writes, statements wait up to 5 seconds for it.
+fn open(path: str) -> Result<Database, String> { open_with(path, READ_WRITE_CREATE) }
+
+/// Opens a database that is there, and that nothing in this program can change.
+fn open_read_only(path: str) -> Result<Database, String> { open_with(path, READ_ONLY) }
+
+fn open_with(path: str, flags: i32) -> Result<Database, String> {
+    let mut db = Database { handle: null_ptr() as Connection, process: process_id() };
+    if sqlite3_open_v2(cstr_from(path), &mut db.handle, flags, null_ptr()) != 0 {
+        return Result::Err(format("cannot open `{}`: {}", [str_from(path), db.error()]));
+    }
+    sqlite3_busy_timeout(&db.handle, 5000);
+    Result::Ok(db)
+}
+
+/// SQLite can damage a file when a process goes on with what another one opened. The workers of a
+/// web server are such processes.
+fn check_process(opened_by: i64) -> Result<(), String> {
+    if opened_by != process_id() { return Result::Err(str_from("another process opened this database; each worker has to open it by itself")); }
+    Result::Ok(())
+}
+
+impl Database {
+    /// The same database for a closure, a handler or a task that keeps it. It is closed when the
+    /// last copy ends.
+    fn clone(&self) -> Database { Database { handle: self.handle, process: self.process } }
+
+    /// Runs SQL without `?`, also several statements with `;` between them.
+    fn run(&self, sql: str) -> Result<(), String> {
+        check_process(self.process)?;
+        if sqlite3_exec(&self.handle, cstr_from(sql), null_ptr(), null_ptr(), null_ptr()) != 0 { return Result::Err(self.error()); }
+        Result::Ok(())
+    }
+
+    /// Compiles one statement, to run it once or many times. A value goes where the SQL has a `?`,
+    /// with `bind_text` and the others. A value that is written into the SQL can change what it does.
+    fn prepare(&self, sql: str) -> Result<Statement, String> {
+        let handle = self.compile(sql)?;
+        if ptr_is_null(handle as Ptr) { return Result::Err(str_from("there is no statement in the SQL")); }
+        let rest = sql.slice(ptr_read_str(sqlite3_sql(&handle)).len(), sql.len());
+        // White space and comments compile to nothing.
+        if rest.trim() != "" && !ptr_is_null(self.compile(rest)? as Ptr) {
+            return Result::Err(str_from("there is more than one statement in the SQL; use `run`, or prepare them one by one"));
+        }
+        let columns = Shared::new(read_columns(&handle));
+        Result::Ok(Statement { handle: handle, columns: columns, process: self.process })
+    }
+
+    fn compile(&self, sql: str) -> Result<Compiled, String> {
+        check_process(self.process)?;
+        let mut handle = null_ptr() as Compiled;
+        if sqlite3_prepare_v2(&self.handle, cstr_from(sql), -1, &mut handle, null_ptr()) != 0 { return Result::Err(self.error()); }
+        Result::Ok(handle)
+    }
+
+    /// Runs `work` in a transaction: all changes stay, or none if it gives an error.
+    fn transaction<T>(&self, work: fn() -> Result<T, String>) -> Result<T, String> {
+        // To begin as a reader and write later can fail at once when somebody else writes.
+        self.run("begin immediate")?;
+        let mut result = work();
+        if result.is_ok() {
+            if let Result::Err(e) = self.run("commit") { result = Result::Err(e); }
+        }
+        // After some errors SQLite has already done it, and this one changes nothing.
+        if result.is_err() { self.run("rollback"); }
+        result
+    }
+
+    /// The number of the row that the last `insert` made.
+    fn last_id(&self) -> i64 { sqlite3_last_insert_rowid(&self.handle) }
+
+    /// How many rows the last `insert`, `update` or `delete` changed.
+    fn changes(&self) -> i64 { sqlite3_changes(&self.handle) as i64 }
+
+    fn error(&self) -> String { error_of(self.handle as Ptr) }
+}
+
+/// What the last call for this connection said.
+fn error_of(db: Ptr) -> String { str_from(ptr_read_str(sqlite3_errmsg(db))) }
+
+// ---------------------------------------------------------------- statements
+
+/// A statement that is compiled, and the row it is at.
+struct Statement { handle: Compiled, columns: Shared<Columns>, process: i64 }
+
+/// The names of the columns, and what REPREPARED was when they were read.
+struct Columns { names: Vec<String>, compiled: i32 }
+
+fn read_columns(s: &Compiled) -> Columns {
+    let mut names = Vec::new();
+    for i in 0..sqlite3_column_count(s) { names.push(str_from(ptr_read_str(sqlite3_column_name(s, i as i32)))); }
+    Columns { names: names, compiled: sqlite3_stmt_status(s, REPREPARED, 0) }
+}
+
+impl Statement {
+    /// Gives the `?` number `i` a value. They count from 1, and keep their values until they get
+    /// others. A statement that was in the middle of its rows begins again.
+    fn bind_int(&self, i: i64, value: i64) {
+        self.begin();
+        self.check(i, sqlite3_bind_int64(&self.handle, i as i32, value));
+    }
+
+    fn bind_float(&self, i: i64, value: f64) {
+        self.begin();
+        self.check(i, sqlite3_bind_double(&self.handle, i as i32, value));
+    }
+
+    fn bind_text(&self, i: i64, value: str) {
+        self.begin();
+        self.check(i, sqlite3_bind_text64(&self.handle, i as i32, cstr_from(value), value.len() as u64, COPY, UTF8));
+    }
+
+    fn bind_blob(&self, i: i64, value: &Vec<u8>) {
+        self.begin();
+        // Without bytes there can be no pointer either, and SQLite would take that for NULL.
+        if value.len() == 0 {
+            self.check(i, sqlite3_bind_zeroblob(&self.handle, i as i32, 0));
+        } else {
+            self.check(i, sqlite3_bind_blob64(&self.handle, i as i32, buffer_ptr(value.buf), value.len() as u64, COPY));
+        }
+    }
+
+    fn bind_null(&self, i: i64) {
+        self.begin();
+        self.check(i, sqlite3_bind_null(&self.handle, i as i32));
+    }
+
+    fn bind(&self, i: i64, value: &Value) {
+        match value {
+            Value::Null => self.bind_null(i),
+            Value::Int(n) => self.bind_int(i, n),
+            Value::Float(x) => self.bind_float(i, x),
+            Value::Text(s) => self.bind_text(i, s),
+            Value::Blob(b) => self.bind_blob(i, &b),
+        }
+    }
+
+    /// The number of a parameter with a name: `q.bind_int(q.parameter(":price"), 1250)`.
+    fn parameter(&self, name: str) -> i64 {
+        let i = sqlite3_bind_parameter_index(&self.handle, cstr_from(name));
+        if i == 0 { assert(false, format("the statement has no parameter `{}`", [str_from(name)])); }
+        i as i64
+    }
+
+    fn begin(&self) {
+        if sqlite3_stmt_busy(&self.handle) != 0 { self.reset(); }
+    }
+
+    fn check(&self, i: i64, code: i32) {
+        if code == 0 { return; }
+        if code == OUT_OF_RANGE { assert(false, format("the statement has no parameter {}; they count from 1", [int_to_str(i)])); }
+        assert(false, format("cannot bind parameter {}: {}", [int_to_str(i), self.error()]));
+    }
+
+    fn error(&self) -> String { error_of(sqlite3_db_handle(&self.handle)) }
+
+    /// Runs the statement to its end. Rows that it gives are left out.
+    fn run(&self) -> Result<(), String> {
+        check_process(self.process)?;
+        self.begin();
+        let mut code = sqlite3_step(&self.handle);
+        while code == ROW { code = sqlite3_step(&self.handle); }
+        self.finish(code)
+    }
+
+    /// Goes to the first row, and then to the next: `while q.next()? { ... }`. When there are no
+    /// more it gives `false`, and after that it begins again.
+    fn next(&self) -> Result<bool, String> {
+        if sqlite3_stmt_busy(&self.handle) == 0 { check_process(self.process)?; }
+        let code = sqlite3_step(&self.handle);
+        if code != ROW {
+            self.finish(code)?;
+            return Result::Ok(false);
+        }
+        // Since the names were read, the table can have got other columns.
+        if sqlite3_stmt_status(&self.handle, REPREPARED, 0) != self.columns.get().compiled { self.columns.set(read_columns(&self.handle)); }
+        Result::Ok(true)
+    }
+
+    /// Leaves the rows. A statement in the middle of them can keep other connections from writing.
+    fn reset(&self) { sqlite3_reset(&self.handle); }
+
+    /// The end of a run, which makes the statement ready for the next one.
+    fn finish(&self, code: i32) -> Result<(), String> {
+        let result = if code == DONE { Result::Ok(()) } else { Result::Err(self.error()) };
+        self.reset();
+        result
+    }
+
+    // ---------------------------------------------------------------- the row
+
+    /// The value in the column `name`. Without that column, or without a row, the program stops.
+    fn get(&self, name: str) -> Value { self.at(self.column(name).unwrap()) }
+
+    fn get_int(&self, name: str) -> Result<i64, String> {
+        let value = self.at(self.column(name)?);
+        match value.as_int() {
+            Maybe::Yes(n) => Result::Ok(n),
+            Maybe::No => Result::Err(wrong(name, "a whole number", &value)),
+        }
+    }
+
+    fn get_float(&self, name: str) -> Result<f64, String> {
+        let value = self.at(self.column(name)?);
+        match value.as_float() {
+            Maybe::Yes(x) => Result::Ok(x),
+            Maybe::No => Result::Err(wrong(name, "a number", &value)),
+        }
+    }
+
+    fn get_text(&self, name: str) -> Result<String, String> {
+        let value = self.at(self.column(name)?);
+        match value {
+            Value::Text(s) => Result::Ok(s),
+            _ => Result::Err(wrong(name, "a text", &value)),
+        }
+    }
+
+    fn get_blob(&self, name: str) -> Result<Vec<u8>, String> {
+        let value = self.at(self.column(name)?);
+        match value {
+            Value::Blob(b) => Result::Ok(b),
+            _ => Result::Err(wrong(name, "a blob", &value)),
+        }
+    }
+
+    /// The value in column `i`, from 0. A text that is not UTF-8 comes as a `Blob`.
+    fn at(&self, i: i64) -> Value {
+        let count = sqlite3_data_count(&self.handle);
+        assert(count > 0, "there is no row; `next` has to give `true` first");
+        if i < 0 || i >= count { assert(false, format("there is no column {}; the row has {}, from 0", [int_to_str(i), int_to_str(count as i64)])); }
+        let k = i as i32;
+        match sqlite3_column_type(&self.handle, k) {
+            1 => Value::Int(sqlite3_column_int64(&self.handle, k)),
+            2 => Value::Float(sqlite3_column_double(&self.handle, k)),
+            3 => {
+                let from = sqlite3_column_text(&self.handle, k);
+                let bytes = copied(from, sqlite3_column_bytes(&self.handle, k) as i64);
+                match std::str::from_bytes(&bytes) { Maybe::Yes(s) => Value::Text(s), Maybe::No => Value::Blob(bytes) }
+            }
+            4 => {
+                let from = sqlite3_column_blob(&self.handle, k);
+                Value::Blob(copied(from, sqlite3_column_bytes(&self.handle, k) as i64))
+            }
+            _ => Value::Null,
+        }
+    }
+
+    /// The names of the columns.
+    fn names(&self) -> Vec<String> {
+        let names = self.columns.get().names;
+        names.slice(0, names.len())
+    }
+
+    /// Where the column `name` is, from 0.
+    fn column(&self, name: str) -> Result<i64, String> {
+        let names = self.columns.get().names;
+        let mut at = -1;
+        for i in 0..names.len() {
+            if names[i] == name {
+                if at >= 0 { return Result::Err(format("two columns have the name `{}`; give one another name with `as`", [str_from(name)])); }
+                at = i;
+            }
+        }
+        if at < 0 { return Result::Err(format("no column `{}`; there are `{}`", [str_from(name), names.join("`, `")])); }
+        Result::Ok(at)
+    }
+}
+
+fn wrong(name: str, wanted: str, value: &Value) -> String { format("`{}` has to be {}, not {}", [str_from(name), str_from(wanted), value.describe()]) }
+
+/// Copies `n` bytes that SQLite keeps only until the next call.
+fn copied(from: Ptr, n: i64) -> Vec<u8> {
+    let bytes: Buffer<u8> = buffer_filled(n, 0);
+    if n > 0 { memcpy(buffer_ptr(bytes), from, n); }
+    Vec { buf: bytes, len: n, cap: n }
+}

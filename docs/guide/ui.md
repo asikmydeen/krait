@@ -1,6 +1,6 @@
 # Windows and pages: `ui { }`
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 use std::ui::{Inbox, Ui};
@@ -37,7 +37,7 @@ fn view(m: &Model) -> Ui<Msg> { // only computes: no files, clock
 fn empty() -> Model { Model { draft: str_new(), items: Vec::new(), news: str_new() } }
 fn main() { std::ui::run_with("Shopping", empty(), Inbox::new(), update, view); }
 
-fn test_add() { // `krait test f.kr`: no screen
+fn test_add() { // `saanru test f.snru`: no screen
     let mut w = std::ui::test::open_with(empty(), Inbox::new(), update, view);
     w.type_into("Item", "tea");
     w.click("Add");
@@ -49,6 +49,6 @@ fn test_add() { // `krait test f.kr`: no screen
   dialog window menu item slider progress tabs tab`. `list` takes one `for` with `row_height` (pixels or fn) or `row_index` (`rows::Index`). `canvas(height = 9, draw = |c: &mut Canvas| { c.rect(0, 0, 9, 9, "red"); })`.
 - All have `tip on_key on_drop on_pointer on_hover on_focus on_scroll on_frame`. `inbox` has `every(ms, || -> Msg {..})`, `copy`, `paste`.
 - CSS with `_`: `padding = "8px"`. `class = "p-4"`: CSS files (with
-  `@font-face`) or Tailwind in `krait.toml`: `[ui]`, `styles = ["app.css"]`.
-- Page: `krait build f.kr --target web -o out`, with `WASI_SDK_PATH`.
-- C that blocks stops the window: `spawn` it (guide `async`). More: `docs/STDLIB.md`.
+  `@font-face`) or Tailwind in `saanru.toml`: `[ui]`, `styles = ["app.css"]`.
+- Page: `saanru build f.snru --target web -o out`, with `WASI_SDK_PATH`.
+- Use `spawn` for blocking C calls (guide `async`). See `docs/STDLIB.md`.

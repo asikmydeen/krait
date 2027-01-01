@@ -1,7 +1,7 @@
-//! Changes one dependency in the text of a `krait.toml` or a `Cargo.toml`, and leaves every
+//! Changes one dependency in the text of a `saanru.toml` or a `Cargo.toml`, and leaves every
 //! other byte as it is: comments, order and spacing belong to whoever wrote them.
 
-use crate::manifest::{Dependency, Origin};
+use crate::manifest::{Dependency, Origin, MANIFEST_FILE};
 use crate::toml::{self, quote, Document, Entry, Table};
 
 /// Where a dependency stands: in which file, and in which section of it.
@@ -10,7 +10,7 @@ pub struct Section<'a> {
     pub path: &'a [&'a str],
 }
 
-const KRAIT: Section = Section { file: "krait.toml", path: &["dependencies"] };
+const SAANRU: Section = Section { file: MANIFEST_FILE, path: &["dependencies"] };
 
 /// How a manifest says where `dep` is from.
 pub fn value(dep: &Dependency) -> String {
@@ -137,12 +137,12 @@ impl Section<'_> {
 
 /// `text` with `name = value` in `[dependencies]`, in the place of what `name` was before.
 pub fn set(text: &str, name: &str, value: &str) -> Result<String, String> {
-    KRAIT.set(text, name, value)
+    SAANRU.set(text, name, value)
 }
 
 /// `text` without the dependency `name`, which it has.
 pub fn remove(text: &str, name: &str) -> Result<String, String> {
-    KRAIT.remove(text, name)
+    SAANRU.remove(text, name)
 }
 
 #[cfg(test)]

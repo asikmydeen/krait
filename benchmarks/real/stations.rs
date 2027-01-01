@@ -1,4 +1,4 @@
-//! The program of stations.kr in safe Rust: the same steps, table and threads.
+//! The program of stations.snru in safe Rust: the same steps, table and threads.
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 

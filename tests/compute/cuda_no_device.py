@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 compiler = Path(sys.argv[1]).resolve()
-source = Path(__file__).resolve().parents[2] / 'examples/compute/pixels.kr'
+source = Path(__file__).resolve().parents[2] / 'examples/compute/pixels.snru'
 with tempfile.TemporaryDirectory() as tmp:
     for op in ('map', 'sum', 'scan', 'zip'):
         name = 'blend,invert_byte' if op == 'zip' else 'green,invert_byte'
@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
         run = subprocess.run([exe], input=bytes(8), capture_output=True)
         assert run.returncode == 2 and not run.stdout and b'CUDA:' in run.stderr, run
         dll = ct.CDLL(str(lib))
-        compute = dll.kr_compute_zip if op == 'zip' else dll.kr_compute
+        compute = dll.saanru_compute_zip if op == 'zip' else dll.saanru_compute_run
         compute.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_void_p, ct.c_size_t,
                             ct.c_char_p, ct.c_size_t]
         data = (ct.c_uint32 * 2)(1, 2)

@@ -1,17 +1,17 @@
 # Offline locks and adapter manifests
 
 Run from the same working directory you use for the build. With no entry
-argument, Krait searches upward for `krait.toml` and uses its package entry.
-You can also supply a package directory or a single `.kr` file.
+argument, Saanru searches upward for `saanru.toml` and uses its package entry.
+You can also supply a package directory or a single `.snru` file.
 
 ```sh
-krait lock
-krait lock --verify --json
-krait lock examples/demo.kr --out demo.lock
-krait lock examples/demo.kr --out demo.lock --verify
+saanru lock
+saanru lock --verify --json
+saanru lock examples/demo.snru --out demo.lock
+saanru lock examples/demo.snru --out demo.lock --verify
 ```
 
-The default destination is `krait.lock` beside the package manifest or, for
+The default destination is `saanru.lock` beside the package manifest or, for
 a standalone file, beside the entry. Generation replaces an existing v1
 lock by renaming a temporary file. Review changes before committing the lock.
 Keep the inputs stable during generation and verification.
@@ -26,8 +26,8 @@ link option can appear multiple times.
 set -- --target aarch64-apple-darwin --link demo \
   --native vendor/libdemo.a --adapter c=include/demo.h \
   --adapter python=bindings/demo.py --tool generator=tools/generate.py
-krait lock "$@"
-krait lock "$@" --verify --json
+saanru lock "$@"
+saanru lock "$@" --verify --json
 ```
 
 Adapter labels are caller-defined, so C++, Rust and Node projects can also
@@ -37,35 +37,35 @@ host architecture, OS and environment. Locking does not test target support.
 
 ## What verification covers
 
-The lock is UTF-8 JSON with schema `krait.lock.v1`.
+The lock is UTF-8 JSON with schema `saanru.lock.v1`.
 
 - `package` records the name, version and SHA-256 of the whole root manifest,
   or null for standalone sources. `entry` and `sources` identify the entry
   and the loader's complete module list in resolution order. Files have
   SHA-256 digests over their original bytes. Canonical paths are relative
   to the package or standalone entry directory and may contain `..`.
-  Embedded standard modules retain their virtual `<krait>/std/` paths.
+  Embedded standard modules retain their virtual `<saanru>/std/` paths.
   The compiler's normal module search includes the working directory,
-  local path dependencies and `KRAIT_PATH`. Unused dependency trees are omitted.
+  local path dependencies and `SAANRU_PATH`. Unused dependency trees are omitted.
 - `links` preserves manifest libraries followed by CLI libraries, including
   duplicates. `frameworks` and `link_flags` are those of `[link]`, for the system
   that the target names. The files of `sources` appear in `artifacts` under
   `kind: source` with the name of their package. Use `--native` for the headers that they
-  include, and to pin actual library bytes. Krait does not
+  include, and to pin actual library bytes. Saanru does not
   resolve linker search paths, SDKs or shared library dependencies.
-- `externs` records imported C symbols and Krait signatures.
+- `externs` records imported C symbols and Saanru signatures.
   `adapter_candidates` lists non-generic root functions excluding main and
   tests. These source signatures precede type checking and ABI filtering.
   Use the generated header for the actual exported ABI. `artifacts` records
   explicit adapter, tool and native file hashes sorted by kind, name and file.
-- Project files managed by `krait install` also appear in `artifacts` under
+- Project files managed by `saanru install` also appear in `artifacts` under
   `kind: package`. These cover npm's manifest and lock, Python's requirements,
   and the Cargo manifest, lock and adapter entry files. Use `--native` for
   additional Rust sources, wheels, local dependencies or compiled libraries
   whose bytes you need to pin. Restoring a Python requirements file can resolve
   different transitive versions unless you pin them as well.
 - `version`, `compiler`, `host`, `target`, `cc` and `cc_flags` identify the
-  build inputs. Krait hashes its own executable and the local `CC` driver
+  build inputs. Saanru hashes its own executable and the local `CC` driver
   (default `cc` on PATH). A rebuilt compiler can require regeneration even
   at the same version. A driver shim only pins the shim. Pin additional tools
   explicitly when needed.
@@ -83,4 +83,4 @@ mismatches exit 1. With `--json`, stdout contains one object with `ok`,
 `ok: false` and `error` on failure.
 
 Run the offline regression suite with
-`python3 tests/locks/check.py target/debug/krait`.
+`python3 tests/locks/check.py target/debug/saanru`.

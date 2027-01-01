@@ -1,4 +1,4 @@
-//! Abstract syntax tree for Krait.
+//! Abstract syntax tree for Saanru.
 
 /// True when a type-application name refers to `Vec` (module-qualified or not).
 pub fn is_vec_name(name: &str) -> bool {
@@ -1025,7 +1025,7 @@ pub struct StructDecl {
 /// What C calls to keep an `extern type` and to give it up.
 #[derive(Clone, Debug)]
 pub struct Opaque {
-    /// `clone: f`: the value counts its owners itself, and `f` adds one. Without it Krait
+    /// `clone: f`: the value counts its owners itself, and `f` adds one. Without it Saanru
     /// counts them.
     pub clone: Option<String>,
     /// `drop: f`: frees the value, or takes one owner away.
@@ -1063,7 +1063,7 @@ pub enum Item {
     },
     /// `trait Name { fn m(&self) -> T; ... }`
     Trait(TraitDecl),
-    /// `mod name;` - loads `name.kr` next to the current file.
+    /// `mod name;` - loads `name.snru` next to the current file.
     Mod { name: String, span: Span },
     /// `use a::b::c;` - imports the last segment, or `use a::b::c as d;`. Of `use a::{b, c};`
     /// there is one for each name, and `group` is where the `{` is.
@@ -1082,7 +1082,7 @@ pub struct Program {
     /// Whether it has a `ui { }` in it.
     pub ui: bool,
     pub guests: Vec<Guest>,
-    /// Package graph index for each loaded source id, including modules resolved via KRAIT_PATH.
+    /// Package graph index for each loaded source id, including modules resolved via SAANRU_PATH.
     pub file_packages: std::collections::BTreeMap<u32, usize>,
 }
 

@@ -3,7 +3,7 @@
 `String` owns text. `str` is a view of one: a literal, or a parameter. A `String` can be
 passed as a `str`; the other way is `str_from(s)`.
 
-```krait
+```saanru
 mod std;
 use std::vec::Vec;
 

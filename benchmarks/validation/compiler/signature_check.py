@@ -23,8 +23,8 @@ def replace(path, old, new):
 
 def check(compiler, directory, cache):
     start = perf_counter_ns()
-    run = subprocess.run([compiler, "check", "--json", "main.kr"], cwd=directory,
-                         env={**os.environ, "KRAIT_CACHE": str(cache), "KRAIT_OFFLINE": "1"}, capture_output=True, timeout=120)
+    run = subprocess.run([compiler, "check", "--json", "main.snru"], cwd=directory,
+                         env={**os.environ, "SAANRU_CACHE": str(cache), "SAANRU_OFFLINE": "1"}, capture_output=True, timeout=120)
     return (perf_counter_ns() - start) / 1e6, (run.returncode, run.stdout, run.stderr)
 
 
@@ -45,36 +45,36 @@ def verify(result, errors, expected_summary):
 def commonmark(directory):
     directory.mkdir()
     source = Path(__file__).resolve().parents[3] / "examples" / "commonmark"
-    for module in source.glob("*.kr"):
+    for module in source.glob("*.snru"):
         shutil.copyfile(module, directory / module.name)
-    called = directory / "text.kr"
+    called = directory / "text.snru"
     good = "fn ascii_punct(c: i64) -> bool {"
     bad = "fn ascii_punct(flag: bool) -> bool {\n    let c = if flag { 33 } else { 65 };"
-    callers = [(file, "E_TYPE_MISMATCH") for file in ("inlines.kr", "syntax.kr", "syntax.kr",
-                                                        "syntax.kr", "text.kr", "text.kr")]
+    callers = [(file, "E_TYPE_MISMATCH") for file in ("inlines.snru", "syntax.snru", "syntax.snru",
+                                                        "syntax.snru", "text.snru", "text.snru")]
     return [("fresh", None, []), ("unchanged", None, []),
             ("first_rejection", (called, good, bad), callers), ("repeated_rejection", None, callers),
             ("all_repaired", (called, bad, good), [])]
 
 
 def generated(directory, groups, leaves, mixed):
-    _, called = project(directory, "krait", groups, leaves)
-    consumer = directory / "consumer.kr"
+    _, called = project(directory, "saanru", groups, leaves)
+    consumer = directory / "consumer.snru"
     good = "leaf_0_0(x: i64) -> i64 { x + 1 }"
     bad = "leaf_0_0(x: bool) -> i64 { if x { 1 } else { 0 } }"
-    callers = [("part0.kr", "E_TYPE_MISMATCH")]
+    callers = [("part0.snru", "E_TYPE_MISMATCH")]
     if mixed:
-        entry = directory / "main.kr"
+        entry = directory / "main.snru"
         entry.write_text("mod consumer;\n" + entry.read_text())
         replace(entry, "fn main() {", "fn main() {\n    let value = part0::leaf_0_0(consumer::identity<i64>(2));")
         consumer.write_text("fn identity<T>(x: T) -> T { x }\n"
                             "fn positive(n: i64) -> i64 requires { n > 0 } { n }\n"
                             "fn compute() -> i64 { positive(3) }\n")
-        callers.insert(0, ("main.kr", "E_TYPE_MISMATCH"))
+        callers.insert(0, ("main.snru", "E_TYPE_MISMATCH"))
     steps = [("fresh", None, []), ("unchanged", None, []),
              ("first_rejection", (called, good, bad), callers), ("repeated_rejection", None, callers)]
     if mixed:
-        contract = [("consumer.kr", "E_CONTRACT")]
+        contract = [("consumer.snru", "E_CONTRACT")]
         steps += [("new_contract_error", (consumer, "positive(3)", "positive(0)"), callers + contract),
                   ("signature_repaired", (called, bad, good), contract),
                   ("all_repaired", (consumer, "positive(0)", "positive(3)"), [])]
@@ -132,7 +132,7 @@ def main():
     if platform.system() == "Darwin":
         cpu = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
     print(json.dumps({"system": platform.platform(), "cpu": cpu, "logical_cpus": os.cpu_count(),
-                      "compiler_threads": os.environ.get("KRAIT_THREADS"), "scenario": args.scenario, "pairs": args.pairs,
+                      "compiler_threads": os.environ.get("SAANRU_THREADS"), "scenario": args.scenario, "pairs": args.pairs,
                       **({} if real else {"groups": args.groups, "leaves_per_group": args.leaves, "functions": functions}),
                       "checked_summary": expected,
                       "compiler_sha256": {name: hashlib.sha256(p.read_bytes()).hexdigest() for name, p in compilers.items()},

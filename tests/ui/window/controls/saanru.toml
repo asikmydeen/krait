@@ -1,0 +1,6 @@
+[package]
+name = "controls"
+entry = "main.snru"
+
+[ui]
+styles = ["app.css"]

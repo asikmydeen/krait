@@ -17,5 +17,5 @@ ask 4
 other
 0
 got abc
-bounds in `picks`: index 2 out of bounds for Vec of length 2 (tests/pass/match_tasks.kr:41)
-bounds in `picks`: index 2 out of bounds for Vec of length 2 (tests/pass/match_tasks.kr:40)
+bounds in `picks`: index 2 out of bounds for Vec of length 2 (tests/pass/match_tasks.snru:41)
+bounds in `picks`: index 2 out of bounds for Vec of length 2 (tests/pass/match_tasks.snru:40)

@@ -1,4 +1,4 @@
-//! The program of gunzip.kr in safe Rust: the same steps and tables.
+//! The program of gunzip.snru in safe Rust: the same steps and tables.
 use std::io::{Read, Write};
 
 const WINDOW: usize = 32768;

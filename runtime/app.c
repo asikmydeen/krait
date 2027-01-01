@@ -1,4 +1,4 @@
-/* Where the files of a bundle are: beside the program, as `krait bundle` puts them. On macOS that is
+/* Where the files of a bundle are: beside the program, as `saanru bundle` puts them. On macOS that is
    `Name.app/Contents/Resources/`, and on Linux `share/ID/` next to `bin/`. Nothing for a program that is not
    in a bundle, and for a page. */
 #ifndef __wasi__
@@ -10,7 +10,7 @@
 
 #ifndef __wasi__
 /* `Name.app/Contents` on macOS, and on Linux the folder with `bin/` and `share/`. */
-static bool krait_app_around(char own[PATH_MAX]) {
+static bool saanru_app_around(char own[PATH_MAX]) {
 #ifdef __APPLE__
     char given[PATH_MAX];
     uint32_t room = sizeof given;
@@ -32,31 +32,31 @@ static bool krait_app_around(char own[PATH_MAX]) {
 }
 #endif
 
-static krait_string krait_app_folder(krait_str id) {
+static saanru_string saanru_app_folder(saanru_str id) {
     (void)id;
 #ifndef __wasi__
     char own[PATH_MAX], found[PATH_MAX + 300];
-    if (!krait_app_around(own)) return krait_string_new();
+    if (!saanru_app_around(own)) return saanru_string_new();
 #ifdef __APPLE__
     int n = snprintf(found, sizeof found, "%s/Resources/", own);
 #else
     struct stat s;
-    if (!id.len || id.len > 255) return krait_string_new();
+    if (!id.len || id.len > 255) return saanru_string_new();
     int n = snprintf(found, sizeof found, "%s/share/%.*s/", own, (int)id.len, id.ptr);
-    if (stat(found, &s) || !S_ISDIR(s.st_mode)) return krait_string_new();
+    if (stat(found, &s) || !S_ISDIR(s.st_mode)) return saanru_string_new();
 #endif
-    return krait_string_from(found, n);
+    return saanru_string_from(found, n);
 #else
-    return krait_string_new();
+    return saanru_string_new();
 #endif
 }
 
-/* Whether `krait bundle` has put it here. On Linux the desktop has a file about it then. */
-static bool krait_app_is_bundled(krait_str id) {
+/* Whether `saanru bundle` has put it here. On Linux the desktop has a file about it then. */
+static bool saanru_app_is_bundled(saanru_str id) {
     (void)id;
 #ifndef __wasi__
     char own[PATH_MAX];
-    if (!krait_app_around(own)) return false;
+    if (!saanru_app_around(own)) return false;
 #ifdef __APPLE__
     return true;
 #else
@@ -71,33 +71,33 @@ static bool krait_app_is_bundled(krait_str id) {
 #endif
 }
 
-static bool krait_app_is_told(void) { return true; }
+static bool saanru_app_is_told(void) { return true; }
 
 /* The path from the root on of what is there, or nothing. Links in it stay. */
-static krait_string krait_app_place(krait_str path) {
+static saanru_string saanru_app_place(saanru_str path) {
 #ifndef __wasi__
     char around[PATH_MAX] = "";
     struct stat s;
-    if (!path.len || memchr(path.ptr, 0, (size_t)path.len)) return krait_string_new();
-    char* p = krait_cstr(path);
+    if (!path.len || memchr(path.ptr, 0, (size_t)path.len)) return saanru_string_new();
+    char* p = saanru_cstr(path);
     bool is_there = stat(p, &s) == 0 && (*p == '/' || getcwd(around, sizeof around));
-    krait_string all = krait_string_new();
+    saanru_string all = saanru_string_new();
     if (is_there) {
         size_t n = *p == '/' ? 0 : strlen(around);
         const char* rest = n && !strncmp(p, "./", 2) ? p + 2 : p;
         size_t m = strlen(rest);
         char* whole = (char*)malloc(n + m + 2);
-        if (!whole) krait_no_memory();
+        if (!whole) saanru_no_memory();
         memcpy(whole, around, n);
         if (n) whole[n++] = '/';
         memcpy(whole + n, rest, m);
-        all = krait_string_from(whole, (int64_t)(n + m));
+        all = saanru_string_from(whole, (int64_t)(n + m));
         free(whole);
     }
-    krait_free(p);
+    saanru_free(p);
     return all;
 #else
     (void)path;
-    return krait_string_new();
+    return saanru_string_new();
 #endif
 }

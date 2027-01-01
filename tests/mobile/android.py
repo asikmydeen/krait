@@ -13,8 +13,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-ID = 'org.kraitlang.test.notebook'
-HOST = 'org.kraitlang.webhost.KraitActivity'
+ID = 'org.saanrulang.test.notebook'
+HOST = 'org.saanrulang.webhost.SaanruActivity'
 
 
 def call(argv, **kw):
@@ -44,7 +44,7 @@ def device_check(serial, apk, app_id=ID):
             start=time.monotonic()
             xml=''
             while time.monotonic()-start<limit:
-                path='/data/local/tmp/krait-notebook.xml'
+                path='/data/local/tmp/saanru-notebook.xml'
                 adb('shell','rm','-f',path)
                 # On API 37 the helper can exit 137 after reporting a successful dump.
                 # Accept only a fresh, complete hierarchy from this invocation.
@@ -70,7 +70,7 @@ def device_check(serial, apk, app_id=ID):
         find('Orchid',role='android.widget.TextView')
         print('Android WebView accepted input and rendered the new note in its accessibility tree.')
     finally:
-        adb('shell','rm','-f','/data/local/tmp/krait-notebook.xml')
+        adb('shell','rm','-f','/data/local/tmp/saanru-notebook.xml')
         adb('uninstall',app_id)
 
 
@@ -112,10 +112,10 @@ def main():
         root=Path(tmp)
         app=root/'starter'
         shutil.copytree(ROOT/'examples/ui/starter',app)
-        manifest=app/'krait.toml'
+        manifest=app/'saanru.toml'
         manifest.write_text(re.sub(r'(?m)^id = "[^"]+"',f'id = "{ID}"',manifest.read_text()))
         key=root/'keys/debug.keystore'
-        env=dict(os.environ, KRAIT_ANDROID_DEBUG_KEYSTORE=str(key))
+        env=dict(os.environ, SAANRU_ANDROID_DEBUG_KEYSTORE=str(key))
         out=root/'dist'
         command=[k,'bundle',app,'--target','android','-o',out]
         certificates=[]

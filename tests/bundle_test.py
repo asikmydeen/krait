@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""`krait bundle`: what users install starts from another folder with an empty environment, has its
-files and libraries with it, and says to the system what `[app]` says. bundle_test.py [KRAIT] [--window]
+"""`saanru bundle`: what users install starts from another folder with an empty environment, has its
+files and libraries with it, and says to the system what `[app]` says. bundle_test.py [SAANRU] [--window]
 With --window also the example `notes`, which opens a window."""
 import json
 import os
@@ -15,7 +15,7 @@ import zlib
 from pathlib import Path
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
-KRAIT = os.path.abspath(args[0] if args else "target/release/krait")
+SAANRU = os.path.abspath(args[0] if args else "target/release/saanru")
 ROOT = Path(__file__).resolve().parent.parent
 MAC = sys.platform == "darwin"
 failures = []
@@ -81,11 +81,11 @@ def project(at):
     (at / "icon.png").write_bytes(png(1024, 1024))
     (at / "more.plist").write_bytes(plistlib.dumps({"NSMicrophoneUsageDescription": "To hear", "CFBundleName": "Short"}))
     if not MAC:
-        (at / "krait.toml").write_text(MANIFEST % "")
-        (at / "src/main.kr").write_text(PROGRAM % ("", "42"))
+        (at / "saanru.toml").write_text(MANIFEST % "")
+        (at / "src/main.snru").write_text(PROGRAM % ("", "42"))
         return []
-    (at / "krait.toml").write_text(MANIFEST % '\n[link]\nlibs = "deep"\n')
-    (at / "src/main.kr").write_text(PROGRAM % ("extern fn deep_number() -> i32;", "deep_number()"))
+    (at / "saanru.toml").write_text(MANIFEST % '\n[link]\nlibs = "deep"\n')
+    (at / "src/main.snru").write_text(PROGRAM % ("extern fn deep_number() -> i32;", "deep_number()"))
     lib = at / "lib"
     lib.mkdir()
     (lib / "inner.c").write_text("int inner(void) { return 41; }\n")
@@ -98,37 +98,37 @@ def project(at):
 
 def wrong(at, flags):
     """What cannot become a bundle says why, and an older one stays."""
-    def refused(what, message, *more, path="krait.toml", text=None, start="error: "):
+    def refused(what, message, *more, path="saanru.toml", text=None, start="error: "):
         old = (at / path).read_bytes()
         (at / path).write_bytes(text if isinstance(text, bytes) else (text or old.decode()).encode())
-        status, out, err = run(KRAIT, "bundle", *flags, *more, cwd=at)
+        status, out, err = run(SAANRU, "bundle", *flags, *more, cwd=at)
         (at / path).write_bytes(old)
         expect(what, (1, True), (status, err.startswith(start + message)))
         if not err.startswith(start + message):
             failures.append(f"    it says {err!r}")
-    manifest = (at / "krait.toml").read_text()
-    refused("no [app]", "krait.toml says nothing about the program; add `[app]`", text=manifest.split("[app]")[0])
-    refused("a wrong key", "krait.toml:", text=manifest.replace("category =", "categorie ="))
+    manifest = (at / "saanru.toml").read_text()
+    refused("no [app]", "saanru.toml says nothing about the program; add `[app]`", text=manifest.split("[app]")[0])
+    refused("a wrong key", "saanru.toml:", text=manifest.replace("category =", "categorie ="))
     refused("a resource that is not there", "`resources` in `[app]` names `assets/cover`", text=manifest.replace("assets/covers", "assets/cover"))
     refused("a small icon", f"the icon {at.resolve() / 'icon.png'} has 256 x 256 pixels", path="icon.png", text=png(256, 256))
     refused("an icon that is no picture", f"the icon {at.resolve() / 'icon.png'} is no PNG", path="icon.png", text=b"no")
-    refused("a program that does not compile", "[E_", path="src/main.kr", text="fn main() { println(x); }\n", start="error")
+    refused("a program that does not compile", "[E_", path="src/main.snru", text="fn main() { println(x); }\n", start="error")
     if MAC:
         refused("notarizing without a signature", "Apple only takes what is signed", "--notarize", "me")
         refused("a signature that nobody has", "`codesign` failed", "--sign", "Nobody has this one")
     else:
         refused("a flag of macOS", "`--sign` is for macOS; leave it out", "--sign", "me")
         refused("a flag of macOS", "`--universal` is for macOS; leave it out", "--universal")
-    status, out, err = run(KRAIT, "bundle", "--json", "-o", "other", *flags, cwd=at)
+    status, out, err = run(SAANRU, "bundle", "--json", "-o", "other", *flags, cwd=at)
     made = json.loads(out)["made"] if status == 0 else err
     expect("the paths as JSON", True, isinstance(made, list) and made[0].startswith("other/"))
-    (at / "src/bad.kr").write_text("fn main() { println(x); }\n")
-    status, out, err = run(KRAIT, "bundle", "src/bad.kr", "--json", "-o", "other", *flags, cwd=at)
+    (at / "src/bad.snru").write_text("fn main() { println(x); }\n")
+    status, out, err = run(SAANRU, "bundle", "src/bad.snru", "--json", "-o", "other", *flags, cwd=at)
     expect("errors as JSON", (1, "E_UNKNOWN_NAME"), (status, json.loads(out.splitlines()[0]).get("code") if out else err))
 
 
 def mac(at, flags):
-    expect("bundle", (0, "made dist/Mein Spieler & Co.app\n", ""), run(KRAIT, "bundle", "--universal", *flags, cwd=at))
+    expect("bundle", (0, "made dist/Mein Spieler & Co.app\n", ""), run(SAANRU, "bundle", "--universal", *flags, cwd=at))
     wrong(at, flags)
     app = at / "dist/Mein Spieler & Co.app"
     moved = at.parent / "elsewhere"
@@ -163,7 +163,7 @@ def mac(at, flags):
 def linux(at, flags):
     arch = os.uname().machine
     name = f"player-1.2.0-beta-linux-{arch}"
-    expect("bundle", (0, f"made dist/{name}\nmade dist/{name}.tar.gz\n", ""), run(KRAIT, "bundle", cwd=at))
+    expect("bundle", (0, f"made dist/{name}\nmade dist/{name}.tar.gz\n", ""), run(SAANRU, "bundle", cwd=at))
     wrong(at, flags)
     moved = at.parent / "else where"
     moved.mkdir()
@@ -199,12 +199,12 @@ def linux(at, flags):
 
 
 def window(at):
-    shutil.copytree(ROOT / "examples/ui/notes", at, ignore=shutil.ignore_patterns("dist", ".krait"))
-    status, out, err = run(KRAIT, "bundle", cwd=at)
+    shutil.copytree(ROOT / "examples/ui/notes", at, ignore=shutil.ignore_patterns("dist", ".saanru"))
+    status, out, err = run(SAANRU, "bundle", cwd=at)
     expect("the example with a window", (0, ""), (status, err))
-    program = at / "dist/Notes of Krait.app/Contents/MacOS/notes" if MAC else at / out.split()[1] / "bin/notes"
+    program = at / "dist/Notes of Saanru.app/Contents/MacOS/notes" if MAC else at / out.split()[1] / "bin/notes"
     keep = {k: os.environ[k] for k in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR") if k in os.environ}
-    status, out, err = run(program, env={**keep, "KRAIT_UI_PLAY": "quit"}, cwd="/")
+    status, out, err = run(program, env={**keep, "SAANRU_UI_PLAY": "quit"}, cwd="/")
     expect("the window opens and closes", (0, ""), (status, err))
 
 

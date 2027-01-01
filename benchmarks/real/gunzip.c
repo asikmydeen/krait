@@ -1,4 +1,4 @@
-/* The program of gunzip.kr in C: the same steps and tables, and the checks that a
+/* The program of gunzip.snru in C: the same steps and tables, and the checks that a
  * careful C programmer writes. */
 #include <fcntl.h>
 #include <stdbool.h>

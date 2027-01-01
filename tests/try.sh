@@ -1,14 +1,14 @@
 #!/bin/sh
-# Tries a `krait` binary the way a user has it: alone, outside of the repository. The
+# Tries a `saanru` binary the way a user has it: alone, outside of the repository. The
 # release workflow does this with every binary before it publishes any.
 #
-# usage: sh tests/try.sh path/to/krait
+# usage: sh tests/try.sh path/to/saanru
 set -eu
-krait=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+saanru=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 cd "$dir"
-unset KRAIT_PATH 2>/dev/null || true
+unset SAANRU_PATH 2>/dev/null || true
 
 same() { # what, wanted, got
     if [ "$2" != "$3" ]; then
@@ -18,16 +18,25 @@ same() { # what, wanted, got
     echo "ok: $1"
 }
 
-"$krait" version
-"$krait" new hello
+"$saanru" version
+"$saanru" new hello
 cd hello
-same "a new package" "hello from hello" "$("$krait" run)"
+if [ ! -f saanru.toml ] || [ ! -f src/main.snru ]; then
+    echo "FAIL: saanru new should create saanru.toml and src/main.snru" >&2
+    exit 1
+fi
+same "a new package" "hello from hello" "$("$saanru" run)"
 
-cat > src/shop.kr <<'EOF'
+mkdir src/model
+cat > src/model/mod.snru <<'EOF'
+struct Item { name: String, cents: i64 }
+EOF
+
+cat > src/shop.snru <<'EOF'
+mod model;
+use model::Item;
 use std::vec::Vec;
 use std::result::Result;
-
-struct Item { name: String, cents: i64 }
 
 fn parse(text: str) -> Result<Item, String> {
     let at = text.find("=");
@@ -50,7 +59,7 @@ fn test_parse() {
     }
 }
 EOF
-cat > src/main.kr <<'EOF'
+cat > src/main.snru <<'EOF'
 mod std;
 mod shop;
 use std::vec::Vec;
@@ -69,23 +78,23 @@ fn main() -> Result<(), String> {
     Result::Ok(())
 }
 EOF
-same "krait check" 0 "$("$krait" check >&2; echo $?)"
-same "krait run" "CAKE, TEA 775" "$("$krait" run -- tea=450 cake=325)"
-same "krait run --interp" "CAKE, TEA 775" "$("$krait" run --interp -- tea=450 cake=325)"
-same "an error of the program" "error: \`tea\` has no price" "$("$krait" run -- tea 2>&1 | grep '^error')"
-same "krait test" "1 test(s), 0 failed" "$("$krait" test | tail -n 1)"
-same "krait fmt" "$(cat src/shop.kr)" "$("$krait" fmt src/shop.kr)"
-same "krait guide" "# Krait in one page" "$("$krait" guide | head -n 1)"
+same "saanru check" 0 "$("$saanru" check >&2; echo $?)"
+same "saanru run" "CAKE, TEA 775" "$("$saanru" run -- tea=450 cake=325)"
+same "saanru run --interp" "CAKE, TEA 775" "$("$saanru" run --interp -- tea=450 cake=325)"
+same "an error of the program" "error: \`tea\` has no price" "$("$saanru" run -- tea 2>&1 | grep '^error')"
+same "saanru test" "1 test(s), 0 failed" "$("$saanru" test | tail -n 1)"
+same "saanru fmt" "$(cat src/shop.snru)" "$("$saanru" fmt src/shop.snru)"
+same "saanru guide" "# Saanru in one page" "$("$saanru" guide | head -n 1)"
 
 case "$(uname -s)" in
     MINGW* | MSYS* | CYGWIN*) echo "no native programs on Windows" ;;
     *)
-        "$krait" build
-        same "krait build" "CAKE, TEA 775" "$(./hello tea=450 cake=325)"
+        "$saanru" build
+        same "saanru build" "CAKE, TEA 775" "$(./hello tea=450 cake=325)"
         ;;
 esac
 
-cat > src/turns.kr <<'EOF'
+cat > src/turns.snru <<'EOF'
 mod std;
 use std::result::Maybe;
 use std::task::Channel;
@@ -98,30 +107,30 @@ fn main() {
     println(first.await + second.await);
 }
 EOF
-same "tasks" "42" "$("$krait" run src/turns.kr)"
-same "tasks in the interpreter" "42" "$("$krait" run --interp src/turns.kr)"
+same "tasks" "42" "$("$saanru" run src/turns.snru)"
+same "tasks in the interpreter" "42" "$("$saanru" run --interp src/turns.snru)"
 
 # A registry can be a folder, which needs no network.
 mkdir ../registry
-"$krait" new ../greet
+"$saanru" new ../greet
 cd ../greet
-rm src/main.kr
-echo 'fn hi(name: str) -> String { format("hi {}", [str_from(name)]) }' > src/lib.kr
-cat > krait.toml <<'EOF'
+rm src/main.snru
+echo 'fn hi(name: str) -> String { format("hi {}", [str_from(name)]) }' > src/lib.snru
+cat > saanru.toml <<'EOF'
 [package]
 name = "greet"
 version = "1.2.0"
 description = "Says hi"
 license = "MIT"
 EOF
-same "krait publish" 0 "$("$krait" publish --registry ../registry >&2; echo $?)"
+same "saanru publish" 0 "$("$saanru" publish --registry ../registry >&2; echo $?)"
 cd ../hello
-printf '\n[registry]\nurl = "../registry"\n' >> krait.toml
-same "krait search" "greet  1.2.0  Says hi" "$("$krait" search)"
-same "krait install" "installed greet 1.2.0" "$("$krait" install greet)"
-cat > src/main.kr <<'EOF'
+printf '\n[registry]\nurl = "../registry"\n' >> saanru.toml
+same "saanru search" "greet  1.2.0  Says hi" "$("$saanru" search)"
+same "saanru install" "installed greet 1.2.0" "$("$saanru" install greet)"
+cat > src/main.snru <<'EOF'
 mod greet;
 
 fn main() { println(greet::hi("Ann")); }
 EOF
-same "a program with a package" "hi Ann" "$("$krait" run)"
+same "a program with a package" "hi Ann" "$("$saanru" run)"

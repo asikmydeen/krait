@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn families_and_stacks_have_numbers() {
-        let dir = std::env::temp_dir().join(format!("krait-fonts-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("saanru-fonts-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.ttf"), font(&[b"cmap", b"head", b"hhea", b"hmtx", b"maxp"])).unwrap();
         let mut sheet = super::super::css::Sheet::default();

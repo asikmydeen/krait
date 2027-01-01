@@ -10,7 +10,7 @@ $editType = [System.Windows.Automation.PropertyCondition]::new($automation::Cont
 $editCondition = [System.Windows.Automation.AndCondition]::new($editorName, $editType)
 $listCondition = [System.Windows.Automation.PropertyCondition]::new($automation::NameProperty, "Notes")
 $noteCondition = [System.Windows.Automation.PropertyCondition]::new($automation::NameProperty, "Blue jay")
-$process = Start-Process -PassThru -FilePath (Join-Path $AppFolder "KraitApp.exe")
+$process = Start-Process -PassThru -FilePath (Join-Path $AppFolder "SaanruApp.exe")
 try {
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     $editor = $null

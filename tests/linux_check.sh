@@ -4,8 +4,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
-BIN="$ROOT/target/release/krait"
-IMAGE=krait-linux-gcc
+BIN="$ROOT/target/release/saanru"
+IMAGE=saanru-linux-gcc
 
 if ! command -v docker >/dev/null 2>&1; then
     echo "skip: docker not available"
@@ -22,27 +22,27 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 total=0
 fail=0
-printf 'fn main() {\n    println(42);\n}\n' > "$WORK/empty.kr"
+printf 'fn main() {\n    println(42);\n}\n' > "$WORK/empty.snru"
 
-for f in tests/pass/*.kr; do
+for f in tests/pass/*.snru; do
     [ -e "$f" ] || continue
-    name=$(basename "$f" .kr)
+    name=$(basename "$f" .snru)
     total=$((total + 1))
     "$BIN" build "$f" --emit-c "$WORK/$name.c" -o "$WORK/$name.host" >/dev/null 2>&1
     "$BIN" run --interp "$f" > "$WORK/$name.expected" 2>/dev/null
 done
 # Native-only tests are compared against their recorded output.
-for f in tests/native/*.kr; do
+for f in tests/native/*.snru; do
     [ -e "$f" ] || continue
     if grep -q '^// host-only' "$f"; then
         continue
     fi
-    name=$(basename "$f" .kr)
+    name=$(basename "$f" .snru)
     # Those with other languages need more than a C compiler; CI runs them on Linux.
     case "$name" in *python*|*javascript*|rust*) continue ;; esac
     total=$((total + 1))
     "$BIN" build "$f" --emit-c "$WORK/$name.c" -o "$WORK/$name.host" >/dev/null 2>&1
-    cp "${f%.kr}.out" "$WORK/$name.expected"
+    cp "${f%.snru}.out" "$WORK/$name.expected"
 done
 
 # Compile and run everything inside one Linux container. The repo is mounted

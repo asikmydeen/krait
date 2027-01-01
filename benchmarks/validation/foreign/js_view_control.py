@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare a fresh mutable Float64Array loan per length call with reusing one Js view.
 
-Requires Python 3, Node.js 22.3+ and a Krait compiler capable of native Node
+Requires Python 3, Node.js 22.3+ and a Saanru compiler capable of native Node
 interop. Each timing and each GC trace gets a separate Node process. Output is
 JSON. Raw per-process logs and generated fixtures can be kept with --artifacts.
 """
@@ -101,15 +101,15 @@ def analyze(output, expected_sum, trace):
 
 
 def run(args, work):
-    krait = executable(args.krait)
+    saanru = executable(args.saanru)
     node = executable(args.node)
-    env = dict(os.environ, KRAIT_NODE=node, KRAIT_CACHE=str(work / "cache"))
-    # The Krait CLI uses POSIX execvp to launch Node. A shim lets Node consume
+    env = dict(os.environ, SAANRU_NODE=node, SAANRU_CACHE=str(work / "cache"))
+    # The Saanru CLI uses POSIX execvp to launch Node. A shim lets Node consume
     # --trace-gc since Node rejects that V8 flag inside NODE_OPTIONS.
     shim = work / "node-traced"
     shim.write_text("#!/bin/sh\nexec " + shlex.quote(node) + ' --trace-gc "$@"\n')
     shim.chmod(0o700)
-    trace_env = dict(env, KRAIT_NODE=str(shim))
+    trace_env = dict(env, SAANRU_NODE=str(shim))
     smoke = """
     const fs = require('node:fs');
     fs.writeSync(1, 'WORK_BEGIN\\n');
@@ -126,8 +126,8 @@ def run(args, work):
             name = f"{mode}-{size}"
             source = SOURCE.replace("SIZE", str(size)).replace("PREP", prep)
             source = source.replace("CALLS", str(args.calls)).replace("CALL", call)
-            (work / (name + ".kr")).write_text(source)
-            command([krait, "build", name + ".kr", "-o", name], work, env)
+            (work / (name + ".snru")).write_text(source)
+            command([saanru, "build", name + ".snru", "-o", name], work, env)
             rows[name] = {"elements": size, "checksum": args.calls * size,
                           "untraced_ns_per_call": [], "traced_collections": []}
     for trace in (False, True):
@@ -151,8 +151,8 @@ def run(args, work):
                     row["untraced_ns_per_call"].append(round(1000 * micros / args.calls, 1))
     for row in rows.values():
         row["median_untraced_ns_per_call"] = statistics.median(row["untraced_ns_per_call"])
-    (work / "accounting.kr").write_text(ACCOUNTING)
-    command([krait, "build", "accounting.kr", "-o", "accounting"], work, env)
+    (work / "accounting.snru").write_text(ACCOUNTING)
+    command([saanru, "build", "accounting.snru", "-o", "accounting"], work, env)
     deltas = []
     for _ in range(args.runs):
         out, err = command([str(work / "accounting")], work, env)
@@ -162,14 +162,14 @@ def run(args, work):
         deltas.append(list(map(int, fields[:3])))
     return {"node": command([node, "--version"], work, env)[0].strip(),
             "v8": command([node, "-p", "process.versions.v8"], work, env)[0].strip(),
-            "krait": command([krait, "--version"], work, env)[0].strip(),
+            "saanru": command([saanru, "--version"], work, env)[0].strip(),
             "platform": platform.platform(), "calls": args.calls, "runs": args.runs,
             "rows": rows, "external_byte_deltas_3_retained_views_of_1m_f64": deltas}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--krait", default="krait")
+    parser.add_argument("--saanru", default="saanru")
     parser.add_argument("--node", default="node")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--calls", type=int, default=8192)
@@ -178,13 +178,13 @@ def main():
     args = parser.parse_args()
     if args.runs < 1 or not 1 <= args.calls <= (2**63 - 1) // 1_000_000:
         parser.error("runs and calls must be positive and the checksum must fit in i64")
-    with tempfile.TemporaryDirectory(prefix="krait-js-view-") as folder:
+    with tempfile.TemporaryDirectory(prefix="saanru-js-view-") as folder:
         work = Path(folder)
         result = run(args, work)
         if args.artifacts:
             # Compiled binaries and caches are deterministic scratch files for this comparison.
             args.artifacts.mkdir(parents=True, exist_ok=False)
-            for pattern in ("*.kr", "*.log"):
+            for pattern in ("*.snru", "*.log"):
                 for file in work.glob(pattern):
                     shutil.copy(file, args.artifacts)
         print(json.dumps(result, indent=2))

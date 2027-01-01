@@ -3,7 +3,7 @@ mod emit;
 use crate::toml::{self, Value};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::Write, path::Path, process::ExitCode};
 
-const USAGE: &str = "krait schema generate SCHEMA.toml --out models.kr|models.py|models.mjs|models.rs\nkrait schema check OLD.toml NEW.toml";
+const USAGE: &str = "saanru schema generate SCHEMA.toml --out models.snru|models.py|models.mjs|models.rs\nsaanru schema check OLD.toml NEW.toml";
 
 #[derive(Default)]
 struct Schema {
@@ -12,7 +12,7 @@ struct Schema {
 }
 
 fn name(s: &str, ty: bool) -> bool {
-    // Every spelling becomes a source identifier in Krait, Python and Rust. Reserve names the emitters import,
+    // Every spelling becomes a source identifier in Saanru, Python and Rust. Reserve names the emitters import,
     // and `mro`, which a dataclass takes for a default because every class of Python has it.
     const RESERVED: &str = "Self String Result Enum None True False TypeError ValueError Err Ok Some Option
         and as assert async await break class continue def del elif else except False finally for from global if import
@@ -75,11 +75,11 @@ fn read(path: &Path) -> Result<Schema, String> {
 fn generate(schema: &Schema, out: &Path) -> Result<(), String> {
     let ext = out.extension().and_then(|s| s.to_str()).unwrap_or("");
     let code = match ext {
-        "kr" => emit::krait(schema), "py" => emit::python(schema), "mjs" => emit::node(schema), "rs" => emit::rust(schema),
-        _ => return Err("choose a .kr, .py, .mjs or .rs output".into()),
+        crate::loader::SOURCE_EXTENSION => emit::saanru(schema), "py" => emit::python(schema), "mjs" => emit::node(schema), "rs" => emit::rust(schema),
+        _ => return Err("choose a .snru, .py, .mjs or .rs output".into()),
     };
-    if ext == "kr" {
-        let file = out.to_str().ok_or("expected a UTF-8 Krait path")?;
+    if ext == crate::loader::SOURCE_EXTENSION {
+        let file = out.to_str().ok_or("expected a UTF-8 Saanru path")?;
         crate::analyze_inner(file, Some(&code), false).map_err(|errors| errors.into_iter()
             .map(|d| format!("{}:{}: {}", d.file, d.line, d.msg)).collect::<Vec<_>>().join("\n"))?;
     }

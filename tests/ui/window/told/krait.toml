@@ -1,6 +1,0 @@
-[package]
-name = "told"
-version = "0.1.0"
-
-[app]
-id = "com.example.krait-told"

@@ -1,4 +1,4 @@
-//! The C of a large program in parts, which the C compiler takes all at once. `krait run` and `krait test` keep the object of
+//! The C of a large program in parts, which the C compiler takes all at once. `saanru run` and `saanru test` keep the object of
 //! each, so after an edit only those are compiled again in which something changed.
 //!
 //! `codegen_c.rs` writes one file, and that is what a program means. Here its functions are only handed out, and the program must
@@ -23,7 +23,7 @@ pub struct Part {
     pub c: String,
 }
 
-/// What KRAIT_PARTS says, which is for tests: `off`, or `all` for small programs too. With `all` it is an error when the C compiler
+/// What SAANRU_PARTS says, which is for tests: `off`, or `all` for small programs too. With `all` it is an error when the C compiler
 /// refuses a part, and not only a reason to give it the whole file.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Asked {
@@ -33,7 +33,7 @@ pub enum Asked {
 }
 
 pub fn asked() -> Asked {
-    match std::env::var("KRAIT_PARTS").as_deref() {
+    match std::env::var("SAANRU_PARTS").as_deref() {
         Ok("off") => Asked::Off,
         Ok("all") => Asked::All,
         _ => Asked::Large,
@@ -254,7 +254,7 @@ fn past_line(b: &[u8], mut i: usize) -> usize {
 /// Whether a macro could declare something that has to be in one part: nobody would see that where it is used.
 fn hides_variable(t: &[Token]) -> bool {
     let [_, name, body @ ..] = t else { return false };
-    let tls = |s: &str| matches!(s, "KRAIT_PER_THREAD" | "KRAIT_CB_SLOT");
+    let tls = |s: &str| matches!(s, "SAANRU_PER_THREAD" | "SAANRU_CB_SLOT");
     // The code generator puts these qualifiers after a visible `static`. A definition and
     // its extern declaration must keep the same qualifier when they go to different parts.
     if tls(name.text) && matches!(body, [word] if word.text == "_Thread_local") { return false; }
@@ -313,7 +313,7 @@ fn declarators<'a>(t: &[Token<'a>]) -> Vec<Declarator<'a>> {
     let (mut name, mut is_function, mut is_open, mut is_named_type, mut stop) = (None, false, false, false, None);
     while i < t.len() {
         match t[i].text {
-            "__attribute__" | "_Alignas" | "__asm__" | "KRAIT_SYMBOL" => {
+            "__attribute__" | "_Alignas" | "__asm__" | "SAANRU_SYMBOL" => {
                 i = past_brackets(t, i + 1);
                 continue;
             }
@@ -473,7 +473,7 @@ impl<'a> Plan<'a> {
             let skip = if item.kind == Kind::Function { item.body.1 } else { 0 };
             for (i, t) in item.tokens.iter().enumerate().skip(skip) {
                 if !is_word(t.text) { continue; }
-                let called = item.tokens.get(i + 1).is_some_and(|x| x.text == "(") || i > 1 && item.tokens[i - 2].text == "KRAIT_OWNER";
+                let called = item.tokens.get(i + 1).is_some_and(|x| x.text == "(") || i > 1 && item.tokens[i - 2].text == "SAANRU_OWNER";
                 if !called && !matches!(item.kind, Kind::Declared | Kind::Type) { taken.insert(t.text); }
                 if is_measured(&item.tokens, i) { measured.insert(t.text); }
             }
@@ -495,7 +495,7 @@ impl<'a> Plan<'a> {
             let Some(name) = item.names.first().copied().filter(|n| plan.needed.contains(n)) else { continue };
             match item.kind {
                 Kind::Variable => {
-                    let at = if item.in_program || name.starts_with("krait_sites") || name == "krait_files" { 0 } else { 1 };
+                    let at = if item.in_program || name.starts_with("saanru_sites") || name == "saanru_files" { 0 } else { 1 };
                     plan.places.extend(item.names.iter().map(|n| (*n, Place::In(at))));
                 }
                 Kind::Function => {
@@ -582,7 +582,7 @@ impl<'a> Plan<'a> {
     }
 
     fn write(&self, at: usize, has: &HashSet<&str>) -> String {
-        let mut out = String::from("#define KRAIT_ONE __attribute__((visibility(\"hidden\")))\n");
+        let mut out = String::from("#define SAANRU_ONE __attribute__((visibility(\"hidden\")))\n");
         for item in self.items {
             let wanted = item.names.iter().any(|n| has.contains(n));
             match item.kind {
@@ -593,7 +593,7 @@ impl<'a> Plan<'a> {
                 Kind::Variable if wanted => {
                     let here = self.places.get(item.names[0]) == Some(&Place::In(at));
                     if !here { out.push_str("extern "); }
-                    if item.is_static() { out.push_str("KRAIT_ONE "); }
+                    if item.is_static() { out.push_str("SAANRU_ONE "); }
                     if here {
                         without_static(item.text, &item.tokens, 0, item.text.len(), &mut out);
                     } else {
@@ -611,7 +611,7 @@ impl<'a> Plan<'a> {
                         Some(Place::Copied | Place::Beside(_)) => out.push_str(item.text),
                         Some(Place::In(home)) => {
                             let here = *home == at;
-                            if item.is_static() { out.push_str("KRAIT_ONE "); }
+                            if item.is_static() { out.push_str("SAANRU_ONE "); }
                             without_static(item.text, &item.tokens[..item.body.1], 0, item.body.0, &mut out);
                             out.push_str(if here { &item.text[item.body.0..] } else { ";" });
                         }
@@ -647,7 +647,7 @@ impl<'a> Plan<'a> {
                 Some((*depth, t))
             }).find(|(depth, t)| *depth == 0 && matches!(t.text, "," | ";")).map_or(item.text.len(), |(_, t)| t.at);
             if moved(d.name) && item.is_static() {
-                out.push_str("KRAIT_ONE ");
+                out.push_str("SAANRU_ONE ");
                 without_static(words, &item.tokens[..star], 0, words.len(), out);
             } else {
                 out.push_str(words);
@@ -682,8 +682,8 @@ fn without_static(text: &str, tokens: &[Token], from: usize, to: usize, out: &mu
 /// `std` and of packages with them. `None` is for what starts the program.
 fn group(name: &str) -> Option<String> {
     const IN: &str = "_3a__3a_";
-    let Some(rest) = ["krait_f_", "krait_clo_", "krait_env_new_", "krait_env_free_"].iter().find_map(|p| name.strip_prefix(p)) else {
-        if ["main", "krait_main", "krait_start"].contains(&name) || name.starts_with("krait_test") { return None; }
+    let Some(rest) = ["saanru_f_", "saanru_clo_", "saanru_env_new_", "saanru_env_free_"].iter().find_map(|p| name.strip_prefix(p)) else {
+        if ["main", "saanru_main", "saanru_start"].contains(&name) || name.starts_with("saanru_test") { return None; }
         // What is done with a value of a type, whose name comes last.
         return Some(if name.contains("_std_3a__3a_") { "std" } else { "program" }.to_string());
     };
@@ -726,15 +726,15 @@ mod tests {
         let runtime = "static int seen, *last = &seen;\nstatic __thread char buffer[] = \"a;{\";\nstatic const int table[2] = { 1, 2 };\n\
                        static int next(void) { static int n; return ++n; }\nstatic int known(void) { static const int n[] = { 1 }; return n[0] + table[1]; }\n\
                        static void see(void) { seen++; last = &seen; buffer[0] = 'b'; }\n";
-        let a = long("krait_f_a", "see(); x += next() + known();");
-        let b = long("krait_f_b_3a__3a_f", "see(); x += next() + known() + (int)sizeof buffer;");
-        let all = parts(runtime, &format!("{a}{b}int main(void) {{ return krait_f_a(1) + krait_f_b_3a__3a_f(2); }}\n"));
+        let a = long("saanru_f_a", "see(); x += next() + known();");
+        let b = long("saanru_f_b_3a__3a_f", "see(); x += next() + known() + (int)sizeof buffer;");
+        let all = parts(runtime, &format!("{a}{b}int main(void) {{ return saanru_f_a(1) + saanru_f_b_3a__3a_f(2); }}\n"));
         assert_eq!(with(&all, "seen, *last = &seen;"), ["runtime"]);
-        assert_eq!(with(&all, "extern KRAIT_ONE int seen, *last;"), ["program"]);
+        assert_eq!(with(&all, "extern SAANRU_ONE int seen, *last;"), ["program"]);
         assert_eq!(with(&all, "static int n;"), ["runtime"]);
         // Its size is in its value, so who asks for that is where it is.
         assert_eq!(with(&all, "sizeof buffer"), ["runtime"]);
-        assert_eq!(with(&all, "extern KRAIT_ONE __thread char buffer[];"), ["program"]);
+        assert_eq!(with(&all, "extern SAANRU_ONE __thread char buffer[];"), ["program"]);
         // These are short and keep nothing.
         assert_eq!(with(&all, "static void see(void) {"), ["program", "runtime"]);
         assert_eq!(with(&all, "static int known(void) {"), ["program", "runtime"]);
@@ -753,14 +753,14 @@ mod tests {
 
     #[test]
     fn a_function_is_next_to_its_only_caller() {
-        let (inner, shared) = (long("krait_f_inner", ""), long("krait_f_m_3a__3a_shared", ""));
-        let outer = long("krait_f_outer", "x += krait_f_inner(x) + krait_f_m_3a__3a_shared(x);");
-        let all = parts("", &format!("{inner}{shared}{outer}int main(void) {{ return krait_f_outer(1); }}\n"));
-        assert_eq!(with(&all, "static int krait_f_inner(int x) {"), ["program"]);
-        assert_eq!(with(&all, "krait_f_inner"), ["program"]);
+        let (inner, shared) = (long("saanru_f_inner", ""), long("saanru_f_m_3a__3a_shared", ""));
+        let outer = long("saanru_f_outer", "x += saanru_f_inner(x) + saanru_f_m_3a__3a_shared(x);");
+        let all = parts("", &format!("{inner}{shared}{outer}int main(void) {{ return saanru_f_outer(1); }}\n"));
+        assert_eq!(with(&all, "static int saanru_f_inner(int x) {"), ["program"]);
+        assert_eq!(with(&all, "saanru_f_inner"), ["program"]);
         // The only one that calls this is in another module, so an edit there leaves it as it is.
-        assert_eq!(with(&all, "KRAIT_ONE int krait_f_m_3a__3a_shared(int x) {"), ["program_m"]);
-        assert_eq!(with(&all, "KRAIT_ONE int krait_f_m_3a__3a_shared(int x) ;"), ["program"]);
+        assert_eq!(with(&all, "SAANRU_ONE int saanru_f_m_3a__3a_shared(int x) {"), ["program_m"]);
+        assert_eq!(with(&all, "SAANRU_ONE int saanru_f_m_3a__3a_shared(int x) ;"), ["program"]);
     }
 
     #[test]
@@ -773,13 +773,13 @@ mod tests {
 
     #[test]
     fn generated_thread_local_qualifiers_stay_on_definitions_and_declarations() {
-        for name in ["KRAIT_PER_THREAD", "KRAIT_CB_SLOT"] {
+        for name in ["SAANRU_PER_THREAD", "SAANRU_CB_SLOT"] {
             let runtime = format!("#if defined(HAS_THREADS)\n#define {name} _Thread_local\n#else\n#define {name}\n#endif\n\
                                    static {name} int slot;\nstatic int next(void) {{ static {name} int n; return ++n; }}\n");
-            let all = parts(&runtime, &format!("{}int main(void) {{ return krait_f_a(0) + next(); }}\n",
-                                               long("krait_f_a", "x += ++slot + next();")));
-            assert_eq!(with(&all, &format!("\nKRAIT_ONE {name} int slot;\n")), ["runtime"]);
-            assert_eq!(with(&all, &format!("extern KRAIT_ONE {name} int slot;")), ["program"]);
+            let all = parts(&runtime, &format!("{}int main(void) {{ return saanru_f_a(0) + next(); }}\n",
+                                               long("saanru_f_a", "x += ++slot + next();")));
+            assert_eq!(with(&all, &format!("\nSAANRU_ONE {name} int slot;\n")), ["runtime"]);
+            assert_eq!(with(&all, &format!("extern SAANRU_ONE {name} int slot;")), ["program"]);
             assert_eq!(with(&all, &format!("static {name} int n;")), ["runtime"]);
         }
     }
@@ -787,7 +787,7 @@ mod tests {
     #[test]
     fn macros_cannot_hide_storage_in_a_declaration_or_in_a_copied_function() {
         for definition in ["ALIAS static", "OTHER _Thread_local", "LOCAL(x) static int x",
-                           "KRAIT_CB_SLOT _Thread_local int n", "T(x) __thread int x", "T(x) KRAIT_PER_THREAD int x"] {
+                           "SAANRU_CB_SLOT _Thread_local int n", "T(x) __thread int x", "T(x) SAANRU_PER_THREAD int x"] {
             for c in [format!("#define {definition}\nint main(void) {{ return 0; }}\n"),
                       format!("int main(void) {{\n#define {definition}\nreturn 0; }}\n")] {
                 assert!(of(&format!("{PROGRAM}{c}"), true).is_err(), "{c}");

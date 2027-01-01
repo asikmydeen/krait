@@ -1,6 +1,6 @@
 /* Bytes this process has from malloc and has not given back. */
 #include <stdint.h>
-#if defined(KRAIT_SANITIZER_ALLOCATOR)
+#if defined(SAANRU_SANITIZER_ALLOCATOR)
 #include <stddef.h>
 /* The host uses ASan or TSan, so ask its allocator for live user bytes. */
 extern size_t __sanitizer_get_current_allocated_bytes(void);

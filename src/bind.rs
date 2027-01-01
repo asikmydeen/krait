@@ -1,8 +1,8 @@
-//! `krait bind`: writes `extern fn` declarations for the functions of a C header.
+//! `saanru bind`: writes `extern fn` declarations for the functions of a C header.
 //!
 //! The C compiler expands the header first, so macros and `#if` do not matter, and types
 //! of other headers are known. Bound are the functions that the header itself declares.
-//! What has no counterpart in Krait is listed with the reason, so nothing is missing
+//! What has no counterpart in Saanru is listed with the reason, so nothing is missing
 //! without a word.
 
 use std::collections::{HashMap, HashSet};
@@ -73,7 +73,7 @@ struct Reader {
     toks: Vec<(Tok, bool)>,
     at: usize,
     types: HashMap<String, Qual>,
-    /// The fields of each struct that is defined. None when Krait cannot have them.
+    /// The fields of each struct that is defined. None when Saanru cannot have them.
     records: HashMap<String, Option<Vec<(String, Qual)>>>,
     /// What to call a struct, if it has a better name than its tag.
     names: HashMap<String, String>,
@@ -408,7 +408,7 @@ impl Reader {
             Ty::Record(key) if key.starts_with('#') && !self.names.contains_key(key) => Err("a struct without a name".to_string()),
             Ty::Record(key) => Err(format!("the struct `{}` by value", self.name_of(key))),
             Ty::Other(name) => Err(format!("a `{}`", name)),
-            Ty::Void | Ty::Array(_) | Ty::Fn(_) => Err("nothing that Krait has".to_string()),
+            Ty::Void | Ty::Array(_) | Ty::Fn(_) => Err("nothing that Saanru has".to_string()),
         }
     }
 
@@ -457,7 +457,7 @@ impl Reader {
     }
 }
 
-/// `geo_point` as a type of Krait, which starts with a capital letter: `GeoPoint`.
+/// `geo_point` as a type of Saanru, which starts with a capital letter: `GeoPoint`.
 fn type_name(name: &str) -> String {
     if name.starts_with(|c: char| c.is_ascii_uppercase()) {
         return name.to_string();
@@ -469,7 +469,7 @@ fn type_name(name: &str) -> String {
     name.split('_').filter_map(capital).collect()
 }
 
-/// `name`, or `name_` when it is a word of Krait.
+/// `name`, or `name_` when it is a word of Saanru.
 fn usable(name: &str) -> String {
     let is_word = !matches!(crate::lexer::lex(name).as_deref(), Ok([t, _]) if matches!(t.tok, crate::lexer::Tok::Ident(_)));
     if is_word { format!("{}_", name) } else { name.to_string() }
@@ -638,7 +638,7 @@ pub fn bind(header: &str, only: Option<&[String]>, flags: &[String]) -> Result<B
     }
 
     let mut text = format!(
-        "// Written by `krait bind` from {}.\n\
+        "// Written by `saanru bind` from {}.\n\
          // For NULL, or for an array where a reference to one struct is taken, write `Ptr` instead.\n",
         header
     );

@@ -1,0 +1,16 @@
+[package]
+name = "fieldnotes"
+version = "0.1.0"
+entry = "src/main.snru"
+
+[app]
+id = "com.example.saanru.fieldnotes"
+name = "Fieldnotes"
+category = "productivity"
+
+[ui]
+styles = ["src/app.css"]
+
+[dependencies]
+ui_kit = "../../../registry-saanru/ui_kit/0.2.0"
+fuzzy = "../../../registry-saanru/fuzzy/0.2.0"

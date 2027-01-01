@@ -1,0 +1,163 @@
+//! The program as its users have it: who it is, and the files that come with it. Both are in
+//! `[app]` of saanru.toml, and `saanru bundle` puts them where the system wants them. Then what the system and
+//! the program say to each other outside of the windows. All of that goes through the inbox, so a test can look at it.
+
+use std::result::Maybe;
+use std::task::Shared;
+use std::ui::Inbox;
+use std::vec::Vec;
+
+/// The `id` in `[app]`, or nothing. The compiler puts it here.
+fn id() -> str { "" }
+
+/// The `resources` in `[app]`: a line with the name of each, and one with the place that it has in the
+/// project. A program in a bundle has empty places.
+fn known() -> str { "" }
+
+/// Where the files of a bundle are, with `/` at the end, or nothing.
+extern fn saanru_app_folder(id: str) -> String;
+
+/// The path of a file that comes with the program: `resource("covers/a.png")` for
+/// `resources = ["assets/covers"]`. With `saanru run` and `saanru build` that is the file of the project,
+/// and in a bundle the copy there. Stops the program if `[app]` has no such resource.
+fn resource(path: str) -> String {
+    let parts = path.split("/");
+    let folder = saanru_app_folder(id());
+    let lines = known().split("\n");
+    let mut found = str_from("");
+    if !parts.contains("..") {
+        let mut i = 0;
+        while i + 1 < lines.len() {
+            if lines[i] == parts[0] {
+                let first = if folder.len() > 0 { str_concat(folder.clone(), parts[0]) } else { lines[i + 1].clone() };
+                found = str_concat(first, path.slice(parts[0].len(), path.len()));
+            }
+            i += 2;
+        }
+    }
+    assert(found.len() > 0, format("`{}` is not in the `resources` of `[app]` in saanru.toml", [str_from(path)]));
+    found
+}
+
+/// Whether it runs from where `saanru bundle` puts it.
+fn is_bundled() -> bool { saanru_app_is_bundled(id()) }
+
+extern fn saanru_app_is_bundled(id: str) -> bool;
+
+// --- what the system says ----------------------------------------------------
+
+const TO_FRONT: i64 = 1;
+const QUIT: i64 = 2;
+
+/// What an inbox has of this: who wants to hear something, and how the system is told something. Before there is a window,
+/// that is not at all.
+struct Ties<M> {
+    opens: Shared<Maybe<fn(Vec<String>) -> M>>,
+    reopens: Shared<Maybe<fn() -> M>>,
+    /// What came before anybody wanted it.
+    early: Shared<Vec<String>>,
+    notify: Shared<fn(String, String) -> bool>,
+    badge: Shared<fn(i64) -> bool>,
+    /// `TO_FRONT` or `QUIT`.
+    act: Shared<fn(i64)>,
+}
+
+fn ties<M>() -> Ties<M> {
+    Ties<M> {
+        opens: Shared::new(Maybe::No<fn(Vec<String>) -> M>()), reopens: Shared::new(Maybe::No<fn() -> M>()), early: Shared::new(std::vec::empty<String>()),
+        notify: Shared::new(|title: String, text: String| -> bool { false }), badge: Shared::new(|n: i64| -> bool { false }), act: Shared::new(|what: i64| {}),
+    }
+}
+
+impl<M> Ties<M> {
+    fn clone(&self) -> Ties<M> {
+        Ties<M> { opens: self.opens.clone(), reopens: self.reopens.clone(), early: self.early.clone(), notify: self.notify.clone(), badge: self.badge.clone(), act: self.act.clone() }
+    }
+}
+
+/// Whether the system tells a program such things. A page has nobody who does.
+extern fn saanru_app_is_told() -> bool;
+
+/// `update` gets this message when the user opens files with the program, or a link with one of its `schemes`: the paths, and the
+/// links as they are. That is also for those that it was started with.
+fn on_open<M>(inbox: &Inbox<M>, message: fn(Vec<String>) -> M) {
+    if !saanru_app_is_told() { return; }
+    inbox.ties.opens.set(Maybe::Yes(message));
+    let early = inbox.ties.early.get();
+    inbox.ties.early.set(std::vec::empty());
+    if early.len() > 0 { opened(inbox, early); }
+}
+
+/// `update` gets this message when the user starts the program again while it runs: with its icon in the Dock or in the menu of
+/// the desktop, or with a notification. The window comes to the front by itself.
+fn on_reopen<M>(inbox: &Inbox<M>, message: fn() -> M) {
+    if saanru_app_is_told() { inbox.ties.reopens.set(Maybe::Yes(message)); }
+}
+
+/// The user has opened these.
+fn opened<M>(inbox: &Inbox<M>, what: Vec<String>) {
+    match inbox.ties.opens.get() {
+        Maybe::Yes(message) => { inbox.send(message(what)); }
+        Maybe::No => {
+            let mut all = inbox.ties.early.get();
+            all.extend(&what);
+            inbox.ties.early.set(all);
+        }
+    }
+}
+
+fn reopened<M>(inbox: &Inbox<M>) {
+    if let Maybe::Yes(message) = inbox.ties.reopens.get() { inbox.send(message()); }
+}
+
+/// Of what the program was started with: links, and the paths of what is there.
+fn given() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for i in 1..arg_count() {
+        let path = place(arg(i));
+        if path != "" { out.push(path); }
+    }
+    out
+}
+
+/// A link as it is, and a path from the root on. Nothing for what is neither.
+fn place(what: str) -> String {
+    if what.starts_with("file:") {
+        let rest = what.slice(5, what.len());
+        // `file:///a`, `file://localhost/a` and `file:/a`
+        let from = if rest.starts_with("//") { rest.slice(2, rest.len()).find("/") + 2 } else { 0 };
+        return saanru_app_place(std::ui::drop::plain(rest.slice(max(from, 0), rest.len())));
+    }
+    if is_link(what) { str_from(what) } else { saanru_app_place(what) }
+}
+
+extern fn saanru_app_place(path: str) -> String;
+
+/// Whether it begins with a scheme, as in `mailto:me`.
+fn is_link(what: str) -> bool {
+    for i in 0..what.len() {
+        let b = str_byte(what, i);
+        if b == b':' { return i > 1; }
+        let is_letter = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z';
+        if !is_letter && (i == 0 || !(b >= b'0' && b <= b'9' || b == b'+' || b == b'-' || b == b'.')) { return false; }
+    }
+    false
+}
+
+// --- what the system is told -------------------------------------------------
+
+/// Shows a notification of the system, as after something that took long. False where there is none, and before the window is
+/// open. The system decides whether the user sees it, and on macOS and in a page it asks the user the first time.
+fn notify<M>(inbox: &Inbox<M>, title: str, text: str) -> bool { inbox.ties.notify.get()(str_from(title), str_from(text)) }
+
+/// Puts a number on the icon of the program, or takes it away for 0. False where there is none.
+fn badge<M>(inbox: &Inbox<M>, n: i64) -> bool { inbox.ties.badge.get()(max(n, 0)) }
+
+/// Brings the main window to the front, also out of the Dock, as when the user presses the `tray`. On Linux the desktop
+/// decides whether it does.
+fn to_front<M>(inbox: &Inbox<M>) { act(inbox, TO_FRONT); }
+
+/// Ends the program as Quit in its menu does, for an `item` of the `tray`: `run_guarded` can still say no.
+fn quit<M>(inbox: &Inbox<M>) { act(inbox, QUIT); }
+
+fn act<M>(inbox: &Inbox<M>, what: i64) { if saanru_app_is_told() { inbox.ties.act.get()(what); } }

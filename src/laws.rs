@@ -1,4 +1,4 @@
-//! Strict project laws are checked Krait functions in the root module.
+//! Strict project laws are checked Saanru functions in the root module.
 mod instance;
 
 use crate::ast::{
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "krait laws [LAWS.kr] --require NAME[,NAME...] [--instantiate DERIVED=BASE] [--verify evidence.json] [--json]";
+    "saanru laws [LAWS.snru] --require NAME[,NAME...] [--instantiate DERIVED=BASE] [--verify evidence.json] [--json]";
 
 struct Options<'a> {
     file: &'a str,
@@ -64,7 +64,7 @@ fn options(args: &[String]) -> Result<Options<'_>, (u8, String)> {
     names.extend(derived);
     Ok(Options {
         instances,
-        file: file.unwrap_or("LAWS.kr"),
+        file: file.unwrap_or("LAWS.snru"),
         names,
         verify,
     })

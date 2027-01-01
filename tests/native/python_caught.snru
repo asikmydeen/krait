@@ -1,0 +1,47 @@
+// An error of Saanru in a function that Python calls belongs to the operation that led to it,
+// whatever Python makes of it and whatever other tasks do meanwhile.
+mod std;
+use std::result::{Maybe, Result};
+use std::task::{attempt, Shared};
+use python::math;
+
+extern python fn quiet(f: fn(i64) -> i64, g: fn(i64) -> i64) -> i64 {
+    try: f(0)
+    except RuntimeError as e: print("Python has", e)
+    return g(1)
+}
+extern python fn inside(f: fn(i64) -> i64) -> i64 {
+    try: return f(1) + f(0)
+    finally: print("finally")
+}
+
+/// Until somebody opens it, or for two seconds: `tests/fault_test.py` has that fail as well.
+fn wait(gate: &Shared<bool>) {
+    let mut i = 0;
+    while i < 2000 && !gate.get() { sleep_ms(1); i += 1; }
+}
+
+fn show(what: str, r: Result<i64, String>) {
+    match r { Result::Ok(n) => println(what, "ok", n), Result::Err(e) => println(what, e) }
+}
+
+fn main() {
+    let none = [0, 3];
+    show("inside", attempt(|| -> i64 { inside(|i: i64| -> i64 { 6 / none[i] }) }));
+    // The first call fails, and in the second one the other task has its turn.
+    let go = Shared::new(false);
+    let back = Shared::new(false);
+    let (went, came) = (go.clone(), back.clone());
+    let other = async { wait(&went); println("root", math.sqrt(16.0)); came.set(true); };
+    let first = async { attempt(|| -> i64 { quiet(|i: i64| -> i64 { 6 / none[i] }, |i: i64| -> i64 { go.set(true); wait(&back); i }) }) };
+    other.await;
+    show("first", first.await);
+    // One operation inside of another: the inner one fails, and its error is handled there.
+    show("nested", attempt(|| -> i64 {
+        inside(|i: i64| -> i64 {
+            let r = attempt(|| -> i64 { quiet(|k: i64| -> i64 { 6 / none[k] }, |k: i64| -> i64 { k }) });
+            if r.is_err() { 10 + i } else { 0 }
+        })
+    }));
+    println("end");
+}

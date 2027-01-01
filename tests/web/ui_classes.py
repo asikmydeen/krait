@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Random elements with random classes of Tailwind: the CSS that `krait build --target web` makes against that of Tailwind itself.
+"""Random elements with random classes of Tailwind: the CSS that `saanru build --target web` makes against that of Tailwind itself.
 
 The trees are those of `tests/ui/class_compare.py`. Chrome shows each twice: with the file that Tailwind wrote, and as the page of
 a program, in which every look is one class. Then the elements have to be at the same places and look the same, also in the dark, with a
 pointer on them, with the focus or disabled.
 
-usage: python3 -B tests/web/ui_classes.py KRAIT [--runs N] [--seed S] [--browser FILE] [--show N]
+usage: python3 -B tests/web/ui_classes.py SAANRU [--runs N] [--seed S] [--browser FILE] [--show N]
 """
 
 import argparse
@@ -84,10 +84,10 @@ def batch(chrome, number, classes, css, args, tmp):
     folder = os.path.join(tmp, "w%d" % number)
     os.makedirs(folder)
     cc.write_pictures(folder)
-    for name, text in [("app.css", css), ("krait.toml", '[package]\nname = "x"\n\n[ui]\nstyles = ["app.css"]\n'), ("main.kr", program(trees))]:
+    for name, text in [("app.css", css), ("saanru.toml", '[package]\nname = "x"\n\n[ui]\nstyles = ["app.css"]\n'), ("main.snru", program(trees))]:
         with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
             f.write(text)
-    built = subprocess.run([args.krait, "build", "main.kr", "--target", "web", "-o", "dist"], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    built = subprocess.run([args.saanru, "build", "main.snru", "--target", "web", "-o", "dist"], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if built.returncode:
         sys.exit(built.stdout.decode()[:4000])
     path = os.path.join(folder, "dist", "app.css")
@@ -122,13 +122,13 @@ def batch(chrome, number, classes, css, args, tmp):
 
 def main():
     a = argparse.ArgumentParser(usage=__doc__.split("usage: ")[1])
-    a.add_argument("krait")
+    a.add_argument("saanru")
     a.add_argument("--runs", type=int, default=300)
     a.add_argument("--seed", type=int, default=1)
     a.add_argument("--show", type=int, default=6)
     a.add_argument("--browser", default=next((shutil.which(b) for b in BROWSERS if shutil.which(b)), None))
     args = a.parse_args()
-    args.krait = os.path.abspath(args.krait)
+    args.saanru = os.path.abspath(args.saanru)
     path = os.path.join(os.path.dirname(cc.__file__), "tailwind.css")
     css = open(path, encoding="utf-8").read()
     classes = [c for c in cc.names(path) if not re.search(cc.NOT, c)]
@@ -140,7 +140,7 @@ def main():
         chrome.close()
     bad = [x for x in all if x[3]]
     for t, size, dark, msg in sorted(bad, key=lambda x: len(x[0].html()))[:args.show]:
-        print("FAIL (page %d%s) %s\n%s" % (size[0], ", dark" if dark else "", msg, t.krait(1)))
+        print("FAIL (page %d%s) %s\n%s" % (size[0], ", dark" if dark else "", msg, t.saanru(1)))
     print("%d of %d trees look as with the CSS of Tailwind" % (len(all) - len(bad), len(all)))
     sys.exit(bool(bad))
 

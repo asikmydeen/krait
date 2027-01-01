@@ -1,4 +1,4 @@
-"""Check a built krait-mark against the official examples and an optional cmark."""
+"""Check a built saanru-mark against the official examples and an optional cmark."""
 import argparse
 from collections import Counter
 import difflib
@@ -33,11 +33,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("renderer", type=Path)
     parser.add_argument("--cmark", type=Path, help="also compare README.md and docs/**/*.md")
-    parser.add_argument("--interpreter", action="store_true", help="positional argument is the Krait compiler")
+    parser.add_argument("--interpreter", action="store_true", help="positional argument is the Saanru compiler")
     parser.add_argument("--example", type=int, action="append", help="run a selected example")
     args = parser.parse_args()
     binary = str(args.renderer.resolve())
-    command = [binary, "run", "--interp", str(HERE / "main.kr"), "--"] if args.interpreter else [binary]
+    command = [binary, "run", "--interp", str(HERE / "main.snru"), "--"] if args.interpreter else [binary]
     cases = json.loads((HERE / "tests/spec.json").read_bytes())
     if [case["example"] for case in cases] != list(range(1, 653)):
         sys.exit("incomplete CommonMark 0.31.2 example corpus")

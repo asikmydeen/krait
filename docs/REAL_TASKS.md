@@ -1,22 +1,22 @@
 # Three real programs
 
 Small benchmarks say little about work. These three programs do what people write programs
-for, in Krait alone: no C of their own, no framework.
+for, in Saanru alone: no C of their own, no framework.
 
 | Program | Lines | What it does |
 |---|---:|---|
-| [server.kr](../benchmarks/real/server.kr) and [http.kr](../benchmarks/real/http.kr) | 762 | a JSON API over HTTP with SQLite behind it |
-| [gunzip.kr](../benchmarks/real/gunzip.kr) | 440 | unpacks gzip files |
-| [stations.kr](../benchmarks/real/stations.kr) | 197 | the lowest, mean and highest value of each name in 50 million lines, on any number of cores |
+| [server.snru](../benchmarks/real/server.snru) and [http.snru](../benchmarks/real/http.snru) | 762 | a JSON API over HTTP with SQLite behind it |
+| [gunzip.snru](../benchmarks/real/gunzip.snru) | 440 | unpacks gzip files |
+| [stations.snru](../benchmarks/real/stations.snru) | 197 | the lowest, mean and highest value of each name in 50 million lines, on any number of cores |
 
 The last two are measured against implementations in C and safe Rust, and the first against
 what people write such an API with. All versions have to give the same result before timing.
 
-Krait checks every index and every addition while a program runs, unless it has proved that
+Saanru checks every index and every addition while a program runs, unless it has proved that
 the check is not needed. Rust checks the indexes. With `overflow-checks=on` it checks what
-Krait does, so that row is the fair one to compare with.
+Saanru does, so that row is the fair one to compare with.
 
-Measured on an Apple M5 Pro with 18 cores, with
+Measured with Krait before the rename on an Apple M5 Pro with 18 cores, with
 Apple Clang 21, Rust 1.98.1, Node.js 24.22.2 and Bun 1.4.2.
 Times are medians of 7 runs, and requests of three rounds of 3 seconds each.
 
@@ -24,7 +24,7 @@ Times are medians of 7 runs, and requests of three rounds of 3 seconds each.
 
 ```sh
 cd benchmarks/real
-krait build server.kr --link sqlite3 -o server && ./server 8080 4 items.db
+saanru build server.snru --link sqlite3 -o server && ./server 8080 4 items.db
 curl -d '{"name":"Tea","price":450}' localhost:8080/items      # {"id":1,"name":"Tea","price":450}
 curl 'localhost:8080/items?from=1&limit=20'                    # {"items":[{"id":1, ...}]}
 ```
@@ -42,16 +42,16 @@ were answered:
 | First answer after the start | 18 ms | 50 ms | 29 ms |
 
 The Krait server spends between 80 and 98% of its time in the kernel, sending and receiving, and
-less than 2% in its own code. So the table says that Krait adds next to nothing to that work, not
+less than 2% in its own code. So the table says that Saanru adds next to nothing to that work, not
 that it computes so much faster. Node.js and Bun bring a server that can do more: requests in
 chunks, TLS and the like.
 
-**No request can stop the part that reads requests.** `http.kr` is proved never to read
+**No request can stop the part that reads requests.** `http.snru` is proved never to read
 outside the buffer, never to overflow and never to break a contract, whatever arrives:
 
 ```sh
-$ krait check http.kr --lib --no-traps --require-proved --allow-effects none
-http.kr: ok
+$ saanru check http.snru --lib --no-traps --require-proved --allow-effects none
+http.snru: ok
   contracts: 34 proved, 0 checked at run time, 6 assumed (requires)
   functions with `ensures`: 4 of 8
   places that may stop with an error: 0
@@ -82,7 +82,7 @@ The original Krait program took 426 ms with `--no-check`. The system `gzip` took
 ### Copying matches in chunks
 
 A DEFLATE match copies bytes from earlier output. At a distance of one byte, each new byte
-becomes the source of the next. Krait now copies short distances forwards one byte at a time.
+becomes the source of the next. Saanru now copies short distances forwards one byte at a time.
 At distances of at least 16 bytes it reads a whole 16-byte chunk before writing it. The
 output buffer has 15 spare bytes for the last chunk. Only the requested length enters
 the checksum, output stream and history of the next match.
@@ -123,9 +123,9 @@ starting an external solver. These commands replay the source evidence and check
 lowered operations in generated C.
 
 ```sh
-krait proofs benchmarks/real/gunzip.kr -o /tmp/gunzip-proofs.json
-krait proofs benchmarks/real/gunzip.kr --verify /tmp/gunzip-proofs.json
-krait build benchmarks/real/gunzip.kr --emit-c /tmp/gunzip.c -o /tmp/krait-gunzip
+saanru proofs benchmarks/real/gunzip.snru -o /tmp/gunzip-proofs.json
+saanru proofs benchmarks/real/gunzip.snru --verify /tmp/gunzip-proofs.json
+saanru build benchmarks/real/gunzip.snru --emit-c /tmp/gunzip.c -o /tmp/saanru-gunzip
 python3 tools/check_lowering.py /tmp/gunzip.c /tmp/gunzip-proofs.json
 ```
 
@@ -162,9 +162,9 @@ one, the C version reads on past the end of its memory until the system stops it
 ```
 $ ./stations_c broken.txt
 Bus error: 10
-$ ./stations_krait broken.txt
+$ ./stations_saanru broken.txt
 runtime error[E_RUNTIME_BOUNDS] (bounds) in `Table::read_lines`: index 1048576 out of bounds for buffer of length 1048576
-  --> benchmarks/real/stations.kr:88:31
+  --> benchmarks/real/stations.snru:88:31
 ```
 
 ## What this does not show

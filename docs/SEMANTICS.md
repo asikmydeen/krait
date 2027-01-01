@@ -1,16 +1,16 @@
-# Krait semantics and soundness notes
+# Saanru semantics and soundness notes
 
-A precise description of what Krait programs mean and what the static
+A precise description of what Saanru programs mean and what the static
 analyses guarantee. It is written to make the claims checkable by a reader,
 not to be a mechanized proof: the compiler is not verified.
 
 ## 1. Values
 
-Krait values are: integers (`i8`..`u32` and `i64`, held as `int64_t` in the C
+Saanru values are: integers (`i8`..`u32` and `i64`, held as `int64_t` in the C
 backend, and `u64`, held as `uint64_t`), floats (`f32` as `float`, `f64` as `double`; every
 `f32` operation rounds to single precision), `bool`, `str` (an immutable
 `(pointer, length)` view), `String` (owned heap string), `CStr` (owned,
-NUL-terminated), `Ptr` (opaque C pointer), an `extern type` (a C pointer that Krait
+NUL-terminated), `Ptr` (opaque C pointer), an `extern type` (a C pointer that Saanru
 frees), an `extern rust type` (a value that Rust owns, with a count of who holds it),
 `Py` and `Js` (a counted reference to an object of Python or JavaScript),
 `Buffer<T>` (heap array handle),
@@ -52,7 +52,7 @@ clause with `result` bound to the return value (in checked builds), and return.
 An operation on a `Py` or `Js` evaluates the object, then the arguments from left to
 right, converts them, and does what the other language does. Its effects and its result
 are not described here, and nothing is assumed about them: the result is converted with
-checks where a type of Krait is expected. In a chain with `?` the operations after one that throws
+checks where a type of Saanru is expected. In a chain with `?` the operations after one that throws
 are not evaluated, nor are their arguments.
 
 `async { B }` starts a task that evaluates `B`. The evaluation of `B` and of what follows
@@ -99,7 +99,7 @@ on. Inside of an `attempt`, what `--parallel` would spread over threads runs on 
 could catch an error on another. A loop uses them all the same if every check in it is proved and it
 calls no function of the program.
 
-In fast mode (`krait build --no-check`) contract and overflow checks and the
+In fast mode (`saanru build --no-check`) contract and overflow checks and the
 bounds checks of arrays are removed, and signed overflow wraps (`-fwrapv`).
 Division by zero and the bounds of `Vec` and `Buffer` stay checked. An index
 outside an array is undefined behaviour in fast mode.
@@ -161,7 +161,7 @@ What the analysis is used for:
 - **Contract proving**: an `ensures` clause is reported as `proved` when
   constant evaluation or the range analysis shows it true on every return path.
   When the interval analysis and the linear prover cannot decide, an optional
-  external SMT solver (if `KRAIT_SMT` is set or `z3`/`cvc5` is on `PATH`) is
+  external SMT solver (if `SAANRU_SMT` is set or `z3`/`cvc5` is on `PATH`) is
   asked whether the assumptions together with the negation of the clause are
   unsatisfiable; an `unsat` answer proves it with rule `smt`. Everything else
   is `runtime-checked`.
@@ -191,8 +191,8 @@ variables are unknown after the loop.
 
 Two implementations, required to agree:
 
-- the **interpreter** (`krait run --interp`) is the reference semantics;
-- the **C backend** (`krait build`, `krait run`) emits C11: structs for aggregates, tagged
+- the **interpreter** (`saanru run --interp`) is the reference semantics;
+- the **C backend** (`saanru build`, `saanru run`) emits C11: structs for aggregates, tagged
   unions for enums and `dyn Trait`, pthreads for `spawn`, reference counting
   for heap values, and `_POSIX_C_SOURCE`-guarded POSIX calls.
 
@@ -213,5 +213,5 @@ reported as `proved` must also hold at run time on random inputs.
 The compiler itself, the C compiler, libc and the OS are trusted, as are the
 C declarations in `extern fn` bindings, and CPython, Node.js, and rustc with the crates in programs that use them. See `docs/TRUST.md` for the full list
 and the known holes. In contrast, Rattle proves its compiler backend against a
-formal x86/Linux model in a proof assistant; Krait's assurance comes from
+formal x86/Linux model in a proof assistant; Saanru's assurance comes from
 static checks plus differential testing, not from a machine-checked proof.

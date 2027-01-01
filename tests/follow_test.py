@@ -5,7 +5,7 @@ It makes, writes, moves and removes files and folders at random, applies what th
 compares that with the folder itself. The program also sleeps while 10,000 files are made, is stopped as a whole so that the
 system has to keep the changes, and gives watchers back while a task still waits for one.
 
-usage: python3 -B tests/follow_test.py [KRAIT] [--runs N] [--seed S] [--cc-flags FLAGS]
+usage: python3 -B tests/follow_test.py [SAANRU] [--runs N] [--seed S] [--cc-flags FLAGS]
 """
 import argparse
 import functools
@@ -304,15 +304,15 @@ def ends(exe, tmp, is_watched):
 
 def main():
     ask = argparse.ArgumentParser()
-    ask.add_argument("krait", nargs="?", default=str(ROOT / "target/release/krait"))
+    ask.add_argument("saanru", nargs="?", default=str(ROOT / "target/release/saanru"))
     ask.add_argument("--runs", type=int, default=8)
     ask.add_argument("--seed", type=int, default=1)
     ask.add_argument("--cc-flags")
     args = ask.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder).resolve()
-        (tmp / "watch.kr").write_text(PROGRAM)
-        built = subprocess.run([os.path.abspath(args.krait), "build", "watch.kr", "-o", "watch", *(["--cc-flags", args.cc_flags] if args.cc_flags else [])], cwd=tmp, capture_output=True, text=True)
+        (tmp / "watch.snru").write_text(PROGRAM)
+        built = subprocess.run([os.path.abspath(args.saanru), "build", "watch.snru", "-o", "watch", *(["--cc-flags", args.cc_flags] if args.cc_flags else [])], cwd=tmp, capture_output=True, text=True)
         if built.returncode:
             sys.exit(built.stderr)
         exe = str(tmp / "watch")

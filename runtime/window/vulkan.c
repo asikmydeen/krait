@@ -887,12 +887,12 @@ static int vk_family_of(VkPhysicalDevice card, VkSurfaceKHR surface, uint64_t* t
     return -1;
 }
 
-/* The first that is no CPU: the system puts the one that has the screen first. `KRAIT_VULKAN_DEVICE` is a part of the name of another one. */
+/* The first that is no CPU: the system puts the one that has the screen first. `SAANRU_VULKAN_DEVICE` is a part of the name of another one. */
 static void vk_choose(VkSurfaceKHR surface) {
     VkPhysicalDevice cards[16];
     uint32_t n = 16;
     VK_MUST(EnumeratePhysicalDevices, (vk_instance, &n, cards));
-    const char* wish = getenv("KRAIT_VULKAN_DEVICE");
+    const char* wish = getenv("SAANRU_VULKAN_DEVICE");
     int best = -1;
     VkPhysicalDeviceProperties p, chosen = { 0 };
     for (uint32_t i = 0; i < n; i++) {
@@ -911,11 +911,11 @@ static void vk_choose(VkSurfaceKHR surface) {
         vk_most_side = (int)chosen.limits.maxImageDimension2D;
         VkDeviceSize step = chosen.limits.minUniformBufferOffsetAlignment;
         vk_put_size = (sizeof(kw_put) + step - 1) / step * step;
-        vk_tick = getenv("KRAIT_UI_TIMES") && vk_tick_mask ? (double)chosen.limits.timestampPeriod / 1e9 : 0;
+        vk_tick = getenv("SAANRU_UI_TIMES") && vk_tick_mask ? (double)chosen.limits.timestampPeriod / 1e9 : 0;
         return;
     }
     if (wish && n) {
-        fprintf(stderr, "error: KRAIT_VULKAN_DEVICE is `%s`, but the graphics cards that can show windows are:", wish);
+        fprintf(stderr, "error: SAANRU_VULKAN_DEVICE is `%s`, but the graphics cards that can show windows are:", wish);
         for (uint32_t i = 0; i < n; i++) { uint64_t mask; vk.GetPhysicalDeviceProperties(cards[i], &p); if (vk_family_of(cards[i], surface, &mask) >= 0) fprintf(stderr, " `%s`", p.deviceName); }
         fprintf(stderr, "\n");
     } else fprintf(stderr, "error: a window needs a graphics card with Vulkan, and no driver for one can show windows here; install one with `apt install mesa-vulkan-drivers`, `dnf install mesa-vulkan-drivers` or that of the maker of the card\n");
@@ -961,7 +961,7 @@ static VkSurfaceKHR vk_open(void* display, void* surface, unsigned long window) 
 #define VK_LOAD(ret, name, args) vk.name = (ret (*) args)get(vk_instance, "vk" #name); if (!vk.name) vk_fail("vk" #name, 0);
     VK_FIRST(VK_LOAD)
     const char* names[2] = { "VK_KHR_surface", is_wayland ? "VK_KHR_wayland_surface" : "VK_KHR_xlib_surface" };
-    VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pEngineName = "krait", .apiVersion = 1u << 22 };
+    VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pEngineName = "saanru", .apiVersion = 1u << 22 };
     VkResult r = vk.CreateInstance(&(VkInstanceCreateInfo){ .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app, .enabledExtensionCount = is_wayland || is_x11 ? 2 : 0, .ppEnabledExtensionNames = names }, NULL, &vk_instance);
     if (r == VK_ERROR_INCOMPATIBLE_DRIVER || r == VK_ERROR_EXTENSION_NOT_PRESENT) {
         fprintf(stderr, "error: a window needs a graphics card with Vulkan, but there is no driver for one that can show windows; install one with `apt install mesa-vulkan-drivers`, `dnf install mesa-vulkan-drivers` or that of the maker of the card\n");

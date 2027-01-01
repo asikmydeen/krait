@@ -212,8 +212,8 @@ X_OPEN("libxcb-present.so.0", X_PRESENT)
     X(_NET_WM_STATE) X(_NET_WM_STATE_MAXIMIZED_VERT) X(_NET_WM_STATE_MAXIMIZED_HORZ) X(_NET_WM_STATE_FULLSCREEN) X(_NET_WM_STATE_HIDDEN) \
     X(_NET_WM_WINDOW_TYPE) X(_NET_WM_WINDOW_TYPE_NORMAL) X(_NET_WM_WINDOW_TYPE_DROPDOWN_MENU) X(_NET_WM_WINDOW_TYPE_POPUP_MENU) X(_NET_WM_WINDOW_TYPE_COMBO) \
     X(_NET_STARTUP_ID) X(_NET_STARTUP_INFO) X(_NET_STARTUP_INFO_BEGIN) X(_GTK_FRAME_EXTENTS) X(_GTK_SHOW_WINDOW_MENU) X(_GTK_EDGE_CONSTRAINTS) X(_MOTIF_WM_HINTS) X(_KDE_NET_WM_BLUR_BEHIND_REGION) \
-    X(_XSETTINGS_SETTINGS) X(CLIPBOARD) X(CLIPBOARD_MANAGER) X(SAVE_TARGETS) X(TARGETS) X(MULTIPLE) X(ATOM_PAIR) X(TIMESTAMP) X(INCR) X(TEXT) X(KRAIT_SAVED) X(KRAIT_KINDS) \
-    X(KRAIT_PASTE_0) X(KRAIT_PASTE_1) X(KRAIT_PASTE_2) X(KRAIT_PASTE_3) X(KRAIT_DROP) \
+    X(_XSETTINGS_SETTINGS) X(CLIPBOARD) X(CLIPBOARD_MANAGER) X(SAVE_TARGETS) X(TARGETS) X(MULTIPLE) X(ATOM_PAIR) X(TIMESTAMP) X(INCR) X(TEXT) X(SAANRU_SAVED) X(SAANRU_KINDS) \
+    X(SAANRU_PASTE_0) X(SAANRU_PASTE_1) X(SAANRU_PASTE_2) X(SAANRU_PASTE_3) X(SAANRU_DROP) \
     X(XdndAware) X(XdndEnter) X(XdndPosition) X(XdndStatus) X(XdndLeave) X(XdndDrop) X(XdndFinished) X(XdndSelection) X(XdndTypeList) X(XdndActionCopy)
 /* Behind them are those that are no words of C, and two with the number of the screen in them. */
 #define X_IN_LIST(name) A##name,
@@ -1415,7 +1415,7 @@ static struct {
     char* text;
     size_t n, room;
 } x_paste_is;
-static x_id x_paste_property(void) { return x_atoms[AKRAIT_PASTE_0 + x_paste_is.number % 4]; }
+static x_id x_paste_property(void) { return x_atoms[ASAANRU_PASTE_0 + x_paste_is.number % 4]; }
 static void x_pasted(void) { x_paste_is.is_done = true; pthread_cond_broadcast(&x_board_says); }
 static void x_ask_board(void) {
     const x_id kinds[] = { ATOM(UTF8_STRING), x_atoms[A_UTF8], X_STRING };
@@ -1463,7 +1463,7 @@ static void x_answered(const x_answer* a) {
     else if (a->board == ATOM(CLIPBOARD) && a->target == ATOM(TARGETS)) {
         /* Whether there is a text, for the menus. */
         size_t n = 0;
-        x_id* all = a->property ? x_get(x.board, ATOM(KRAIT_KINDS), X_ATOM, &n) : NULL;
+        x_id* all = a->property ? x_get(x.board, ATOM(SAANRU_KINDS), X_ATOM, &n) : NULL;
         x_boards[0].has_text = false;
         for (size_t i = 0; i < n; i++) x_boards[0].has_text |= all[i] == ATOM(UTF8_STRING) || all[i] == x_atoms[A_UTF8] || all[i] == X_STRING;
         if (all) xl.XFree(all);
@@ -1508,7 +1508,7 @@ static void x_look_at_board(void) {
     pthread_mutex_lock(&ds_lock);
     x_boards[0].has_text = !x_has.fixes;
     pthread_mutex_unlock(&ds_lock);
-    if (x_has.fixes) xl.XConvertSelection(x.display, ATOM(CLIPBOARD), ATOM(TARGETS), ATOM(KRAIT_KINDS), x.board, x.time);
+    if (x_has.fixes) xl.XConvertSelection(x.display, ATOM(CLIPBOARD), ATOM(TARGETS), ATOM(SAANRU_KINDS), x.board, x.time);
 }
 /* The program ends, and with it what it has copied, unless somebody keeps that. */
 static void x_hand_over(void* of) {
@@ -1516,8 +1516,8 @@ static void x_hand_over(void* of) {
     bool can = xl.XGetSelectionOwner(x.display, ATOM(CLIPBOARD)) == x.board && xl.XGetSelectionOwner(x.display, ATOM(CLIPBOARD_MANAGER));
     if (can) {
         long kinds[2] = { (long)ATOM(UTF8_STRING), (long)x_atoms[A_UTF8] };
-        x_put_longs(x.display, x.board, ATOM(KRAIT_SAVED), X_ATOM, kinds, 2);
-        xl.XConvertSelection(x.display, ATOM(CLIPBOARD_MANAGER), ATOM(SAVE_TARGETS), ATOM(KRAIT_SAVED), x.board, x.time);
+        x_put_longs(x.display, x.board, ATOM(SAANRU_SAVED), X_ATOM, kinds, 2);
+        xl.XConvertSelection(x.display, ATOM(CLIPBOARD_MANAGER), ATOM(SAVE_TARGETS), ATOM(SAANRU_SAVED), x.board, x.time);
         return;
     }
     pthread_mutex_lock(&ds_lock);
@@ -1590,7 +1590,7 @@ static void x_property(const x_property_event* e) {
         if (e->name == ATOM(RESOURCE_MANAGER)) x_look_again();
         if (e->name == ATOM(_NET_SUPPORTED) || e->name == ATOM(_KDE_NET_WM_BLUR_BEHIND_REGION)) { x_read_supported(); x_read_compositor(); x_look_again(); }
     } else if (e->window == x.manager) { if (e->name == ATOM(_XSETTINGS_SETTINGS)) x_look_again(); }
-    else if (e->window == x.board && e->name == ATOM(KRAIT_DROP)) { if (e->state == 0) x_drag_piece(false); }
+    else if (e->window == x.board && e->name == ATOM(SAANRU_DROP)) { if (e->state == 0) x_drag_piece(false); }
     else if (e->window == x.board) {
         pthread_mutex_lock(&ds_lock);
         if (e->state == 0 && x_paste_is.comes_in_pieces && !x_paste_is.is_done && e->name == x_paste_property()) x_take_piece(false);

@@ -1,5 +1,5 @@
 // The part of `js.c` that is easier said in JavaScript. What it gives has the order of the
-// names in `krait_js_helper` there.
+// names in `saanru_js_helper` there.
 (settle, write, idle, root, guests, name) => {
   'use strict';
   const get = process.getBuiltinModule ?? require;
@@ -8,7 +8,7 @@
   const anchor = path.join(root, 'package.json'), found = modules.createRequire(anchor);
   // `import()` in this code works as in a file with its name.
   const dynamic = { importModuleDynamically: vm.constants?.USE_MAIN_CONTEXT_DEFAULT_LOADER };
-  const load = vm.compileFunction('return import(name)', ['name'], { filename: path.join(root, 'krait.js'), ...dynamic });
+  const load = vm.compileFunction('return import(name)', ['name'], { filename: path.join(root, 'saanru.js'), ...dynamic });
 
   // Libraries expect the name of the script there.
   process.argv.splice(1, 0, name);
@@ -69,7 +69,7 @@
     const [pkg] = /^(@[^/]+\/)?[^/]*/.exec(name);
     if (e instanceof Error && !elsewhere(name, e)) {
       e.message = e.message.split('\n')[0];
-      if (e.message.includes(`'${name}'`) || e.message.includes(`'${pkg}'`)) e.message += `; \`krait install npm ${pkg}\` adds it`;
+      if (e.message.includes(`'${name}'`) || e.message.includes(`'${pkg}'`)) e.message += `; \`saanru install npm ${pkg}\` adds it`;
     }
     return e;
   };
@@ -96,7 +96,7 @@
   const own = g => {
     if (!g.exports) {
       const full = path.join(g.dir, path.basename(g.file)), exports = {};
-      const run = vm.compileFunction(g.code, ['exports', 'require', '__filename', '__dirname', 'krait'], { filename: full, ...dynamic });
+      const run = vm.compileFunction(g.code, ['exports', 'require', '__filename', '__dirname', 'saanru'], { filename: full, ...dynamic });
       // The standard library has no folder.
       run(exports, path.isAbsolute(full) ? modules.createRequire(full) : found, full, g.dir, module);
       g.exports = exports;

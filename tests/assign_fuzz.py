@@ -2,7 +2,7 @@
 """Soundness testing for facts that the prover carries across assignments.
 
 Writes random functions of assignments, branches, shadowing and loops, with
-random `ensures` and invariants. Whatever `krait contracts` says is proved is
+random `ensures` and invariants. Whatever `saanru contracts` says is proved is
 evaluated here, in Python, on the results of real runs.
 
 usage: python3 tests/assign_fuzz.py [--runs N] [--seed S]
@@ -15,7 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-BIN = Path(__file__).resolve().parent.parent / "target/release/krait"
+BIN = Path(__file__).resolve().parent.parent / "target/release/saanru"
 VARS = ["a", "b", "x", "y"]
 
 
@@ -94,7 +94,7 @@ def main():
     args = ap.parse_args()
     tested = loops = 0
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "f.kr"
+        path = Path(tmp) / "f.snru"
         for seed in range(args.seed, args.seed + args.runs):
             text = function(random.Random(seed))
             path.write_text(text)

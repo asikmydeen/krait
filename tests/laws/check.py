@@ -1,4 +1,4 @@
-"""Run with python3 tests/laws/check.py [path/to/krait]."""
+"""Run with python3 tests/laws/check.py [path/to/saanru]."""
 import json
 from pathlib import Path
 import subprocess
@@ -6,10 +6,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/debug/krait").resolve()
+BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/debug/saanru").resolve()
 EXAMPLE = ROOT / "examples/laws"
-LAWS = (EXAMPLE / "LAWS.kr").read_text()
-IMPL = (EXAMPLE / "numbers.kr").read_text()
+LAWS = (EXAMPLE / "LAWS.snru").read_text()
+IMPL = (EXAMPLE / "numbers.snru").read_text()
 
 
 def check(code, *args, message=None):
@@ -25,12 +25,12 @@ def check(code, *args, message=None):
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    law = work / "LAWS.kr"
-    impl = work / "numbers.kr"
+    law = work / "LAWS.snru"
+    impl = work / "numbers.snru"
     law.write_text(LAWS)
     impl.write_text(IMPL)
     required = ["--require", "floor_zero"]
-    result = check(0, "LAWS.kr", "--require", "floor_zero,keep_positive")
+    result = check(0, "LAWS.snru", "--require", "floor_zero,keep_positive")
     assert [l["target"] for l in result["laws"]] == ["numbers::clamp"] * 2
     assert {o["status"] for o in result["obligations"]} == {"assumed", "proved"}
     check(0, *required, "--require", "keep_positive")
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check(1, *required, "--no-check", message="unknown flag `--no-check`")
     check(1, *required, "--require", "numbers::clamp", message="missing required")
     check(1, *required, "--verify", "missing.json", message="cannot read")
-    subprocess.run([BIN, "proofs", "LAWS.kr", "--lib", "-o", "proof.json"],
+    subprocess.run([BIN, "proofs", "LAWS.snru", "--lib", "-o", "proof.json"],
                    cwd=work, check=True)
     verify = [*required, "--verify", "proof.json"]
     check(0, *verify)
@@ -74,8 +74,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    law = work / 'LAWS.kr'
-    impl = work / 'numbers.kr'
+    law = work / 'LAWS.snru'
+    impl = work / 'numbers.snru'
     law.write_text(LAWS)
     loop = 'fn count(x: i64) -> i64 { let mut i: i64 = x; while i > 0 { i = i - 1; } return i; }'
     impl.write_text(IMPL + '\n' + loop)
@@ -87,12 +87,12 @@ print('counted-loop termination checks passed')
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    lib = work / 'lib.kr'
-    good = (EXAMPLE / 'recursive/lib.kr').read_text()
-    (work / 'LAWS.kr').write_text((EXAMPLE / 'recursive/LAWS.kr').read_text())
+    lib = work / 'lib.snru'
+    good = (EXAMPLE / 'recursive/lib.snru').read_text()
+    (work / 'LAWS.snru').write_text((EXAMPLE / 'recursive/LAWS.snru').read_text())
     required = ['--require', 'counts,ack_nonneg,up,half']
     lib.write_text(good)
-    check(0, 'LAWS.kr', *required)
+    check(0, 'LAWS.snru', *required)
     for old, new, message in [
         ('    decreases { n }\n', '', 'recursion without'),
         ('decreases { m, n }', 'decreases { n, m }', 'gets smaller'),
@@ -107,17 +107,17 @@ with tempfile.TemporaryDirectory() as tmp:
     ]:
         assert old in good, old
         lib.write_text(good.replace(old, new, 1))
-        check(1, 'LAWS.kr', *required, message=message)
+        check(1, 'LAWS.snru', *required, message=message)
 print('recursive termination checks passed')
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    lib = work / 'lib.kr'
-    good = (EXAMPLE / 'trees/lib.kr').read_text()
-    (work / 'LAWS.kr').write_text((EXAMPLE / 'trees/LAWS.kr').read_text())
+    lib = work / 'lib.snru'
+    good = (EXAMPLE / 'trees/lib.snru').read_text()
+    (work / 'LAWS.snru').write_text((EXAMPLE / 'trees/LAWS.snru').read_text())
     required = ['--require', 'height_bounded,largest_within']
     lib.write_text(good)
-    check(0, 'LAWS.kr', *required)
+    check(0, 'LAWS.snru', *required)
     ends = 'not on a part of the same argument'
     for old, new, message in [
         # Calls on the whole tree, on another one, or on one that was changed.
@@ -135,24 +135,24 @@ with tempfile.TemporaryDirectory() as tmp:
         assert old in good, old
         text = good.replace(old, new, 1)
         lib.write_text(text + '\nfn other(t: Tree) -> Tree { t }\n')
-        check(1, 'LAWS.kr', *required, message=message)
+        check(1, 'LAWS.snru', *required, message=message)
     # Parts of parts are parts, also through a struct or another name.
     for old, new in [
         ('let a = height(&l);', 'let part = l; let a = height(&part);'),
         ('let a = height(&l);', 'let a = 1; match l { Tree::Leaf(_) => {} Tree::Branch(x, _) => { return height(&x); } }'),
     ]:
         lib.write_text(good.replace(old, new, 1))
-        check(0, 'LAWS.kr', *required)
+        check(0, 'LAWS.snru', *required)
 print('laws about trees passed')
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    lib = work / 'lib.kr'
-    good = (EXAMPLE / 'mutual/lib.kr').read_text()
-    (work / 'LAWS.kr').write_text((EXAMPLE / 'mutual/LAWS.kr').read_text())
+    lib = work / 'lib.snru'
+    good = (EXAMPLE / 'mutual/lib.snru').read_text()
+    (work / 'LAWS.snru').write_text((EXAMPLE / 'mutual/LAWS.snru').read_text())
     required = ['--require', 'depth_bounded,largest_within']
     lib.write_text(good)
-    check(0, 'LAWS.kr', *required)
+    check(0, 'LAWS.snru', *required)
     for old, new in [
         # Two functions that hand each other the whole value, for ever.
         ('Expr::Neg(x) => largest(lo, hi, &x)', 'Expr::Neg(x) => largest(lo, hi, e)'),
@@ -165,13 +165,13 @@ with tempfile.TemporaryDirectory() as tmp:
     ]:
         assert old in good, old
         lib.write_text(good.replace(old, new, 1))
-        check(1, 'LAWS.kr', *required, message=ends)
+        check(1, 'LAWS.snru', *required, message=ends)
 print('laws about types that hold each other passed')
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    law = work / "LAWS.kr"
-    impl = work / "numbers.kr"
+    law = work / "LAWS.snru"
+    impl = work / "numbers.snru"
     impl.write_text(IMPL)
     derived = """
 fn twice(y: i64) -> i64
@@ -198,7 +198,7 @@ fn one() -> i64
     calls = [o for o in report["obligations"]
              if o["function"] == "twice -> keep_positive" and o["kind"] == "call"]
     assert len(calls) == 2 and all(o["status"] == "proved" for o in calls)
-    subprocess.run([BIN, "proofs", "LAWS.kr", "--lib", "-o", "proof.json"],
+    subprocess.run([BIN, "proofs", "LAWS.snru", "--lib", "-o", "proof.json"],
                    cwd=work, check=True)
     check(0, *args, "--verify", "proof.json")
     check(2, *required, *use, *use)
@@ -223,10 +223,10 @@ print("universal law instances passed")
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    (work / "numbers.kr").write_text("""
+    (work / "numbers.snru").write_text("""
 fn first(a: i64, b: i64) -> i64 ensures { result == a } { return a; }
 """)
-    law = work / "LAWS.kr"
+    law = work / "LAWS.snru"
     source = """
 mod numbers;
 fn project(x: i64, y: i64) -> i64 ensures { result == x } {

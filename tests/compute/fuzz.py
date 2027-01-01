@@ -1,7 +1,7 @@
 """Random maps from everything a map accepts, each compared between --eval, the
 replay of its certificate, the interpreter, some built programs and a model.
 
-usage: python3 -B tests/compute/fuzz.py KRAIT [--runs N] [--seed S] [--metal]"""
+usage: python3 -B tests/compute/fuzz.py SAANRU [--runs N] [--seed S] [--metal]"""
 import argparse
 from array import array
 from concurrent.futures import ThreadPoolExecutor
@@ -273,7 +273,7 @@ def compare(directory, i):
     rng = random.Random(seed)
     inputs = [0, 1, 2, 7, 8, 9, 100, 255, 256, 65535, 65536, 2**31, MAX - 1, MAX] + [rng.getrandbits(32) for _ in range(18)]
     want = [model(x) for x in inputs]
-    path = Path(directory) / f'{i}.kr'
+    path = Path(directory) / f'{i}.snru'
     path.write_text(source)
     compute = [compiler, 'compute', path, '--map', 'f']
     text = run(*compute, '--explain')

@@ -4,7 +4,7 @@ on:
   push:
     tags:
       - "v*"
-  # By hand: builds and tries every binary, and publishes nothing.
+  # By hand: build, test and stage the release assets for rehearsal.
   workflow_dispatch:
 
 permissions:
@@ -21,27 +21,27 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            asset: krait-linux-x86_64
+            asset: saanru-linux-x86_64
             experimental: false
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-            asset: krait-linux-arm64
+            asset: saanru-linux-arm64
             experimental: false
           - os: macos-latest
             target: aarch64-apple-darwin
-            asset: krait-macos-arm64
+            asset: saanru-macos-arm64
             experimental: false
           - os: macos-latest
             target: x86_64-apple-darwin
-            asset: krait-macos-x86_64
+            asset: saanru-macos-x86_64
             experimental: false
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            asset: krait-windows-x64
+            asset: saanru-windows-x64
             experimental: false
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
-            asset: krait-windows-arm64
+            asset: saanru-windows-arm64
             experimental: true
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +69,7 @@ jobs:
 
       - name: Try it as a user has it
         shell: bash
-        run: sh tests/try.sh "target/${{ matrix.target }}/release/krait"
+        run: sh tests/try.sh "target/${{ matrix.target }}/release/saanru"
 
       - name: Package (Unix)
         if: runner.os != 'Windows'
@@ -78,10 +78,11 @@ jobs:
           set -euo pipefail
           name="${{ matrix.asset }}"
           mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/krait" "dist/$name/krait"
-          "dist/$name/krait" version
+          cp "target/${{ matrix.target }}/release/saanru" "dist/$name/saanru"
+          "dist/$name/saanru" version
           cp LICENSE "dist/$name/"
-          tar -czf "dist/$name.tar.gz" -C "dist/$name" krait LICENSE
+          # Ship the two regular files without macOS AppleDouble metadata.
+          COPYFILE_DISABLE=1 tar -czf "dist/$name.tar.gz" --format ustar -C "dist/$name" saanru LICENSE
           rm -rf "dist/$name"
 
       - name: Package (Windows)
@@ -91,12 +92,24 @@ jobs:
           $ErrorActionPreference = "Stop"
           $name = "${{ matrix.asset }}"
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/krait.exe" "dist/$name/krait.exe"
-          & "dist/$name/krait.exe" version
-          if ($LASTEXITCODE -ne 0) { throw "krait.exe failed to run" }
+          Copy-Item "target/${{ matrix.target }}/release/saanru.exe" "dist/$name/saanru.exe"
+          & "dist/$name/saanru.exe" version
+          if ($LASTEXITCODE -ne 0) { throw "saanru.exe failed to run" }
           Copy-Item LICENSE "dist/$name/LICENSE"
-          Compress-Archive -Path "dist/$name/krait.exe", "dist/$name/LICENSE" -DestinationPath "dist/$name.zip"
+          Compress-Archive -Path "dist/$name/saanru.exe", "dist/$name/LICENSE" -DestinationPath "dist/$name.zip"
           Remove-Item -Recurse -Force "dist/$name"
+
+      - name: Rehearse the release installer
+        shell: bash
+        env:
+          RELEASE_ASSET: ${{ matrix.asset }}
+          RELEASE_TARGET: ${{ matrix.target }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            python .github/rehearse_release.py "$RELEASE_ASSET" "$RELEASE_TARGET"
+          else
+            python3 .github/rehearse_release.py "$RELEASE_ASSET" "$RELEASE_TARGET"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -105,8 +118,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish GitHub release
-    if: github.ref_type == 'tag'
+    name: Stage release assets
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -127,23 +139,31 @@ jobs:
           set -euo pipefail
           cd dist
           rm -f SHA256SUMS
-          files=(krait-linux-x86_64.tar.gz krait-linux-arm64.tar.gz
-                 krait-macos-x86_64.tar.gz krait-macos-arm64.tar.gz
-                 krait-windows-x64.zip install.sh install.ps1)
-          if [[ -f krait-windows-arm64.zip ]]; then
-            files+=(krait-windows-arm64.zip)
+          files=(saanru-linux-x86_64.tar.gz saanru-linux-arm64.tar.gz
+                 saanru-macos-x86_64.tar.gz saanru-macos-arm64.tar.gz
+                 saanru-windows-x64.zip install.sh install.ps1)
+          if [[ -f saanru-windows-arm64.zip ]]; then
+            files+=(saanru-windows-arm64.zip)
           fi
           sha256sum -- "${files[@]}" > SHA256SUMS
           cat SHA256SUMS
 
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: saanru-release-assets
+          path: dist/
+          if-no-files-found: error
+
       - name: Create or update release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Krait $TAG" --generate-notes
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Saanru $TAG" --generate-notes
           fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             dist/*.tar.gz dist/*.zip dist/SHA256SUMS dist/install.sh dist/install.ps1

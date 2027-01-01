@@ -245,7 +245,7 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
         if args.compiler:
             binary = str(Path(tmp) / 'picker')
-            main = Path(__file__).resolve().parent / 'src/main.kr'
+            main = Path(__file__).resolve().parent / 'src/main.snru'
             subprocess.run([args.compiler.resolve(), 'build', main, '-o', binary], check=True)
         else:
             binary = str(args.picker.resolve())

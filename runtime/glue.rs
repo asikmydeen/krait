@@ -1,6 +1,6 @@
-// What Krait and Rust hand each other: the module `krait` of what `src/glue.rs` writes.
+// What Saanru and Rust hand each other: the module `saanru` of what `src/glue.rs` writes.
 //
-// A value of Krait has a type here with the same layout in memory, such as `Text` for a
+// A value of Saanru has a type here with the same layout in memory, such as `Text` for a
 // `String`. `Take` makes a value of Rust from one, and `Give` one of whatever a function
 // returns, so that rustc finds the way from the one to the other.
 use std::any::Any;
@@ -20,24 +20,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 extern "C" {
-    fn krait_rust_alloc(bytes: i64) -> *mut c_void;
-    fn krait_rust_keep(env: *mut c_void);
-    fn krait_rust_let_go(env: *mut c_void, drop: *const c_void);
-    fn krait_rust_own(owners: *mut c_void);
-    fn krait_rust_print(text: *const u8, len: usize);
-    fn krait_rust_disown(owners: *mut c_void, value: *mut c_void, drop: unsafe fn(*mut c_void));
-    fn krait_rust_failed(name: *const u8, text: *const u8, len: i64);
-    fn krait_rust_stop(name: *const u8, text: *const u8, len: i64) -> !;
-    fn krait_rust_here(task: *mut *mut c_void) -> bool;
-    fn krait_rust_ring(task: *const *mut c_void);
-    fn krait_rust_rest(state: *mut u8) -> bool;
-    fn krait_rust_stopped();
-    fn krait_rust_visit(run: unsafe extern "C-unwind" fn(*mut c_void), frame: *mut c_void) -> bool;
+    fn saanru_rust_alloc(bytes: i64) -> *mut c_void;
+    fn saanru_rust_keep(env: *mut c_void);
+    fn saanru_rust_let_go(env: *mut c_void, drop: *const c_void);
+    fn saanru_rust_own(owners: *mut c_void);
+    fn saanru_rust_print(text: *const u8, len: usize);
+    fn saanru_rust_disown(owners: *mut c_void, value: *mut c_void, drop: unsafe fn(*mut c_void));
+    fn saanru_rust_failed(name: *const u8, text: *const u8, len: i64);
+    fn saanru_rust_stop(name: *const u8, text: *const u8, len: i64) -> !;
+    fn saanru_rust_here(task: *mut *mut c_void) -> bool;
+    fn saanru_rust_ring(task: *const *mut c_void);
+    fn saanru_rust_rest(state: *mut u8) -> bool;
+    fn saanru_rust_stopped();
+    fn saanru_rust_visit(run: unsafe extern "C-unwind" fn(*mut c_void), frame: *mut c_void) -> bool;
 }
 
 pub trait Take<K>: Sized {
     /// # Safety
-    /// `k` is a value of Krait, which keeps it.
+    /// `k` is a value of Saanru, which keeps it.
     unsafe fn take(k: &K) -> Self;
 }
 pub trait Give<K> {
@@ -52,12 +52,12 @@ impl<E: Display> From<E> for Error {
     }
 }
 
-// ---- Calls. A panic says what it was here, and is a run-time error of Krait once the function
-// has returned: an error of Krait must not jump over what Rust has on the stack.
+// ---- Calls. A panic says what it was here, and is a run-time error of Saanru once the function
+// has returned: an error of Saanru must not jump over what Rust has on the stack.
 thread_local!(static LAST: RefCell<String> = const { RefCell::new(String::new()) });
 
 #[no_mangle]
-pub extern "C" fn krait_rust_begin() {
+pub extern "C" fn saanru_rust_begin() {
     set_hook(Box::new(|info| {
         let what = info.payload();
         let text = what.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| what.downcast_ref::<String>().cloned());
@@ -103,7 +103,7 @@ unsafe fn wrong(name: &'static [u8], what: Box<dyn Any + Send>, says: bool) -> O
         return None;
     }
     if what.is::<Stopped>() {
-        krait_rust_stopped();
+        saanru_rust_stopped();
         return None;
     }
     let text = match what.downcast::<Escaped>() {
@@ -113,15 +113,15 @@ unsafe fn wrong(name: &'static [u8], what: Box<dyn Any + Send>, says: bool) -> O
     };
     // This need not come back, and then nothing is dropped.
     let text = ManuallyDrop::new(text);
-    krait_rust_failed(name.as_ptr(), text.as_ptr(), text.len() as i64);
+    saanru_rust_failed(name.as_ptr(), text.as_ptr(), text.len() as i64);
     drop(ManuallyDrop::into_inner(text));
     None
 }
 
-/// A function of Krait that Rust called has failed, and C knows how.
+/// A function of Saanru that Rust called has failed, and C knows how.
 struct Failed;
 
-/// Calls a function of Krait in a program that catches run-time errors. One of those is a panic
+/// Calls a function of Saanru in a program that catches run-time errors. One of those is a panic
 /// for the crate that called, and the error again when Rust has left the stack.
 ///
 /// # Safety
@@ -136,18 +136,18 @@ pub unsafe fn called<R, F: FnOnce() -> R + Copy>(call: F) -> R {
         (*frame).result.write(((*frame).call)());
     }
     let mut frame = Frame { call, result: MaybeUninit::uninit() };
-    if !krait_rust_visit(run::<R, F>, &mut frame as *mut Frame<R, F> as *mut c_void) {
+    if !saanru_rust_visit(run::<R, F>, &mut frame as *mut Frame<R, F> as *mut c_void) {
         std::panic::resume_unwind(Box::new(Failed))
     }
     frame.result.assume_init()
 }
 
-/// Where `print!` and `println!` in the program go, so that what Krait prints is in order.
+/// Where `print!` and `println!` in the program go, so that what Saanru prints is in order.
 pub fn print(text: std::fmt::Arguments) {
     struct Out;
     impl std::fmt::Write for Out {
         fn write_str(&mut self, s: &str) -> std::fmt::Result {
-            unsafe { krait_rust_print(s.as_ptr(), s.len()) };
+            unsafe { saanru_rust_print(s.as_ptr(), s.len()) };
             Ok(())
         }
     }
@@ -181,7 +181,7 @@ impl std::task::Wake for Bell {
     fn wake_by_ref(self: &Arc<Self>) {
         if self.state.swap(CALLED, AcqRel) == WAITS {
             match &self.to {
-                Sleeper::Task(to) => unsafe { krait_rust_ring(to.as_ptr()) },
+                Sleeper::Task(to) => unsafe { saanru_rust_ring(to.as_ptr()) },
                 Sleeper::Thread(thread) => thread.unpark(),
             }
         }
@@ -196,7 +196,7 @@ pub fn wait<F: std::future::Future>(future: F) -> F::Output {
     inside();
     let mut future = std::pin::pin!(future);
     let mut task = [std::ptr::null_mut(); 2];
-    let to = if unsafe { krait_rust_here(task.as_mut_ptr()) } { Sleeper::Task(task) } else { Sleeper::Thread(std::thread::current()) };
+    let to = if unsafe { saanru_rust_here(task.as_mut_ptr()) } { Sleeper::Task(task) } else { Sleeper::Thread(std::thread::current()) };
     let bell = Arc::new(Bell { state: AtomicU8::new(POLLED), to });
     let waker = bell.clone().into();
     let mut context = std::task::Context::from_waker(&waker);
@@ -206,7 +206,7 @@ pub fn wait<F: std::future::Future>(future: F) -> F::Output {
         }
         match &bell.to {
             Sleeper::Task(_) => {
-                if !unsafe { krait_rust_rest(bell.state.as_ptr()) } {
+                if !unsafe { saanru_rust_rest(bell.state.as_ptr()) } {
                     std::panic::resume_unwind(Box::new(Stopped))
                 }
             }
@@ -222,7 +222,7 @@ pub fn wait<F: std::future::Future>(future: F) -> F::Output {
     }
 }
 
-/// `krait_settled!(e)` is what `e` gives in the end if it is a future, and `e` otherwise.
+/// `saanru_settled!(e)` is what `e` gives in the end if it is a future, and `e` otherwise.
 pub struct Given<T>(pub Cell<Option<T>>);
 pub trait AsFuture {
     type Out;
@@ -245,10 +245,10 @@ impl<T> AsItIs for &Given<T> {
     }
 }
 
-#[cfg(not(krait_tokio))]
+#[cfg(not(saanru_tokio))]
 pub fn inside() {}
 /// From now on, what uses tokio finds a runtime of it on this thread.
-#[cfg(krait_tokio)]
+#[cfg(saanru_tokio)]
 pub fn inside() {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     // The threads of a runtime are not there after a `fork`, so each process has its own.
@@ -276,14 +276,14 @@ pub fn inside() {
     std::mem::forget(made.1.as_ref().unwrap().enter());
 }
 /// With `rt-multi-thread` there are threads for what is spawned.
-#[cfg(krait_tokio_threads)]
+#[cfg(saanru_tokio_threads)]
 fn started() -> tokio::runtime::Handle {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
     let handle = runtime.handle().clone();
     std::mem::forget(runtime);
     handle
 }
-#[cfg(all(krait_tokio, not(krait_tokio_threads)))]
+#[cfg(all(saanru_tokio, not(saanru_tokio_threads)))]
 fn started() -> tokio::runtime::Handle {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let handle = runtime.handle().clone();
@@ -379,7 +379,7 @@ where
     let n = x.len();
     x.try_into().unwrap_or_else(|_| panic!("a list of {n} values has the wrong length for `{}`", std::any::type_name::<A>()))
 }
-/// The error of a function of Krait, which leaves the crate that called it like a panic.
+/// The error of a function of Saanru, which leaves the crate that called it like a panic.
 struct Escaped(String);
 pub fn escape(text: String) -> ! {
     std::panic::resume_unwind(Box::new(Escaped(text)))
@@ -387,7 +387,7 @@ pub fn escape(text: String) -> ! {
 pub fn parsed<T: std::str::FromStr>(s: &str) -> T {
     s.parse().unwrap_or_else(|_| panic!("`{s}` is no `{}`", std::any::type_name::<T>()))
 }
-/// `krait_said!(e)` is the text of an error, which may only have one for its programmer.
+/// `saanru_said!(e)` is the text of an error, which may only have one for its programmer.
 pub struct Said<'a, E>(pub &'a E);
 pub trait ByDisplay {
     fn said(&self) -> Error;
@@ -471,7 +471,7 @@ impl Give<Text> for &str {
     fn give(self) -> Text {
         let n = self.len();
         unsafe {
-            let ptr = krait_rust_alloc(n.max(1) as i64) as *mut u8;
+            let ptr = saanru_rust_alloc(n.max(1) as i64) as *mut u8;
             ptr.copy_from_nonoverlapping(self.as_ptr(), n);
             Text { ptr, len: n as i64 }
         }
@@ -530,7 +530,7 @@ fn list<K, T: Give<K>>(items: impl ExactSizeIterator<Item = T>) -> List<K> {
         return List { data: std::ptr::null_mut(), room: 0, len: 0, cap: 0 };
     }
     unsafe {
-        let data = krait_rust_alloc((n * size_of::<K>()) as i64) as *mut K;
+        let data = saanru_rust_alloc((n * size_of::<K>()) as i64) as *mut K;
         for (i, x) in items.enumerate() {
             data.add(i).write(x.give());
         }
@@ -588,7 +588,7 @@ impl<K, T: Give<K>, const N: usize> Give<[K; N]> for [T; N] {
     }
 }
 
-/// `Map`. Krait makes the table when it has the value.
+/// `Map`. Saanru makes the table when it has the value.
 #[repr(C)]
 pub struct Dict<K, V> {
     keys: List<K>,
@@ -701,17 +701,17 @@ impl<K, T: Give<K>, E: Into<Error>> Give<Outcome<K>> for Result<T, E> {
 }
 
 // ---- Values that only Rust knows.
-/// Krait counts the owners. The value is behind that count, in the same piece of memory.
+/// Saanru counts the owners. The value is behind that count, in the same piece of memory.
 #[repr(C)]
 pub struct Handle<T> {
     value: *mut Guarded<T>,
     owners: *mut c_void,
 }
-/// The compiler of Rust cannot see how long Krait keeps a value, so the rule that nobody
+/// The compiler of Rust cannot see how long Saanru keeps a value, so the rule that nobody
 /// uses what somebody else can change is checked at each call.
 #[repr(C)]
 pub struct Guarded<T> {
-    /// Where the value is: `own`, or a place of Rust that a function of Krait is shown.
+    /// Where the value is: `own`, or a place of Rust that a function of Saanru is shown.
     at: *mut T,
     /// How many others look at this one, -1 if one can change it, or `GONE`.
     lent: Cell<i64>,
@@ -719,7 +719,7 @@ pub struct Guarded<T> {
     keep: RefCell<Option<Rc<Keep>>>,
     own: MaybeUninit<T>,
 }
-/// The value was given away. Krait may still have copies of the handle, as in a `Vec` that
+/// The value was given away. Saanru may still have copies of the handle, as in a `Vec` that
 /// it was taken from, which say so when they are used.
 const GONE: i64 = i64::MIN;
 const IS_GONE: &str = "the value is gone, because it was given to another function before; lend it with `&` there, or give a copy";
@@ -748,8 +748,8 @@ impl<T> Handle<T> {
     }
     fn new(own: MaybeUninit<T>, keep: Option<Rc<Keep>>) -> Handle<T> {
         let (size, align) = (size_of::<Guarded<T>>(), align_of::<Guarded<T>>());
-        // Memory of Krait begins at a multiple of 16.
-        let owners = unsafe { krait_rust_alloc((size + align.saturating_sub(16)) as i64) };
+        // Memory of Saanru begins at a multiple of 16.
+        let owners = unsafe { saanru_rust_alloc((size + align.saturating_sub(16)) as i64) };
         let value = (owners as usize).next_multiple_of(align) as *mut Guarded<T>;
         unsafe {
             value.write(Guarded { at: std::ptr::null_mut(), lent: Cell::new(0), keep: RefCell::new(keep), own });
@@ -805,7 +805,7 @@ impl<T> Handle<T> {
         if x != unsafe { self.guard().at } as *const T {
             panic!("the function gives a part of another value; return a copy of it");
         }
-        unsafe { krait_rust_own(self.owners) };
+        unsafe { saanru_rust_own(self.owners) };
         Handle { ..*self }
     }
 }
@@ -855,7 +855,7 @@ impl Keep {
         unsafe {
             let lent = &h.guard().lent;
             lent.set(if mutable { -1 } else { lent.get() + 1 });
-            krait_rust_own(h.owners);
+            saanru_rust_own(h.owners);
             self.loans.borrow_mut().push(Loan { lent, mutable, owners: h.owners, value: h.value as *mut c_void, drop: drop_value::<T> });
         }
     }
@@ -884,7 +884,7 @@ pub fn lent<'a, T: ?Sized>(_: &'a (), x: &'a T) -> &'a T {
 pub fn lent_mut<'a, T: ?Sized>(_: &'a (), x: &'a mut T) -> &'a mut T {
     x
 }
-/// A value that a function works with while it calls Krait, which may have the same one.
+/// A value that a function works with while it calls Saanru, which may have the same one.
 pub struct Busy(*const Cell<i64>, i64);
 impl Busy {
     pub unsafe fn new<T>(h: &Handle<T>, mutable: bool) -> Busy {
@@ -898,7 +898,7 @@ impl Drop for Busy {
         unsafe { (*self.0).set(self.1) }
     }
 }
-/// A value of Rust that a function of Krait can use until it returns.
+/// A value of Rust that a function of Saanru can use until it returns.
 pub struct Shown<T> {
     name: &'static [u8],
     handle: Handle<T>,
@@ -926,13 +926,13 @@ impl<T> Drop for Shown<T> {
             let used = self.handle.guard().lent.replace(GONE) != self.lent || Rc::strong_count(&self.keep) > 2;
             if used {
                 let text = "a value that was made from a parameter is still there when the function returns, but what it looks at is not; return a copy of what you need, such as a `String`";
-                krait_rust_stop(self.name.as_ptr(), text.as_ptr(), text.len() as i64);
+                saanru_rust_stop(self.name.as_ptr(), text.as_ptr(), text.len() as i64);
             }
-            krait_rust_disown(self.handle.owners, self.handle.value as *mut c_void, drop_value::<T>);
+            saanru_rust_disown(self.handle.owners, self.handle.value as *mut c_void, drop_value::<T>);
         }
     }
 }
-/// A copy for a function of Krait, which can look at it until it returns.
+/// A copy for a function of Saanru, which can look at it until it returns.
 pub struct Copied<K> {
     value: K,
     end: unsafe extern "C" fn(*mut c_void),
@@ -964,12 +964,12 @@ impl Drop for Loan {
         unsafe {
             let lent = &*self.lent;
             lent.set(if self.mutable { 0 } else { lent.get() - 1 });
-            krait_rust_disown(self.owners, self.value, self.drop);
+            saanru_rust_disown(self.owners, self.value, self.drop);
         }
     }
 }
 
-// ---- Functions of Krait.
+// ---- Functions of Saanru.
 #[repr(C)]
 pub struct Function {
     code: *const c_void,
@@ -979,7 +979,7 @@ pub struct Function {
 impl Function {
     /// Stays usable for as long as Rust has it.
     pub unsafe fn keep(&self) -> Kept {
-        krait_rust_keep(self.env);
+        saanru_rust_keep(self.env);
         Kept(Function { ..*self })
     }
 }
@@ -994,6 +994,6 @@ impl Kept {
 }
 impl Drop for Kept {
     fn drop(&mut self) {
-        unsafe { krait_rust_let_go(self.0.env, self.0.drop) }
+        unsafe { saanru_rust_let_go(self.0.env, self.0.drop) }
     }
 }

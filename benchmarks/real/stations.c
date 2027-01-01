@@ -1,4 +1,4 @@
-/* The program of stations.kr in C: the same steps, table and threads. */
+/* The program of stations.snru in C: the same steps, table and threads. */
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdbool.h>

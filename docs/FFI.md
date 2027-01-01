@@ -1,14 +1,14 @@
-# Using existing libraries from Krait
+# Using existing libraries from Saanru
 
-Krait talks to C directly, without a C header parser as a dependency. Any library with a C ABI can be called by declaring the functions you
+Saanru talks to C directly, without a C header parser as a dependency. Any library with a C ABI can be called by declaring the functions you
 need with `extern fn`, describing the types that cross the boundary, and
 linking the library. The compiler emits ordinary C calls, so the platform's
 linker and normal library resolution apply.
 
 ## The short version
 
-```krait
-// link: m  (or [link] libs = "m" in krait.toml, or --link m)
+```saanru
+// link: m  (or [link] libs = "m" in saanru.toml, or --link m)
 extern fn atan2(y: f64, x: f64) -> f64;
 
 fn main() {
@@ -17,33 +17,33 @@ fn main() {
 ```
 
 ```sh
-krait build math.kr -o math --link m
+saanru build math.snru -o math --link m
 ./math
 ```
 
 ## Types that cross the boundary
 
-| Krait type | C type in the prototype |
+| Saanru type | C type in the prototype |
 |---|---|
 | `i8` `i16` `i32` `i64` | `int8_t` `int16_t` `int32_t` `int64_t` |
 | `u8` `u16` `u32` `u64` | `uint8_t` `uint16_t` `uint32_t` `uint64_t` |
 | `f32` `f64` | `float` `double` |
 | `bool` | `bool` |
-| `CStr` | `const char*` (NUL-terminated, owned by Krait) |
+| `CStr` | `const char*` (NUL-terminated, owned by Saanru) |
 | `Ptr` | `void*` (opaque handle) |
 | `&mut Ptr` | `void**` (out-parameter for a handle) |
 | `&T` / `&mut T` where `T` is an `extern struct` | `const T*` / `T*` |
 | `&T` / `&mut T` / a returned `T` where `T` is an [`extern type`](#handles) | `void*` / `void**` / `void*` |
 | `fn(...) -> ...` | C function pointer (callback) |
-| `&Port<i64>`, `&Port<f64>`, `&Port<String>` | `krait_port *` of [`krait_port.h`](INTEROP.md#messages-from-other-threads) |
+| `&Port<i64>`, `&Port<f64>`, `&Port<String>` | `saanru_port *` of [`saanru_port.h`](INTEROP.md#messages-from-other-threads) |
 | `extern struct` as return type | returned by value |
 
-Krait's integer values are 64-bit internally; the generated prototypes use the
+Saanru's integer values are 64-bit internally; the generated prototypes use the
 declared width, so arguments are converted by C at the call.
 
 ## Declaring foreign functions
 
-```krait
+```saanru
 // fragment
 extern fn sqlite3_open(filename: CStr, db: &mut Ptr) -> i32;
 extern fn sqlite3_close(db: Ptr) -> i32;
@@ -51,13 +51,13 @@ extern fn sqlite3_close(db: Ptr) -> i32;
 
 - `extern fn` declares a function with no body.
 It is called by its declared name as
-  the C symbol (so do not declare a Krait wrapper with the same name).
+  the C symbol (so do not declare a Saanru wrapper with the same name).
 - Contracts (`requires`/`ensures`) are not allowed on `extern fn`.
 - Extern functions count as effects: a loop containing one is never
   parallelized, and a function calling one is never memoized.
 - Only scalar types, `CStr`, `Ptr`, `&Ptr`/`&mut Ptr`, `&extern struct` /
   `&mut extern struct`, callbacks and `extern struct` returns are allowed.
-Passing a normal Krait struct, an array, a `String`, or a `Vec` to C is a
+Passing a normal Saanru struct, an array, a `String`, or a `Vec` to C is a
   compile error.
 
 ## Functions of the C library
@@ -65,7 +65,7 @@ Passing a normal Krait struct, an array, a `String`, or a `Vec` to C is a
 `open`, `read`, `snprintf`, `qsort`, `poll`, `getenv` and some 300 others need no wrapper.
 The compiler knows them (`src/libc.rs`) and calls them through the headers of the system:
 
-```krait
+```saanru
 extern fn open(path: CStr, flags: i32, mode: i32) -> i32;
 extern fn write(fd: i32, from: Ptr, n: i64) -> i64;
 extern fn snprintf(to: Ptr, size: i64, format: CStr, n: i32) -> i32;
@@ -88,7 +88,7 @@ some systems pass those in another way, Apple Silicon among them, and nothing wo
 
 ## Linking libraries
 
-`krait.toml` says once what a program is linked with, for all commands:
+`saanru.toml` says once what a program is linked with, for all commands:
 
 ```toml
 [link]
@@ -118,8 +118,8 @@ WebAssembly and pages get nothing of `[link]`.
 - **Sources** are compiled alone and kept in the cache. One is compiled again when it changes, or a header that it
   includes, its flags or the compiler. Its functions need C linkage: in C++ write `extern "C"`. The library of C++
   is linked when it is needed.
-- **Flags** are not for the C that Krait makes, because one such as `-ffast-math` would change what the program computes.
-  For that there is `--cc-flags`. Paths start in the folder of the `krait.toml`. Flags that say what is compiled and where it
+- **Flags** are not for the C that Saanru makes, because one such as `-ffast-math` would change what the program computes.
+  For that there is `--cc-flags`. Paths start in the folder of the `saanru.toml`. Flags that say what is compiled and where it
   goes (`-c`, `-o`, `-x`, `-M`, `@file`) are refused.
 - **Warnings** of a source are off, unless `flags` has one that begins with `-W`, such as `-Wall`. They come when the file is compiled,
   not in later runs.
@@ -137,10 +137,10 @@ Use `Ptr` for it, `null_ptr()` to
 create a null one, `ptr_is_null(p)` to test it, and `&mut Ptr` as an
 out-parameter.
 
-`tests/native/sqlite3.kr` (full file in the repository) opens an in-memory
+`tests/native/sqlite3.snru` (full file in the repository) opens an in-memory
 database, creates a table, prepares a statement and reads a value:
 
-```krait
+```saanru
 // link: sqlite3
 extern fn sqlite3_open(filename: CStr, db: &mut Ptr) -> i32;
 extern fn sqlite3_close(db: Ptr) -> i32;
@@ -176,9 +176,9 @@ clear run-time error when it reaches such an extern call.
 ## Handles
 
 A `Ptr` has to be freed by hand, and nothing stops a second `sqlite3_close`. An `extern type` is a
-pointer that Krait frees:
+pointer that Saanru frees:
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 
@@ -208,16 +208,16 @@ fn main() -> Result<(), String> {
 ```
 
 ```sh
-krait run db.kr --link sqlite3             # true 2
+saanru run db.snru --link sqlite3             # true 2
 ```
 
 - `drop` names the C function that frees one. It gets the pointer, and its result is ignored. It is
   called once, when the variable ends, is assigned again, or goes with what it is in. For NULL it is not
   called.
 - C sees a pointer: `&Database` is `sqlite3 *`, `&mut Database` is `sqlite3 **` for functions that give
-  one back, and a returned `Database` is one that Krait frees from then on.
+  one back, and a returned `Database` is one that Saanru frees from then on.
 - It moves, as a `String` does, and can be in structs, enums and collections. Passing one by value to an
-  `extern fn` is an error. `db as Ptr` is the pointer, which Krait still frees, so
+  `extern fn` is an error. `db as Ptr` is the pointer, which Saanru still frees, so
   a function that takes one over needs a `Ptr` all along.
 - C libraries that count owners name that function too:
   `extern type Image { clone: image_retain, drop: image_release }`. Such a handle can be copied.
@@ -240,7 +240,7 @@ A C
 C writes a result through `int64_t *out` or fills an array: declare the parameter as
 `Ptr`, and pass the memory of a `Buffer` with elements of that width.
 
-```krait
+```saanru
 extern fn parse(text: CStr, value: Ptr, name: Ptr, size: i64) -> i32;
 
 fn main() {
@@ -261,7 +261,7 @@ that it fills.
 field names, scalar fields only).
 It can be passed by reference to `extern fn`, and returned by value.
 
-```krait
+```saanru
 extern struct Timespec {
     tv_sec: i64,
     tv_nsec: i64,
@@ -278,14 +278,14 @@ fn main() {
 }
 ```
 
-## C calling back into Krait
+## C calling back into Saanru
 
 An `extern fn` parameter whose type is a function type (`fn(Ptr, i32, Ptr, Ptr) -> i32`)
 becomes a C function pointer.
-Pass a closure (or a Krait function) and C can call it.
+Pass a closure (or a Saanru function) and C can call it.
 The closure's captured environment is kept alive for the call.
 
-```krait
+```saanru
 // link: sqlite3
 extern fn sqlite3_open(filename: CStr, db: &mut Ptr) -> i32;
 extern fn sqlite3_close(db: Ptr) -> i32;
@@ -334,19 +334,19 @@ These are unsafe: they trust the pointer and the type.
 They work in native builds
 only.
 
-## Generating declarations from a header: `krait bind`
+## Generating declarations from a header: `saanru bind`
 
-`krait bind` writes the declarations for the functions of a C header, given as a file or
+`saanru bind` writes the declarations for the functions of a C header, given as a file or
 by the name that a C program includes it with:
 
 ```sh
-krait bind sqlite3.h --out sqlite3.kr
-krait bind tests/bind/sample.h
+saanru bind sqlite3.h --out sqlite3.snru
+saanru bind tests/bind/sample.h
 ```
 
-```krait
+```saanru
 // fragment
-// Written by `krait bind` from tests/bind/sample.h.
+// Written by `saanru bind` from tests/bind/sample.h.
 // For NULL, or for an array where a reference to one struct is taken, write `Ptr` instead.
 extern struct SamplePoint { lat: f64, lon: f64 } // sample_point
 
@@ -405,59 +405,59 @@ ABI (`#[no_mangle] pub extern "C" fn`). The same applies to C++ with
    use std::os::raw::c_char;
 
    #[no_mangle]
-   pub extern "C" fn krait_rust_add(a: i64, b: i64) -> i64 {
+   pub extern "C" fn saanru_rust_add(a: i64, b: i64) -> i64 {
        a + b
    }
 
    #[no_mangle]
-   pub extern "C" fn krait_rust_len(s: *const c_char) -> i64 {
+   pub extern "C" fn saanru_rust_len(s: *const c_char) -> i64 {
        if s.is_null() { return -1; }
        unsafe { CStr::from_ptr(s) }.to_bytes().len() as i64
    }
    ```
 
 2. Build it: `cargo build --release` produces
-   `target/release/libkrait_rustlib.a`.
+   `target/release/libsaanru_rustlib.a`.
 
-3. Declare the functions in Krait and call them:
+3. Declare the functions in Saanru and call them:
 
-   ```krait
-   extern fn krait_rust_add(a: i64, b: i64) -> i64;
-   extern fn krait_rust_len(s: CStr) -> i64;
+   ```saanru
+   extern fn saanru_rust_add(a: i64, b: i64) -> i64;
+   extern fn saanru_rust_len(s: CStr) -> i64;
 
    fn main() {
-       println(krait_rust_add(2, 40));
-       println(krait_rust_len(cstr_from("hello")));
+       println(saanru_rust_add(2, 40));
+       println(saanru_rust_len(cstr_from("hello")));
    }
    ```
 
 4. Link the static library and pass its directory:
 
    ```sh
-   krait build app.kr -o app \
-       --link krait_rustlib \
+   saanru build app.snru -o app \
+       --link saanru_rustlib \
        --cc-flags "-Lexamples/rustlib/target/release"
    ./app
    ```
 
 The repository has a complete working example: `examples/rustlib` (the Rust
-crate) and `examples/native/interop_rust.kr` (the Krait program), tested as
-`tests/native/rustlib.kr`.
+crate) and `examples/native/interop_rust.snru` (the Saanru program), tested as
+`tests/native/rustlib.snru`.
 
 ## Full working examples in the repository
 
 | File | Shows |
 |---|---|
-| `tests/pass/ffi.kr` | libm math through `extern fn` (both backends) |
-| `tests/pass/cstr.kr` | `CStr`, `null_ptr`, `ptr_is_null`, `atoi` (both backends) |
-| `tests/native/sqlite3.kr` | handles, `&mut Ptr` out-params, `CStr` (native) |
-| `tests/native/sqlite_cb.kr` | C calling back into a Krait closure (native) |
-| `tests/native/cstruct.kr` | `extern struct` with `clock_gettime` (native) |
-| `tests/bind/sample.h` | input for `krait bind` |
+| `tests/pass/ffi.snru` | libm math through `extern fn` (both backends) |
+| `tests/pass/cstr.snru` | `CStr`, `null_ptr`, `ptr_is_null`, `atoi` (both backends) |
+| `tests/native/sqlite3.snru` | handles, `&mut Ptr` out-params, `CStr` (native) |
+| `tests/native/sqlite_cb.snru` | C calling back into a Saanru closure (native) |
+| `tests/native/cstruct.snru` | `extern struct` with `clock_gettime` (native) |
+| `tests/bind/sample.h` | input for `saanru bind` |
 
 ## What is not supported yet
 
-- Passing Krait structs, arrays, `String`, `Vec` or `Buffer` by value to C.
+- Passing Saanru structs, arrays, `String`, `Vec` or `Buffer` by value to C.
 - `extern struct` fields other than scalars, or pointers to arbitrary C structs (use
   `Ptr` and `ptr_read_*`).
 - Returning `CStr` from an extern function.

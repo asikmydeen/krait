@@ -36,10 +36,10 @@ def filters(programs, corpus, runs):
     rows = {}
     for query in QUERIES:
         warm = {name: sample_filter(path, corpus, query)[1] for name, path in programs.items()}
-        for name in ('krait', 'before'):
+        for name in ('saanru', 'before'):
             if name in warm:
                 assert warm[name] == warm['bfzf'], f'{name} ordered output differs for {query!r}'
-        assert Counter(warm['krait'].splitlines()) == Counter(warm['fzf'].splitlines()), query
+        assert Counter(warm['saanru'].splitlines()) == Counter(warm['fzf'].splitlines()), query
         ms = {name: [] for name in programs}
         names = list(programs)
         for i in range(runs):
@@ -47,8 +47,8 @@ def filters(programs, corpus, runs):
                 duration, out = sample_filter(programs[name], corpus, query)
                 assert out == warm[name], (name, query)
                 ms[name].append(round(duration, 3))
-        rows[query] = dict(matches=warm['krait'].count(b'\n'),
-                           ordered_sha256=hashlib.sha256(warm['krait']).hexdigest(),
+        rows[query] = dict(matches=warm['saanru'].count(b'\n'),
+                           ordered_sha256=hashlib.sha256(warm['saanru']).hexdigest(),
                            median_ms={n: statistics.median(m) for n, m in ms.items()}, samples_ms=ms)
     return rows
 
@@ -101,7 +101,7 @@ def trace(program, fzf):
 
 
 def interactive(programs, runs):
-    rows = {n: [] for n in ('krait', 'fzf')}
+    rows = {n: [] for n in ('saanru', 'fzf')}
     for i in range(runs + 1):
         order = list(rows) if i % 2 == 0 else list(reversed(rows))
         for name in order:
@@ -130,7 +130,7 @@ def main():
     args = p.parse_args()
     if args.runs < 1:
         p.error('--runs must be positive')
-    programs = {n: str(path.resolve()) for n, path in [('krait', args.picker), ('bfzf',args.bfzf), ('fzf',args.fzf)]}
+    programs = {n: str(path.resolve()) for n, path in [('saanru', args.picker), ('bfzf',args.bfzf), ('fzf',args.fzf)]}
     if args.before:
         programs['before'] = str(args.before.resolve())
     paths = subprocess.check_output(['git', '-C', args.blood_repo, 'ls-tree', '-r', '--name-only', REV]).splitlines(True)

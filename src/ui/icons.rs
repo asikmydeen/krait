@@ -1,5 +1,5 @@
-//! The icons that every program can use, unless its `krait.toml` names a folder with a file of the
-//! same name. They were drawn for Krait: on 24 x 24, with a round pen of 2. Each is the `d` of a
+//! The icons that every program can use, unless its `saanru.toml` names a folder with a file of the
+//! same name. They were drawn for Saanru: on 24 x 24, with a round pen of 2. Each is the `d` of a
 //! path in SVG.
 
 /// By name, sorted.

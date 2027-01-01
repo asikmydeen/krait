@@ -1,13 +1,13 @@
-// UIKit owns the scene and keyboard. WebKit runs the bundled Krait page under a stable local origin.
+// UIKit owns the scene and keyboard. WebKit runs the bundled Saanru page under a stable local origin.
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-@interface KraitAssets : NSObject <WKURLSchemeHandler>
+@interface SaanruAssets : NSObject <WKURLSchemeHandler>
 @property(nonatomic, copy) NSString *root;
 @end
 
-@implementation KraitAssets
+@implementation SaanruAssets
 - (instancetype)init {
     if ((self = [super init])) {
         _root = [[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"www"] stringByResolvingSymlinksInPath];
@@ -41,18 +41,19 @@
 - (void)webView:(WKWebView *)view stopURLSchemeTask:(id<WKURLSchemeTask>)task {}
 @end
 
-@interface KraitScene : UIResponder <UIWindowSceneDelegate, WKNavigationDelegate>
+@interface SaanruScene : UIResponder <UIWindowSceneDelegate, WKNavigationDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
 
-@implementation KraitScene
+@implementation SaanruScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     UIWindowScene *windowScene = (UIWindowScene *)scene;
     self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
     UIViewController *screen = [UIViewController new];
     screen.view.backgroundColor = UIColor.systemBackgroundColor;
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-    [config setURLSchemeHandler:[KraitAssets new] forURLScheme:@"krait"];
+    // Keep the origin used by settings in existing installations.
+    [config setURLSchemeHandler:[SaanruAssets new] forURLScheme:@"krait"];
     WKWebView *web = [[WKWebView alloc] initWithFrame:CGRectZero configuration:config];
     web.navigationDelegate = self;
     web.translatesAutoresizingMaskIntoConstraints = NO;
@@ -78,11 +79,11 @@
 }
 @end
 
-@interface KraitApplication : UIResponder <UIApplicationDelegate>
+@interface SaanruApplication : UIResponder <UIApplicationDelegate>
 @end
-@implementation KraitApplication
+@implementation SaanruApplication
 @end
 
 int main(int argc, char **argv) {
-    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(KraitApplication.class)); }
+    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(SaanruApplication.class)); }
 }

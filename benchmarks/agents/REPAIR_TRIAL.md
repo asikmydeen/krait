@@ -2,7 +2,7 @@
 
 The two tasks are the widest TSV row and the longest status streak. Each model
 received a task and the starter sources for one language. It submitted one response
-with no tools, compiler diagnostics or test feedback. Krait had two submission
+with no tools, compiler diagnostics or test feedback. Saanru had two submission
 formats: complete source files and function bodies carrying the original revision
 tokens. Blood and Rust used complete source files. The status-streak grader can also
 check interpreter parity independently of the native-only trial.
@@ -12,7 +12,7 @@ From the repository root, choose a new output directory.
 
 ```sh
 python3 -B benchmarks/agents/repair_replay.py responses.jsonl \
-  --krait /path/to/krait --blood /path/to/blood --rust rustc \
+  --saanru /path/to/saanru --blood /path/to/blood --rust rustc \
   --seed 9274103 --output /tmp/repair-replay
 ```
 
@@ -23,7 +23,7 @@ The original grading seed was 9274103. With that seed there are 93 TSV cases and
 ## Input
 
 Supply one JSON object per line. Required fields are `task` (`tsv-widest` or
-`status-streak`), `arm` (`krait`, `krait-typed`, `blood` or `rust`), a positive
+`status-streak`), `arm` (`saanru`, `saanru-typed`, `blood` or `rust`), a positive
 integer `replicate`, and `response` containing the exact response text. Each
 (task, arm, replicate) must be unique. A truthy `provider_error` records a failed
 provider response. An optional `prompt` is checked against `prompt_sha256`.
@@ -73,8 +73,8 @@ cases and ordering, not model generation.
 
 | Arm | Strict first submissions | With one fenced JSON block extracted | Total list-price USD |
 |---|---:|---:|---:|
-| Krait file edits | 0/4 | 4/4 | 0.175655 |
-| Krait typed body edits | 0/4 | 0/4 | 0.245240 |
+| Saanru file edits | 0/4 | 4/4 | 0.175655 |
+| Saanru typed body edits | 0/4 | 0/4 | 0.245240 |
 | Blood file edits | 0/4 | 4/4 | 0.172602 |
 | Rust file edits | 0/4 | 4/4 | 0.137060 |
 
@@ -94,8 +94,8 @@ a cap of $0.20 per call and writes results to a new directory. Offline replay
 of the archived responses requires no provider.
 
 ```sh
-python3 -B benchmarks/agents/repair_collect.py --work /tmp/new-krait-repairs \
-  --krait /path/to/krait --claude /path/to/claude --model haiku
+python3 -B benchmarks/agents/repair_collect.py --work /tmp/new-saanru-repairs \
+  --saanru /path/to/saanru --claude /path/to/claude --model haiku
 ```
 
 ## Recovery after feedback
@@ -107,14 +107,14 @@ Haiku model had two additional submissions and no tools or hidden test
 feedback. The protocol and spending limits were locked before new responses.
 
 On the original strict scoring rule, five of eight had their first correct
-repair on turn two and one on turn three. Both Krait file-edit tasks and both
+repair on turn two and one on turn three. Both Saanru file-edit tasks and both
 Rust tasks passed on turn two. Blood passed one task on turn two and the other
-on turn three. The two Krait typed attempts used all three turns and still
+on turn three. The two Saanru typed attempts used all three turns and still
 failed. The eight sessions used 19 submissions and 11 diagnostic round trips.
 The 11 additional calls cost $0.465309 at list price. Including their eight
 originals, the feedback group cost $0.840929. The two experiments together
 cost $1.195866 across 27 distinct completed calls.
 
-The new `krait agent edit` diagnostic for a full function declaration was
+The new `saanru agent edit` diagnostic for a full function declaration was
 added after the first pilot. Both experiments graded submissions using 0.5.0.
 [Follow-up design](results/repairs-feedback-2026-12-31-design.json) · [All turns and public feedback](results/repairs-feedback-2026-12-31.jsonl) · [Costs and first correct turn](results/repairs-feedback-2026-12-31-analysis.json)

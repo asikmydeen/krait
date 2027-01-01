@@ -29,11 +29,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-KRAIT = ROOT / "target/release/krait"
+SAANRU = ROOT / "target/release/saanru"
 # `--no-check` leaves out overflow and contract checks. Those of a `Buffer` stay.
 VERSIONS = {
-    "krait": lambda name, exe: [str(KRAIT), "build", str(HERE / f"{name}.kr"), "-o", str(exe)],
-    "krait, unchecked": lambda name, exe: [str(KRAIT), "build", str(HERE / f"{name}.kr"), "--no-check", "-o", str(exe)],
+    "saanru": lambda name, exe: [str(SAANRU), "build", str(HERE / f"{name}.snru"), "-o", str(exe)],
+    "saanru, unchecked": lambda name, exe: [str(SAANRU), "build", str(HERE / f"{name}.snru"), "--no-check", "-o", str(exe)],
     "c": lambda name, exe: ["cc", "-O2", "-pthread", str(HERE / f"{name}.c"), "-o", str(exe)],
     "rust": lambda name, exe: ["rustc", "-O", str(HERE / f"{name}.rs"), "-o", str(exe)],
     "rust, overflow checks": lambda name, exe: ["rustc", "-O", "-C", "overflow-checks=on", str(HERE / f"{name}.rs"), "-o", str(exe)],
@@ -64,7 +64,7 @@ def sources(megabytes):
     """The text files of this repository, over and over. gzip looks back 32 KB, so it
     does not notice."""
     listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "src", "std", "docs", "tests", "examples"], capture_output=True, text=True).stdout.split("\n")
-    files = [ROOT / f for f in listed if f.endswith((".rs", ".kr", ".md", ".py", ".sh"))] or sorted((ROOT / "src").glob("*.rs"))
+    files = [ROOT / f for f in listed if f.endswith((".rs", ".snru", ".md", ".py", ".sh"))] or sorted((ROOT / "src").glob("*.rs"))
     text = b"".join(f.read_bytes() for f in files if f.is_file())
     size = megabytes * 1_000_000
     return (text * (size // len(text) + 1))[:size]
@@ -167,7 +167,7 @@ def stations(args, tmp):
     tenth = Path(args.data or tmp) / f"measurements-{args.rows // 10}.txt"
     if not tenth.exists():
         measurements(tenth, args.rows // 10)
-    some = {"krait": [*commands["krait"], str(tenth)], "python": [sys.executable, str(HERE / "stations.py"), str(tenth)]}
+    some = {"saanru": [*commands["saanru"], str(tenth)], "python": [sys.executable, str(HERE / "stations.py"), str(tenth)]}
     times = result["tenth"] = race(some, 2)
     table(f"stations: {args.rows / 1e7:g} million lines, 1 thread", {n: [f"{t['ms']:.0f} ms"] for n, t in times.items()}, ["time"])
     return result
@@ -252,9 +252,9 @@ class Server:
 def server_commands(tmp):
     exe = Path(tmp) / "server"
     start = time.perf_counter()
-    subprocess.run([str(KRAIT), "build", str(HERE / "server.kr"), "--link", "sqlite3", "-o", str(exe)], check=True, capture_output=True)
+    subprocess.run([str(SAANRU), "build", str(HERE / "server.snru"), "--link", "sqlite3", "-o", str(exe)], check=True, capture_output=True)
     built = {"build_ms": round((time.perf_counter() - start) * 1000), "bytes": exe.stat().st_size}
-    commands = {"krait": [str(exe)]}
+    commands = {"saanru": [str(exe)]}
     if shutil.which("node") and subprocess.run(["node", "--no-warnings", "-e", "require('node:sqlite')"], capture_output=True).returncode == 0:
         commands["node"] = ["node", "--no-warnings", str(HERE / "server.mjs")]
     if shutil.which("bun"):
@@ -270,8 +270,8 @@ def server(args, tmp):
     for name, command in commands.items():
         with Server(command, 1, tmp) as s:
             said[name] = replies(s.port)
-        if said[name] != said["krait"]:
-            sys.exit(f"error: {name} answers in another way; nothing is measured\n{said[name]}\n{said['krait']}")
+        if said[name] != said["saanru"]:
+            sys.exit(f"error: {name} answers in another way; nothing is measured\n{said[name]}\n{said['saanru']}")
     found = {name: {r: [] for r in REQUESTS} for name in commands}
     memory, ready = {n: [] for n in commands}, {n: [] for n in commands}
     for _ in range(args.rounds):
@@ -318,12 +318,12 @@ def main():
     ap.add_argument("--data", help="folder to keep the data in; made anew otherwise")
     ap.add_argument("--json", default=str(HERE / "results.json"))
     args = ap.parse_args()
-    if not KRAIT.exists():
+    if not SAANRU.exists():
         sys.exit("error: build the compiler first: cargo build --release")
     chip = version("sysctl", "-n", "machdep.cpu.brand_string") if sys.platform == "darwin" else platform.processor() or platform.machine()
     versions = {"c": version("cc", "--version"), "rust": version("rustc", "--version"), "node": version("node", "--version"), "bun": version("bun", "--version"), "python": platform.python_version()}
     result = {"machine": f"{chip}, {os.cpu_count()} cores, {platform.system()} {platform.release()}", "versions": {k: v for k, v in versions.items() if v}, "runs": args.runs}
-    with tempfile.TemporaryDirectory(prefix="krait-real-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="saanru-real-") as tmp:
         for name in args.programs or ["gunzip", "stations", "server"]:
             result[name] = {"gunzip": gunzip, "stations": stations, "server": server}[name](args, tmp)
     Path(args.json).write_text(json.dumps(result, indent=1) + "\n")

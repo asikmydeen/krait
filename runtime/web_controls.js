@@ -1,6 +1,6 @@
 // `slider`, `progress`, `tabs`, `tab` and the words of a `tip` in a page. Only a program that has one of them gets this file: `web_ui.js` calls
-// what `controls` gives. Which numbers a slider can have, and where its parts are, is in `std/ui/gauge.kr` too, what the keys do with a `tab` in `std/ui/tabs.kr`,
-// and where a `tip` goes in `std/ui/tip.kr`.
+// what `controls` gives. Which numbers a slider can have, and where its parts are, is in `std/ui/gauge.snru` too, what the keys do with a `tab` in `std/ui/tabs.snru`,
+// and where a `tip` goes in `std/ui/tip.snru`.
 
 /** `send`, `owner` and `dirty` are those of `page` in `web_ui.js`. */
 export function controls(send, owner, dirty) {

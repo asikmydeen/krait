@@ -19,8 +19,8 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "krait agent symbols FILE | symbol FILE NAME | edit FILE NAME --revision REV (--body '{ ... }' | --body-file PATH) [--dry-run | --apply] [--laws FILE --require NAMES] [check policies] [--json]
-krait agent api PACKAGE|FILE [--json] | api-diff BASELINE CANDIDATE [--deny-breaking] [--json]";
+const USAGE: &str = "saanru agent symbols FILE | symbol FILE NAME | edit FILE NAME --revision REV (--body '{ ... }' | --body-file PATH) [--dry-run | --apply] [--laws FILE --require NAMES] [check policies] [--json]
+saanru agent api PACKAGE|FILE [--json] | api-diff BASELINE CANDIDATE [--deny-breaking] [--json]";
 type Failure = (&'static str, String);
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -272,7 +272,7 @@ fn options(args: &[String]) -> Result<Edit<'_>> {
             _ => return Err(("usage", crate::flags::unknown_in(USAGE, flag))),
         }
     }
-    // The policies are those of `krait check`.
+    // The policies are those of `saanru check`.
     let policies = crate::flags::read("check", &flags).and_then(|line| Policies::read(&line)).map_err(|m| ("usage", m))?;
     if laws.is_some() != required.is_some() {
         return Err(usage());
@@ -304,10 +304,10 @@ fn execute(args: &[String]) -> Result<String> {
         _ => return Err(usage()),
     };
     let path = Path::new(file);
-    if path.extension().and_then(|s| s.to_str()) != Some("kr")
+    if path.extension().and_then(|s| s.to_str()) != Some("snru")
         || !fs::symlink_metadata(path).map_err(io_error)?.is_file()
     {
-        return Err(("target", "expected a regular .kr file".into()));
+        return Err(("target", "expected a regular .snru file".into()));
     }
     let src = fs::read_to_string(path).map_err(io_error)?;
     seen::start();
@@ -438,7 +438,7 @@ fn diagnostics(errors: &[crate::Diag]) {
 // A fixed exclusive sibling serializes cooperating writers through rename.
 // Never remove a sibling we failed to create.
 fn replace(path: &Path, text: &str, verify: impl FnOnce() -> Result<()>) -> Result<()> {
-    let tmp = path.with_extension("kr.agent-tmp");
+    let tmp = path.with_extension(format!("{}.agent-tmp", crate::loader::SOURCE_EXTENSION));
     let mut out = fs::OpenOptions::new()
         .write(true)
         .create_new(true)

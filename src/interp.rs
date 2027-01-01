@@ -1,4 +1,4 @@
-//! Tree-walking interpreter for Krait.
+//! Tree-walking interpreter for Saanru.
 //!
 //! This is the semantic reference for the language: it defines what a program
 //! means. Contracts are checked here at every call boundary, and array
@@ -465,12 +465,12 @@ impl<'a> Env<'a> {
     }
 }
 
-/// `x` with that many decimals, as `krait_f64_text` of the C backend writes it.
+/// `x` with that many decimals, as `saanru_f64_text` of the C backend writes it.
 fn float_text(x: f64, decimals: usize) -> String {
     if x.is_nan() { "nan".to_string() } else { format!("{:.*}", decimals, x) }
 }
 
-/// The fewest digits that read back as `x`, found as in `krait_string_shortest`: Rust
+/// The fewest digits that read back as `x`, found as in `saanru_string_shortest`: Rust
 /// would now and then pick others.
 fn shortest_text(x: f64) -> String {
     if !x.is_finite() {
@@ -628,7 +628,7 @@ fn laid_out(v: &Value, layout: Option<&[u8]>) -> Vec<u8> {
 #[cfg(unix)]
 /// Whether `call_extern` or `Interp::input` has an implementation of this C function.
 pub fn knows_extern(symbol: &str) -> bool {
-    symbol.starts_with("krait_input_") || symbol.starts_with("krait_port_") || symbol.starts_with("krait_disk_") || matches!(symbol, "krait_dir_entries" | "krait_app_folder" | "krait_app_is_told" | "krait_app_is_bundled")
+    symbol.starts_with("saanru_input_") || symbol.starts_with("saanru_port_") || symbol.starts_with("saanru_disk_") || matches!(symbol, "saanru_dir_entries" | "saanru_app_folder" | "saanru_app_is_told" | "saanru_app_is_bundled")
         || matches!(
             symbol,
             "atan2" | "hypot" | "cbrt" | "exp" | "log" | "log10" | "ceil" | "round" | "trunc" | "fmod" | "copysign" | "fmin" | "fmax" | "atoi"
@@ -653,16 +653,16 @@ fn directory_names(path: &[u8], packed: bool) -> Value {
 }
 
 fn call_extern(symbol: &str, args: &[Value]) -> Option<Value> {
-    if let ("krait_dir_entries", [path]) = (symbol, args) {
+    if let ("saanru_dir_entries", [path]) = (symbol, args) {
         return Some(directory_names(str_of(path)?, true));
     }
     // A program that is interpreted is in no bundle.
-    if symbol == "krait_app_folder" {
+    if symbol == "saanru_app_folder" {
         return Some(text(Vec::new()));
     }
-    if let "krait_app_is_told" | "krait_app_is_bundled" = symbol { return Some(Value::Bool(symbol == "krait_app_is_told")); }
-    if symbol.starts_with("krait_disk_") { return disk::call(symbol, args); }
-    if symbol.starts_with("krait_port_") {
+    if let "saanru_app_is_told" | "saanru_app_is_bundled" = symbol { return Some(Value::Bool(symbol == "saanru_app_is_told")); }
+    if symbol.starts_with("saanru_disk_") { return disk::call(symbol, args); }
+    if symbol.starts_with("saanru_port_") {
         return port::call(symbol, args);
     }
     let num = |i: usize| -> Option<f64> {
@@ -778,7 +778,7 @@ fn vacant_fields(decl: &[(Rc<str>, Type)]) -> Vec<(Rc<str>, Value)> {
 /// What `monotonic_ms` tells and `sleep_ms` waits for.
 struct Clock {
     began: std::time::Instant,
-    /// With `KRAIT_TEST_CLOCK`.
+    /// With `SAANRU_TEST_CLOCK`.
     test: Option<std::cell::Cell<TestTime>>,
 }
 
@@ -793,7 +793,7 @@ struct TestTime {
 
 impl Clock {
     fn new() -> Clock {
-        let test = std::env::var_os("KRAIT_TEST_CLOCK").map(|_| Default::default());
+        let test = std::env::var_os("SAANRU_TEST_CLOCK").map(|_| Default::default());
         Clock { began: std::time::Instant::now(), test }
     }
 
@@ -878,13 +878,13 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// A step of `hash`, as `krait_mix` of the C backend does it.
+/// A step of `hash`, as `saanru_mix` of the C backend does it.
 fn mix(h: u64, word: u64) -> u64 {
     let p = u128::from(h ^ word) * 0x9E37_79B9_7F4A_7C15;
     p as u64 ^ (p >> 64) as u64
 }
 
-/// `krait_hash_text` of the C backend: eight bytes at a time, then the rest and the length.
+/// `saanru_hash_text` of the C backend: eight bytes at a time, then the rest and the length.
 fn hash_text(h: u64, s: &[u8]) -> u64 {
     let (mut h, mut rest) = (h, s);
     while let Some((word, after)) = rest.split_first_chunk::<8>() {
@@ -1203,7 +1203,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    /// Runs a zero-argument function by name (used by `krait test`).
+    /// Runs a zero-argument function by name (used by `saanru test`).
     pub fn run_named(&mut self, name: &str) -> Result<Value, RuntimeError> {
         // An earlier call may have ended in the middle.
         self.own = Own::default();
@@ -1243,7 +1243,7 @@ impl<'a> Interp<'a> {
 
     fn unknown(&self, name: &str, span: Span) -> RuntimeError {
         let msg = match crate::ast::Lang::of(name) {
-            Some((lang, _)) => format!("the interpreter has no {}; `krait run` without `--interp` has", lang.name()),
+            Some((lang, _)) => format!("the interpreter has no {}; `saanru run` without `--interp` has", lang.name()),
             None => format!("unknown function `{}`", name),
         };
         self.err(span, ErrorKind::NativeOnly, msg)
@@ -2395,7 +2395,7 @@ impl<'a> Interp<'a> {
 
     /// The functions of `std::io` that native code has from `runtime/input.c`.
     fn input(&mut self, symbol: &str, args: &[Value]) -> Option<Value> {
-        let what = symbol.strip_prefix("krait_input_")?;
+        let what = symbol.strip_prefix("saanru_input_")?;
         let args: Vec<Value> = args.iter().cloned().map(deref_value).collect();
         let new = |i: Input| Value::Input(Rc::new(RefCell::new(i)));
         Some(match (what, args.as_slice()) {

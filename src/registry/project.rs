@@ -1,5 +1,5 @@
-//! `krait install`, `remove`, `update` and `search`. The first three choose the packages
-//! of a project, put them into `.krait/packages` and write `packages.lock`. What the packages
+//! `saanru install`, `remove`, `update` and `search`. The first three choose the packages
+//! of a project, put them into `.saanru/packages` and write `packages.lock`. What the packages
 //! need of other languages comes first (`packages/needs.rs`), and goes back if something fails
 //! later. The manifest and the lock are the last to be written, so then they are as they were.
 
@@ -11,13 +11,13 @@ use super::resolve::{self, Choice, Need, Offer, Wants};
 use super::source::{self, Location, Registry};
 use super::version::{Requirement, Version};
 use super::{edit, package_name};
-use crate::manifest::{self, Dependency, GitRef, Manifest, Origin};
+use crate::manifest::{self, Dependency, GitRef, Manifest, Origin, MANIFEST_FILE};
 use crate::packages::needs;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-/// The project that the working directory is in. No other `krait` changes it meanwhile.
+/// The project that the working directory is in. No other `saanru` changes it meanwhile.
 struct Project {
     dir: PathBuf,
     text: String,
@@ -27,7 +27,7 @@ struct Project {
 
 /// The folder of that project.
 pub fn here() -> Result<PathBuf, String> {
-    let found = manifest::find(Path::new(".")).ok_or("there is no `krait.toml` in this folder or above it; `krait new DIR` makes a package")?;
+    let found = manifest::find(Path::new(".")).ok_or("there is no `saanru.toml` in this folder or above it; `saanru new DIR` makes a package")?;
     Ok(super::graph::project(found.parent().unwrap_or(Path::new("."))).to_path_buf())
 }
 
@@ -56,14 +56,14 @@ impl Project {
         let alone = git::lock(&packages.join("lock")).map_err(denied)?;
         // What is in here follows from the lock, so the project's repository needs none of it.
         fs::write(packages.join(".gitignore"), "*\n").map_err(denied)?;
-        let path = dir.join("krait.toml");
+        let path = dir.join(MANIFEST_FILE);
         let text = fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
         let lock = lock::read(&dir)?;
         Ok(Project { dir, text, lock, _alone: alone })
     }
 
     fn parse(&self, text: &str) -> Result<Manifest, String> {
-        manifest::parse_own(text, &self.dir.join("krait.toml")).map_err(|e| e.to_string())
+        manifest::parse_own(text, &self.dir.join(MANIFEST_FILE)).map_err(|e| e.to_string())
     }
 
     fn sources(&self, m: &Manifest, update: &dyn Fn(&str) -> bool, offline: bool) -> Result<Sources, String> {
@@ -141,7 +141,7 @@ impl Project {
             fs::write(&seal, l.sha256.as_deref().unwrap_or("")).map_err(denied)?;
         }
 
-        let manifest = self.dir.join("krait.toml");
+        let manifest = self.dir.join(MANIFEST_FILE);
         if text != self.text {
             write(&manifest, text)?;
         }
@@ -183,7 +183,7 @@ impl Project {
                 _ => {}
             }
             if lines.len() > shown {
-                let m = self.text_of(l, files, "krait.toml").and_then(|t| manifest::parse(&t, Path::new("krait.toml")).ok());
+                let m = self.text_of(l, files, MANIFEST_FILE).and_then(|t| manifest::parse(&t, Path::new(MANIFEST_FILE)).ok());
                 lines.extend(m.iter().flat_map(|m| m.link.told()).map(|what| format!("  {what}")));
             }
         }
@@ -197,8 +197,8 @@ impl Project {
     }
 }
 
-/// The registry of a project: the first of `--registry`, `KRAIT_REGISTRY`, its manifest and
-/// the one of Krait.
+/// The registry of a project: the first of `--registry`, `SAANRU_REGISTRY`, its manifest and
+/// the one of Saanru.
 pub fn location(manifest: Option<&str>, flag: Option<&str>, project: &Path) -> Result<Location, String> {
     if let Some(text) = flag.map(str::to_string).or_else(from_environment) {
         let cwd = std::env::current_dir().map_err(|e| format!("cannot read the working directory: {}", e))?;
@@ -208,7 +208,7 @@ pub fn location(manifest: Option<&str>, flag: Option<&str>, project: &Path) -> R
 }
 
 fn from_environment() -> Option<String> {
-    std::env::var("KRAIT_REGISTRY").ok().filter(|v| !v.is_empty())
+    std::env::var("SAANRU_REGISTRY").ok().filter(|v| !v.is_empty())
 }
 
 /// A package from a folder or a git repository.
@@ -245,7 +245,7 @@ impl Sources {
         let dir = self.project.clone();
         let mut needs = Vec::new();
         for dep in &m.deps {
-            needs.extend(self.need(dep, &dir).map_err(|e| if dep.line > 0 { format!("krait.toml:{}: {}", dep.line, e) } else { e })?);
+            needs.extend(self.need(dep, &dir).map_err(|e| if dep.line > 0 { format!("saanru.toml:{}: {}", dep.line, e) } else { e })?);
         }
         let chosen = resolve::resolve(self, needs)?;
         if self.registry.is_some() {
@@ -326,7 +326,7 @@ impl Sources {
         self.keep.iter().find(|l| l.name == name && matches!(l.source, Source::Registry(_))).cloned()
     }
 
-    /// The files in `.krait/packages`, if they are what the lock says.
+    /// The files in `.saanru/packages`, if they are what the lock says.
     fn installed(&self, l: &Locked) -> Option<Files> {
         let dir = self.project.join(INSTALLED).join(l.folder());
         let sealed = fs::read_to_string(seal(&dir)).ok() == l.sha256;
@@ -353,7 +353,7 @@ impl Sources {
         let mut find = |cached: bool| Registry::open(at.clone(), &mut self.cache, cached)?.files(&l.name, &version, &mut self.cache);
         let files = find(true).or_else(|_| find(false)).map_err(|e| {
             let moved = at.shown != self.location.shown;
-            let hint = if moved { format!("; `krait update {}` looks for it in {}", l.name, self.location.shown) } else { String::new() };
+            let hint = if moved { format!("; `saanru update {}` looks for it in {}", l.name, self.location.shown) } else { String::new() };
             format!("{}{}", e, hint)
         })?;
         self.same(l, &files, &at.shown)?;
@@ -367,7 +367,7 @@ impl Sources {
             return Ok(());
         }
         Err(format!(
-            "`{}` {} in {} is not what {} has: its files have the SHA-256 {} and not {}, so somebody changed them; `krait update {}` takes them as they are now",
+            "`{}` {} in {} is not what {} has: its files have the SHA-256 {} and not {}, so somebody changed them; `saanru update {}` takes them as they are now",
             l.name, l.version, from, lock::FILE, hash, wanted, l.name
         ))
     }
@@ -399,7 +399,7 @@ impl Sources {
         if let Some(this) = self.by_key.get(&key) {
             return Ok(Some(*this));
         }
-        let path = dir.join("krait.toml");
+        let path = dir.join(MANIFEST_FILE);
         let m = if path.is_file() { manifest::load(&path) } else { manifest::parse("", &path) };
         let m = m.map_err(|e| format!("{}: {}", dir.display(), e))?;
         let this = This {
@@ -512,7 +512,7 @@ impl Offer for Sources {
     fn on_offer(&mut self, name: &str) -> String {
         const SHOWN: usize = 8;
         if let Some(this) = self.these.iter().find(|t| t.name == name) {
-            return format!("`{}` in krait.toml is {}", name, this.version);
+            return format!("`{}` in saanru.toml is {}", name, this.version);
         }
         let Ok((registry, cache)) = self.registry() else { return String::new() };
         let all = registry.versions(name, cache).unwrap_or_default();
@@ -522,7 +522,7 @@ impl Offer for Sources {
     }
 }
 
-/// What an argument of `krait install` means, and whether it leaves the version open.
+/// What an argument of `saanru install` means, and whether it leaves the version open.
 fn argument(text: &str, project: &Project, sources: &mut Sources) -> Result<(Dependency, bool), String> {
     let dep = |alias: String, from| Dependency { alias, package: None, from, line: 0 };
     let base = fs::canonicalize(&project.dir).map_err(|e| format!("cannot read {}: {}", project.dir.display(), e))?;
@@ -548,12 +548,12 @@ fn argument(text: &str, project: &Project, sources: &mut Sources) -> Result<(Dep
         if path.is_empty() {
             return Err("a package cannot depend on itself".to_string());
         }
-        let file = Path::new(text).join("krait.toml");
+        let file = Path::new(text).join(MANIFEST_FILE);
         let own = if file.is_file() { manifest::load(&file).map_err(|e| format!("{}: {}", text, e))?.name } else { None };
         let folder = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().to_string();
         let name = own.unwrap_or(folder).replace('-', "_");
         if !super::is_module_name(&name) {
-            return Err(format!("`mod {};` cannot be written for the package in {}; give it another `name` in its `krait.toml`", name, text));
+            return Err(format!("`mod {};` cannot be written for the package in {}; give it another `name` in its `saanru.toml`", name, text));
         }
         return Ok((dep(name, Origin::Path(path)), false));
     }
@@ -587,7 +587,7 @@ pub fn install(args: &[String], offline: bool) -> Result<(), String> {
 
 pub fn remove(names: &[String], offline: bool) -> Result<(), String> {
     if names.is_empty() {
-        return Err("`krait remove` needs the name of a package, as in `krait remove router`".to_string());
+        return Err("`saanru remove` needs the name of a package, as in `saanru remove router`".to_string());
     }
     let project = Project::open()?;
     let m = project.parse(&project.text)?;
@@ -601,7 +601,7 @@ pub fn remove(names: &[String], offline: bool) -> Result<(), String> {
                 Some(n) => format!("; did you mean `{}`?", n),
                 None => String::new(),
             };
-            return Err(format!("krait.toml has no dependency `{}`{}", name, hint));
+            return Err(format!("saanru.toml has no dependency `{}`{}", name, hint));
         }
         text = edit::remove(&text, name)?;
     }
@@ -618,7 +618,7 @@ pub fn update(names: &[String], offline: bool) -> Result<(), String> {
         let package = m.deps.iter().find(|d| d.alias == *name).map_or(name.as_str(), Dependency::package);
         let Some(l) = locked.iter().find(|l| l.name == *package) else {
             let near = crate::suggest::closest(name, locked.iter().map(|l| l.name.as_str()));
-            let hint = near.first().map_or_else(|| "`krait install` adds one".to_string(), |n| format!("did you mean `{}`?", n));
+            let hint = near.first().map_or_else(|| "`saanru install` adds one".to_string(), |n| format!("did you mean `{}`?", n));
             return Err(format!("this project uses no package `{}`; {}", name, hint));
         };
         packages.insert(l.name.clone());
@@ -630,7 +630,7 @@ pub fn update(names: &[String], offline: bool) -> Result<(), String> {
 /// Lists the packages of which the name or the description has all words of `text`.
 pub fn search(text: &str, offline: bool, json: bool) -> Result<(), String> {
     let project = here().ok();
-    let m = project.as_ref().map(|dir| manifest::load(&dir.join("krait.toml"))).transpose().map_err(|e| e.to_string())?;
+    let m = project.as_ref().map(|dir| manifest::load(&dir.join(MANIFEST_FILE))).transpose().map_err(|e| e.to_string())?;
     let at = location(m.and_then(|m| m.registry).as_deref(), None, project.as_deref().unwrap_or(Path::new(".")))?;
     let mut cache = Cache::new(offline)?;
     let mut registry = Registry::open(at, &mut cache, false)?;

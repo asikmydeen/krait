@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const NO_NETWORK: &str = "nothing may be fetched; leave out `--offline` and `KRAIT_OFFLINE`";
+const NO_NETWORK: &str = "nothing may be fetched; leave out `--offline` and `SAANRU_OFFLINE`";
 
 /// The cache folder, for this process alone from the first repository on.
 pub struct Cache {
@@ -146,7 +146,7 @@ fn init_from(dir: &Path, url: &str) -> Result<(), String> {
 
 impl Cache {
     pub fn new(offline: bool) -> Result<Cache, String> {
-        let root = crate::cache::root().ok_or("there is no cache folder; set `HOME` or `KRAIT_CACHE`")?.join("registry");
+        let root = crate::cache::root().ok_or("there is no cache folder; set `HOME` or `SAANRU_CACHE`")?.join("registry");
         // git gets it from another folder.
         let root = std::path::absolute(&root).map_err(|e| format!("cannot find {}: {}", root.display(), e))?;
         Ok(Cache { offline, root, lock: None, repos: HashMap::new() })
@@ -155,7 +155,7 @@ impl Cache {
     /// The repository at `url`, which has nothing in it if this is the first time.
     pub fn repo(&mut self, url: &str) -> Result<&mut Repo, String> {
         if self.lock.is_none() {
-            let denied = |e: std::io::Error| format!("cannot write the cache in {}: {}; `KRAIT_CACHE` sets another place", self.root.display(), e);
+            let denied = |e: std::io::Error| format!("cannot write the cache in {}: {}; `SAANRU_CACHE` sets another place", self.root.display(), e);
             crate::cache::private_dir(&self.root).map_err(denied)?;
             self.lock = Some(lock(&self.root.join("lock")).map_err(denied)?);
         }
@@ -181,7 +181,7 @@ impl Cache {
         Ok(self.repos.get_mut(url).expect("made above"))
     }
 
-    /// A new clone for `krait publish`, which stays when the push is refused.
+    /// A new clone for `saanru publish`, which stays when the push is refused.
     pub fn clone(&mut self, url: &str, name: &str) -> Result<Repo, String> {
         self.repo(url)?;
         let dir = self.root.join(name);
@@ -197,7 +197,7 @@ impl Cache {
 pub fn lock(path: &Path) -> std::io::Result<File> {
     let file = File::options().create(true).truncate(false).write(true).open(path)?;
     if file.try_lock().is_err() {
-        eprintln!("note: waiting for another `krait` to finish");
+        eprintln!("note: waiting for another `saanru` to finish");
         file.lock()?;
     }
     Ok(file)
@@ -241,7 +241,7 @@ impl Repo {
     /// The commit that `at` means, asking the repository unless `cached` is good enough.
     pub fn commit(&mut self, at: &GitRef, cached: bool) -> Result<String, String> {
         let (key, name) = at.key().unwrap_or(("newest", "HEAD"));
-        let kept = format!("refs/krait/{}/{}", key, &sha256(name.as_bytes())[..16]);
+        let kept = format!("refs/saanru/{}/{}", key, &sha256(name.as_bytes())[..16]);
         if let Some(commit) = self.fetched.get(&kept) {
             return Ok(commit.clone());
         }
@@ -281,10 +281,10 @@ impl Repo {
         if self.offline {
             return Err(format!("commit {} of {} is not in the cache, and {}", hash, self.url, NO_NETWORK));
         }
-        if exact && self.fetch(&["--depth=1"], &[format!("+{}:refs/krait/commit/{}", hash, hash)], None).is_ok() {
+        if exact && self.fetch(&["--depth=1"], &[format!("+{}:refs/saanru/commit/{}", hash, hash)], None).is_ok() {
             return Ok(hash.to_string());
         }
-        let all = ["+refs/heads/*:refs/krait/heads/*", "+refs/tags/*:refs/krait/tags/*"].map(String::from);
+        let all = ["+refs/heads/*:refs/saanru/heads/*", "+refs/tags/*:refs/saanru/tags/*"].map(String::from);
         let shallow = self.dir.join("shallow").exists();
         self.fetch(if shallow { &["--unshallow"] } else { &[] }, &all, None)?;
         // From the list, since git would ask the server for a commit that is not here.
@@ -468,7 +468,7 @@ pub fn ignored(dir: &Path, paths: &[String]) -> Result<HashSet<String>, String> 
     let mut scratch = None;
     let mut cmd = git(dir);
     if !inside {
-        let bare = std::env::temp_dir().join(format!("krait-ignore-{}", std::process::id()));
+        let bare = std::env::temp_dir().join(format!("saanru-ignore-{}", std::process::id()));
         init(&bare)?;
         cmd.arg("--git-dir").arg(&bare).arg("--work-tree").arg(dir);
         scratch = Some(bare);

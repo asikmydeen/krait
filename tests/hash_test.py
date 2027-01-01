@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compares `std::hash` with the hashlib of Python: every length from 0 to 200 bytes in both
-backends, and 10 MB in native code. hash_test.py [KRAIT]"""
+backends, and 10 MB in native code. hash_test.py [SAANRU]"""
 import hashlib
 import os
 import random
@@ -9,7 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-KRAIT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/krait")
+SAANRU = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/saanru")
 PROGRAM = """mod std;
 
 fn main() {
@@ -30,14 +30,14 @@ fn main() {
 def main():
     data = random.Random(1).randbytes(10_000_000)
     with tempfile.TemporaryDirectory() as tmp:
-        program, short, long = (Path(tmp) / name for name in ("case.kr", "short", "long"))
+        program, short, long = (Path(tmp) / name for name in ("case.snru", "short", "long"))
         program.write_text(PROGRAM)
         short.write_bytes(data[:200])
         long.write_bytes(data)
         wants = [hashlib.sha256(data[:n]).hexdigest() for n in range(201) for _ in range(2)]
         runs = [([], [str(short)], wants), (["--interp"], [str(short)], wants), ([], [str(long), "all"], [hashlib.sha256(data).hexdigest()])]
         for how, args, want in runs:
-            r = subprocess.run([KRAIT, "run", str(program), *how, "--", *args], capture_output=True, text=True, timeout=300)
+            r = subprocess.run([SAANRU, "run", str(program), *how, "--", *args], capture_output=True, text=True, timeout=300)
             if (r.returncode, r.stdout.split()) != (0, want):
                 print(f"FAIL (hash) {how} {args[1:]}: exit {r.returncode}, {r.stderr[:500]}\nwanted {want[:3]}\ngot    {r.stdout.split()[:3]}")
                 return 1

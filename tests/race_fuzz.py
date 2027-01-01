@@ -16,7 +16,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-BIN = Path(__file__).resolve().parent.parent / "target/release/krait"
+BIN = Path(__file__).resolve().parent.parent / "target/release/saanru"
 
 HEAD = """mod std;
 use std::vec::Vec;
@@ -208,7 +208,7 @@ def one(seed, tmp, plain):
     r = random.Random(seed)
     parallel = seed % 2 == 1
     text = (sums(r) if seed % 4 == 3 else loops(r)) if parallel else threads(r)
-    src, exe = Path(tmp) / f"p{seed}.kr", Path(tmp) / f"p{seed}"
+    src, exe = Path(tmp) / f"p{seed}.snru", Path(tmp) / f"p{seed}"
     src.write_text(text)
     want = subprocess.run([BIN, "run", "--interp", src], capture_output=True, text=True)
     if want.returncode == 1:
@@ -218,7 +218,7 @@ def one(seed, tmp, plain):
     if built.returncode:
         return "FAIL", "does not build: " + built.stderr[:800] + "\n" + text
     for _ in range(3 if plain else 1):
-        got = subprocess.run([exe], capture_output=True, text=True, timeout=120, env={"KRAIT_THREADS": str(r.choice([2, 3, 4, 9])) if parallel else "4"})
+        got = subprocess.run([exe], capture_output=True, text=True, timeout=120, env={"SAANRU_THREADS": str(r.choice([2, 3, 4, 9])) if parallel else "4"})
         if "data race" in got.stderr:
             return "FAIL", got.stderr[:1500] + "\n" + text
         if (got.returncode, got.stdout) != (want.returncode, want.stdout) or parallel and error(got.stderr) != error(want.stderr):

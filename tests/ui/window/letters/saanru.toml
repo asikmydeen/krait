@@ -1,0 +1,6 @@
+[package]
+name = "letters"
+entry = "main.snru"
+
+[ui]
+icons = "icons"

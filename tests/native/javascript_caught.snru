@@ -1,0 +1,37 @@
+// What `attempt` catches in a program whose tasks wait for JavaScript.
+mod std;
+use std::result::{Maybe, Result};
+use std::task::{attempt, Channel};
+
+extern js async fn later(x: i64) -> i64 { await new Promise(r => setTimeout(r, 5)); return x; }
+extern js async fn never(x: i64) -> i64 { await new Promise(() => {}); return x; }
+extern js async fn swallows(f: fn(i64) -> i64) -> i64 { try { return f(0); } catch { return -1; } }
+extern js fn refuses(x: i64) -> i64 { throw new Error(`not ${x}`); }
+
+fn one(c: &Channel<i64>) -> i64 { match c.receive() { Maybe::Yes(n) => n, Maybe::No => -1 } }
+
+fn show(what: str, r: Result<i64, String>) {
+    match r { Result::Ok(n) => println(what, "ok", n), Result::Err(e) => println(what, e) }
+}
+
+fn main() {
+    // Nothing is left that could wake the task: no task, no timer and no Promise.
+    show("stuck", attempt(|| -> i64 {
+        let c: Channel<i64> = Channel::new(1);
+        later(1).await + one(&c)
+    }));
+    show("never", attempt(|| -> i64 { never(2).await }));
+    show("never again", attempt(|| -> i64 { never(2).await }));
+    // The error of Saanru counts, whatever JavaScript made of it.
+    let none = [0, 3];
+    show("swallowed", attempt(|| -> i64 { swallows(|i: i64| -> i64 { 6 / none[i] }).await }));
+    show("refused", attempt(|| -> i64 { later(3).await + refuses(4) }));
+    // It does not come up in another task, or later.
+    let a = async { attempt(|| -> i64 { swallows(|i: i64| -> i64 { 6 / none[i] }).await }) };
+    println("root", js::Math.sqrt(16));
+    let b = async { later(5).await };
+    println(b.await);
+    show("again", a.await);
+    show("fine", attempt(|| -> i64 { swallows(|i: i64| -> i64 { 6 / none[i + 1] }).await }));
+    println("end");
+}

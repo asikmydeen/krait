@@ -1,20 +1,20 @@
-// The elements of `ui { }` in a page. `std/ui/web.kr` is the other half: it says what is new, in numbers that `step`
+// The elements of `ui { }` in a page. `std/ui/web.snru` is the other half: it says what is new, in numbers that `step`
 // reads, and gets what the user does as events. Each node of the program is one element, which keeps its number.
 // `tables` is what the compiler knows of the program: see `src/web.rs`.
 
-// Kinds of nodes, as in `std/ui/mod.kr`.
+// Kinds of nodes, as in `std/ui/mod.snru`.
 const ROW = 3, TEXT = 4, BUTTON = 5, INPUT = 6, CHECKBOX = 7, GRID = 8, STACK = 9, SCROLL = 10, ROLL = 11, ICON = 12, IMAGE = 13, AREA = 14, SELECT = 15, MENU = 17, ITEM = 18, SEPARATOR = 19, DIALOG = 20, SLIDER = 24, TAB = 27, CANVAS = 30
 const TAGS = { [TEXT]: "p", [BUTTON]: "button", [INPUT]: "input", [CHECKBOX]: "input", [IMAGE]: "img", [AREA]: "textarea", [SELECT]: "select", [MENU]: "optgroup", [ITEM]: "option", [SEPARATOR]: "hr", [DIALOG]: "dialog", [TAB]: "button" }
 const BASES = { [ROW]: "r", [GRID]: "g", [STACK]: "k", [SCROLL]: "v", [ROLL]: "l", [CANVAS]: "w" }
 // Those that `web_controls.js` knows.
 const isControl = kind => kind >= SLIDER && kind <= TAB
-// Events, as in `web.kr`.
+// Events, as in `web.snru`.
 const CLICK = 1, TYPED = 2, SUBMIT = 3, CHECK = 4, KEY = 5, CLOSE = 6, SIGHT = 7, SIZE = 8, OPEN_MENU = 9, ANSWER = 10, POINTER = 11, OVER = 12, FOCUS = 13, SCROLLED = 14, FRAME = 15, LOOK = 16, DROP = 17, ROOM = 30
 const DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3
-// What an element hears of, as bits: the events of `mod.kr`.
+// What an element hears of, as bits: the events of `mod.snru`.
 const OF_POINTER = 8, OF_HOVER = 16, OF_FOCUS = 32, OF_SCROLL = 64, OF_FRAME = 128
 const KEYS = { Enter: 1, Escape: 2, Tab: 3, Backspace: 4, Delete: 5, ArrowUp: 6, ArrowDown: 7, ArrowLeft: 8, ArrowRight: 9, Home: 10, End: 11, PageUp: 12, PageDown: 13 }
-// Commands, and what can be new about a node, as in `web.kr` and `mod.kr`.
+// Commands, and what can be new about a node, as in `web.snru` and `mod.snru`.
 const NODE = 1, INSIDE = 2, ROWS = 3, DIALOGS = 4, SHOW = 6
 const NEW_NODE = 1, NEW_TEXT = 2, NEW_LABEL = 4, NEW_HINT = 8, NEW_LOOK = 16, NEW_OWN = 32, NEW_ROOM = 64, NEW_STATE = 128, NEW_ICON = 256, NEW_ROWS = 512, NEW_RANGE = 4096, NEW_TIP = 8192
 // Bits of a state.
@@ -66,7 +66,7 @@ export function page(tables) {
 
     // ---- What the user does.
 
-    const wake = () => { host.exports.krait_web_event(); host.ring() }
+    const wake = () => { host.exports.saanru_web_event(); host.ring() }
     function send(kind, el, more = [], text = "", source = null) {
       if (isOver) return
       queue.push({ kind, numbers: typeof el == "number" ? [el, 0, ...more] : [el ? el.$n : -1, el ? el.$id : 0, ...more], text, source })
@@ -124,7 +124,7 @@ export function page(tables) {
     const looksOf = () => (asks[0].matches ? 256 : 0) + (asks[1].matches ? 512 : 0)
     const modsOf = e => (e.shiftKey ? 1 : 0) + ((isMac ? e.ctrlKey : e.metaKey) ? 2 : 0) + (e.altKey ? 4 : 0) + ((isMac ? e.metaKey : e.ctrlKey) ? 8 : 0)
 
-    // ---- What elements hear of: `std/ui/pointer.kr` says who is told. Here is only where they are.
+    // ---- What elements hear of: `std/ui/pointer.snru` says who is told. Here is only where they are.
 
     // A button goes down. All around it that hear of the pointer are asked, and whether one takes it is known before the browser does something itself.
     function press(e, clicks) {
@@ -167,7 +167,7 @@ export function page(tables) {
       const r = el.getBoundingClientRect()
       if (!isTurned(el)) return [e.clientX - r.x, e.clientY - r.y, r.width, r.height]
       // The browser knows this only for the element that an event is for.
-      const there = new MouseEvent("krait", { clientX: e.clientX, clientY: e.clientY }), s = getComputedStyle(el)
+      const there = new MouseEvent("saanru", { clientX: e.clientX, clientY: e.clientY }), s = getComputedStyle(el)
       el.dispatchEvent(there)
       return [there.offsetX + el.clientLeft, there.offsetY + el.clientTop, parseFloat(s.width), parseFloat(s.height)]
     }
@@ -254,7 +254,7 @@ export function page(tables) {
       }
     }
 
-    // Files that the user has over the page: `taker` in `std/ui/drop.kr` says who gets them. In a program that takes some, those that are
+    // Files that the user has over the page: `taker` in `std/ui/drop.snru` says who gets them. In a program that takes some, those that are
     // dropped beside it do nothing. Else the browser would leave the page for them.
     let carried = null, takes = false, drops = 0
     function taker(t) {
@@ -795,7 +795,7 @@ export function page(tables) {
       }
     }
 
-    // Kinds of questions, as in `std/ui/mod.kr`: a file to open (1), one to save (3), and a yes or no (4). Then the clipboard gets a text (5), or says what it has (6).
+    // Kinds of questions, as in `std/ui/mod.snru`: a file to open (1), one to save (3), and a yes or no (4). Then the clipboard gets a text (5), or says what it has (6).
     function ask(number, kind, title, body, yes, no) {
       const answer = (is, path = "") => send(ANSWER, number, [is ? 1 : 0], path)
       const fail = e => { if (e.name == "AbortError") answer(false); else host.fail(`"${title}": ${e.message}`) }

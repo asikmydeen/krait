@@ -174,11 +174,11 @@ pub fn runtime() -> String {
     code.push_str(include_str!("../runtime/cpu/fork.h"));
     code.push_str(include_str!("../runtime/cpu/fork.c"));
     for signature in [
-        "int kr_parallel(",
-        "void kr_shutdown(",
-        "int kr_fork_join(",
-        "void kr_fork(",
-        "void kr_settle(",
+        "int saanru_cpu_parallel(",
+        "void saanru_cpu_shutdown(",
+        "int saanru_cpu_fork_join(",
+        "void saanru_cpu_fork(",
+        "void saanru_cpu_settle(",
     ] {
         code = code.replace(signature, &format!("static {signature}"));
     }
@@ -193,29 +193,29 @@ impl Split {
         let leaf = self.emit("x", "answer");
         format!(
             r#"
-typedef struct {{ unsigned int x, lanes, result; }} kr_node_{name};
-static unsigned int kr_leaf_{name}(unsigned int x) {{
+typedef struct {{ unsigned int x, lanes, result; }} saanru_cpu_node_{name};
+static unsigned int saanru_cpu_leaf_{name}(unsigned int x) {{
 {leaf}
     return answer;
 }}
-static void kr_task_{name}(kr_scope *s, void *arg) {{
-    kr_node_{name} *node = arg;
+static void saanru_cpu_task_{name}(saanru_cpu_scope *s, void *arg) {{
+    saanru_cpu_node_{name} *node = arg;
     unsigned int x = node->x, lanes = node->lanes;
     if (lanes <= 1 || x <= {cutoff}u || x < 65536u) {{
-        node->result = kr_leaf_{name}(x);
+        node->result = saanru_cpu_leaf_{name}(x);
         return;
     }}
-    kr_node_{name} left = {{ x / {a}u, lanes / 2, 0 }};
-    kr_node_{name} right = {{ x / {b}u, lanes - lanes / 2, 0 }};
-    kr_fork(s, kr_task_{name}, &left, kr_task_{name}, &right);
+    saanru_cpu_node_{name} left = {{ x / {a}u, lanes / 2, 0 }};
+    saanru_cpu_node_{name} right = {{ x / {b}u, lanes - lanes / 2, 0 }};
+    saanru_cpu_fork(s, saanru_cpu_task_{name}, &left, saanru_cpu_task_{name}, &right);
     node->result = left.result {join} right.result;
 }}
 static int64_t {name}(int64_t v_{param}) {{
     unsigned int x = (unsigned int)v_{param};
-    if (x < 65536u || x <= {cutoff}u) return kr_leaf_{name}(x);
-    unsigned int lanes = (unsigned int)krait_thread_count();
-    kr_node_{name} root = {{ x, lanes, 0 }};
-    if (lanes < 2 || kr_fork_join(lanes, kr_task_{name}, &root)) return kr_leaf_{name}(x);
+    if (x < 65536u || x <= {cutoff}u) return saanru_cpu_leaf_{name}(x);
+    unsigned int lanes = (unsigned int)saanru_thread_count();
+    saanru_cpu_node_{name} root = {{ x, lanes, 0 }};
+    if (lanes < 2 || saanru_cpu_fork_join(lanes, saanru_cpu_task_{name}, &root)) return saanru_cpu_leaf_{name}(x);
     return root.result;
 }}
 "#
@@ -248,7 +248,7 @@ impl Split {
 using namespace metal;
 constant uint ka[32] = {{{left}}};
 constant uint kb[32] = {{{right}}};
-kernel void kr_map(device const uint *src [[buffer(0)]],
+kernel void saanru_compute_map(device const uint *src [[buffer(0)]],
                    device uint *dst [[buffer(1)]],
                    constant uint &count [[buffer(2)]],
                    uint group [[threadgroup_position_in_grid]],

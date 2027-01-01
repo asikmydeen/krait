@@ -101,18 +101,18 @@ def main():
     cli.add_argument("--size", type=int, default=15000, help="orders; there are 3 rows of SQLite and 20 of the weather for each")
     cli.add_argument("--json", type=Path)
     args = cli.parse_args()
-    with tempfile.TemporaryDirectory(prefix="krait-releases-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="saanru-releases-") as tmp:
         tmp = Path(tmp).resolve()
         bench = tmp / "benchmarks"
         for folder in ("packages", "real"):
-            shutil.copytree(REPO / "benchmarks" / folder, bench / folder, ignore=shutil.ignore_patterns("__pycache__", ".krait"))
+            shutil.copytree(REPO / "benchmarks" / folder, bench / folder, ignore=shutil.ignore_patterns("__pycache__", ".saanru"))
         shutil.copytree(REPO / "registry", tmp / "registry")
-        (tmp / "small.kr").write_text(SMALL)
-        runpy.run_path(str(REPO / "benchmarks/validation/compiler/blood_check.py"))["project"](tmp / "large", "krait", 32, 64)
+        (tmp / "small.snru").write_text(SMALL)
+        runpy.run_path(str(REPO / "benchmarks/validation/compiler/blood_check.py"))["project"](tmp / "large", "saanru", 32, 64)
         compilers = {}
         for name, path in (("old", args.old), ("copy", args.old), ("new", args.new)):
-            compilers[name] = shutil.copy(path, tmp / f"krait-{name}")
-        env = {**os.environ, "KRAIT_OFFLINE": "1", "KRAIT_CACHE": str(tmp / "cache")}
+            compilers[name] = shutil.copy(path, tmp / f"saanru-{name}")
+        env = {**os.environ, "SAANRU_OFFLINE": "1", "SAANRU_CACHE": str(tmp / "cache")}
         version = lambda k: subprocess.check_output([k, "version"], text=True).strip()
         report = {"old": version(compilers["old"]), "new": version(compilers["new"]), "platform": platform.platform(),
                   "cores": os.cpu_count(), "load_before": round(os.getloadavg()[0], 1), "size": args.size, "applications": {}, "commands": {}}
@@ -120,11 +120,11 @@ def main():
         orders, stations = tmp / "orders.json", tmp / "stations.txt"
         runpy.run_path(str(bench / "packages/bench.py"))["orders"](orders, args.size)
         runpy.run_path(str(bench / "real/bench.py"))["measurements"](stations, args.size * 20, seed=3)
-        for name, source, given in [("orders", "packages/json_orders.kr", orders), ("sqlite", "packages/sqlite_rows.kr", args.size * 3), ("stations", "real/stations.kr", stations)]:
+        for name, source, given in [("orders", "packages/json_orders.snru", orders), ("sqlite", "packages/sqlite_rows.snru", args.size * 3), ("stations", "real/stations.snru", stations)]:
             programs = {}
-            for who, krait in compilers.items():
+            for who, saanru in compilers.items():
                 programs[who] = tmp / f"{name}-{who}"
-                built = subprocess.run([krait, "build", bench / source, "-o", programs[who]], env=env, cwd=tmp, capture_output=True, text=True)
+                built = subprocess.run([saanru, "build", bench / source, "-o", programs[who]], env=env, cwd=tmp, capture_output=True, text=True)
                 if built.returncode:
                     sys.exit(f"{who} compiler, {source}: {built.stdout}{built.stderr}")
             a, b = instructions(programs["old"]), instructions(programs["new"])
@@ -132,9 +132,9 @@ def main():
             report["applications"][name] = {"functions": len(a), "same": sum(a[f] == b.get(f) for f in a),
                                             "instructions": [sum(map(len, a.values())), sum(map(len, b.values()))], **found}
             show(name, report["applications"][name])
-        for name, command in [("check of a small program", ["check", "small.kr"]), ("run of a small program", ["run", "small.kr"]),
-                              ("check of orders", ["check", bench / "packages/json_orders.kr"]),
-                              ("check of 2,082 functions", ["check", tmp / "large/main.kr"])]:
+        for name, command in [("check of a small program", ["check", "small.snru"]), ("run of a small program", ["run", "small.snru"]),
+                              ("check of orders", ["check", bench / "packages/json_orders.snru"]),
+                              ("check of 2,082 functions", ["check", tmp / "large/main.snru"])]:
             report["commands"][name] = race({who: [k, *command] for who, k in compilers.items()}, args.rounds, cwd=tmp, env=env)
             show(name, report["commands"][name])
         report["load_after"] = round(os.getloadavg()[0], 1)

@@ -1,4 +1,4 @@
-"""Run the Krait pixel library in a real UIKit process on a disposable iOS simulator."""
+"""Run the Saanru pixel library in a real UIKit process on a disposable iOS simulator."""
 import argparse
 import json
 import os
@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 repo = Path(__file__).resolve().parents[2]
-bundle_id = "org.kraitlang.tests.pixels"
+bundle_id = "org.saanrulang.tests.pixels"
 
 
 def run(*args, timeout=120):
@@ -24,7 +24,7 @@ def sim(*args, timeout=120):
     return run("xcrun", "simctl", *args, timeout=timeout)
 
 
-def build(tmp, krait):
+def build(tmp, saanru):
     app = tmp / "PixelHost.app"
     app.mkdir()
     info = {"CFBundleIdentifier": bundle_id, "CFBundleVersion": "1", "CFBundleName": "PixelHost",
@@ -36,7 +36,7 @@ def build(tmp, krait):
         "UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [
             {"UISceneConfigurationName": "Pixels", "UISceneDelegateClassName": "PixelScene"}]}}
     (app / "Info.plist").write_bytes(plistlib.dumps(info))
-    run(krait, "build", repo / "examples/compute/pixels.kr", "--lib", "--strict-exports",
+    run(saanru, "build", repo / "examples/compute/pixels.snru", "--lib", "--strict-exports",
         "--emit-c", tmp / "pixels.c", "-o", tmp / "pixels.dylib")
     clang = ["xcrun", "--sdk", "iphonesimulator", "clang", "-target",
              f"{platform.machine()}-apple-ios17.0-simulator", "-O2"]
@@ -56,7 +56,7 @@ def exercise(app, ui_test=False):
     if not pairs:
         raise RuntimeError("install an iOS simulator runtime in Xcode")
     runtime, device = max(pairs, key=lambda p: tuple(map(int, p[0]["version"].split("."))))
-    udid = sim("create", f"Krait test {os.getpid()}", device["identifier"], runtime["identifier"])
+    udid = sim("create", f"Saanru test {os.getpid()}", device["identifier"], runtime["identifier"])
     try:
         sim("boot", udid)
         sim("bootstatus", udid, "-b", timeout=300)
@@ -89,14 +89,14 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("compiler", type=Path)
 parser.add_argument("--bundle", action="store_true", help="build and exercise the std::ui starter in WebKit")
 args = parser.parse_args()
-with tempfile.TemporaryDirectory(prefix="krait mobile ") as folder:
-    tmp, krait = Path(folder), args.compiler.resolve()
+with tempfile.TemporaryDirectory(prefix="saanru mobile ") as folder:
+    tmp, saanru = Path(folder), args.compiler.resolve()
     if args.bundle:
         project = tmp / "notebook"
-        run(krait, "new", "--ui", project)
-        result = json.loads(run(krait, "bundle", project, "--target", "ios-simulator", "-o", tmp / "dist", "--json"))
+        run(saanru, "new", "--ui", project)
+        result = json.loads(run(saanru, "bundle", project, "--target", "ios-simulator", "-o", tmp / "dist", "--json"))
         app, = map(Path, result["made"])
         run("codesign", "--verify", "--strict", app)
         exercise(app, ui_test=True)
     else:
-        exercise(build(tmp, krait))
+        exercise(build(tmp, saanru))

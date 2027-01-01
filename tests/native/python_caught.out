@@ -1,8 +1,8 @@
 finally
-inside division by zero in `main`: integer division by zero (tests/native/python_caught.kr:30)
+inside division by zero in `main`: integer division by zero (tests/native/python_caught.snru:30)
 Python has integer division by zero
 root 4.0
-first division by zero in `main`: integer division by zero (tests/native/python_caught.kr:36)
+first division by zero in `main`: integer division by zero (tests/native/python_caught.snru:36)
 Python has integer division by zero
 Python has integer division by zero
 finally

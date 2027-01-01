@@ -70,7 +70,7 @@ static void sys_shown(void) {}
 /* A test does not touch what the user has copied. */
 static NSPasteboard* kw_board(void) {
     static NSPasteboard* own;
-    if (!getenv("KRAIT_UI_PLAY")) return NSPasteboard.generalPasteboard;
+    if (!getenv("SAANRU_UI_PLAY")) return NSPasteboard.generalPasteboard;
     if (!own) own = [NSPasteboard pasteboardWithUniqueName];
     return own;
 }
@@ -426,7 +426,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 }
 - (void)tell:(int)kind with:(NSEvent*)e {
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
-    /* The numbers of the system are those of `krait_win_event_key`: 0 left, 1 right, 2 middle. */
+    /* The numbers of the system are those of `saanru_win_event_key`: 0 left, 1 right, 2 middle. */
     bool is_right = e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeRightMouseUp, is_other = e.type == NSEventTypeOtherMouseDown || e.type == NSEventTypeOtherMouseUp;
     int64_t button = is_right ? 1 : is_other ? e.buttonNumber : 0;
     if (button > 2) return;
@@ -485,7 +485,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     return c >= NSF1FunctionKey && c <= NSF35FunctionKey ? 100 + c - NSF1FunctionKey + 1 : 0;
 }
 /* Whether the text that has the focus needs this key itself, so that no shortcut gets it: `is_for_text`
-   in std/ui/menu.kr. */
+   in std/ui/menu.snru. */
 - (bool)isForText:(NSEvent*)e {
     pthread_mutex_lock(&kw_lock);
     int64_t can = own && own->of ? own->of->can_do : 0;
@@ -565,7 +565,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     pthread_mutex_lock(&kw_lock);
     kw_is_dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
     /* A play is the same on every machine: there only `calm` says so. */
-    if (!getenv("KRAIT_UI_PLAY")) kw_less_motion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    if (!getenv("SAANRU_UI_PLAY")) kw_less_motion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     pthread_mutex_unlock(&kw_lock);
     [self push:(kw_event){ .kind = EV_LOOK }];
 }
@@ -640,7 +640,7 @@ void kw_cancel_quit(void) {
 - (void)see:(KWOwn*)o {
     if (!o || !o->of) return;
     /* In a test, pictures move all the same. */
-    bool is_hidden = !(o->window.occlusionState & NSWindowOcclusionStateVisible) && !getenv("KRAIT_UI_PLAY");
+    bool is_hidden = !(o->window.occlusionState & NSWindowOcclusionStateVisible) && !getenv("SAANRU_UI_PLAY");
     pthread_mutex_lock(&kw_lock);
     bool is_new = is_hidden != o->of->is_hidden;
     o->of->is_hidden = is_hidden;
@@ -817,7 +817,7 @@ void kw_pop(int64_t checked, int64_t x, int64_t y, int64_t w, int64_t size, bool
         /* Not on the queue of the main thread, which would do nothing else until the menu is closed. */
         CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
             if (!o->of) return;
-            if (getenv("KRAIT_UI_PLAY")) { printf("opens\n"); kw_say_entries(all); kw_open_menu = all; return; }
+            if (getenv("SAANRU_UI_PLAY")) { printf("opens\n"); kw_say_entries(all); kw_open_menu = all; return; }
             NSMenu* m = [NSMenu new];
             NSPoint at = NSMakePoint((double)x / 64, (double)y / 64);
             if (is_select) m.font = [NSFont menuFontOfSize:MIN(MAX((double)size / 64, 11), 24)];
@@ -1427,7 +1427,7 @@ static size_t kw_stop_index(const kw_caret_stop* stops, size_t count, int64_t x,
     return lo;
 }
 
-/* UTF-16 offsets in Core Text and byte offsets in Krait. Keep both directions cheap during
+/* UTF-16 offsets in Core Text and byte offsets in Saanru. Keep both directions cheap during
    repeated editing of this shaping. The two code units of a surrogate pair start at the same byte. */
 static const int64_t* kw_edit_offsets(KWText* t) {
     static KWText* previous;
@@ -1855,7 +1855,7 @@ static const char* sys_decode(const char* path, const void* bytes, size_t count,
             size_t at = CGImageSourceGetPrimaryImageIndex(source);
             NSDictionary* about = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, at, NULL));
             int64_t w = kw_number_of(about, kCGImagePropertyPixelWidth), h = kw_number_of(about, kCGImagePropertyPixelHeight);
-            /* Only photos are turned as the camera was, which is also what `std/ui/pictures.kr` says. */
+            /* Only photos are turned as the camera was, which is also what `std/ui/pictures.snru` says. */
             NSString* type = (__bridge NSString*)CGImageSourceGetType(source);
             bool turns = ![@[ @"public.png", @"com.compuserve.gif", @"org.webmproject.webp", @"public.webp" ] containsObject:type ?: @""];
             int64_t way = turns ? kw_number_of(about, kCGImagePropertyOrientation) : 1;
@@ -1984,7 +1984,7 @@ void kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int6
         KWOwn* o = kw_own();
         kw_later(^{
             [o->asks addObject:@(number)];
-            if (getenv("KRAIT_UI_PLAY")) { kw_play_question(number, title); return; }
+            if (getenv("SAANRU_UI_PLAY")) { kw_play_question(number, title); return; }
             if (kind == ASK_CONFIRM) {
                 NSAlert* a = [NSAlert new];
                 a.messageText = title;
@@ -2038,7 +2038,7 @@ void kw_tick(bool on) {
         KWTicker* ticker = [KWTicker new];
         ticker->number = o->number;
         /* A window that nobody can see gets nothing from the screen. In a test it moves all the same. */
-        if (getenv("KRAIT_UI_PLAY")) { if (kw_stopped_at <= 0) { o->timer = [NSTimer timerWithTimeInterval:1.0 / 120 target:ticker selector:@selector(tick:) userInfo:nil repeats:YES]; [NSRunLoop.mainRunLoop addTimer:o->timer forMode:NSRunLoopCommonModes]; } return; }
+        if (getenv("SAANRU_UI_PLAY")) { if (kw_stopped_at <= 0) { o->timer = [NSTimer timerWithTimeInterval:1.0 / 120 target:ticker selector:@selector(tick:) userInfo:nil repeats:YES]; [NSRunLoop.mainRunLoop addTimer:o->timer forMode:NSRunLoopCommonModes]; } return; }
         o->link = [(NSView*)o->view displayLinkWithTarget:ticker selector:@selector(tick:)];
         [o->link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     });
@@ -2118,7 +2118,7 @@ void kw_open(const char* title, int64_t n, int64_t w, int64_t h) {
 void kw_show(void) {
     KWOwn* o = kw_own();
     kw_later(^{
-        const char* play = getenv("KRAIT_UI_PLAY");
+        const char* play = getenv("SAANRU_UI_PLAY");
         if (!o->of) return;
         if (play) kw_can_blink = false;
         /* The mouse of who sits here stays out of a play, and goes to what is below the window.
@@ -2275,7 +2275,7 @@ int kw_main(int (*run)(void), size_t stack) {
         sys_begin();
         [NSApplication sharedApplication];
         /* A test stays behind the program that the user works with. */
-        NSApp.activationPolicy = getenv("KRAIT_UI_PLAY") ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular;
+        NSApp.activationPolicy = getenv("SAANRU_UI_PLAY") ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular;
         kw_delegate = [KWDelegate new];
         NSApp.delegate = kw_delegate;
         kw_menu(@(kw_title), @[]);

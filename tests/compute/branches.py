@@ -32,7 +32,7 @@ def run(*cmd, data=b''):
 
 def agree(directory, source, name, reference, inputs):
     """All ways to run the map `name` give what `reference` gives."""
-    path = Path(directory) / f'{name}.kr'
+    path = Path(directory) / f'{name}.snru'
     path.write_text(source)
     compute = [compiler, 'compute', path, '--map', name]
     pairs = isinstance(inputs[0], tuple)
@@ -277,7 +277,7 @@ def own(x):
 
 
 accepted = [
-    ((root / 'examples/compute/order.kr').read_text(), {'order': order}),
+    ((root / 'examples/compute/order.snru').read_text(), {'order': order}),
     (FIRST, {'f': f, 'g': lambda x: min(x, 255) + 1}),
     (TIGHT, {'low': lambda x: (min(x, 255) + 1) * 15,
              'high': lambda x: (max(x, 1) - 1) // max(x % 4, 1),
@@ -422,7 +422,7 @@ bodies = [
      'bind it with `let f = |v: u32| -> u32 { ... };` and call `f`'),
     # Calls.
     ('return abs(x);', 2, f'a map cannot call `abs`; {CALL}'),
-    ('return foreign(x);', 2, 'a map cannot call the extern function `foreign`; call a Krait function over `u32`'),
+    ('return foreign(x);', 2, 'a map cannot call the extern function `foreign`; call a Saanru function over `u32`'),
     ('return wide(x, 5);', 2, f'`wide` takes or returns another type than `u32`; {ONLY_U32}'),
     ('return bounded(x & 3);', 2, '`bounded` has a contract; use a function without `requires` and `ensures`'),
     ('if x < 3 { return x; } else { return f(x / 2); }', 2, '`f` calls itself; '
@@ -486,8 +486,8 @@ def refused(path, name, message, *flags):
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / 'map.kr'
-    (Path(tmp) / 'helper.kr').write_text(MODULE)
+    path = Path(tmp) / 'map.snru'
+    (Path(tmp) / 'helper.snru').write_text(MODULE)
     source, reference = comparisons()
     cases = [(source, name, of, samples) for source, maps in accepted for name, of in maps.items()]
     cases.append((source, 'all', reference, PAIRS))
@@ -528,12 +528,12 @@ with tempfile.TemporaryDirectory() as tmp:
     refused(path, 'f', 'line 12: the map expands to more than 16384 operations; '
             'call fewer functions, since each call is written out')
     # A line in another module names its file.
-    (Path(tmp) / 'helper.kr').write_text('\nfn next(x: u32) -> u32 { return x + 1; }\n')
+    (Path(tmp) / 'helper.snru').write_text('\nfn next(x: u32) -> u32 { return x + 1; }\n')
     path.write_text('mod helper;\nfn f(x: u32) -> u32 { return helper::next(x); }\n')
-    refused(path, 'f', f'line 2 of {Path(tmp) / "helper.kr"}: `+` may leave `u32`, with operands in 0..={MAX} and 1..=1; {OPERANDS}')
+    refused(path, 'f', f'line 2 of {Path(tmp) / "helper.snru"}: `+` may leave `u32`, with operands in 0..={MAX} and 1..=1; {OPERANDS}')
     # A changed copy of std::vec is not the one the map core knows.
     shutil.copytree(root / 'std', Path(tmp) / 'std')
-    with open(Path(tmp) / 'std/vec.kr', 'a') as file:
+    with open(Path(tmp) / 'std/vec.snru', 'a') as file:
         file.write('\n')
     path.write_text('mod std;\nfn f(x: u32) -> u32 {\n' + VECTOR + 'return 1;\n}\n')
     refused(path, 'f', 'line 3: a map needs the `std::vec` that comes with the compiler; '

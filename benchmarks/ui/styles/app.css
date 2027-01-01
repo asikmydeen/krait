@@ -1,4 +1,4 @@
-/* What the table of `main.kr` uses, as Tailwind writes it. */
+/* What the table of `main.snru` uses, as Tailwind writes it. */
 @layer theme, utilities;
 @layer theme { :root { --spacing: 0.25rem; --color-slate-50: oklch(98.4% 0.003 247.858); --color-slate-500: oklch(55.4% 0.046 257.417); --color-blue-500: oklch(62.3% 0.214 259.815); --color-blue-600: oklch(54.6% 0.245 262.881); } }
 @layer utilities {

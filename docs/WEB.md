@@ -4,16 +4,16 @@
 `std::tls` encrypts connections, and `std::net` has the sockets below both. All three wait
 with the tasks of `std::task`: while one connection waits, the others go on.
 
-They need native code, which `krait run`, `krait build` and `krait test` give. The
-interpreter (`krait run --interp`) has no sockets. They work on macOS and Linux. The client also works in
+They need native code, which `saanru run`, `saanru build` and `saanru test` give. The
+interpreter (`saanru run --interp`) has no sockets. They work on macOS and Linux. The client also works in
 [a page of a browser](#in-a-page-of-a-browser).
 
-A larger program is in [examples/web](../examples/web/main.kr): a page, a JSON interface and
-live updates. [examples/web/notes](../examples/web/notes/src/server.kr) is a server and its page, both in Krait.
+A larger program is in [examples/web](../examples/web/main.snru): a page, a JSON interface and
+live updates. [examples/web/notes](../examples/web/notes/src/server.snru) is a server and its page, both in Saanru.
 
 ## A first server
 
-```krait
+```saanru
 mod std;
 use std::http::Request;
 use std::http::Response;
@@ -77,7 +77,7 @@ add lines to the head.
 
 ## Routes
 
-```krait
+```saanru
 mod std;
 use std::http::Request;
 use std::http::Response;
@@ -114,7 +114,7 @@ them in `Allow`. `GET` also answers `HEAD`, and `OPTIONS` is answered with the m
 To add something to every answer, to print every request, or to refuse some before they reach a
 route, put a handler around the others:
 
-```krait
+```saanru
 mod std;
 use std::http::Request;
 use std::http::Response;
@@ -137,7 +137,7 @@ fn main() -> Result<(), String> {
 `Response::json` sends text that is JSON. `std::json` reads and writes flat objects, and
 `std::json::quote` makes a string of any text.
 
-```krait
+```saanru
 mod std;
 use std::http::Request;
 use std::http::Response;
@@ -191,7 +191,7 @@ that a client sent.
 `Response::stream` sends a body piece by piece. The closure gets a `Writer`, and may wait between
 the pieces.
 
-```krait
+```saanru
 mod std;
 use std::http::Request;
 use std::http::Response;
@@ -229,7 +229,7 @@ not take a part for the whole.
 
 ## WebSockets
 
-```krait
+```saanru
 mod std;
 use std::http::Message;
 use std::http::Request;
@@ -274,7 +274,7 @@ cookies there. Behind a proxy, `Host` has to be passed on for this.
 
 ## HTTPS
 
-```krait
+```saanru
 mod std;
 use std::http::Request;
 use std::http::Response;
@@ -299,7 +299,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
 The program uses the OpenSSL or LibreSSL that is on the machine when it runs. Nothing is needed to
 build it, and an update of the library needs no new build. It looks for OpenSSL 3, 1.1 and 4 on
 Linux, and on macOS for those of Homebrew and then for the LibreSSL of the system. The environment
-variable `KRAIT_OPENSSL` names a folder with `libssl` and `libcrypto` to use instead. When there is
+variable `SAANRU_OPENSSL` names a folder with `libssl` and `libcrypto` to use instead. When there is
 none, the error says what to install.
 
 TLS 1.2 and 1.3 are possible, with the ciphers that the library prefers. Renegotiation and
@@ -308,7 +308,7 @@ when the server starts, so a new certificate needs a restart.
 
 ## Several workers
 
-```krait
+```saanru
 mod std;
 use std::http::Request;
 use std::http::Response;
@@ -354,7 +354,7 @@ cannot hold a connection for longer.
 Requests that two servers could read in different ways get a 400 and the end of the connection:
 `Content-Length` twice or with `Transfer-Encoding`, a space before the colon of a header field, a
 field that goes on in the next line, a line end without CR, control characters, and HTTP/1.1 without
-`Host` or with two. The part that reads requests, `std/wire.kr`, is proved to do no access out of
+`Host` or with two. The part that reads requests, `std/wire.snru`, is proved to do no access out of
 bounds and no arithmetic that overflows, for any input.
 
 ## Errors in handlers
@@ -363,7 +363,7 @@ A run-time error in a handler, such as an index that is out of bounds, answers 5
 to stderr with its place. The server goes on:
 
 ```text
-error: GET /items/9: bounds in `item`: index 9 out of bounds for Vec of length 3 (src/main.kr:14)
+error: GET /items/9: bounds in `item`: index 9 out of bounds for Vec of length 3 (src/main.snru:14)
 ```
 
 Tasks that the handler had started and that use its variables stop as well, and what it had in use is
@@ -374,7 +374,7 @@ What only your program knows of needs a cleanup. If all requests share one conne
 error in a transaction leaves that open, and every later one fails. `std::task::finally` runs its second function
 whatever became of the first:
 
-```krait fragment
+```saanru fragment
 fn in_transaction<T>(db: &sqlite::Database, work: fn() -> Result<T, String>) -> Result<T, String> {
     // After a commit there is nothing to undo, and this changes nothing.
     finally(|| -> Result<T, String> { db.transaction(work) }, || { db.run("rollback"); })
@@ -386,7 +386,7 @@ fn in_transaction<T>(db: &sqlite::Database, work: fn() -> Result<T, String>) -> 
 A handler can call functions of [Python and JavaScript](INTEROP.md). While it awaits a coroutine or a
 Promise, other requests go on, and so do the timers and connections of the other language.
 
-```krait
+```saanru
 mod std;
 use std::http::Request;
 use std::http::Response;
@@ -413,7 +413,7 @@ process, so `workers` is an error there. With Python each worker has an interpre
 
 ## The client
 
-```krait
+```saanru
 mod std;
 use std::result::Maybe;
 use std::result::Result;
@@ -459,7 +459,7 @@ once if no response bytes arrived. After a possible write, failure to obtain a v
 starts with `request outcome unknown:`. The application can reconcile the write with the server.
 Connection setup errors occur before sending. Streaming request bodies are sent once.
 
-```krait
+```saanru
 mod std;
 use std::http::Client;
 use std::result::Result;
@@ -483,7 +483,7 @@ fn main() -> Result<(), String> {
 
 ### WebSockets of a client
 
-```krait
+```saanru
 mod std;
 use std::http::Message;
 use std::result::Maybe;
@@ -507,7 +507,7 @@ WebSocket whose last copy goes breaks off.
 
 ## In a page of a browser
 
-With [`krait build --target web`](CLI.md#pages) the client is the same: `get`, `post`, `request`, `Client`, `Reply` and `connect`. The browser
+With [`saanru build --target web`](CLI.md#pages) the client is the same: `get`, `post`, `request`, `Client`, `Reply` and `connect`. The browser
 sends the requests, and other tasks go on meanwhile. A timeout, a task that is stopped and a `Reply` that nobody has any more
 end the request.
 
@@ -515,11 +515,11 @@ An address that starts with `/` means the server that the page is from: `std::ht
 program has no such server, and there this is an `Err` that says so. A program for both takes the address of the server as a text, which is
 empty in the page:
 
-```krait
+```saanru
 mod std;
 
 fn main() {
-    // `krait run` gets it as an argument, and a page gets none.
+    // `saanru run` gets it as an argument, and a page gets none.
     let server = if arg_count() > 1 { str_from(arg(1)) } else { str_new() };
     match std::http::get(format("{}/api/notes", [server])) {
         std::result::Result::Ok(reply) => println(reply.status()),
@@ -550,26 +550,26 @@ A page is no server and has no plain sockets. `std::http::serve`, `Server`, `Rou
 program is built, with the place and what to do instead. That is only about what `main` leads to: a file with the types that a
 server and its page share may have functions for one of them in it.
 
-[examples/web/notes](../examples/web/notes/src/page.kr) is one project with `src/server.kr`, `src/page.kr` and `src/note.kr`. The last
+[examples/web/notes](../examples/web/notes/src/page.snru) is one project with `src/server.snru`, `src/page.snru` and `src/note.snru`. The last
 one has the type `Note`, how it travels and which notes are allowed, and both use it:
 
 ```sh
-krait build src/page.kr --target web -o dist
-krait run src/server.kr
+saanru build src/page.snru --target web -o dist
+saanru run src/server.snru
 ```
 
 `app.files("/", "dist")?` is all that a server needs for the page. For less to load, compress the files after the build, with
 `gzip -k -9 dist/*.*` or, for browsers that come over HTTPS, `brotli -k dist/*.*`. The next build removes what belongs to files that it
 replaces.
 
-On an M5 Pro, in Chrome 159 without a window and from a server of Krait on the same machine (`python3 tests/web/net.py K --measure`, medians
+On an M5 Pro, in Chrome 159 without a window and from a Krait server on the same machine (`python3 tests/web/net.py K --measure`, medians
 of 7 rounds, with other programs running), a small request takes 0.74 to 0.80 ms, and 0.78 with `fetch` in plain JavaScript. Of 100
 at once each takes 0.28 to 0.31 ms, against 0.27 to 0.29, and 20 MB take 29 ms, against 31 to 33. The client adds 6.7 KB to a page that has
 tasks, compressed with Brotli, and WebSockets another 1.5 KB.
 
 ## Sockets
 
-```krait
+```saanru
 mod std;
 use std::net::Stream;
 use std::result::Result;
@@ -613,7 +613,7 @@ writes. Two that read at the same time are a run-time error; two that write take
 `std::tls::connect("example.com:443")?` gives a `Stream` like all others. The certificate has to be
 good for that name, by the authorities that the system trusts.
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 
@@ -662,13 +662,13 @@ location / {
 }
 ```
 
-A service manager such as systemd stops a program with SIGTERM, which the server understands. `krait
-build app.kr -o app --native --lto` makes the program that it starts.
+A service manager such as systemd stops a program with SIGTERM, which the server understands. `saanru
+build app.snru -o app --native --lto` makes the program that it starts.
 
 ## How fast it is
 
 Short answers of 13 bytes and of 34 bytes of JSON, over connections that stay open. Medians of 3
-rounds of 2 seconds, December 2026, with other programs running on the machine. The servers took turns.
+rounds of 2 seconds, December 2026, with Krait and other programs running on the machine. The servers took turns.
 
 On Linux, in a virtual machine with 9 cores of an Apple M5 Pro:
 

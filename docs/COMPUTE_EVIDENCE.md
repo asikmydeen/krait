@@ -1,8 +1,8 @@
 # Replaying compute range certificates
 
 `tools/check_compute.py` checks the scalar map in a schema-1
-`krait compute --explain` record. It uses Python's standard library and exact
-integer arithmetic. The checker runs without Krait, a native compiler or a GPU.
+`saanru compute --explain` record. It uses Python's standard library and exact
+integer arithmetic. The checker runs without Saanru, a native compiler or a GPU.
 
 ## Check a map
 
@@ -10,7 +10,7 @@ From the repository root, pass a JSON file or pipe one record to stdin.
 This example extracts the green byte and subtracts it from 255.
 
 ```sh
-krait compute examples/compute/pixels.kr --map green,invert_byte --explain |
+saanru compute examples/compute/pixels.snru --map green,invert_byte --explain |
   python3 tools/check_compute.py --expect 0=255 --expect 65280=0 --eval 256
 ```
 
@@ -78,12 +78,12 @@ to detect such changes. Finite examples cannot establish source equivalence.
 
 The record describes the fused scalar map even for `sum` and `scan`.
 The checker does not verify source locations against a file, lowering from
-Krait, generated code, reduction or scan logic, scheduling, or backend execution.
+Saanru, generated code, reduction or scan logic, scheduling, or backend execution.
 
 ## Regression tests
 
 ```sh
-python3 -B tests/compute_evidence/test_replay.py /path/to/krait
+python3 -B tests/compute_evidence/test_replay.py /path/to/saanru
 ```
 
 The suite uses the supplied CLI to generate real records and compare edge
