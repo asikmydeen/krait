@@ -37,7 +37,7 @@ column
     restore
     align center
     font 40 700
-    text "Saanru" 200 200 #000000
+    text "Hello" 200 200 #000000
   row
     canvas
       rect 0 0 80 80 #fde68a

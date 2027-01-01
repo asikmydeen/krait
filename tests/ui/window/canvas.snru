@@ -89,7 +89,7 @@ fn bars(c: &mut Canvas, m: &Model) { for i in 0..m.bars.len() { c.rect(i as f64 
 fn start() -> Model {
     let mut bars: Vec<f64> = Vec::new();
     for i in 0..10 { bars.push(i as f64 * 4.0); }
-    Model { bars: bars, accent: std::ui::color("#2563eb"), is_running: false, wide: 100, name: str_from("Saanru") }
+    Model { bars: bars, accent: std::ui::color("#2563eb"), is_running: false, wide: 100, name: str_from("Hello") }
 }
 
 fn main() {
