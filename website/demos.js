@@ -137,30 +137,27 @@ fn main() {
 export const proposals = [
   {
     id: 'rejected',
-    label: 'Missing upper bound',
+    label: 'Shift the index',
     body: `{
-    if x < lo { lo }
-    else { x }
+    values[index + 1]
 }`,
     summary: 'Rejected by policy',
     warning: true,
-    result: '{ "ok": false, "code": "policy" }',
+    result: 'E_UNPROVED_TRAP · bounds\n{ "ok": false, "code": "policy" }',
     description:
-      'An input larger than hi can escape unchanged. The upper postcondition needs a run-time guard, so --no-traps rejects the preview.',
+      'Index 3 would become 4, outside the array. The candidate still needs a bounds check, so --no-traps rejects the edit.',
   },
   {
     id: 'accepted',
-    label: 'Both bounds covered',
+    label: 'Use the original index',
     body: `{
-    if x > hi { hi }
-    else if x < lo { lo }
-    else { x }
+    values[index]
 }`,
     summary: 'Accepted preview',
     warning: false,
     result: '{ "ok": true, "applied": false, "changed": true }',
     description:
-      'Both postconditions remain proved by interval reasoning. A preview reports the result without writing the proposed body.',
+      'The precondition proves the index is in range, so the native backend can remove the bounds check. The dry run leaves the file untouched.',
   },
 ];
 

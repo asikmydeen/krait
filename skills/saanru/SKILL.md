@@ -1,12 +1,13 @@
 ---
 name: saanru
-description: Write, check, test and speed up Saanru programs (.snru files), and call them from C or Python. Use for Saanru compile errors, contracts (requires, ensures, invariant), audits of errors and effects, and `saanru build --lib`.
+description: Develop Saanru programs (.snru files) with contracts, guarded edits, native optimization, and interop.
 ---
 
 # Writing Saanru
 
-Run `saanru guide`: the language, the library and how to check your work, on one page.
-`saanru guide TOPIC` has more on each topic that the page names.
+Run `saanru version` and `saanru guide` in the project's shell. Use
+`saanru check --json` and `saanru test` after edits.
 
-[references/errors.md](references/errors.md) has compile errors by `code`,
-[references/contracts.md](references/contracts.md) what the prover can and cannot do.
+- [Workflow](references/workflow.md) for proofs, native builds, and foreign calls.
+- [Prover](references/contracts.md) for facts the compiler can establish.
+- [Diagnostics](references/errors.md) for compiler error codes.

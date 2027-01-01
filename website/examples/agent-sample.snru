@@ -1,0 +1,12 @@
+fn unchanged(index: i64) -> i64 { index }
+
+fn sample(values: &[i64; 4], index: i64) -> i64
+    requires { 0 <= index && index < 4 }
+{
+    values[unchanged(index)]
+}
+
+fn main() {
+    let values = [17, 32, 48, 64];
+    println(sample(&values, 0), sample(&values, 2), sample(&values, 3));
+}

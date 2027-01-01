@@ -47,15 +47,26 @@ saanru proofs clamp.snru -o evidence.json
 saanru proofs clamp.snru --verify evidence.json      # replay both proofs
 ```
 
+## Set up a coding agent
+
+Start with the [project setup guide](docs/AGENT_SETUP.md). Copy the
+[project instructions](docs/templates/saanru/AGENTS.md) into your project so
+agents use the same contract, test, and build commands as your team. Install the
+[Saanru skill](skills/saanru/SKILL.md) by copying its folder into
+`.agents/skills/saanru/` for Codex or `.claude/skills/saanru/` for Claude Code.
+The [Claude Code template](docs/templates/saanru/CLAUDE.md) imports `AGENTS.md`.
+Other tools can read the same instructions or start with `saanru guide`.
+
+An agent can inspect a function with `saanru agent symbol`, preview a body edit
+against its existing contracts, and replay proof evidence in CI. The setup guide
+also covers measuring changes to the native build and testing the real host
+at C, Rust, Python, and JavaScript boundaries. [See the workflow on the site](https://asikmydeen.com/saanru/#agents)
+
 ## Build with Saanru
 
 - **Use the libraries you already have.** Call C libraries, link Rust crates,
   or call Python and npm packages from Saanru. Export a C ABI for other hosts,
   or load a compiled Saanru module from Python. [Interop](docs/INTEROP.md) · [C bindings](docs/FFI.md)
-- **Give coding agents facts they can check.** Agents can inspect symbols,
-  contracts, effects, and possible traps as structured data. Preview a function
-  body edit against those facts and require named project laws before writing
-  the edit. [Agent commands](docs/AGENT_EDITS.md) · [Project laws](docs/LAWS.md) · [Agent skill](skills/saanru/SKILL.md)
 - **Make a tool, server, or app.** Start with a desktop notebook, a terminal
   picker, or a browser app. Saanru has async tasks, channels, and HTTP and
   WebSocket libraries. Install native Saanru packages with `saanru install`.

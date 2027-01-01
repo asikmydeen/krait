@@ -1,5 +1,5 @@
 import { benchmarkGroups } from './benchmarks.js?rev=packages';
-import { install, interop, proposals, signal } from './demos.js';
+import { install, interop, proposals, signal } from './demos.js?rev=agent-setup';
 import { drawProofField } from './proof-field.js';
 import { packageRecipes } from './package-recipes.js';
 import { packageGroups, packages } from './packages.js';
@@ -280,25 +280,16 @@ tabs('contract-tabs', 'contract-panel', steps, (panel, step) => {
 
 const agentCode = document.getElementById('agent-code');
 tabs('agent-tabs', 'agent-panel', proposals, (panel, proposal) => {
-  decorateCode(
-    agentCode,
-    proposal.body,
-    proposal.warning ? [] : [2, 3],
-    proposal.warning ? [3] : [],
-  );
+  decorateCode(agentCode, proposal.body, proposal.warning ? [] : [2], proposal.warning ? [2] : []);
   panel.append(
     codeBlock(
-      `rev=$(saanru agent symbol clamp.snru clamp | jq -sr 'last.revision')\n` +
-        `saanru agent edit clamp.snru clamp --revision "$rev" \\\n` +
+      `rev=$(saanru agent symbol sample.snru sample | jq -ser 'last | select(.ok) | .revision')\n` +
+        `saanru agent edit sample.snru sample --revision "$rev" \\\n` +
         `    --body '${proposal.body}' --dry-run --no-traps`,
       'command',
     ),
     verdicts([
-      [
-        proposal.summary,
-        proposal.warning ? 'Policy failure' : 'Both bounds proved',
-        proposal.warning,
-      ],
+      [proposal.summary, proposal.warning ? 'Policy failure' : 'Bounds proved', proposal.warning],
     ]),
     codeBlock(proposal.result, 'result-block'),
     element('p', '', proposal.description),

@@ -24,7 +24,7 @@
       type="font/woff2"
       crossorigin
     />
-    <link rel="stylesheet" href="styles.css?rev=packages" />
+    <link rel="stylesheet" href="styles.css?rev=agent-setup" />
     <title>Saanru — Make it fast. Make it hold.</title>
   </head>
   <body>
@@ -360,23 +360,77 @@ saanru install json</code></pre>
               <h2 id="agents-title">Give agents facts.</h2>
             </div>
             <p>
-              Query a function's contracts, effects, possible traps, and editable span. Preview a
-              body change against the same contracts and gate it with project policies.
+              Set up Codex, Claude Code, or another coding agent to read the compiler's findings,
+              preserve your contracts, and verify changes in your project.
             </p>
           </div>
+          <div class="agent-setup" id="agent-setup">
+            <div class="agent-setup-copy">
+              <h3>Set up your project</h3>
+              <p>
+                Merge the starter <code>AGENTS.md</code> into your project root. It gives agents the
+                contract, test, and build commands to run. The Saanru skill adds guidance on
+                compiler diagnostics, proof evidence, optimization, and interop.
+              </p>
+              <div class="detail-links">
+                <a
+                  class="text-link"
+                  href="https://github.com/asikmydeen/saanru/blob/main/docs/AGENT_SETUP.md"
+                  >Setup guide <span aria-hidden="true">↗</span></a
+                ><a
+                  class="text-link"
+                  href="https://github.com/asikmydeen/saanru/blob/main/docs/templates/saanru/AGENTS.md"
+                  >Project template <span aria-hidden="true">↗</span></a
+                ><a
+                  class="text-link"
+                  href="https://github.com/asikmydeen/saanru/tree/main/skills/saanru"
+                  >Skill folder <span aria-hidden="true">↗</span></a
+                >
+              </div>
+            </div>
+            <dl class="agent-tools">
+              <div>
+                <dt>Codex</dt>
+                <dd>Copy the skill to <code>.agents/skills/saanru/</code>.</dd>
+              </div>
+              <div>
+                <dt>Claude Code</dt>
+                <dd>
+                  Copy the skill to <code>.claude/skills/saanru/</code>. Use the
+                  <a
+                    href="https://github.com/asikmydeen/saanru/blob/main/docs/templates/saanru/CLAUDE.md"
+                    >Claude template</a
+                  >
+                  to import your project instructions.
+                </dd>
+              </div>
+              <div>
+                <dt>Other agents</dt>
+                <dd>
+                  Point them to <code>AGENTS.md</code> and ask them to run
+                  <code>saanru guide</code>.
+                </dd>
+              </div>
+            </dl>
+          </div>
+          <h3 class="agent-preview-title">Preview a body edit</h3>
           <div class="lab agent-lab">
             <div class="lab-source">
               <div class="pane-head">
-                <span><i class="file-dot"></i> clamp.snru</span
-                ><a class="mini-link" href="examples/clamp.snru" download
+                <span><i class="file-dot"></i> sample.snru</span
+                ><a class="mini-link" href="examples/agent-sample.snru" download="sample.snru"
                   >Download <span aria-hidden="true">↓</span></a
                 >
               </div>
               <div class="agent-body">
+                <p class="agent-context">
+                  <code>sample</code> reads a four-element array. Its precondition keeps
+                  <code>index</code> in range. The original body passes the index through
+                  <code>unchanged</code>, which leaves a bounds check.
+                </p>
                 <p class="small-label">Proposed function body</p>
                 <pre id="agent-code"><code>{
-    if x &lt; lo { lo }
-    else { x }
+    values[index + 1]
 }</code></pre>
                 <p class="agent-policy">
                   <span aria-hidden="true">◇</span> Policy <code>--no-traps</code>
@@ -394,6 +448,73 @@ saanru install json</code></pre>
               ></div>
               <div id="agent-panel" class="action-content"></div>
             </div>
+          </div>
+          <details class="agent-replay">
+            <summary>Replay the example locally</summary>
+            <div>
+              <p>
+                In the directory with <code>sample.snru</code>, run this on macOS or Linux with
+                Saanru 0.7.1, a C compiler, and <code>jq</code>. The apply step changes the body in
+                this copy of the example.
+              </p>
+              <pre><code>saanru audit sample.snru
+saanru build sample.snru -o before
+./before &gt; before.out
+
+rev=$(saanru agent symbol sample.snru sample | jq -ser 'last | select(.ok) | .revision')
+saanru agent edit sample.snru sample --revision "$rev" \
+    --body '{ values[index] }' --apply --no-traps
+saanru check sample.snru --require-proved --no-traps
+saanru proofs sample.snru -o evidence.json
+saanru proofs sample.snru --verify evidence.json
+
+saanru build sample.snru -o after --emit-c after.c
+./after &gt; after.out
+saanru run --interp sample.snru &gt; interp.out
+printf '17 48 64\n' | cmp - after.out
+cmp before.out after.out
+cmp interp.out after.out</code></pre>
+              <p>
+                The verifier reports four proofs. The <code>cmp</code> commands are silent when all
+                three runs print <code>17 48 64</code>. The emitted C marks the elided bounds check.
+              </p>
+            </div>
+          </details>
+          <div class="agent-workflow" aria-label="Agent verification workflow">
+            <article>
+              <h3>Replay the proof</h3>
+              <p>
+                Read <code>saanru contracts</code> to see which clauses are proved and which are
+                checked at run time. Export evidence with <code>saanru proofs</code> and replay it
+                in CI.
+              </p>
+              <a
+                class="text-link"
+                href="https://github.com/asikmydeen/saanru/blob/main/docs/guide/contracts.md"
+                >Contracts guide <span aria-hidden="true">↗</span></a
+              >
+            </article>
+            <article>
+              <h3>Check the native build</h3>
+              <p>
+                The native backend omits checks the compiler proves redundant. Use
+                <code>saanru audit</code> to inspect remaining traps. Check output before timing the
+                same workload on both builds.
+              </p>
+              <a class="text-link" href="#benchmarks"
+                >Benchmarks and methods <span aria-hidden="true">↑</span></a
+              >
+            </article>
+            <article>
+              <h3>Test the host boundary</h3>
+              <p>
+                Put contracts on the Saanru side of the boundary. Test the actual library or host
+                call with its native build and compare pure Saanru tests with the interpreter.
+              </p>
+              <a class="text-link" href="#interop"
+                >C, Rust, Python, and JavaScript examples <span aria-hidden="true">↑</span></a
+              >
+            </article>
           </div>
           <div class="details-row">
             <p>
@@ -509,13 +630,13 @@ saanru run</code></pre>
         >
         <nav aria-label="Resources">
           <a href="https://github.com/asikmydeen/saanru/blob/main/docs/SPEC.md">Specification</a
-          ><a href="#packages">Packages</a
+          ><a href="#packages">Packages</a><a href="#agents">Agents</a
           ><a href="https://github.com/asikmydeen/saanru/releases">Releases</a
           ><a href="https://github.com/asikmydeen/saanru">GitHub ↗</a>
         </nav>
         <a href="https://github.com/asikmydeen/saanru/blob/main/LICENSE">Apache 2.0</a>
       </div>
     </footer>
-    <script type="module" src="main.js?rev=packages"></script>
+    <script type="module" src="main.js?rev=agent-setup"></script>
   </body>
 </html>

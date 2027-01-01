@@ -1,7 +1,8 @@
 # Repository Guidelines
 
 For AI assistants and people who change the Saanru compiler. To write Saanru programs, read
-`docs/AGENT.md`, which `saanru guide` prints.
+`docs/AGENT.md`, which `saanru guide` prints. To set up a Saanru application or library for
+coding agents, use [the project setup guide](docs/AGENT_SETUP.md).
 
 ## Project Overview
 
