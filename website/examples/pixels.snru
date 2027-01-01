@@ -1,0 +1,4 @@
+fn intensity(pixel: u32) -> u32 {
+    let green: u32 = (pixel >> 8) & 255;
+    return green * green;
+}

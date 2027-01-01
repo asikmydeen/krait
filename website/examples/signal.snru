@@ -1,0 +1,22 @@
+mod std;
+
+fn clamp(x: i64, lo: i64, hi: i64) -> i64
+    requires { lo <= hi }
+    ensures { result >= lo }
+    ensures { result <= hi }
+{
+    if x < lo { lo }
+    else if x > hi { hi }
+    else { x }
+}
+
+fn percentage(text: str) -> i64
+    ensures { result >= 0 && result <= 100 }
+{
+    text.to_int()
+}
+
+fn main() {
+    println(clamp(120, 0, 100));
+    println(percentage(arg(1)));
+}
