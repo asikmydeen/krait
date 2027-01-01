@@ -20,8 +20,9 @@ struct Row {
     uses: Vec<(Option<Use>, i128)>,
 }
 
-/// Past this the search gives up.
+/// Past these the search gives up. A pair may cost work even if its row is not kept.
 const MANY_ROWS: usize = 300;
+const MANY_MIXES: usize = 2048;
 const LARGE: i128 = 1 << 100;
 
 impl Row {
@@ -120,6 +121,7 @@ impl Finder {
     /// Eliminates every symbol but `keep`. Returns the rows left, or as soon as
     /// there is one the row that says `n <= 0` for a positive `n`.
     fn eliminate(mut rows: Vec<Row>, keep: Option<Sym>) -> Result<Vec<Row>, Row> {
+        let mut left = MANY_MIXES;
         let mut syms: Vec<Sym> = rows.iter().flat_map(|r| r.sum.terms.iter().map(|t| t.0)).collect();
         syms.sort_unstable();
         syms.dedup();
@@ -143,6 +145,10 @@ impl Finder {
                 rest.iter().enumerate().map(|(i, r)| (r.sum.terms.clone(), i)).collect();
             for a in &up {
                 for b in &down {
+                    if left == 0 {
+                        return Ok(Vec::new());
+                    }
+                    left -= 1;
                     let Some(row) = a.mix(-b.factor(s), b, a.factor(s)) else { continue };
                     if row.sum.is_int() && row.sum.constant <= 0 {
                         continue;
