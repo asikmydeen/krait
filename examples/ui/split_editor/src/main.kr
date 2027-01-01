@@ -1,0 +1,89 @@
+mod std;
+mod editor;
+use std::ui::Ui;
+use editor::Document;
+
+struct Model { doc: Document, active: i64 }
+enum Msg { Edit(i64, i64, String), Focus(i64, bool), Undo, Redo }
+
+fn start() -> Model { Model { doc: editor::open("Field journal\n", 2), active: 0 } }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Edit(id, revision, s) => { m.doc.edited(id, revision, s); }
+        Msg::Focus(id, focused) => { if focused { m.active = id; } }
+        Msg::Undo => { m.doc.undo(m.active); }
+        Msg::Redo => { m.doc.redo(m.active); }
+    }
+}
+
+fn pane(id: i64, title: str, doc: &Document) -> Ui<Msg> {
+    ui {
+        column(class = "pane") {
+            text(title, class = "pane-title")
+            textarea(label = title, value = doc.text, class = "paper",
+                on_input = |s: String| -> Msg { Msg::Edit(id, doc.revision, s) },
+                on_focus = |focused: bool| -> Msg { Msg::Focus(id, focused) })
+        }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(class = "editor") {
+            menu("Edit") {
+                item("Undo document change", shortcut = "cmd+alt+z", on_click = Msg::Undo)
+                item("Redo document change", shortcut = "cmd+alt+shift+z", on_click = Msg::Redo)
+            }
+            row(class = "toolbar") {
+                text("Field journal", class = "heading")
+                button(disabled = m.doc.past.len() == 0, on_click = Msg::Undo) { text("Undo") }
+                button(disabled = m.doc.future.len() == 0, on_click = Msg::Redo) { text("Redo") }
+            }
+            row(class = "panes") {
+                pane(0, "Left pane", &m.doc)
+                pane(1, "Right pane", &m.doc)
+            }
+        }
+    }
+}
+
+fn main() { std::ui::run("Split editor", start(), update, view); }
+
+fn test_edit_in_either_view_and_undo() {
+    let mut w = std::ui::test::open(start(), update, view);
+    w.type_into("Left pane", "Coast");
+    assert(w.value("Right pane") == "Coast", "right view sees left edit");
+    w.type_into("Right pane", "Coast at dawn");
+    assert(w.value("Left pane") == "Coast at dawn", "left view sees right edit");
+    w.click("Undo");
+    assert(w.value("Left pane") == "Coast" && w.value("Right pane") == "Coast", "undo in both panes");
+    w.click("Redo");
+    assert(w.value("Right pane") == "Coast at dawn", "redo in both panes");
+}
+
+fn test_two_sessions_rebase_and_stale_inputs() {
+    let mut doc = editor::open("aébc", 1);
+    let right = doc.attach();
+    assert(doc.select(right, 3, 5), "select bc");
+    assert(doc.replace(0, 0, 0, 1, "long"), "left edit applied");
+    assert(doc.panes[right].anchor == 6 && doc.panes[right].caret == 8, "right selection follows its text");
+    assert(!doc.replace(right, 0, 3, 5, "lost") && doc.text == "longébc", "queued stale edit refused");
+    doc.preedit(right, "か");
+    assert(doc.text == "longébc" && doc.panes[0].marked == "", "preedit stays local");
+    assert(doc.commit(right, doc.revision, "海") && doc.text == "longé海", "committed selected range");
+    assert(doc.panes[right].marked == "" && doc.panes[0].caret == 4, "commit clears preedit only in the writing pane");
+    assert(doc.undo(0) && doc.text == "longébc" && doc.redo(right) && doc.text == "longé海", "history is shared across panes");
+    assert(!doc.select(right, 5, 4) && !doc.replace(0, doc.revision, 2, 5, "x"), "cannot split a scalar");
+}
+
+fn test_textarea_unicode_difference_and_branch() {
+    let mut doc = editor::open("aé界", 2);
+    assert(doc.edited(0, 0, "aê界") && doc.text == "aê界", "shared UTF-8 prefix does not split the changed scalar");
+    assert(doc.undo(0) && doc.edited(1, doc.revision, "aê"), "branch after undo");
+    assert(!doc.redo(0) && doc.text == "aê", "editing discarded the old redo branch");
+    assert(doc.select(1, 0, 3), "select both scalars");
+    doc.preedit(1, "y");
+    doc.replace(0, doc.revision, 1, 3, "😀");
+    assert(doc.panes[1].marked == "" && doc.panes[1].caret == 5, "overlapping peer edit cancels composition");
+}

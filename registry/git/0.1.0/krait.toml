@@ -1,0 +1,10 @@
+[package]
+name = "git"
+version = "0.1.0"
+description = "Read a Git working tree and create unified text patches using libgit2"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/krait"
+
+[link]
+libs = ["git2"]
+sources = ["interop/repository.c"]

@@ -1,0 +1,66 @@
+//! A retained text screen on the controlling terminal. stdin and stdout remain available for data.
+mod std;
+use std::vec::Vec;
+use std::result::Result;
+
+extern type Handle { drop: kt_close }
+extern fn kt_open(why: Ptr) -> Handle;
+extern fn kt_width(t: &Handle) -> i64;
+extern fn kt_height(t: &Handle) -> i64;
+extern fn kt_next(t: &Handle) -> i32;
+extern fn kt_text(t: &Handle) -> Ptr;
+extern fn kt_x(t: &Handle) -> i64;
+extern fn kt_y(t: &Handle) -> i64;
+extern fn kt_line(t: &Handle, row: i64, text: CStr, bytes: i64, selected: bool);
+extern fn kt_flush(t: &Handle) -> bool;
+extern fn kt_stdin_tty() -> bool;
+extern fn kt_diagnostic(text: CStr);
+
+/// Coordinates are zero-based terminal cells. A wheel delta is negative for up.
+/// Large pastes arrive in successive Paste events.
+enum Event { Text(String), Up, Down, Backspace, Accept, Cancel, Resize, PageUp, PageDown, Home, End, Click(i64, i64), Wheel(i64), Paste(String), Other, Clear, Focus(bool) }
+
+struct Screen { handle: Handle, lines: Vec<String>, marked: Vec<bool> }
+
+fn stdin_is_terminal() -> bool { kt_stdin_tty() }
+fn diagnostic(text: str) { kt_diagnostic(cstr_from(text)); }
+
+impl Screen {
+    fn open() -> Result<Screen, String> {
+        let why = buffer_filled(256, 0 as u8);
+        let handle = kt_open(buffer_ptr(why));
+        if ptr_is_null(handle as Ptr) { return Result::Err(str_from(ptr_read_str(buffer_ptr(why)))); }
+        Result::Ok(Screen { handle: handle, lines: Vec::new(), marked: Vec::new() })
+    }
+
+    fn width(&self) -> i64 { kt_width(&self.handle) }
+    fn height(&self) -> i64 { kt_height(&self.handle) }
+
+    /// Draw a row, clipped to whole terminal characters. Controls in text are displayed safely.
+    fn line(&mut self, row: i64, text: str, selected: bool) {
+        if row < 0 || row >= self.height() { return; }
+        while self.lines.len() <= row {
+            self.lines.push(str_from(""));
+            self.marked.push(false);
+        }
+        if self.lines[row] == text && self.marked[row] == selected { return; }
+        kt_line(&self.handle, row, cstr_from(text), text.len(), selected);
+        self.lines[row] = str_from(text);
+        self.marked[row] = selected;
+    }
+
+    fn present(&self) -> bool { kt_flush(&self.handle) }
+
+    fn read(&mut self) -> Event {
+        match kt_next(&self.handle) as i64 {
+            1 => Event::Text(str_from(ptr_read_str(kt_text(&self.handle)))),
+            2 => Event::Up, 3 => Event::Down, 4 => Event::Backspace, 5 => Event::Accept, 6 => Event::Cancel,
+            7 => { self.lines.clear(); self.marked.clear(); Event::Resize },
+            8 => Event::PageUp, 9 => Event::PageDown, 10 => Event::Home, 11 => Event::End,
+            12 => Event::Click(kt_x(&self.handle), kt_y(&self.handle)), 13 => Event::Wheel(kt_y(&self.handle)),
+            14 => Event::Paste(str_from(ptr_read_str(kt_text(&self.handle)))), 16 => Event::Clear,
+            17 => Event::Focus(true), 18 => Event::Focus(false),
+            _ => Event::Other,
+        }
+    }
+}

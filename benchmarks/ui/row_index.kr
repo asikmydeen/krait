@@ -1,0 +1,57 @@
+// Same edit and geometry through the two public list forms. Prints work after the first layout.
+mod std;
+use std::ui::{Frame, Ui};
+use std::ui::rows::Index;
+use std::vec::Vec;
+
+const COUNT: i64 = 1000000;
+struct Model { index: Index, calls: Vec<i64>, changed: bool, indexed: bool }
+
+fn height(i: i64) -> i64 { 30 + i * 7919 % 41 }
+
+fn count(calls: &Vec<i64>, k: i64) {
+    let mut seen = calls.clone();
+    seen[k] += 1;
+}
+
+fn view(m: &Model) -> Ui<i64> {
+    ui {
+        if m.indexed {
+            list(row_index = m.index, height = 300) { for i in 0..COUNT { text(int_to_str(i)) } }
+        } else {
+            list(row_height = |i: i64| -> i64 { count(&m.calls, 0); if m.changed && i == 5 { 90 } else { height(i) } },
+                header = |i: i64| -> bool { count(&m.calls, 1); i % 50 == 0 }, height = 300) {
+                for i in 0..COUNT { text(int_to_str(i)) }
+            }
+        }
+    }
+}
+
+fn run(indexed: bool) {
+    let mut calls = std::vec::new(2, 0);
+    calls.push(0);
+    calls.push(0);
+    let mut heights: Vec<i64> = Vec::new();
+    let mut heads: Vec<bool> = Vec::new();
+    if indexed { for i in 0..COUNT { heights.push(height(i)); heads.push(i % 50 == 0); } }
+    let mut m = Model { index: Index::from_rows(&heights, &heads), calls: calls, changed: false, indexed: indexed };
+    let mut f: Frame<i64> = std::ui::frame();
+    let draw: fn(&Model) -> Ui<i64> = view;
+    draw(&mut f, 0, &m);
+    f.arrange(500, 300);
+    let n = f.rolls[0];
+    let before = std::ui::rows::top(&f, n, COUNT);
+    m.calls[0] = 0;
+    m.calls[1] = 0;
+    m.changed = true;
+    let writes = if indexed { m.index.set(5, 90, false) } else { 0 };
+    draw(&mut f, 0, &m);
+    f.arrange(500, 300);
+    let after = std::ui::rows::top(&f, n, COUNT);
+    let at = std::ui::rows::top(&f, n, 6);
+    assert(before == 49999947 && after == 49999977 && at == 300, "single-edit geometry");
+    println(if indexed { "indexed" } else { "callback" }, "height calls", m.calls[0], "header calls", m.calls[1], "tree entries updated", writes);
+    println("total pixels", before, after, "top of row 6", at);
+}
+
+fn main() { run(false); run(true); }

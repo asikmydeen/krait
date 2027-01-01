@@ -446,6 +446,21 @@ def linked_programs():
         got, again = calls(*command, more=more)
         expect(what + ", again", ((0, want, ""), 0), (got, again))
 
+    (app / "src/small.kr").write_text("fn main() { println(7); }\n")
+    cache = at / "split cache"
+    for mode, cold in (("off", True), ("all", True), ("off", False), ("all", False), ("", True), ("", False)):
+        label = "native run in one cache, parts " + (mode or "automatic")
+        got, count = calls("run", "src/small.kr", more={"KRAIT_CACHE": str(cache), "KRAIT_PARTS": mode})
+        expect(label, ((0, "7\n", ""), cold), (got, count > 0))
+        if cold:
+            commands = log.read_text()
+            if mode == "all":
+                for name in ["start", "runtime"]:
+                    expect(label + " compiled " + name, True, bool(re.search(r"-c .*?/" + name + r"\.c ", commands)))
+                    expect(label + " saved " + name, True, any((cache / "objects").glob("*/" + name + ".o")))
+            else:
+                expect(label + " compiled one C file", True, "/program.c " in commands)
+
     source = app / "interop" / ("length.m" if mac else "length.c")
     lines = ["#import <Foundation/Foundation.h>\n" if mac else "#include <string.h>\n",
              '#include "more.h"\n#include "late.h"\nint in_archive(void);\n',
@@ -617,6 +632,16 @@ libs = "counted"
     (app / "krait.toml").write_text(f'[package]\nname = "app"\n[link]\nsources = {json.dumps(names)}\n[link.macos]\nframeworks = ["Foundation"]\n')
     (app / "src/words.kr").write_text("extern fn words() -> i32;\nextern fn list() -> i32;\nfn main() { println(" + calling + "); }\n")
     runs("C++", "15\n" if mac else "6\n", "run", "src/words.kr")
+    # A second simultaneous compilation would fail to take this lock.
+    compiler("if '-c' in args:\n"
+             "    import fcntl, subprocess\n"
+             f"    with open({str(at / 'compiler.lock')!r}, 'a') as lock:\n"
+             "        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+             f"        sys.exit(subprocess.call([{cc!r}, *args]))\n")
+    serial = {"KRAIT_THREADS": "1", "KRAIT_PARTS": "all", "KRAIT_CACHE": str(at / "serial")}
+    expect("compile C parts and linked sources on one worker", (0, "15\n" if mac else "6\n", ""),
+           calls("run", "src/words.kr", more=serial)[0])
+    compiler()
     if mac:
         (app / "interop/play.m").write_text("#import <AVFoundation/AVFoundation.h>\nint loops(void) { CMTime t = CMTimeMake(3, 1); return (int)([[AVAudioPlayer alloc] init].numberOfLoops * 0 + t.value); }\n")
         (app / "src/play.kr").write_text("extern fn loops() -> i32;\nfn main() { println(loops()); }\n")
@@ -641,7 +666,7 @@ def test_reuse():
                 'fn test_alone() -> bool { let mut n = 1; while n < 7 { n += 1; } n == 7 }\n'
                 'fn test_output() { println("hello from test"); }\n')
     cache = Path("verdict-cache").resolve()
-    env = {"KRAIT_CACHE": str(cache), **dict.fromkeys(
+    env = {"KRAIT_CACHE": str(cache), "KRAIT_PARTS": "off", **dict.fromkeys(
         ("CC", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT", "DEVELOPER_DIR",
          "MACOSX_DEPLOYMENT_TARGET", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD"), "")}
     for mode in (["--interp"], []):
@@ -662,6 +687,11 @@ def test_reuse():
         pure = ["test_value", "test_alone"]
         run("separate first run per backend", [])
         run("repeat with observable output", pure)
+        env["KRAIT_PARTS"] = "all"
+        run("first forced split", pure if mode else [])
+        run("repeat forced split", pure)
+        env["KRAIT_PARTS"] = "off"
+        run("restored monolithic mode", pure)
         run("ordinary test always executes", [], flags=())
         src.write_text(original.replace("= 7;", "= 8;"))
         run("global constant changed through two callees", ["test_alone"], ["test_value"])
@@ -724,6 +754,18 @@ def dependency_path():
 def package():
     """`krait new`, and commands in the folder it makes."""
     expect("krait new", 0, krait("new", "tool")[0])
+    expect("UI starter", 0, krait("new", "notebook", "--ui")[0])
+    expect("UI starter checks", 0, krait("check", "notebook/src/main.kr")[0])
+    expect("UI starter runs its headless test", 0, krait("test", "--interp", "notebook/src/main.kr")[0])
+    expect("UI starter in a named directory", 0, krait("new", ".My Notebook", "--ui")[0])
+    expect("UI starter uses a portable executable name", True, 'name = "My-Notebook"' in Path(".My Notebook/krait.toml").read_text())
+    os.makedirs("occupied/src")
+    with open("occupied/src/main.kr", "w") as f:
+        f.write("my program")
+    expect("starter preserves existing source", 1, krait("new", "occupied", "--ui")[0])
+    with open("occupied/src/main.kr") as f:
+        expect("source contents", "my program", f.read())
+    expect("starter cleans partial files", False, os.path.exists("occupied/src/app.css") or os.path.exists("occupied/krait.toml"))
     expect("krait new, a library", 0, krait("new", "lib")[0])
     os.rename("lib/src/main.kr", "lib/src/lib.kr")
     for path, text in (("tool/src/main.kr", "mod lib;\n" + ARGS), ("lib/src/lib.kr", "fn seven() -> i64 { 7 }\n")):
@@ -858,7 +900,7 @@ def main():
     refused(["build", f, "--release"], "unknown flag `--release`; leave it out, native code is always optimized")
     refused(["doc", f, "-o", "x"], "unknown flag `-o`; did you mean `--out`?")
     refused(["fmt", f, "--check"], "unknown flag `--check`; `krait fmt` takes --write")
-    refused(["new", "--bare"], "unknown flag `--bare`; `krait new` takes none")
+    refused(["new", "--bare"], "unknown flag `--bare`; `krait new` takes --ui")
     # Both names are packages of Krait.
     refused(["install", "other", "lib"], "there is no `krait.toml` in this folder or above it; `krait new DIR` makes a package")
     refused(["install", "npm", "--global"], "unknown flag `--global`; `krait install` takes --offline, --no-default-features, --features")

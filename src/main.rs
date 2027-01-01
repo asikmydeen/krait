@@ -44,6 +44,7 @@ mod manifest;
 mod mono;
 mod objects;
 mod parser;
+mod parts;
 mod raw;
 mod glue;
 mod packages;
@@ -85,7 +86,7 @@ usage:
   krait schema generate|check             derive JSON record bindings or check wire compatibility
   krait lock [FILE] [--verify]            record or verify offline build inputs
   krait version                           print the version
-  krait new <dir>                       create a package (krait.toml + src/main.kr)
+  krait new <dir> [--ui]                create a package or a desktop and web app
   krait install [<package>...] [--offline]   install what krait.toml and interop/ ask for, or
                     add router, router@1.2, ../folder or https://host/x.git#tag
   krait install npm|pypi|rust [<package>] [--offline]   only packages of JavaScript, Python or
@@ -109,7 +110,7 @@ usage:
                     [--target <triple>] [--wasm-imports <name,name>] [--static] [--json]
                     [--require-proved] [--require-contracts] [--no-traps]
                     [--allow-effects <none|print,files,...>]
-  krait bundle [<file.kr>] [-o <folder>] [--universal] [--sign <identity>] [--notarize <profile>]
+  krait bundle [<file.kr>] [-o <folder>] [--target <platform>] [--universal] [--sign <identity>] [--notarize <profile>]
                     [--cc-flags \"<flags>\"] [--json]   (what users install: a signed .app, or a .tar.gz on Linux)
   krait ui css [--watch]                let Tailwind write the classes in the .kr files as CSS
   krait lsp [--stdio]                   start the language server on stdio
@@ -266,7 +267,7 @@ fn main() -> ExitCode {
             eprintln!("error: `krait new` needs a directory\n\n{}", USAGE);
             return ExitCode::from(2);
         };
-        return new_package(dir);
+        return new_package(dir, line.has("--ui"));
     }
     if cmd == "install" {
         if !line.files.first().is_some_and(|a| packages::is_source(a)) {
@@ -1004,7 +1005,8 @@ fn refuse(json: bool, msg: &str) -> ExitCode {
     ExitCode::from(1)
 }
 
-fn new_package(dir: &str) -> ExitCode {
+fn new_package(dir: &str, ui: bool) -> ExitCode {
+    use std::io::Write;
     let root = std::path::Path::new(dir);
     if root.join("krait.toml").exists() {
         eprintln!("error: {} already has a krait.toml", dir);
@@ -1014,15 +1016,38 @@ fn new_package(dir: &str) -> ExitCode {
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "app".to_string());
-    let manifest = format!("[package]\nname = \"{}\"\nversion = \"0.1.0\"\nentry = \"src/main.kr\"\n", name);
+    // A UI package name also becomes an executable name and a component of the application ID.
+    let name = if ui {
+        let slug = name.split(|c: char| !c.is_ascii_alphanumeric()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
+        if slug.is_empty() { "app".to_string() } else { slug }
+    } else { name };
+    let mut manifest = format!("[package]\nname = {}\nversion = \"0.1.0\"\nentry = \"src/main.kr\"\n", toml::quote(&name));
+    let main_kr;
+    let mut files = Vec::new();
+    if ui {
+        manifest.push_str(&format!("\n[app]\nid = \"com.example.{name}\"\ncategory = \"productivity\"\n\n[ui]\nstyles = [\"src/app.css\"]\n"));
+        main_kr = include_str!("../examples/ui/starter/src/main.kr").to_string();
+        files.push(("src/app.css", include_str!("../examples/ui/starter/src/app.css")));
+    } else {
+        main_kr = format!("fn main() {{\n    println({});\n}}\n", toml::quote(&format!("hello from {name}")));
+    }
+    files.push(("src/main.kr", &main_kr));
+    files.push(("krait.toml", &manifest));
     if let Err(e) = std::fs::create_dir_all(root.join("src")) {
         eprintln!("error: cannot create {}: {}", root.join("src").display(), e);
         return ExitCode::from(1);
     }
-    let main_kr = "fn main() {\n    println(\"hello from " .to_string() + &name + "\");\n}\n";
-    for (path, contents) in [(root.join("krait.toml"), manifest), (root.join("src/main.kr"), main_kr.to_string())] {
-        if let Err(e) = std::fs::write(&path, contents) {
-            eprintln!("error: cannot write {}: {}", path.display(), e);
+    // Write the manifest last. Only remove files this invocation created if initialization fails.
+    let mut created = Vec::new();
+    for (file, contents) in files {
+        let path = root.join(file);
+        let result = std::fs::File::create_new(&path).and_then(|mut f| {
+            created.push(path.clone());
+            f.write_all(contents.as_bytes())
+        });
+        if let Err(e) = result {
+            for path in created { let _ = std::fs::remove_file(path); }
+            eprintln!("error: cannot create {}: {}", path.display(), e);
             return ExitCode::from(1);
         }
     }

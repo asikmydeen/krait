@@ -233,6 +233,7 @@ ui_menu E_UI
 ui_misuse E_UI E_UI_STYLE
 ui_on_key E_UI
 ui_on_key_type E_TYPE_MISMATCH
+ui_row_index_conflict E_UI
 ui_select E_UI E_UI_STYLE
 ui_syntax E_SYNTAX
 ui_tray E_UI

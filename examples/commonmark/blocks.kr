@@ -14,43 +14,46 @@ const CODE: i64 = 6;
 const HTML: i64 = 7;
 const RULE: i64 = 8;
 
-/// Children and siblings are arena indices. Each container keeps its last child for appends.
-/// For lists, mark and number carry the marker and start. For code they carry the fence
-/// character and length. A verbatim leaf lives in source[from..keep] when from >= 0.
+/// Nodes occur in preorder. Each open parent keeps its last child while parsing.
+/// For lists, number carries the start. For code it carries the fence length. A verbatim leaf lives in source[from..keep] when from >= 0.
 /// For owned code, keep excludes trailing blank lines.
 struct Node {
-    kind: i64,
     parent: i64,
-    first: i64,
-    last: i64,
     next: i64,
     start: i64,
     finish: i64,
-    indent: i64,
-    mark: i64,
     number: i64,
     content: String,
     info: String,
     from: i64,
     keep: i64,
+    kind: i64,
+    has_children: bool,
     tight: bool,
 }
 
 fn node(kind: i64, parent: i64, line: i64) -> Node {
-    Node { kind: kind, parent: parent, first: -1, last: -1, next: -1,
-        start: line, finish: line, indent: 0, mark: 0, number: 0,
+    Node { kind: kind, parent: parent, has_children: false, next: -1,
+        start: line, finish: line, number: 0,
         content: str_new(), info: str_new(), from: -1, keep: 0, tight: true }
 }
 
-struct Document { nodes: Vec<Node>, open: Vec<i64>, refs: Map<String, Target> }
+/// Only the blocks still open can gain another child.
+struct Open { id: i64, last_child: i64, indent: i64, mark: i64 }
+struct Document { nodes: Vec<Node>, open: Vec<Open>, refs: Map<String, Target> }
 
 fn attach(doc: &mut Document, kind: i64, parent: i64, line: i64) -> i64 {
     let index = doc.nodes.len();
-    let last = doc.nodes[parent].last;
-    if last >= 0 { doc.nodes[last].next = index; } else { doc.nodes[parent].first = index; }
-    doc.nodes[parent].last = index;
+    let depth = doc.open.len() - 1;
+    let last = doc.open[depth].last_child;
+    if last >= 0 { doc.nodes[last].next = index; } else { doc.nodes[parent].has_children = true; }
+    doc.open[depth].last_child = index;
     doc.nodes.push(node(kind, parent, line));
     index
+}
+
+fn open(doc: &mut Document, id: i64, indent: i64, mark: i64) {
+    doc.open.push(Open { id: id, last_child: -1, indent: indent, mark: mark });
 }
 
 // A tab may straddle the end of a container's indentation.
@@ -199,7 +202,7 @@ fn definitions(doc: &mut Document, id: i64) {
 
 fn close_to(doc: &mut Document, count: i64) {
     while doc.open.len() > count {
-        let id = doc.open.pop();
+        let id = doc.open.pop().id;
         if doc.nodes[id].kind == PARA { definitions(doc, id); }
         let parent = doc.nodes[id].parent;
         if parent >= 0 && doc.nodes[id].finish > doc.nodes[parent].finish {
@@ -212,7 +215,7 @@ fn consume_line(doc: &mut Document, s: str, line: i64, source: str, offset: i64)
     let mut cursor = Cursor { at: 0, col: 0, pending: 0 };
     let mut matched = 1;
     while matched < doc.open.len() {
-        let id = doc.open[matched];
+        let id = doc.open[matched].id;
         let kind = doc.nodes[id].kind;
         if kind == LIST { matched += 1; continue; }
         let pad = indentation(s, &cursor);
@@ -223,15 +226,15 @@ fn consume_line(doc: &mut Document, s: str, line: i64, source: str, offset: i64)
             if !quote_prefix(s, &mut cursor, pad) { break; }
             doc.nodes[id].finish = line;
         } else if kind == ITEM {
-            if blank && doc.nodes[id].first >= 0 {
+            if blank && doc.nodes[id].has_children {
                 cursor = nonspace;
-            } else if !blank && pad >= doc.nodes[id].indent {
-                advance(s, &mut cursor, doc.nodes[id].indent);
+            } else if !blank && pad >= doc.open[matched].indent {
+                advance(s, &mut cursor, doc.open[matched].indent);
             } else {
                 break;
             }
         } else if kind == CODE {
-            let mark = doc.nodes[id].mark;
+            let mark = doc.open[matched].mark;
             if mark != 0 {
                 let end = repeat_end(s, nonspace.at, mark);
                 if pad <= 3 && end - nonspace.at >= doc.nodes[id].number && end >= trim_right(s) {
@@ -239,7 +242,7 @@ fn consume_line(doc: &mut Document, s: str, line: i64, source: str, offset: i64)
                     close_to(doc, matched);
                     return;
                 }
-                advance(s, &mut cursor, min(pad, doc.nodes[id].indent));
+                advance(s, &mut cursor, min(pad, doc.open[matched].indent));
                 append_line(&mut doc.nodes[id], rest(s, &cursor), line, true);
                 return;
             }
@@ -258,10 +261,10 @@ fn consume_line(doc: &mut Document, s: str, line: i64, source: str, offset: i64)
         }
         matched += 1;
     }
-    let tip = doc.open[doc.open.len() - 1];
+    let tip = doc.open[doc.open.len() - 1].id;
     let mut paragraph = doc.nodes[tip].kind == PARA;
     let mut inside_paragraph = paragraph && matched == doc.open.len() - 1;
-    let mut parent = doc.open[matched - 1];
+    let mut parent = doc.open[matched - 1].id;
     loop {
         let pad = indentation(s, &cursor);
         let mut nonspace = cursor.clone();
@@ -302,15 +305,15 @@ fn consume_line(doc: &mut Document, s: str, line: i64, source: str, offset: i64)
         close_to(doc, matched);
         paragraph = false;
         inside_paragraph = false;
-        if doc.nodes[parent].kind == LIST && !(new_list && !rule && doc.nodes[parent].mark == item.kind) {
+        if doc.nodes[parent].kind == LIST && !(new_list && !rule && doc.open[matched - 1].mark == item.kind) {
             matched -= 1;
             close_to(doc, matched);
-            parent = doc.open[matched - 1];
+            parent = doc.open[matched - 1].id;
         }
         if within && c == b'>' as i64 {
             quote_prefix(s, &mut cursor, pad);
             parent = attach(doc, QUOTE, parent, line);
-            doc.open.push(parent);
+            open(doc, parent, 0, 0);
             matched += 1;
             continue;
         }
@@ -327,14 +330,12 @@ fn consume_line(doc: &mut Document, s: str, line: i64, source: str, offset: i64)
         }
         if fence {
             let id = attach(doc, CODE, parent, line);
-            doc.nodes[id].indent = pad;
             doc.nodes[id].number = count;
-            doc.nodes[id].mark = c;
             let info = text::decode(s.slice(end, s.len()).trim());
             let mut first = 0;
             while first < info.len() && !text::whitespace(text::code(info, first)) { first += text::width(byte_at(info, first)); }
             doc.nodes[id].info = info.slice(0, first);
-            doc.open.push(id);
+            open(doc, id, pad, c);
             return;
         }
         if html_type > 0 {
@@ -343,7 +344,7 @@ fn consume_line(doc: &mut Document, s: str, line: i64, source: str, offset: i64)
             let value = rest(s, &cursor);
             append_line(&mut doc.nodes[id], value, line, true);
             if !html::block_end(value, html_type) {
-                doc.open.push(id);
+                open(doc, id, 0, 0);
             } else {
                 doc.nodes[parent].finish = line;
             }
@@ -357,9 +358,8 @@ fn consume_line(doc: &mut Document, s: str, line: i64, source: str, offset: i64)
         if new_list {
             if doc.nodes[parent].kind != LIST {
                 parent = attach(doc, LIST, parent, line);
-                doc.nodes[parent].mark = item.kind;
                 doc.nodes[parent].number = item.number;
-                doc.open.push(parent);
+                open(doc, parent, 0, item.kind);
                 matched += 1;
             }
             let id = attach(doc, ITEM, parent, line);
@@ -368,9 +368,8 @@ fn consume_line(doc: &mut Document, s: str, line: i64, source: str, offset: i64)
             let spaces = indentation(s, &cursor);
             let take = if spaces == 0 || spaces > 4 || item.end >= trim_right(s) { 1 } else { spaces };
             advance(s, &mut cursor, min(take, spaces));
-            doc.nodes[id].indent = pad + item.end - at + take;
             parent = id;
-            doc.open.push(id);
+            open(doc, id, pad + item.end - at + take, 0);
             matched += 1;
             continue;
         }
@@ -378,22 +377,22 @@ fn consume_line(doc: &mut Document, s: str, line: i64, source: str, offset: i64)
             let id = attach(doc, CODE, parent, line);
             advance(s, &mut cursor, 4);
             append_line(&mut doc.nodes[id], rest(s, &cursor), line, true);
-            doc.open.push(id);
+            open(doc, id, 0, 0);
             return;
         }
         let id = attach(doc, PARA, parent, line);
         paragraph_line(&mut doc.nodes[id], source, offset + at, offset + s.len(), line);
-        doc.open.push(id);
+        open(doc, id, 0, 0);
         return;
     }
 }
 
 fn list_tight(nodes: &Vec<Node>, id: i64) -> bool {
-    let mut item = nodes[id].first;
+    let mut item = if nodes[id].has_children { id + 1 } else { -1 };
     while item >= 0 {
         let next = nodes[item].next;
         if next >= 0 && nodes[next].start > nodes[item].finish + 1 { return false; }
-        let mut child = nodes[item].first;
+        let mut child = if nodes[item].has_children { item + 1 } else { -1 };
         while child >= 0 {
             let sibling = nodes[child].next;
             if sibling >= 0 && nodes[sibling].start > nodes[child].finish + 1 { return false; }
@@ -492,15 +491,15 @@ fn enter(doc: &Document, n: &Node, raw: bool, out: &mut String, source: str) {
 
 /// An unindented fence at the root preserves every byte up to its closing line.
 /// consume_line closes the block and handles fences whose container strips indentation.
-fn fenced_lines(n: &mut Node, s: str, from: i64, line: &mut i64) -> i64 {
+fn fenced_lines(n: &mut Node, mark: i64, s: str, from: i64, line: &mut i64) -> i64 {
     let mut at = from;
     n.from = from;
     n.keep = from;
     while at < s.len() {
         let mut first = at;
         while first - at < 3 && byte_at(s, first) == 32 { first += 1; }
-        if byte_at(s, first) == n.mark {
-            let run = repeat_end(s, first, n.mark);
+        if byte_at(s, first) == mark {
+            let run = repeat_end(s, first, mark);
             if run - first >= n.number {
                 let mut tail = run;
                 while horizontal(byte_at(s, tail)) { tail += 1; }
@@ -519,7 +518,7 @@ fn fenced_lines(n: &mut Node, s: str, from: i64, line: &mut i64) -> i64 {
 fn parse(s: str) -> Document {
     let mut doc = Document { nodes: Vec::new(), open: Vec::new(), refs: Map::new() };
     doc.nodes.push(node(ROOT, -1, 0));
-    doc.open.push(0);
+    open(&mut doc, 0, 0, 0);
     let mut at = 0;
     let mut line = 0;
     while at < s.len() {
@@ -529,9 +528,9 @@ fn parse(s: str) -> Document {
         consume_line(&mut doc, s.slice(at, end), line, s, at);
         at = end + 1;
         if doc.open.len() == 2 {
-            let id = doc.open[1];
-            if doc.nodes[id].kind == CODE && doc.nodes[id].mark != 0 && doc.nodes[id].indent == 0 {
-                at = fenced_lines(&mut doc.nodes[id], s, at, &mut line);
+            let block = doc.open[1];
+            if doc.nodes[block.id].kind == CODE && block.mark != 0 && block.indent == 0 {
+                at = fenced_lines(&mut doc.nodes[block.id], block.mark, s, at, &mut line);
             }
         }
     }
@@ -545,14 +544,14 @@ fn parse(s: str) -> Document {
 fn write(doc: Document, raw: bool, source: str) {
     let mut tree = doc;
     let mut out = str_new();
-    let mut id = tree.nodes[0].first;
+    let mut id = if tree.nodes[0].has_children { 1 } else { -1 };
     while id >= 0 {
         enter(&tree, &tree.nodes[id], raw, &mut out, source);
         // A completed line is also a safe boundary for newline() on the next block.
         if out.len() >= 65536 && out.ends_with("\n") { print(out); out = str_new(); }
         tree.nodes[id].content = str_new();
         tree.nodes[id].info = str_new();
-        if tree.nodes[id].first >= 0 { id = tree.nodes[id].first; continue; }
+        if tree.nodes[id].has_children { id += 1; continue; }
         while id > 0 {
             let kind = tree.nodes[id].kind;
             if kind == QUOTE {

@@ -1,0 +1,33 @@
+{
+  "krait": "0.5.1",
+  "krait_sha256": "100544a51dea8834621a5801018d40af5f338e53bc4cf58b02528c57d2dd7366",
+  "before_source": "dc22a80b104a9356b2eae02d6282c74ac71a70e0",
+  "after_blocks_sha256": "6ffa292b25cdf701716d030acb4e43e81efe7a8bdcdca08f2f9feea102664577",
+  "cmark_revision": "eec0eeba6d31189fd828314576494566d539b1e3",
+  "blood_revision": "e81cbcb1b714fe58b5f7105029795fb684385674",
+  "input_bytes": 3280430,
+  "input_sha256": "cd9c1113e1139b0654316a456bd0189c9e9e0923bdbcc96bda3d73dd4262747a",
+  "output_bytes": 3655136,
+  "output_sha256": "ebe2ba436364d76f350ceb0047126542e91923657730d5f9931cb525189a17c1",
+  "phase": "after block parsing and list tightness, before rendering",
+  "variants": {
+    "before": {
+      "nodes": 26785,
+      "slots": 32768,
+      "node_bytes": 136,
+      "text_capacity": 468352,
+      "fence_info_capacity": 90240,
+      "open_stack_bytes": 64,
+      "renderer_sha256": "a19243bfdade2e8b67e2158c5fd7cff6b81f38394cd1ce48f430f61efea9295c"
+    },
+    "after": {
+      "nodes": 26785,
+      "slots": 32768,
+      "node_bytes": 104,
+      "text_capacity": 468352,
+      "fence_info_capacity": 90240,
+      "open_stack_bytes": 256,
+      "renderer_sha256": "4f1a3d1ca2aa0754dd782325db3f0949a52e6fc6c7cc0d4419edb16f3445e901"
+    }
+  }
+}

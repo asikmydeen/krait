@@ -19,14 +19,19 @@ impl Span {
         Span { line, col, file: 0 }
     }
 
-    /// The span's index in the table of places generated C carries, which is
-    /// how native code reports errors. 0 is "no place".
+    /// The span's number in the tables of places that generated C carries, which is how native code
+    /// reports errors: which table, and then 16 bits for the entry in it. 0 is "no place".
     pub fn code(&self) -> usize {
         let mut sites = SITES.lock().unwrap_or_else(|e| e.into_inner());
-        let (known, list) = &mut *sites;
+        let Sites { known, tables, open } = &mut *sites;
         *known.entry(*self).or_insert_with(|| {
-            list.push(*self);
-            list.len()
+            let table = open.entry(self.file).or_insert(usize::MAX);
+            if tables.get(*table).is_none_or(|t: &Vec<Span>| t.len() == 0xffff) {
+                *table = tables.len();
+                tables.push(Vec::new());
+            }
+            tables[*table].push(*self);
+            *table << 16 | tables[*table].len()
         })
     }
 
@@ -36,12 +41,23 @@ impl Span {
     }
 }
 
-type Sites = (std::collections::BTreeMap<Span, usize>, Vec<Span>);
-static SITES: std::sync::Mutex<Sites> = std::sync::Mutex::new((std::collections::BTreeMap::new(), Vec::new()));
+/// Each file begins a table of its own, so an edit in one of them leaves the numbers in the code of all others as they are.
+struct Sites {
+    known: std::collections::BTreeMap<Span, usize>,
+    tables: Vec<Vec<Span>>,
+    /// Which table a file fills now.
+    open: std::collections::BTreeMap<u32, usize>,
+}
+static SITES: std::sync::Mutex<Sites> = std::sync::Mutex::new(Sites { known: std::collections::BTreeMap::new(), tables: Vec::new(), open: std::collections::BTreeMap::new() });
 
-/// Every span whose `code` was taken; code `i` is entry `i - 1`.
-pub fn sites() -> Vec<Span> {
-    SITES.lock().unwrap_or_else(|e| e.into_inner()).1.clone()
+/// Every span whose `code` was taken, as `site_of` finds them.
+pub fn sites() -> Vec<Vec<Span>> {
+    SITES.lock().unwrap_or_else(|e| e.into_inner()).tables.clone()
+}
+
+/// The span with this `code`.
+pub fn site_of(tables: &[Vec<Span>], code: usize) -> Option<Span> {
+    tables.get(code >> 16)?.get((code & 0xffff).checked_sub(1)?).copied()
 }
 
 static FILES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -51,8 +67,9 @@ static FILES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 pub fn reset_source_locations() {
     FILES.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let mut sites = SITES.lock().unwrap_or_else(|e| e.into_inner());
-    sites.0.clear();
-    sites.1.clear();
+    sites.known.clear();
+    sites.tables.clear();
+    sites.open.clear();
 }
 
 /// The number spans use for a module's file.

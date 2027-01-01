@@ -1,0 +1,16 @@
+[package]
+name = "fieldnotes"
+version = "0.1.0"
+entry = "src/main.kr"
+
+[app]
+id = "com.example.krait.fieldnotes"
+name = "Fieldnotes"
+category = "productivity"
+
+[ui]
+styles = ["src/app.css"]
+
+[dependencies]
+ui_kit = "../../../registry/ui_kit/0.1.0"
+fuzzy = "../../../registry/fuzzy/0.1.0"

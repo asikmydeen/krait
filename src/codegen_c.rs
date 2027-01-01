@@ -384,6 +384,8 @@ pub struct CGen<'a> {
     dyn_impls: HashMap<String, Vec<String>>,
     tmp_counter: usize,
     callback_counter: usize,
+    /// Texts that the program gives to other languages.
+    text_counter: usize,
     workers: String,
     par_counter: usize,
     in_parallel_body: bool,
@@ -562,6 +564,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         dyn_impls: HashMap::new(),
         tmp_counter: 0,
         callback_counter: 0,
+        text_counter: 0,
         workers: String::new(),
         par_counter: 0,
         in_parallel_body: false,
@@ -854,6 +857,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     if tasks {
         out.push_str(&fork::runtime());
     }
+    out.push_str(crate::parts::PROGRAM);
     out.push_str(&gen.reg.emit());
     out.push('\n');
     out.push_str(&gen.protos);
@@ -1099,11 +1103,18 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
         (true, false) => "#define KRAIT_ALONE(sure) kr_pool_inside\n",
         (false, false) => "#define KRAIT_ALONE(sure) 0\n",
     });
-    s.push_str("typedef struct { int file, line, col; } krait_site;\nstatic const krait_site krait_sites[] = { {0, 0, 0}");
-    for site in sites() {
-        let _ = write!(s, ", {{{}, {}, {}}}", site.file, site.line, site.col);
+    s.push_str("typedef struct { int file, line, col; } krait_site;\n");
+    let mut tables = sites();
+    if tables.is_empty() { tables.push(Vec::new()); }
+    for (i, table) in tables.iter().enumerate() {
+        let _ = write!(s, "static const krait_site krait_sites_{i}[] = {{ {{0, 0, 0}}");
+        for site in table {
+            let _ = write!(s, ", {{{}, {}, {}}}", site.file, site.line, site.col);
+        }
+        s.push_str(" };\n");
     }
-    s.push_str(" };\n");
+    let names: Vec<String> = (0..tables.len()).map(|i| format!("krait_sites_{i}")).collect();
+    let _ = writeln!(s, "static const krait_site* const krait_sites[] = {{ {} }};\n#define KRAIT_SITE(at) krait_sites[(at) >> 16][(at) & 65535]", names.join(", "));
     s.push_str(run_mode(opts));
     if let Some(tests) = &opts.tests {
         s.push_str(&test_names(tests, opts));
@@ -1199,6 +1210,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
 ",
     );
     s.push_str(if blocks { BLOCKS } else { CALLS });
+    if has_window { s.push_str(include_str!("../runtime/window/allocations.h")); }
     s.push_str(
         "static void* krait_hdr_new(krait_hdr* h) {\n\
          \x20   if (!h) krait_no_memory();\n\
@@ -1279,7 +1291,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
          \x20   KRAIT_LEAVE_LOOP(kind, fn, msg, line);\n\
          #ifdef KRAIT_LIBRARY\n\
          \x20   if (krait_catch) {\n\
-         \x20       snprintf(krait_error_text, sizeof krait_error_text, \"%s in `%s`: %s (%s:%d)\", kind, fn, msg, krait_files[krait_sites[line].file], krait_sites[line].line);\n\
+         \x20       snprintf(krait_error_text, sizeof krait_error_text, \"%s in `%s`: %s (%s:%d)\", kind, fn, msg, krait_files[KRAIT_SITE(line).file], KRAIT_SITE(line).line);\n\
          \x20       krait_failed = 1;\n\
          \x20       KRAIT_SETTLE();\n\
          \x20       _longjmp(*krait_catch, 1);\n\
@@ -2230,7 +2242,7 @@ static const char* krait_fix_in(const char* msg) {
 #endif
 // `fn` is NULL when the function is not known, `at` 0 when the place is not.
 static void krait_report(const char* kind, const char* fn, const char* msg, int at) {
-    krait_site site = krait_sites[at];
+    krait_site site = KRAIT_SITE(at);
     const char* file = krait_files[site.file];
 #if defined(KRAIT_TEST) && defined(KRAIT_RUN_JSON)
     printf("{\"test\":\"%s\",\"status\":\"failed\",\"message\":\"", krait_tests[krait_test]);
@@ -3476,6 +3488,11 @@ impl<'a> CGen<'a> {
         self.cur_fn = f.name.clone();
         self.cur_ret = f.ret.clone();
         self.current_decl = Some(f);
+        // Counted anew in each function, so that the C of one does not change with what stands in others: see `parts.rs`.
+        // Closures of its parallel version come after those of the function itself.
+        self.tmp_counter = 0;
+        self.match_counter = 0;
+        if !self.forking { self.closure_counter = 0; }
         self.result_binding = None;
         self.locals = vec![Vec::new()];
         self.hidden.clear();
@@ -6722,7 +6739,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
     }
 
     fn closure_code(&mut self, cl: &'a ClosureExpr, thread: bool) -> Result<String, String> {
-        let id = self.closure_counter;
+        let id = format!("{}_{}", mangle(&self.cur_fn), self.closure_counter);
         self.closure_counter += 1;
 
         let frees = crate::ast::free_vars(&cl.body, &cl.params);

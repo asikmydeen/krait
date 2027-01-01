@@ -136,6 +136,19 @@ On the 10,598-byte README, baseline and candidate elapsed medians were 6.31
 and 6.20 ms. Paired elapsed-time differences on both the README and the large
 file varied in sign. [Timings, executable hashes and samples](../../benchmarks/commonmark/2026-12-31-block-memory-macos-arm64.json) · [Block and allocation counts](../../benchmarks/comparison/profiles/mark-2026-12-31-block-memory-work.json)
 
+The compact tree keeps each unfinished block’s last child, indentation and delimiter on the parser stack. The first child follows its parent in document order. On the repeated spec, node size fell from 136 to 104 bytes across 32,768 allocated slots. That saves 1,048,576 bytes of arena storage. The parser stack grew from 64 to 256 bytes. Both runs had 26,785 nodes and retained 468,352 bytes of block-text capacity and 90,240 bytes of fence-info capacity. [Retained storage](../../benchmarks/comparison/profiles/mark-2026-12-31-compact-tree-work.json)
+
+Krait 0.5.1 compiled `dc22a80` and the compact tree with the same bundled standard library. A shared 18-core M5 Pro on macOS 27.3 ran 24 balanced rounds per input with the driver above, Blood 0.0.29 and cmark 0.31.2. Every one of the 288 timed outputs matched cmark. Both HTML modes also matched cmark for all 61 Markdown documents, and all 652 official examples passed.
+
+| 3,280,430-byte input | Elapsed | Process CPU | Peak RSS |
+|---|---:|---:|---:|
+| Krait before | 42.77 ms | 22.04 ms | 11.81 MiB |
+| Krait compact tree | 37.71 ms | 21.88 ms | 11.34 MiB |
+| Blood bmd | 27.09 ms | 12.75 ms | 3.13 MiB |
+| C cmark | 57.68 ms | 33.88 ms | 26.38 MiB |
+
+The one-minute load average went from 235 to 177. Elapsed medians on the frozen 11,974-byte README rose from 45.00 to 84.60 ms and on the single spec from 43.51 to 57.77 ms. The measured improvement is retained storage. A throughput conclusion needs comparable results on an idle host. [Hashes, host load and raw samples](../../benchmarks/commonmark/2026-12-31-compact-tree-macos-arm64.json)
+
 ## Inspect the checks
 
 ```sh

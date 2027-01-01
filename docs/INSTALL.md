@@ -11,9 +11,10 @@ What you get depends on the machine:
   compiler: `gcc` or `clang`, on a Mac after `xcode-select --install`. Without one,
   `krait build` says how to install it on your system, and `krait run` uses the
   interpreter, which is much slower, and says so.
-- **Windows**: `krait run` and `krait test` use the interpreter, and `krait build` does not
-  work, because the C code it makes needs Unix. For native programs use WSL, and install
-  Krait there as on Linux.
+- **Windows**: `krait run` and `krait test` use the interpreter. Native C builds need
+  Unix and can run in WSL. A checkout containing the WebView2 host can also build a
+  Windows x64 UI package with `krait bundle --target windows-x64`, a WASI SDK and
+  the .NET 10 SDK. The packaged app uses Edge WebView2 and .NET Desktop Runtime. [Bundle targets](CLI.md)
 
 ### Windows of a program on Linux
 

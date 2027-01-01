@@ -1,0 +1,156 @@
+// A field recording library with a virtual table and a command palette. Use Ctrl/Cmd+K.
+mod std;
+mod ui_kit;
+mod fuzzy;
+use std::result::Maybe;
+use std::ui::{Key, KeyCode, Ui};
+use std::vec::Vec;
+use ui_kit::{Command, Row};
+
+struct Model {
+    rows: Vec<Row>, names: Vec<String>, saved: Vec<bool>, pages: Vec<String>, page: i64,
+    query: String, shown: Vec<i64>, selected: i64,
+    open: bool, commands: Vec<String>, search: String, matches: Vec<i64>, cursor: i64,
+}
+enum Msg { Page(i64), Query(String), Select(i64), Toggle, Open, Palette(Command) }
+
+fn start(count: i64) -> Model {
+    let places = "Glasshouse|Tidal inlet|Rain on slate|Night train|Birch grove|Reading room|Stone bridge|Harbor bells".split("|");
+    let habitats = "Indoors|Coast|Weather|Transit|Forest|Indoors|River|Coast".split("|");
+    let mut rows = Vec::new();
+    let mut names = Vec::new();
+    let mut saved = Vec::new();
+    let mut shown = Vec::new();
+    for i in 0..count {
+        let place = i % places.len();
+        let name = f"{places[place]} {i + 1}";
+        names.push(name.clone());
+        rows.push(Row { name: name, detail: habitats[place].clone() });
+        saved.push(i % 17 == 1);
+        shown.push(i);
+    }
+    Model { rows: rows, names: names, saved: saved, pages: "Library|Saved".split("|"), page: 0,
+        query: str_new(), shown: shown, selected: if count == 0 { -1 } else { 0 }, open: false,
+        commands: "Show library|Show saved recordings|Toggle saved recording".split("|"),
+        search: str_new(), matches: Vec::new(), cursor: 0 }
+}
+
+fn refresh(m: &mut Model) {
+    let ranking = fuzzy::rank(m.query, &m.names);
+    let mut shown = Vec::new();
+    for id in ranking { if m.page == 0 || m.saved[id] { shown.push(id); } }
+    if !shown.contains(m.selected) { m.selected = if shown.len() > 0 { shown[0] } else { -1 }; }
+    m.shown = shown;
+}
+
+fn page(m: &mut Model, id: i64) { m.page = id; m.query = str_new(); refresh(m); }
+
+fn toggle(m: &mut Model) {
+    if m.selected >= 0 {
+        m.saved[m.selected] = !m.saved[m.selected];
+        if m.page == 1 { refresh(m); }
+    }
+}
+
+fn command(m: &mut Model, id: i64) {
+    m.open = false;
+    if id < 2 { page(m, id); } else { toggle(m); }
+}
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Page(id) => page(m, id),
+        Msg::Query(q) => { m.query = q; refresh(m); }
+        Msg::Select(id) => { m.selected = id; }
+        Msg::Toggle => toggle(m),
+        Msg::Open => {
+            m.open = true;
+            m.search = str_new();
+            m.matches = fuzzy::rank("", &m.commands);
+            m.cursor = 0;
+        }
+        Msg::Palette(action) => { match action {
+            Command::Search(q) => { m.search = q; m.matches = fuzzy::rank(m.search, &m.commands); m.cursor = 0; }
+            Command::Move(delta) => { m.cursor = max(0, min(m.matches.len() - 1, m.cursor + delta)); }
+            Command::Activate => { if m.matches.len() > 0 { let id = m.matches[m.cursor]; command(m, id); } }
+            Command::Choose(id) => command(m, id),
+            Command::Close => { m.open = false; }
+        } }
+    }
+}
+
+fn shortcut(k: Key) -> Maybe<Msg> {
+    match k.code {
+        KeyCode::Text(t) => if (k.command || k.control) && t.lower() == "k" { Maybe::Yes(Msg::Open) } else { Maybe::No },
+        _ => Maybe::No,
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(width = "100%", height = "100%", on_key = shortcut) {
+            ui_kit::shell(ui {
+                text("Fieldnotes", class = "brand")
+                ui_kit::navigation("Collections", &m.pages, m.page, Msg::Page)
+            }, ui {
+                row(class = "toolbar") {
+                    text(if m.page == 0 { "Recording library" } else { "Saved recordings" }, class = "title")
+                    button(on_click = Msg::Open, tip = "Ctrl/Cmd+K", class = "action") { text("Commands") }
+                }
+                input(label = "Search recordings", placeholder = "Search recordings", value = m.query, on_input = Msg::Query, class = "search")
+                text(if m.shown.len() == 1 { str_from("1 recording") } else { f"{m.shown.len()} recordings" }, class = "muted")
+                ui_kit::table("Recordings", "Recording", "Habitat", &m.rows, &m.shown, m.selected, Msg::Select)
+                if m.selected >= 0 {
+                    row(class = "inspector") {
+                        text(m.rows[m.selected].name)
+                        button(on_click = Msg::Toggle, class = "action") { text(if m.saved[m.selected] { "Remove from saved" } else { "Save recording" }) }
+                    }
+                }
+            })
+            if m.open { ui_kit::palette("Command palette", m.search, &m.commands, &m.matches, m.cursor, Msg::Palette) }
+        }
+    }
+}
+
+fn main() { std::ui::run("Fieldnotes", start(10000), update, view); }
+
+fn test_filter_select_and_save() {
+    let mut w = std::ui::test::open(start(40), update, view);
+    w.type_into("Search recordings", "bridge 7");
+    w.click("Stone bridge 7");
+    w.click("Save recording");
+    w.click("Saved");
+    assert(w.has_text("Stone bridge 7"), "saved row is visible");
+    w.click("Stone bridge 7");
+    w.click("Remove from saved");
+    assert(!w.has_text("Stone bridge 7") && w.model.page == 1, "removed recording left the saved collection");
+    w.type_into("Search recordings", "unmatchable");
+    assert(w.has_text("No matching records") && w.model.selected == -1, "empty result clears selection");
+}
+
+fn test_palette_routes_keyboard_and_clicks() {
+    let mut w = std::ui::test::open(start(20), update, view);
+    w.click("Commands");
+    w.type_into("Find a command", "show");
+    w.press("Find a command", std::ui::key(KeyCode::Down));
+    w.submit("Find a command");
+    assert(w.has_text("Saved recordings") && !w.model.open, "keyboard selected the second command");
+    w.click("Commands");
+    w.click("Show library");
+    assert(w.model.page == 0 && !w.model.open, "click routed to the original command");
+    w.click("Commands");
+    w.type_into("Find a command", "no such command");
+    w.submit("Find a command");
+    assert(w.model.open && w.has_text("No matching commands"), "an empty result does not run a command");
+    w.press("Find a command", std::ui::key(KeyCode::Escape));
+    assert(!w.model.open, "escape dismissed the dialog");
+}
+
+fn test_last_virtual_record() {
+    let mut w = std::ui::test::open(start(10000), update, view);
+    w.resize(900, 560);
+    assert(w.has_text("10000 recordings") && !w.has_text("Harbor bells 10000"), "distant rows are unmounted");
+    w.scroll("Recordings", 380000);
+    w.click("Harbor bells 10000");
+    assert(w.model.selected == 9999, "the final row can be brought into view and selected");
+}

@@ -658,6 +658,7 @@ static pg_text* pg_text_of(const char* p, int64_t count) {
             return t;
         }
     }
+    kw_shaped(n);
     pg_text* t = pg_new_text(p, n, hash);
     pg_put(t);
     return t;

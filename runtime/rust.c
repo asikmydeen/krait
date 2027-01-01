@@ -11,7 +11,7 @@ void krait_rust_print(const void* text, size_t len) { fwrite(text, 1, len, stdou
 /* The place of the declaration at `at` comes with every error, so there it is left out. */
 static char* krait_rust_text(const char* text, int64_t len, int at) {
     char place[600];
-    int64_t n = snprintf(place, sizeof place, " (%s:%d)", krait_files[krait_sites[at].file], krait_sites[at].line);
+    int64_t n = snprintf(place, sizeof place, " (%s:%d)", krait_files[KRAIT_SITE(at).file], KRAIT_SITE(at).line);
     if (n < (int64_t)sizeof place && n < len && memcmp(text + len - n, place, (size_t)n) == 0) len -= n;
     char* message = (char*)malloc((size_t)len + 1);
     if (!message) krait_no_memory();

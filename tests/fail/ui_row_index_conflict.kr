@@ -1,0 +1,12 @@
+mod std;
+use std::ui::Ui;
+use std::ui::rows::Index;
+
+fn view(index: &Index) -> Ui<i64> {
+    ui {
+        list(row_index = index.clone(), row_height = 32) { for i in 0..index.len() { text(int_to_str(i)) } }
+        list(row_index = index.clone(), header = |i: i64| -> bool { true }) { for i in 0..index.len() { text(int_to_str(i)) } }
+    }
+}
+
+fn main() {}

@@ -1335,6 +1335,7 @@ static KWText* kw_text_of(const char* p, int64_t n, kw_font f, int64_t room) {
     [key appendBytes:p length:(NSUInteger)n];
     KWText* t = kw_texts[key];
     if (t) return t;
+    kw_shaped((size_t)n);
     if (kw_texts.count > 50000) [kw_texts removeAllObjects];
     t = [KWText new];
     NSString* s = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding];

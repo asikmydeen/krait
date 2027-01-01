@@ -1,0 +1,15 @@
+[package]
+name = "split-editor"
+version = "0.1.0"
+entry = "src/main.kr"
+
+[app]
+id = "com.example.krait.split-editor"
+name = "Split editor"
+category = "productivity"
+
+[dependencies]
+editor = "../../../registry/editor/0.1.0"
+
+[ui]
+styles = ["src/app.css"]

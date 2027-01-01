@@ -177,8 +177,39 @@ typedef struct { double until[PARTS], slow; int slow_kind; } kw_parts;
 static kw_parts kw_this_frame, kw_longest;
 static double kw_longest_since, kw_taken_at;    /* when the event was taken that the program has now, or 0 */
 static int kw_taken;
+static bool kw_event_work;
+static uint64_t kw_pick_calls, kw_pick_visits, kw_new_shapes, kw_shaped_bytes;
+static bool kw_work_started;
+static void (*kw_read_allocations)(uint64_t*, uint64_t*);
+static uint64_t kw_start_count, kw_start_bytes;
+void kw_count_allocations(void (*read_counts)(uint64_t*, uint64_t*)) { kw_read_allocations = read_counts; }
+
+/* The program thread ends an event when it asks for the next or waits. Painting belongs to that event. */
+static void kw_work_end(void) {
+    if (!kw_work_started) return;
+    fprintf(stderr, "ui work event=%d hit_queries=%llu hit_visits=%llu shaped_texts=%llu shaped_bytes=%llu",
+            kw_taken, (unsigned long long)kw_pick_calls, (unsigned long long)kw_pick_visits,
+            (unsigned long long)kw_new_shapes, (unsigned long long)kw_shaped_bytes);
+    if (kw_read_allocations) {
+        uint64_t count, bytes;
+        kw_read_allocations(&count, &bytes);
+        fprintf(stderr, " allocations=%llu allocation_bytes=%llu", (unsigned long long)(count - kw_start_count),
+                (unsigned long long)(bytes - kw_start_bytes));
+    }
+    fputc('\n', stderr);
+    kw_work_started = false;
+}
+
+void kw_hit(int64_t visits) {
+    if (kw_event_work) { kw_pick_calls++; kw_pick_visits += (uint64_t)visits; }
+}
+static void kw_shaped(size_t bytes) {
+    if (kw_event_work) { kw_new_shapes++; kw_shaped_bytes += bytes; }
+}
+
 static void kw_time_frames(void) {
-    if (!getenv("KRAIT_UI_TIMES")) return;
+    kw_event_work = getenv("KRAIT_UI_WORK") != NULL;
+    if (!kw_event_work && !getenv("KRAIT_UI_TIMES")) return;
     kw_cpu = calloc(MOST_TIMES, sizeof *kw_cpu);
     kw_gpu = calloc(MOST_TIMES, sizeof *kw_gpu);
     if (!kw_cpu || !kw_gpu) abort();
@@ -194,6 +225,12 @@ static void kw_time_event(void) {
 static void kw_time_from(int kind) {
     if (!kw_cpu) return;
     kw_time_event();
+    if (kw_event_work) {
+        kw_work_end();
+        kw_pick_calls = kw_pick_visits = kw_new_shapes = kw_shaped_bytes = 0;
+        if (kw_read_allocations) kw_read_allocations(&kw_start_count, &kw_start_bytes);
+        kw_work_started = true;
+    }
     kw_taken = kind;
     kw_taken_at = kw_real_clock();
     if (kw_since == 0) kw_since = kw_taken_at;
@@ -218,6 +255,7 @@ static void kw_time_frame(void) {
 /* The program waits, and nothing that it did has to be drawn. With the lock. */
 static void kw_time_nothing(void) {
     if (!kw_cpu) return;
+    kw_work_end();
     kw_taken_at = 0;
     for (size_t i = 0; i < kw_all_count; i++) if (kw_all[i]->is_wanted) return;
     kw_since = 0;

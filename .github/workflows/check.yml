@@ -40,13 +40,15 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libsqlite3-dev python3-dev python3-venv z3
           mesa-vulkan-drivers libvulkan1 libpangocairo-1.0-0 libpangoft2-1.0-0 libgdk-pixbuf-2.0-0 webp-pixbuf-loader fonts-dejavu-core fonts-dejavu-mono
           libwayland-client0 libwayland-cursor0 libxkbcommon0
-          libvulkan-dev libx11-dev desktop-file-utils
+          libvulkan-dev libx11-dev desktop-file-utils xvfb xauth libncurses-dev
       - run: cargo build --release --locked
       - name: The four parts have the cases of the whole
         if: matrix.part == 1
         run: diff <(tests/run.sh --list | LC_ALL=C sort) <(for i in 1 2 3 4; do tests/run.sh --part $i/4 --list; done | LC_ALL=C sort)
       - if: matrix.part == 1
         run: cargo test --release --locked
+      - if: matrix.part == 1
+        run: python3 -B tests/parts_test.py target/release/krait
       # The release has a build for Windows, which no other job compiles.
       - if: matrix.part == 2
         run: rustup target add x86_64-pc-windows-msvc && cargo check --release --locked --target x86_64-pc-windows-msvc
@@ -56,6 +58,16 @@ jobs:
         run: python3 -B runtime/window/shaders/make.py --check && python3 -B runtime/window/check_vulkan.py
       - if: matrix.part == 3
         run: bash tests/sanitize_check.sh
+      - name: Run native package examples
+        if: matrix.part == 2
+        run: |
+          sudo apt-get install -y libgit2-dev libvterm-dev vim
+          target/release/krait build examples/git-status/src/main.kr -o "$RUNNER_TEMP/krait-status"
+          python3 -B examples/git-status/check.py "$RUNNER_TEMP/krait-status"
+          target/release/krait test examples/ui/terminal/check.kr
+          target/release/krait build examples/ui/terminal/src/main.kr -o "$RUNNER_TEMP/krait-terminal"
+          python3 -B examples/ui/terminal/replay.py "$RUNNER_TEMP/krait-terminal"
+          target/release/krait test examples/simd/main.kr
       # The examples with crates of crates.io. Nothing else needs the network.
       - if: matrix.part == 4
         run: python3 -B tests/guide_check.py --crates
@@ -128,6 +140,45 @@ jobs:
       - run: python3 -B tests/web/ui.py target/release/krait
       - run: python3 -B tests/web/ui_classes.py target/release/krait --runs 300
       - run: python3 -B tests/web/net.py target/release/krait
+      - run: python3 -B tests/web/bundle.py target/release/krait
+  windows-ui:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: cargo build --release --locked
+      - name: Set up the compiler for WebAssembly
+        shell: pwsh
+        run: |
+          $base = "wasi-sdk-35.0-x86_64-windows"
+          $archive = Join-Path $env:RUNNER_TEMP "$base.tar.gz"
+          Invoke-WebRequest "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/$base.tar.gz" -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne "1b7b1a913800d15a033e70ec0d2ea5809023e683e08d0d57fd88c752545935ab") { throw "unexpected WASI SDK checksum" }
+          tar -xf $archive -C "$env:RUNNER_TEMP"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "WASI_SDK_PATH=$env:RUNNER_TEMP/$base" >> $env:GITHUB_ENV
+      - name: Install WebView2 Runtime if absent
+        shell: pwsh
+        run: |
+          $client = "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          $installed = @("HKLM:\SOFTWARE\WOW6432Node\$client", "HKCU:\Software\$client") |
+            ForEach-Object { Get-ItemPropertyValue -ErrorAction SilentlyContinue -Path $_ -Name pv } |
+            Where-Object { $_ -and [version]$_ -gt [version]"0.0.0.0" }
+          if (!$installed) {
+            $setup = Join-Path $env:RUNNER_TEMP "MicrosoftEdgeWebview2Setup.exe"
+            Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $setup
+            $installer = Start-Process $setup -ArgumentList "/silent","/install" -Wait -PassThru
+            if ($installer.ExitCode) { throw "WebView2 installer exit $($installer.ExitCode)" }
+          }
+      - name: Package the notebook
+        run: target/release/krait bundle examples/ui/starter --target windows-x64 -o "$env:RUNNER_TEMP/windows-demo"
+      - name: Exercise the packaged window
+        shell: powershell
+        run: tests/windows/notebook.ps1 -AppFolder "$env:RUNNER_TEMP/windows-demo/windows-x64/notebook"
+
 
   macos:
     runs-on: macos-latest
@@ -145,6 +196,8 @@ jobs:
       - run: cargo build --release --locked
       - if: matrix.part == 1
         run: cargo test --release --locked
+      - if: matrix.part == 1
+        run: python3 -B tests/parts_test.py target/release/krait
       - run: tests/run.sh -j "$(sysctl -n hw.ncpu)" --part ${{ matrix.part }}/4
       - if: matrix.part == 2
         run: bash tests/leak_check.sh

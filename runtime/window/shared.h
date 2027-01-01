@@ -29,7 +29,7 @@ typedef struct { kw_v4 box, radius, color, clip, clip_radius, widths, more, uv, 
 typedef struct { kw_v4 color, place; } kw_stop_of;      /* of a gradient: those of a shape follow each other. `place` is where it is, and its hue */
 typedef struct { kw_v4 what, color; } kw_filter;        /* kind, amount, x, y */
 enum { MOST_CUTS = 8 };                 /* so many lines can cut a layer */
-enum { MOST_FILTERS = 8, MOST_PIXELS = 8192, SHEET = 2048 };
+enum { MOST_FILTERS = 8, MOST_PIXELS = 8192, SHEET = 2048 };     /* SHEET: the longest side of a sheet of letters */
 typedef struct { kw_m4 matrix; kw_v4 box, uv, view, clip, clip_radius, more, radius, last; kw_filter filters[MOST_FILTERS]; kw_v4 cuts[MOST_CUTS]; } kw_put;
 enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL, SH_LINE, SH_CONIC, SH_DRAWN, SH_PHOTO = 20, SH_TILES, SH_MASK };
 

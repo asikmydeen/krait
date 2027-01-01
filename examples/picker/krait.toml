@@ -1,0 +1,7 @@
+[package]
+name = "picker"
+entry = "src/main.kr"
+
+[dependencies]
+terminal = "../../registry/terminal/0.1.0"
+fuzzy = "../../registry/fuzzy/0.1.0"

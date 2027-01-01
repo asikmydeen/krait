@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -60,10 +61,10 @@ for (int64_t i = 0; i < v_doc.v_nodes.v_len; i++) {
     info_cap += krait_string_own(node.v_info.ptr);
 }
 fprintf(stderr, "counts lines %lld nodes %lld cap %lld node_size %zu ref_entries %lld "
-                "content_bytes %lld info_bytes %lld unique_content_cap %lld unique_info_cap %lld\n",
+                "content_bytes %lld info_bytes %lld unique_content_cap %lld unique_info_cap %lld open_stack_bytes %zu\n",
         (long long)v_line, (long long)v_doc.v_nodes.v_len, (long long)v_doc.v_nodes.v_cap,
         sizeof(krait_s_blocks_3a__3a_Node), (long long)v_doc.v_refs.v_keys.v_len,
-        content, info, content_cap, info_cap);
+        content, info, content_cap, info_cap, (size_t)v_doc.v_open.v_cap * sizeof(*v_doc.v_open.v_buf.data));
 #endif
 """)
     if batched:
@@ -134,8 +135,13 @@ def main():
         if hashlib.sha256(reference).hexdigest() != HTML:
             raise ValueError("unexpected reference HTML")
         control = tmp / "mark"
-        subprocess.run([compiler, "build", "examples/commonmark/main.kr", "-o", control,
-                        "--emit-c", c], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+        # Use the compiler's bundled std. A local copy can load unrelated modules with native hosts.
+        project = tmp / "renderer"
+        project.mkdir()
+        for module in (ROOT / "examples/commonmark").glob("*.kr"):
+            shutil.copyfile(module, project / module.name)
+        subprocess.run([compiler, "build", project / "main.kr", "-o", control,
+                        "--emit-c", c], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
         if run(control, fixture, dest, reference):
             raise ValueError("unexpected stderr from control binary")
         c.write_text(instrument(c.read_text()))

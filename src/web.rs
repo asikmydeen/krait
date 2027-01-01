@@ -60,8 +60,24 @@ const CSS: &str = include_str!("../runtime/web.css");
 const CONTROLS: &str = include_str!("../runtime/web_controls.js");
 const CONTROLS_CSS: &str = include_str!("../runtime/web_controls.css");
 
+/// The first component cannot occupy a generated file, even on a case-insensitive volume.
+pub fn check_asset_name(path: &Path) -> Result<(), String> {
+    let Some(name) = path.components().find(|c| *c != Component::CurDir).and_then(|c| match c {
+        Component::Normal(n) => n.to_str(), _ => None,
+    }) else { return Ok(()) };
+    if ["index.html", "app.wasm", "app.css", "app.js"].iter().any(|f| name.eq_ignore_ascii_case(f)) {
+        return Err(format!("web asset `{}` uses the reserved page name `{name}`; choose a different file or folder name", path.display()));
+    }
+    Ok(())
+}
+
 /// Writes the folder `out` for the program with this C.
 pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Result<(), String> {
+    let manifest = crate::bundle::page_resources(source)?;
+    let looks = LOOKS.take();
+    let files = crate::ui::files::take();
+    for f in &files { check_asset_name(Path::new(&f.name))?; }
+    for image in &looks.images { check_asset_name(Path::new(image))?; }
     let folder = Path::new(out);
     std::fs::create_dir_all(folder).map_err(|e| format!("cannot make the folder {}: {}", out, e))?;
     let made = folder.join(".app.wasm");
@@ -69,10 +85,9 @@ pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Resu
     let module = std::fs::read(&made).map_err(|e| format!("cannot read {}: {}", made.display(), e));
     let _ = std::fs::remove_file(&made);
     let (module, wasm) = marked(module?);
-    let looks = LOOKS.take();
     put(&folder.join("app.wasm"), &module)?;
-    crate::bundle::beside_a_page(source, folder)?;
-    for f in crate::ui::files::take() {
+    if let Some(m) = manifest { crate::bundle::beside_a_page(&m, folder)?; }
+    for f in files {
         put(&folder.join(&f.name), &f.bytes)?;
     }
     let mut images = Vec::new();

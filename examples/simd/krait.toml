@@ -1,0 +1,7 @@
+[package]
+name = "levels"
+version = "0.1.0"
+entry = "main.kr"
+
+[link]
+sources = ["interop/levels.c"]

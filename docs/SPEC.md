@@ -652,7 +652,8 @@ open one in a [test](STDLIB.md#stdui).
 - `tip` is a text that the window shows when the pointer rests on the element or the keyboard brought the focus to it, and that a screen reader says after the name. `view` does not run for that. `""` is none.
 - A `Ui` cannot be in a variable, a field or a `Vec`. A function that gives one cannot be `async` or `extern`, or have `ensures`.
 - `on_key` takes a function `fn(Key) -> Maybe<Msg>`. A key goes to the innermost element around the one with the focus
-  for which that gives a message.
+  for which that gives a message. A single-line input can handle unmodified Up and Down with
+  its own `on_key`. Otherwise the input keeps its usual caret movement.
 - `on_pointer` takes a function `fn(Pointer) -> Maybe<Msg>`. When a button of the mouse goes down, the innermost element there gets it for which that gives a
   message, and then has the pointer: each `Move` and the `Up` are for it alone, wherever the pointer is, or a `Cancel` when a `dialog`, a question of the system or
   `hidden` comes in between. The element does nothing else with it then: nothing is selected, and its `on_click` sends nothing. A `button`, `input`, `textarea`, `checkbox`,
@@ -664,7 +665,8 @@ open one in a [test](STDLIB.md#stdui).
   that is not there, or `""`, shows nothing.
 - `row_height` of a `list` is a number of pixels for all rows, or a function `fn(i64) -> i64` that says it for the row with this place, from 0 on. A height that is not more than 0 stops the program.
   `header` takes a function `fn(i64) -> bool`: such a row stays at the top of the `list` while a row of its part can be seen, which ends at the next header. The functions are asked for all rows after
-  each message, and see what the view sees. What stands before the `for` of a `list` is above all rows, and stays there.
+  each message, and see what the view sees. A `list` may instead take `row_index`, a `std::ui::rows::Index` that holds both values. Its length must equal the number of rows in the `for`. Giving it together with `row_height` or `header` is an error.
+  What stands before the `for` of a `list` is above all rows, and stays there.
 - `std::ui::is_dark()` and `std::ui::less_motion()` say what the system wants. Only a function or closure that gives a `Ui` can ask, also in the closures in it. It runs again when the answer changes.
 - `on_drop` takes files that the user drops on the element or on what is in it, unless something in there takes them itself. A variant with one value
   or a function gets their paths, a `Vec<String>`. An element that is disabled takes none.

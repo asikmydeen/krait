@@ -1,0 +1,8 @@
+wait 300
+light
+click 20 20
+shot SHOT1.png
+click 20 20
+click 20 20
+shot SHOT2.png
+quit

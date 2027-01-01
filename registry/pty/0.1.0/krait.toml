@@ -1,0 +1,12 @@
+[package]
+name = "pty"
+version = "0.1.0"
+description = "Spawn a program on its own controlling terminal"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/krait"
+
+[link]
+sources = ["interop/pty.c"]
+
+[link.linux]
+libs = ["util"]

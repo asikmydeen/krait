@@ -2,7 +2,7 @@
 //! kept in a per-user cache, and replaces this process on every later run.
 //!
 //! An entry is a directory holding the executable and the exact C it came
-//! from. The C starts with a comment naming the compiler and its flags, so
+//! from. The C starts with a comment naming the compiler, its flags and how the C is split, so
 //! comparing that one file decides whether the entry still fits. A program that is
 //! linked with more than its own C also has a list of the files that the linker read,
 //! as `inputs.rs` writes it.
@@ -10,6 +10,7 @@
 use crate::inputs::{self, Inputs};
 use crate::link::{self, Linked};
 use crate::objects::{self, Code};
+use crate::parts::{self, Asked};
 use std::collections::hash_map::DefaultHasher;
 use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
@@ -108,6 +109,16 @@ fn alone(entry: &Path) -> Option<std::fs::File> {
     Some(lock)
 }
 
+/// A development build can change how C is partitioned without changing the generated C or the package version.
+pub fn parts_recipe(asked: Asked) -> String {
+    static REVISION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| crate::lock::sha256(include_bytes!("parts.rs")));
+    match asked {
+        Asked::Off => "parts-v1/off".to_string(),
+        Asked::Large => format!("parts-v1/auto/{}", *REVISION),
+        Asked::All => format!("parts-v1/all/{}", *REVISION),
+    }
+}
+
 /// Path of an executable for `b.c`, building it if the cache has none. The error is
 /// what the user should hear about.
 pub fn executable(b: &Build) -> Result<Program, String> {
@@ -129,7 +140,8 @@ pub fn executable(b: &Build) -> Result<Program, String> {
     add(crate::cc::stack_guard(linux));
     add(crate::cc::unwinding(b.c));
 
-    let mut stamp = format!("{} {}", env!("CARGO_PKG_VERSION"), toolchain.as_deref().unwrap_or("uncached"));
+    let asked = parts::asked();
+    let mut stamp = format!("{} {} {}", env!("CARGO_PKG_VERSION"), toolchain.as_deref().unwrap_or("uncached"), parts_recipe(asked));
     // An archive can change while its name stays.
     for file in &b.packages.inputs {
         stamp.push_str(&format!(" {:?}", modified(file)));
@@ -175,19 +187,28 @@ pub fn executable(b: &Build) -> Result<Program, String> {
     let mut inputs = Inputs::default();
     b.packages.inputs.iter().for_each(|file| inputs.expect(file));
     let since = if plain { SystemTime::UNIX_EPOCH } else { inputs::begin(&work) };
-    let made = (|| {
-        let mut objects = Vec::new();
+    let was_in_parts = std::cell::Cell::new(false);
+    let mut build = |may_be_in_parts: bool| {
+        let flags: Vec<String> = how.iter().cloned().chain(link::for_sources(&cc_flags)).collect();
+        // After an edit most parts of a large program are as they were.
+        was_in_parts.set(may_be_in_parts);
+        let parts = match lasting {
+            Some(is) if may_be_in_parts && !b.packages.addon => objects::in_parts(&cc, is, &flags, b.c)?,
+            _ => None,
+        };
+        let is_in_parts = parts.is_some();
+        was_in_parts.set(is_in_parts);
+        let mut objects = parts.unwrap_or_default();
         if !plain && lasting.is_some() {
             // A change in one of the files leaves the others as they are, and the C of the program too.
-            let flags: Vec<String> = how.iter().cloned().chain(link::for_sources(&cc_flags)).collect();
-            objects.push(objects::compile(&cc, lasting, &flags, &Code::Own(&[("program.c", b.c)], &[]))?);
-            objects.extend(objects::compile_all(&cc, lasting, sources.into_iter().map(|f| (f, flags.clone())).collect())?);
+            if !is_in_parts { objects.push(objects::compile(&cc, lasting, &flags, &Code::Own(&[("program.c", b.c)], &[]))?); }
+            objects.extend(objects::compile_all(&cc, lasting, sources.iter().map(|f| (f.clone(), flags.clone())).collect())?);
         }
         let theirs: Vec<String> = ["-O2", "-pthread"].iter().chain(crate::cc::unwinding(b.c)).copied().chain(b.packages.addon.then_some("-fPIC")).map(str::to_string).collect();
         objects.extend(b.linked.compile(&cc, lasting, &theirs, &cc_flags)?);
         let make = link::Make {
             cc: &cc,
-            c: (plain || lasting.is_none()).then_some(c_path.as_path()),
+            c: (!is_in_parts && (plain || lasting.is_none())).then_some(c_path.as_path()),
             out: if b.packages.addon { &addon } else { &built },
             object: work.join("program.o"),
             how: how.iter().map(OsString::from).collect(),
@@ -219,7 +240,13 @@ pub fn executable(b: &Build) -> Result<Program, String> {
         }
         objects.iter().for_each(|o| eprint!("{}", o.said));
         Ok(())
-    })();
+    };
+    let mut made = build(asked != Asked::Off);
+    if let (Err(why), true, false) = (&made, was_in_parts.get(), asked == Asked::All) {
+        // Whatever the reason is: as one file it is what it always was.
+        if std::env::var_os("KRAIT_DEBUG").is_some() { eprintln!("the C in parts: {why}"); }
+        made = build(false);
+    }
     if let Err(why) = made {
         let _ = std::fs::remove_dir_all(&work);
         if lock.is_some() && !entry.join("program.c").exists() {

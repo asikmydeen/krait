@@ -66,6 +66,31 @@ cargo build --release
 ./target/release/krait new demo && cd demo && ../target/release/krait run
 ```
 
+## Build an app
+
+With a compiler built from this checkout, create a working notebook with a keyboard-accessible input, a list and a headless test.
+
+```sh
+krait new --ui notebook
+cd notebook
+krait test
+krait run
+krait bundle
+```
+
+| Where it runs | How to build it |
+|---|---|
+| macOS and Linux desktop | `krait run` opens the native window. `krait bundle` produces a macOS app or Linux archive. |
+| Browser, including Chrome on Android and Edge on Windows | With a WASI SDK, `krait bundle --target web` produces an installable offline web app. Serve `dist/web` over HTTPS or localhost. |
+| Windows x64 desktop | `krait bundle --target windows-x64` uses a .NET 10 SDK and WASI SDK. The app opens a WinForms window with Edge WebView2. |
+| Android APK | `krait bundle --target android` packages the app in an Android WebView. It requires a JDK, Android SDK and WASI SDK. |
+| iPhone or iPad simulator | On macOS with Xcode and a WASI SDK, `krait bundle --target ios-simulator` packages the page in UIKit and WebKit for iOS 27+. |
+| Unix terminal | Build `examples/picker` to search newline-delimited records, select with the keyboard or use its filter in a pipe. |
+
+![Fieldnotes on macOS showing the recording library and the selected Birch grove recording](docs/images/fieldnotes.webp)
+
+The **Fieldnotes** gallery uses the same fuzzy matcher in a command palette and a searchable, virtualized table of 10,000 recordings. Its replay checks which record was selected against a Blood implementation. [Run Fieldnotes](examples/ui/gallery) · [UI kit](registry/ui_kit/0.1.0) · [Terminal picker](examples/picker) · [Gallery comparison](benchmarks/ui/gallery_trace) · [Blood rewrite results and platform coverage](docs/BLOOD_UI_AND_REWRITES.md)
+
 ## What it can do today
 
 - **Language**: functions, `struct`s, `enum`s with payloads and `match`

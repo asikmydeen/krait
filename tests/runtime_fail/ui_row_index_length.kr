@@ -1,0 +1,11 @@
+mod std;
+use std::ui::Ui;
+use std::ui::rows::Index;
+
+fn view(index: &Index) -> Ui<i64> {
+    ui { list(row_index = index.clone()) { for i in 0..1 { text(int_to_str(i)) } } }
+}
+
+fn main() {
+    let w = std::ui::test::open(Index::new(0, 1), |index: &mut Index, m: i64| {}, view);
+}

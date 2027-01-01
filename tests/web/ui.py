@@ -520,6 +520,64 @@ def moved(chrome, args, tmp):
     looked_at("pictures of controls", "controls/controls.py", shots)
 
 
+def gallery(chrome, args, tmp):
+    """Use real browser input to select, filter and save a record, then run a palette command."""
+    folder = os.path.join(tmp, "gallery")
+    page(os.path.join(ROOT, "examples/ui/gallery"), folder, args)
+    url, server = serve(folder)
+    try:
+        p = open_page(chrome, url, (900, 560), has_font=False)
+        p.wait("named('10000 recordings')")
+        check("gallery virtualizes the library", p.js("document.querySelectorAll('[role=listitem]').length >= 100"))
+        p.click("named('Tidal inlet 2')")
+        p.wait("named('Remove from saved')")
+        p.click("named('Search recordings')")
+        p.call("Input.insertText", text="9999")
+        p.wait("named('1 recording') && named('Stone bridge 9999')")
+        p.click("named('Save recording')")
+        p.wait("named('Remove from saved')")
+        p.key("k", COMMAND)
+        p.wait("document.querySelector('dialog[open]')")
+        p.click("named('Find a command')")
+        p.type("show")
+        p.wait("!named('Toggle saved recording')")
+        p.key("ArrowDown")
+        p.key("Enter")
+        p.wait("named('Saved recordings') && !document.querySelector('dialog[open]')")
+        p.call("Emulation.setDeviceMetricsOverride", width=360, height=625, deviceScaleFactor=1, mobile=False)
+        p.wait("innerWidth == 360")
+        check("gallery fits a narrow window", p.js("document.body.scrollWidth > innerWidth"))
+        check("gallery", p.said())
+        p.close()
+    finally:
+        server.shutdown()
+
+
+def split_editor(chrome, args, tmp):
+    folder = os.path.join(tmp, "split-editor")
+    page(os.path.join(ROOT, "examples/ui/split_editor"), folder, args)
+    url, server = serve(folder)
+    try:
+        p = open_page(chrome, url, (900, 560), has_font=False)
+        p.js("window.leftField=named('Left pane','textarea');window.rightField=named('Right pane','textarea')")
+        p.js("rightField.focus();rightField.setSelectionRange(6,13);leftField.focus();leftField.setSelectionRange(0,0)")
+        p.call("Input.insertText", text="My ")
+        p.wait("rightField.value == 'My Field journal\\n' && rightField.selectionStart == 9 && rightField.selectionEnd == 16")
+        p.js("rightField.focus()")
+        p.call("Input.imeSetComposition", text="海", selectionStart=1, selectionEnd=1)
+        p.wait("rightField.value.includes('海') && !leftField.value.includes('海')")
+        p.call("Input.insertText", text="海")
+        p.wait("leftField.value == 'My Field 海\\n' && leftField.value == rightField.value")
+        p.key("z", COMMAND | ALT)
+        p.wait("leftField.value == 'My Field journal\\n' && rightField.value == leftField.value")
+        p.click("named('Redo','button')")
+        p.wait("leftField.value == 'My Field 海\\n' && rightField.value == leftField.value")
+        check("split editor", p.said())
+        p.close()
+    finally:
+        server.shutdown()
+
+
 def touched(chrome, args, tmp):
     """The same with a finger."""
     folder = os.path.join(ROOT, "tests/ui/window/controls")
@@ -528,7 +586,30 @@ def touched(chrome, args, tmp):
 
 def scrolled(chrome, args, tmp):
     """A list with rows of several heights, and headers."""
-    played(chrome, "rows", os.path.join(ROOT, "tests/ui/window/rows.kr"), (300, 400), args, tmp)
+    source = os.path.join(ROOT, "tests/ui/window")
+    played(chrome, "rows", os.path.join(source, "rows.kr"), (300, 400), args, tmp)
+    played(chrome, "indexed_rows", os.path.join(source, "indexed_rows.kr"), (300, 400), args, tmp, os.path.join(source, "rows"))
+    # The JS host protocol carries height as well as offsets in two words.
+    wide = os.path.join(tmp, "wide")
+    os.makedirs(os.path.join(wide, "src"))
+    with open(os.path.join(wide, "src/main.kr"), "w", encoding="utf-8") as f:
+        f.write("""mod std;
+use std::ui::Ui;
+use std::ui::rows::Index;
+fn view(index: &Index) -> Ui<i64> { ui { list(label = "Tall", height = 80, row_index = index.clone()) {
+    for i in 0..index.len() { text(int_to_str(i)) }
+} } }
+fn main() { std::ui::run("Tall", Index::new(2, 3000000000), |index: &mut Index, m: i64| {}, view); }
+""")
+    folder = os.path.join(tmp, "wide-page")
+    page(wide, folder, args)
+    url, server = serve(folder)
+    p = open_page(chrome, url, (300, 400), has_font=False)
+    geometry = p.js("named('Tall').$each.map(row => row.slice(0,3))")
+    expected = [[0, 0, 3000000000], [1, 3000000000, 3000000000]]
+    check("tall indexed rows keep their full pixel height", geometry != expected and f"got {geometry!r}")
+    p.close()
+    server.shutdown()
 
 
 def kept(chrome, args, tmp):
@@ -753,7 +834,7 @@ def main():
             if args.measure:
                 return measure(chrome, args, tmp)
             refused(args, tmp)
-            for name, of in [("told", told), ("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched), ("rows", scrolled), ("sticky", kept), ("surfaces", surfaces)]:
+            for name, of in [("told", told), ("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched), ("rows", scrolled), ("sticky", kept), ("surfaces", surfaces), ("gallery", gallery), ("split_editor", split_editor)]:
                 if not args.only or args.only == name:
                     of(chrome, args, tmp)
             for name, folder, steps, size in [("tasks", "examples/ui/tasks", TASKS, (900, 640)), ("covers", "examples/ui/covers", COVERS, (860, 560)), ("all", "tests/web/ui", ALL, (800, 600))]:

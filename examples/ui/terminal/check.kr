@@ -1,0 +1,95 @@
+// The PTY and VT can be used independently of std::ui.
+mod std;
+mod pty;
+mod vt;
+use std::result::Result;
+use std::vec::Vec;
+fn main() {}
+fn screen(rows: i64, cols: i64, history: i64) -> vt::Screen {
+    vt::Screen::open(rows, cols, history).unwrap()
+}
+fn test_terminal_cells() {
+    let s = screen(3, 10, 2);
+    let esc = str_from_bytes(buffer_filled(1, 27 as u8), 1);
+    // Split a scalar across PTY reads.
+    assert(s.feed("one\r\ntwø\r\n"), "feed");
+    let cat = "猫";
+    s.feed(str_raw_slice(cat, 0, 1));
+    s.feed(str_raw_slice(cat, 1, cat.len()));
+    assert(s.line(2) == "猫", s.line(2));
+    s.feed("\r\nfour\r\nfive\r\nsix");
+    assert(s.history() == 2 && s.line(-2) == "twø" && s.line(-1) == "猫", "scrollback eviction");
+    s.feed(f"{esc}[2;1H{esc}[2KEDIT");
+    assert(s.line(1) == "EDIT", s.line(1));
+    s.feed(f"{esc}[?1049h{esc}[2J{esc}[Halt");
+    assert(s.line(0) == "alt", s.line(0));
+    s.feed(f"{esc}[?1049l");
+    assert(s.line(1) == "EDIT", "restore primary screen");
+    s.feed(f"{esc}[6n");
+    assert(s.output().contains("R"), "cursor report");
+    assert(s.resize(5, 16), "resize");
+    assert(!s.resize(-1, 0), "invalid size");
+}
+fn test_color_and_cursor_runs() {
+    let s = screen(2, 12, 3);
+    let esc = str_from_bytes(buffer_filled(1, 27 as u8), 1);
+    s.feed(f"{esc}[38;2;11;22;33;48;2;44;55;66mhi{esc}[0mz{esc}[1;2H");
+    let (row, col) = s.cursor();
+    assert(row == 0 && col == 1, "cursor cell");
+    let runs = s.runs(0, true);
+    assert(runs[0].text == "h" && runs[0].foreground == 0x0b1621 && runs[0].background == 0x2c3742, "truecolor span");
+    assert(runs[1].text == "i" && runs[1].cursor && runs[1].foreground == 0x2c3742 && runs[1].background == 0x0b1621, "painted cursor");
+    s.feed(f"{esc}[?25l");
+    let (hidden, _) = s.cursor();
+    assert(hidden == -1 && s.runs(0, true)[0].text == "hi", "concealed cursor restores color span");
+}
+
+fn command(extra: str) -> Vec<String> {
+    let mut argv: Vec<String> = Vec::new();
+    argv.push(str_from("/bin/sh"));
+    argv.push(str_from("-c"));
+    argv.push(str_from(extra));
+    argv
+}
+fn test_child_io() {
+    let argv = command("test -t 0 && test -t 1 && test -t 2 || exit 91; stty -echo; printf 'ready\\n'; IFS= read -r x; printf '%s\\n' \"$x\"; stty size; exit 7");
+    let child = pty::Child::start(&argv, 8, 12).unwrap();
+    let mut output = str_new();
+    let mut sent = false;
+    for i in 0..500 {
+        match child.read() { Result::Ok(s) => str_push(&mut output, s), Result::Err(why) => { assert(false, why); } }
+        if !sent && output.contains("ready") {
+            assert(child.resize(9, 19), "pty resize");
+            assert(child.write("echo-猫\n") == 9, "pty write");
+            sent = true;
+        }
+        if child.eof() && child.status() >= 0 { break; }
+        sleep_ms(10);
+    }
+    assert(child.status() == 7, "exit status");
+    assert(output == "ready\r\necho-猫\r\n9 19\r\n", output);
+}
+fn test_bad_executable() {
+    let mut argv: Vec<String> = Vec::new();
+    argv.push(str_from("/this-command-is-missing"));
+    match pty::Child::start(&argv, 1, 1) { Result::Err(why) => assert(why.len() > 0, "spawn reason"), _ => assert(false, "bad path") }
+}
+
+extern fn kill(pid: i32, signal: i32) -> i32;
+fn drop_a_running_child() -> i32 {
+    let argv = command("trap '' HUP; printf '%s\\n' $$; while :; do read -r _ || break; done; while :; do :; done");
+    let child = pty::Child::start(&argv, 6, 12).unwrap();
+    let mut pid = str_new();
+    for i in 0..500 {
+        str_push(&mut pid, child.read().unwrap());
+        if pid.contains("\n") { break; }
+        sleep_ms(5);
+    }
+    let id = pid.trim().to_int() as i32;
+    assert(id > 1 && kill(id, 0) == 0, "running direct child");
+    id
+}
+fn test_drop_reaps_the_child() {
+    let id = drop_a_running_child();
+    assert(kill(id, 0) != 0, "closing the PTY reaps a child ignoring hangup");
+}

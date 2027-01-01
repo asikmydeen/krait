@@ -1,0 +1,6 @@
+[package]
+name = "git-status"
+version = "0.1.0"
+entry = "src/main.kr"
+[dependencies]
+git = "../../registry/git/0.1.0"

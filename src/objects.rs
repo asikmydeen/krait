@@ -3,7 +3,7 @@
 //! compiled, and it is used as long as the files that it was made from stay the same.
 
 use crate::inputs::{self, Inputs};
-use crate::{cache, lock::sha256, Scratch};
+use crate::{cache, lock::sha256, parts, Scratch};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,8 +17,8 @@ pub const HEADERS: &[(&str, &str)] = &[
     ("krait_sample.h", "#define KRAIT_SAMPLE 42\n"),
 ];
 
-/// Kept; the least recently used go first.
-const KEEP: usize = 400;
+/// Kept; the least recently used go first. A program with a window has about 20 of its own.
+const KEEP: usize = 800;
 
 /// What is compiled.
 pub enum Code<'a> {
@@ -175,15 +175,25 @@ fn earlier(flags: &[String], source: &Path, read: &[PathBuf]) -> Vec<PathBuf> {
 
 /// Compiles files with the flags of each, on several cores.
 pub fn compile_all(cc: &Path, toolchain: Option<&str>, jobs: Vec<(PathBuf, Vec<String>)>) -> Result<Vec<Object>, String> {
+    at_once(&jobs, |(path, flags)| compile(cc, toolchain, flags, &Code::File(path)))
+}
+
+/// The C of a program as several objects, or `None` if it is better off as one: see `parts.rs`. After an edit most of them are in the cache.
+pub fn in_parts(cc: &Path, toolchain: &str, flags: &[String], c: &str) -> Result<Option<Vec<Object>>, String> {
+    let Some(all) = parts::of(c, parts::asked() == parts::Asked::All)? else { return Ok(None) };
+    at_once(&all, |part| compile(cc, Some(toolchain), flags, &Code::Own(&[(&format!("{}.c", part.name), &part.c)], &[]))).map(Some)
+}
+
+fn at_once<T: Sync>(jobs: &[T], one: impl Fn(&T) -> Result<Object, String> + Sync) -> Result<Vec<Object>, String> {
     let next = AtomicUsize::new(0);
     let work = || {
         let mut done = Vec::new();
-        while let Some((i, (path, flags))) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, jobs.get(i)?))) {
-            done.push((i, compile(cc, toolchain, flags, &Code::File(path))));
+        while let Some((i, job)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, jobs.get(i)?))) {
+            done.push((i, one(job)));
         }
         done
     };
-    let cores = std::thread::available_parallelism().map_or(1, usize::from).min(jobs.len());
+    let cores = crate::cores::most().min(jobs.len());
     let mut done = if cores < 2 {
         work()
     } else {

@@ -1,0 +1,139 @@
+/// Fieldnotes' search, selection and save trace against Blood 0.0.29's desktop UI.
+namespace fieldnotes_trace
+
+const PLACES: [str; 8] = [
+    "Glasshouse", "Tidal inlet", "Rain on slate", "Night train",
+    "Birch grove", "Reading room", "Stone bridge", "Harbor bells",
+]
+const HABITATS: [str; 8] = ["Indoors", "Coast", "Weather", "Transit", "Forest", "Indoors", "River", "Coast"]
+
+enum Msg { Query(str), Select(u64), Toggle }
+struct State {
+    names: Vec<str>
+    saved: Vec<bool>
+    shown: Vec<u64>
+    query: str = ""
+    selected: u64 = 0
+    rows: ui.VList
+}
+
+fn list(count: u64) -> ui.VList {
+    let heights: Vec<i64> = []
+    let heads: Vec<bool> = []
+    for _ in 0..count {
+        heights.push(ui.engine.units(38.0))
+        heads.push(false)
+    }
+    ui.VList.from(count, 0, heights, heads, 250.0, 38.0)
+}
+
+fn start() -> State {
+    let names: Vec<str> = []
+    let shown: Vec<u64> = []
+    let saved: Vec<bool> = []
+    for i in 0..10000u64 {
+        names.push("${PLACES[i % 8]} ${i + 1}")
+        shown.push(i)
+        saved.push(i % 17 == 1)
+    }
+    State { names: move names, saved: move saved, shown: move shown, rows: list(10000) }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        v.text("title", "Recording library", ui.StyleId.none())
+        v.field("query", "Search recordings", s.query, ui.FieldSpec { w: .Fill }, |move text| .Query(move text))
+        let count = if s.shown.len() == 1 { "1 recording" } else { "${s.shown.len()} recordings" }
+        v.text(count, count, ui.StyleId.none())
+        v.row("head", ui.Box {}) { mut v =>
+            v.label("Recording")
+            v.label("Habitat")
+        }
+        let at = s.rows.shown()
+        v.list("recordings", ui.Box { h: .Fixed(250.0) }, at) { mut v =>
+            for i in at.first..at.end {
+                let id = s.shown[i]
+                v.row("row$id", ui.Box { h: .Fixed(38.0) }) { mut v =>
+                    v.button("pick", s.names[id], .Select(id))
+                    v.label(HABITATS[id % 8])
+                }
+            }
+        }
+        if s.shown.len() > 0 {
+            v.text(s.names[s.selected], s.names[s.selected], ui.StyleId.none())
+            let label = if s.saved[s.selected] { "Remove from saved" } else { "Save recording" }
+            v.button(label, label, .Toggle)
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Select(id) => s.selected = id
+        .Toggle => s.saved[s.selected] = !s.saved[s.selected]
+        .Query(q) => {
+            s.query = move q
+            let matcher = fuzzy.Matcher.new(.Smart)
+            let ranked = matcher.rank_lines(s.query, s.names.view_of(), 0, .Fuzzy)
+            s.shown.clear()
+            for hit in ranked { s.shown.push(hit.index) }
+            if s.shown.len() > 0 { s.selected = s.shown[0] }
+            s.rows = list(s.shown.len())
+        }
+    }
+    move cmds
+}
+
+fn frame(mut scene: ui.Scene<Msg>, state: State, mut shell: ui.Window) needs { ui.WindowHost } {
+    let kind = scene.step_host_with(state, mut shell, draw)
+    let _ = shell.present_offscreen(mut scene, kind, false)
+}
+
+fn click(mut scene: ui.Scene<Msg>, mut state: State, id: ui.Id) -> bool {
+    let .Some(r) = scene.rect_of(id) else { return false }
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    scene.input_with(mut state, .Down { x, y }, draw, on)
+    scene.input_with(mut state, .Up { x, y }, draw, on)
+    true
+}
+
+fn snapshot(scene: ui.Scene<Msg>, s: State) -> bool needs { std.sys.Stdio } {
+    if s.shown.len() == 0 { return false }
+    let root = ui.key("root")
+    let name = s.names[s.selected]
+    let count = if s.shown.len() == 1 { "1 recording" } else { "${s.shown.len()} recordings" }
+    let label = if s.saved[s.selected] { "Remove from saved" } else { "Save recording" }
+    if !(scene.rect_of(root.child(name)) is .Some(_))
+        || !(scene.rect_of(root.child(count)) is .Some(_))
+        || !(scene.rect_of(root.child(label)) is .Some(_)) { return false }
+    try {
+        std.sys.Stdio.write_out("${count}|$name|$label\n")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemStdio } {
+        let shell = ui.Window.open(900.0, 560.0, "Fieldnotes", .Dark, .Headless {})
+        if !shell.is_open() { return 2 }
+        defer shell.close()
+        let state = start()
+        let scene = ui.Scene.open<Msg>(256, 900.0, 560.0)
+        scene.prefer(.Instant)
+        let root = ui.key("root")
+        frame(mut scene, state, mut shell)
+        if !snapshot(scene, state) { return 3 }
+        if !click(mut scene, mut state, root.child("recordings").child("row1").child("pick")) { return 4 }
+        frame(mut scene, state, mut shell)
+        if !snapshot(scene, state) { return 5 }
+        if !click(mut scene, mut state, root.child("query")) { return 6 }
+        scene.input_with(mut state, .Commit { text: "9999" }, draw, on)
+        frame(mut scene, state, mut shell)
+        if !snapshot(scene, state) { return 7 }
+        if !click(mut scene, mut state, root.child("Save recording")) { return 8 }
+        frame(mut scene, state, mut shell)
+        if !snapshot(scene, state) { return 9 }
+        0u8
+    }
+}

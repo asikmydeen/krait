@@ -216,6 +216,7 @@ typedef struct {
     int64_t number;
     int node;                                   /* or -1 if it is gone meanwhile */
     ds_items items;
+    bool shares_items;                          /* a panel-only snapshot borrows these from its successor until the diff is sent */
     double w, h;
     char* title, *ask[4];
     int64_t asked;                              /* the number of the question */
@@ -292,9 +293,11 @@ static void at_forget(at_tree* t) {
     t->focus = t->selected = t->selected_in = t->active = -1;
     for (size_t k = 0; k < t->part_count; k++) {
         at_window* p = &t->parts[k];
-        ds_forget_items(&p->items);
-        if (p->items.room > at_spare.room) { ds_items was = at_spare; at_spare = p->items; p->items = was; }
-        free(p->items.all);
+        if (!p->shares_items) {
+            ds_forget_items(&p->items);
+            if (p->items.room > at_spare.room) { ds_items was = at_spare; at_spare = p->items; p->items = was; }
+            free(p->items.all);
+        }
         free(p->title);
         for (int i = 0; i < 4; i++) free(p->ask[i]);
         *p = (at_window){ 0 };
@@ -637,7 +640,11 @@ static void at_take(void) {
         sys_window* o = ds_all[i];
         at_window p = { .number = o->of->number, .node = -1, .w = o->of->w, .h = o->of->h };
         if (o->has_fresh_items) { p.items = o->items; o->items = at_spare; at_spare = (ds_items){ 0 }; }
-        else for (size_t k = 0; k < old->part_count; k++) if (old->parts[k].number == p.number) { p.items = old->parts[k].items; old->parts[k].items = (ds_items){ 0 }; }
+        else for (size_t k = 0; k < old->part_count; k++) if (old->parts[k].number == p.number) {
+            p.items = old->parts[k].items;
+            old->parts[k].shares_items = true;
+            break;
+        }
         t->parts = kw_grown(t->parts, i, &t->part_room, sizeof *t->parts);
         t->parts[i] = p;
         o->has_fresh_items = false;

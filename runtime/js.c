@@ -501,7 +501,7 @@ static bool krait_js_to_made(void* o, void* out) { return napi_create_reference(
 static void krait_js_make_run(void* p) {
     krait_js_job* j = (krait_js_job*)p;
     krait_js_site* s = j->site;
-    krait_site at = krait_sites[s->at];
+    krait_site at = KRAIT_SITE(s->at);
     void* scope;
     napi_open_handle_scope(js.env, &scope);
     void* args[] = { krait_js_name(s->source), krait_js_name(s->names), krait_js_name(krait_files[at.file]), krait_js_float(at.line), krait_js_float(at.col) };

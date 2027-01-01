@@ -553,7 +553,7 @@ text "saved 1 times"
 | `grid` | | `columns`, all of the same width, `gap`, `padding` |
 | `stack` | | `padding`; what is in it lies one over the other |
 | `scroll` | | `horizontal`, `gap`, `padding`, `show`; may be smaller than what is in it, which keeps its size. With `horizontal = true` things are next to each other, as in a `row` |
-| `list` | | `row_height`, `header`, `padding`, `show`; one `for` with rows of that height in pixels, which can be a million, see below |
+| `list` | | `row_height`, `header`, `row_index`, `padding`, `show`; one `for` with rows of that height in pixels, which can be a million, see below |
 | `dialog` | | `gap`, `padding`, `on_close`; needs a `label`. It lies over the whole window, wherever the view has it, with what is in it in the middle, and nothing else can be used until it goes. See below |
 | `window` | the title | `width`, `height`, `min_width`, `min_height`, `glass`, `has_title_bar`, `resizable`, `gap`, `padding`, `on_close`. Another window, [see below](#more-windows) |
 | `text` | the text | |
@@ -664,6 +664,9 @@ In an `input` and a `textarea` the keys, the Edit menu, the mouse and input meth
 another one had the focus, until the program itself changes the text. The right button opens a menu with Undo, Redo, Cut, Copy, Paste and Select All. When something around it has a `menu`,
 that comes first, and these below it after a line. On Linux the keys are those of Linux: Control and an arrow goes by words, Control and Home to the
 start, Shift and Insert pastes, and the middle button pastes what was selected last.
+
+When another pane edits the same value, selections follow the unchanged text on either side of the edit.
+The [split editor](../examples/ui/split_editor) binds both textareas to one revisioned document with shared undo and redo.
 
 #### Selecting texts
 
@@ -801,8 +804,16 @@ fn view(songs: &Vec<Song>) -> Ui<i64> {
 fn main() {}
 ```
 
-Both functions are asked for all rows after each message, which takes about 1 ms for a million of them, and not while the user scrolls. A header needs a
-`background`, or the rows below it show through.
+The view calls both functions for every row after a model update. Scrolling reuses the results. Give headers a `background` to cover the rows beneath them.
+
+For a large list whose edits name the affected row, keep a `std::ui::rows::Index` in the model.
+Use `list(row_index = m.rows, height = 400) { for i in 0..m.rows.len() { ... } }`.
+The index supplies the height and header flag of each row. Its length must match the number of iterations.
+
+- `Index::new(count, height)` creates equal-height rows with no headers. `Index::from_rows(&heights, &headers)` reads a `Vec<i64>` and a `Vec<bool>` of equal length. Heights are positive whole pixels.
+- In an update, `m.rows.set(i, pixels, is_header)` changes one row. It returns the number of prefix entries written, logarithmic in the number of rows and zero for a repeated value. The view calls no height or header functions.
+- `push(pixels, is_header)`, `insert(i, pixels, is_header)`, `remove(i)` and `move_row(from, to)` change the row order. Positions start at zero. An interior insertion, removal or move rebuilds the sums in linear time. Copies share every edit. Build another index for an independent snapshot.
+- `len()`, `height(i)` and `is_header(i)` read a row count or attribute. `top(i)` is the pixel offset of row `i`, and `top(len())` is the total height. `row_at(pixel)` returns the row containing that pixel or `len()` at or beyond the end. `header_before(i)` returns the last header at or before `i`, or `-1`. `next_header(i)` returns the next header strictly after `i`, or `len()`.
 
 ### Icons and images
 

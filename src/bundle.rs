@@ -2,6 +2,11 @@
 //! Linux a `.tar.gz` with an `install.sh`. What is in it comes from `[app]` in krait.toml. The program itself is
 //! what `krait build` makes, and the tools of the system do the rest: `codesign`, `iconutil`, `tar`.
 
+mod android;
+mod ios;
+mod page;
+mod windows;
+
 use crate::manifest::{string, Error, Manifest};
 use crate::toml::{Table, Value};
 use std::path::{Component, Path, PathBuf};
@@ -185,11 +190,19 @@ pub fn fill(program: &mut crate::ast::Program, file: &str) {
     }
 }
 
-/// Puts the resources beside a page, under the names that `std::ui::app::resource` gives.
-pub fn beside_a_page(source: &str, folder: &Path) -> Result<(), String> {
-    let Some(m) = crate::manifest::find(Path::new(source)) else { return Ok(()) };
+/// Validates the names before the compiler writes the Wasm or changes the destination.
+pub fn page_resources(source: &str) -> Result<Option<Manifest>, String> {
+    let Some(m) = crate::manifest::find(Path::new(source)) else { return Ok(None) };
     let m = crate::manifest::load(&m).map_err(|e| e.to_string())?;
-    resources(&m, m.app.as_ref().map_or(&[], |a| &a.resources), folder)
+    if let Some(app) = &m.app {
+        for resource in &app.resources { crate::web::check_asset_name(Path::new(last(resource)))?; }
+    }
+    Ok(Some(m))
+}
+
+/// Puts the resources beside a page, under the names that `std::ui::app::resource` gives.
+pub fn beside_a_page(m: &Manifest, folder: &Path) -> Result<(), String> {
+    resources(m, m.app.as_ref().map_or(&[], |a| &a.resources), folder)
 }
 
 struct Wish<'a> {
@@ -236,7 +249,15 @@ pub fn run(line: &crate::flags::Line) -> Result<Vec<PathBuf>, String> {
     let work = to.join(format!(".bundle-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir(&work).map_err(|e| format!("cannot make the folder {}: {e}", work.display()))?;
-    let made = if cfg!(target_os = "macos") {
+    let made = if let Some(target) = line.value("--target") {
+        match target {
+            "windows-x64" => windows::desktop(&wish, &entry, &work, to),
+            "android" => android::apk(&wish, &entry, &work, to),
+            "web" => page::make(&wish, &entry, &work, to),
+            "ios-simulator" => ios::simulator(&wish, &entry, &work, to),
+            _ => Err(format!("unknown bundle target `{target}`; use `android`, `web`, `windows-x64`, `ios-simulator` or omit `--target` for this desktop")),
+        }
+    } else if cfg!(target_os = "macos") {
         mac(&wish, &entry, &work, to)
     } else if cfg!(target_os = "linux") {
         linux(&wish, &entry, &work, to)

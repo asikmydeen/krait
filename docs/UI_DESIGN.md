@@ -180,7 +180,7 @@ fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
 | `tabs`, `tab` | | of a `tab` `selected`, `disabled`, `on_click` |
 | `tray` | the name | `icon`, `on_click` |
 | `scroll` | | `horizontal` |
-| `list` | | `row_height`, `header`; its block is one `for`, of which only the visible rows exist, and before that what is above all rows |
+| `list` | | `row_height`, `header`, `row_index`; its block is one `for`, of which only the visible rows exist, and before that what is above all rows |
 
 A name that the program does not have is looked for in `std::ui`. All elements take `class`, `style`,
 `label`, `hidden`, `tip`, `on_key`, `on_drop`, the events that every element can hear of, and [properties of style](#styles).
@@ -409,8 +409,10 @@ The rules are those of CSS for what is supported, so that a Tailwind class does 
 - **`scroll`**: its content has no limit in the direction of scrolling, so it does not shrink either.
 - **`list`**: rows of one height, or of what a function says, of which only those exist that the window and what scrolls around it show. They come and go eight at a
   time, so `view` runs once for eight rows of scrolling. Which are there depends only on what is seen, not on what was seen before.
-  With several heights `std/ui/rows.kr` keeps where each 256th row begins, so a row or its place is found in a few steps. The functions are asked for all
-  rows after each message, since only that shows what changed, but not after scrolling. A header whose part is seen is there as one more row, and `std/ui/stuck.kr` moves it to where it stays.
+  With a height callback `std/ui/rows.kr` keeps where each 256th row begins, so a row or its place is found in a few steps. The functions are asked for all
+  rows after each message, since only that shows what changed, but not after scrolling.
+  With `row_index` the model records individual edits. One signed height marks each row, and the Fenwick tree stores cumulative height and header counts for blocks of 32. Pixel and header lookup each take a logarithmic search and a scan of at most one block.
+  A header whose part is seen is there as one more row, and `std/ui/stuck.kr` moves it to where it stays.
 - `width` includes padding and border (`border-box`). An element is a `column` unless it says something else.
 - Margins never collapse, and there is no block or inline layout, `float` or table.
 - **Rounding**: percent and shares are rounded down to 1/64. What is left over goes to the first tracks or children, one unit each.
@@ -662,6 +664,8 @@ keeps it in its cache. Nothing of a browser is in there.
   shows the first and drops the rest, and all that waits for the main thread runs in one. So only the newest frame waits, and each gets a transaction of its own (`mt_show_waiting`). When Metal has no drawable, the window
   is drawn again.
 - `KRAIT_UI_TIMES=1` says at the end how long frames took, from the event or the message of a task on, and for the longest one what the time was spent on. `KRAIT_UI_PLAY` plays events, see `tests/ui/window/`.
+- Set `KRAIT_UI_WORK=1` for one stderr line per completed native event. A hit visit counts a call to the 2D or 3D coordinate walker, including nodes it rejects. A text count records a new platform text-cache entry and its input length. An idle task turn has event number 0. Build with `--cc-flags -DKRAIT_UI_ALLOCATIONS` to count the UI thread's requested bytes and allocation calls for Krait-owned values, including pooled blocks and resize requests. GPU resources, driver buffers and foreign libraries have separate allocators. Run `python3 benchmarks/ui/window_work.py target/release/krait` for the transformed-plane picking replay.
+
   `hang 100` keeps the main thread busy for so many milliseconds, and `seen 40 60` says which color the screen shows there, both on a Mac.
   On a Mac the window is on the screen meanwhile, but takes neither the focus nor, unless the play has `read at`, the real mouse, which goes to what is below it.
 
@@ -828,6 +832,22 @@ Nothing changes in `check.rs`, `proof.rs`, `logic.rs`, the interpreter or the C 
 never gets there. If one of them needs more for `ui { }`, the rewriting is wrong.
 
 ## Benchmarks
+
+### Editing one row in a million
+
+`krait run benchmarks/ui/row_index.kr` checks the same edit through two list views. Row 5 grows from 60 to 90 pixels. The callback view calls its height and header functions 1,000,000 times each. The indexed view calls neither and writes 15 prefix entries. Both report 49,999,977 pixels in total and row 6 at pixel 300.
+
+The native window test has a separate million-row fixture. F4 increases row 5 by 40 pixels. On a shared 18-core Apple M5 Pro with macOS 27.3, 110 F4 edits produced 112 measured frames per build. From event to drawn, the indexed list took **0.21 ms median / 0.90 ms p99**, and the callback list took **3.70 ms / 92.21 ms**. Each executable ran once, indexed first, while the host also ran compiler tests and a simulator. The sampled one-minute load average reached 281. For a local run, build each fixture and play the same keys.
+
+```sh
+krait build tests/ui/window/rows.kr -o /tmp/rows
+krait build tests/ui/window/indexed_rows.kr -o /tmp/indexed-rows
+events=$(awk 'BEGIN { printf "light;settle;"; for (i=0;i<110;i++) printf "key 104;settle;"; printf "quit" }')
+KRAIT_UI_PLAY="$events" KRAIT_UI_TIMES=1 /tmp/indexed-rows
+KRAIT_UI_PLAY="$events" KRAIT_UI_TIMES=1 /tmp/rows
+```
+
+### Window work
 
 `benchmarks/ui/bench.kr` is one program: a sidebar, a search field, and a table with 12 elements in each row. It has 1,100, 10,900
 and 36,020 elements, all of them real, and once 1,000,000 rows in a `list`. Each case is counted and timed.

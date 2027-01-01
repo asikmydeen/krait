@@ -17,6 +17,13 @@ fn type_all(e: &mut Editing, text: String, keys: str) -> String {
 }
 
 fn undo_by_words() {
+    let mut peer = std::ui::edit::editing(2, "café");
+    peer.go(2, false);
+    peer.go(5, true);
+    peer.fit("a café");
+    assert(peer.anchor == 4 && peer.caret == 7, "inactive selection follows a peer's insertion");
+    peer.fit("猫");
+    assert(peer.caret == 3 && peer.anchor == 3, "caret remains on a UTF-8 boundary");
     let mut e = std::ui::edit::editing(1, "");
     let mut t = type_all(&mut e, str_from(""), "buy green tea");
     println(t, e.past.len());

@@ -1398,6 +1398,10 @@ if command -v cc >/dev/null 2>&1; then
         echo "FAIL (work of a window)"
         fail=$((fail + 1))
     fi
+    if on "sparse edits to a million rows" && ! "$BIN" run benchmarks/ui/row_index.kr 2>&1 | cmp -s - benchmarks/ui/row_index.out; then
+        echo "FAIL (sparse edits to a million rows)"
+        fail=$((fail + 1))
+    fi
     if on "random lists" && ! "$BIN" run tests/pass/ui_list.kr 1000 2>&1 | cmp -s - tests/pass/ui_list.out; then
         echo "FAIL (random lists)"
         fail=$((fail + 1))
@@ -1504,6 +1508,7 @@ if [ "$windows" != no ]; then
     seen "controls in a window for tests" sh -c "'$FULL' run $W/controls/main.kr -- test 2>&1 | cmp - $W/controls/events_expected.txt && '$FULL' run --interp $W/controls/main.kr -- test 2>&1 | cmp - $W/controls/events_expected.txt"
     # A million rows of several heights with headers. `tests/web/ui.py` plays the same in a page.
     window "rows of several heights in a window" rows rows
+    window "indexed rows in a window" indexed_rows rows
     # Headings, a bar at the bottom and a table with `position: sticky`.
     window "sticky elements in a window" sticky sticky
     # Several windows: each with its own size, focus, dialog, menu and question, and closed while something is open in it.
@@ -1547,6 +1552,16 @@ if [ "$windows" != no ]; then
         python3 -B "$W/pictures/pictures.py" make "$TMP/pictures"
         window "window with icons and images" pictures/main pictures/events "$TMP/pictures"
         seen "pictures of icons and images" python3 -B "$W/pictures/pictures.py" check "$TMP/shot"
+    fi
+    # More letters and icons than the sheets have room for that a window begins with.
+    if LANE=screen on "sheets of letters that grow" "pictures of that many letters"; then
+        # The offscreen Linux host, like a Retina Mac, starts with two pixels per point.
+        window "sheets of letters that grow" letters/main letters/events
+        seen "pictures of that many letters" python3 -B "$W/letters/letters.py" "$TMP/shot1.png" "$TMP/shot2.png"
+    fi
+    if LANE=screen on "window beyond glyph atlas capacity" "pictures beyond glyph atlas capacity"; then
+        window "window beyond glyph atlas capacity" letters/capacity letters/capacity
+        seen "pictures beyond glyph atlas capacity" python3 -B "$W/letters/capacity.py" "$TMP/shot1.png" "$TMP/shot2.png"
     fi
     # Files that are dropped on it, and how it looks before.
     if LANE=screen on "files dropped on a window" "pictures of that"; then
@@ -1600,8 +1615,17 @@ if [ "$windows" != no ]; then
             window "window for a screen reader" reader reader
         fi
     fi
+    if [ "$SYSTEM" = Linux ] && LANE=screen on "split editor with an X11 screen reader" && windows_open; then
+        if command -v xvfb-run >/dev/null 2>&1 && command -v xauth >/dev/null 2>&1; then
+            seen "split editor with an X11 screen reader" python3 -B "$W/split_editor.py" "$FULL"
+        else
+            leave_out "split editor with an X11 screen reader (needs Xvfb and xauth)"
+        fi
+    fi
     # These open none.
     LANE=short seen "example with a window" sh -c "cd examples/ui/tasks && '$FULL' test"
+    LANE=short seen "virtual table and command palette example" sh -c "cd examples/ui/gallery && '$FULL' test"
+    LANE=short seen "shared document in two panes" sh -c "cd examples/ui/split_editor && '$FULL' test"
     LANE=short seen "example with several windows" sh -c "cd examples/ui/notes && '$FULL' test"
     LANE=short seen "example with covers" sh -c "cd examples/ui/covers && '$FULL' test"
 fi
@@ -1858,6 +1882,14 @@ rec stack" "$("$BIN" audit --json $P/requires.kr | sed -nE 's/.*"event":"trap".*
 if command -v python3 >/dev/null 2>&1; then
     # It runs all programs, also those that write files.
     LANE=files on "audit lists every runtime error" && check 0 "$(python3 tests/audit_check.py >"$TMP/note" 2>&1; echo $?)"
+    if command -v cc >/dev/null 2>&1 && [ "$(uname -s)" != Windows_NT ]; then
+        LANE=short seen "terminal picker filter and PTY" python3 -B examples/picker/check.py --compiler "$FULL"
+    fi
+    LANE=short seen "source highlighting byte ranges" "$FULL" test registry/highlight/0.1.0/src/lib.kr
+    if [ "$PYTHON_OK" -eq 1 ] && command -v cc >/dev/null 2>&1; then
+        KRAIT_PARTS=all KRAIT_CACHE="$TMP/parts-python" LANE=short seen "C parts retain functions used by Python macros" \
+            sh -c '"$1" run tests/native/python_values.kr > "$2/parts.out" 2>&1 && cmp tests/native/python_values.out "$2/parts.out" && ls "$KRAIT_CACHE"/objects/*/runtime.o >/dev/null' sh "$FULL" "$TMP"
+    fi
     SLOW=1 on "CommonMark 0.31.2 renderer" && check 0 "$("$BIN" build examples/commonmark/main.kr -o "$TMP/krait-mark" >"$TMP/note" 2>&1 &&
         python3 -B examples/commonmark/check.py "$TMP/krait-mark" >>"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "nothing left behind by errors" && check 0 "$(python3 tests/fault_test.py "$BIN" --few --seconds 1 >"$TMP/note" 2>&1; echo $?)"

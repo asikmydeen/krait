@@ -18,7 +18,7 @@ krait schema generate SCHEMA.toml --out models.kr|models.py|models.mjs|models.rs
 krait schema check OLD.toml NEW.toml    check JSON wire compatibility
 krait lock [FILE] [--verify]            generate or verify an offline input manifest
 
-krait new <dir>                       create a package (krait.toml + src/main.kr)
+krait new <dir> [--ui]                create a package or a desktop and web app
 krait workspace list [--json]         list the members of the enclosing workspace
 krait workspace grants [--json]       report each member's dependency grants and requirements
 krait workspace check|test|install    run the command and its options in each member
@@ -48,7 +48,7 @@ krait doc <file.kr> [--out <dir>]
 krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags "<flags>"]
 krait test [<file.kr>] [--json] [--interp] [--list] [--filter <text>] [--exact] [--reuse]
                  [--link <lib>] [--cc-flags "<flags>"]
-krait bundle [<file.kr>] [-o <folder>] [--universal] [--sign <identity>] [--notarize <profile>]
+krait bundle [<file.kr>] [-o <folder>] [--target <platform>] [--universal] [--sign <identity>] [--notarize <profile>]
                   [--cc-flags "<flags>"] [--json]
 krait ui css [--watch]                let Tailwind write the classes in the .kr files as CSS
 krait lsp [--stdio]                   start the language server on stdio
@@ -143,7 +143,7 @@ build behaves the same way.
 
 ## Commands
 
-### `krait new <dir>`
+### `krait new <dir> [--ui]`
 
 Creates a package in `<dir>`:
 
@@ -152,6 +152,16 @@ Creates a package in `<dir>`:
 - `src/main.kr` with a `main` that prints `hello from <name>`.
 
 Refuses to overwrite an existing `krait.toml`.
+
+With `--ui` this creates a notebook with a test, a CSS file and an app manifest.
+Its executable name and app ID use the letters and digits of the directory name,
+with hyphens between groups, or `app` if the name has none.
+From the new directory, `krait run` opens its window, `krait test` checks adding a
+note without a screen, and `krait bundle` produces the desktop app. Set up the
+WASI SDK and run `krait build --target web -o site` to build the same app for
+the browser. Set the app ID to your own reverse domain before distributing it.
+The starter uses the compiler's built-in standard library and works offline.
+
 
 ### `krait install`, `remove`, `update`, `search` and `publish`
 
@@ -221,6 +231,16 @@ A wrapper that consults other build inputs can set `KRAIT_CC_ID` to an identity 
 those inputs, or to `off` to rebuild on every run. The cache keeps the 200 most recently used programs and all of the last ten minutes, and deleting it is
 always safe.
 
+On an eligible native `run` or `test`, Krait can compile sections of a large program's
+generated C in parallel and cache their object files. Editing the body of one function
+then reuses the objects whose inputs still match. For a comparison, set `KRAIT_PARTS=off`
+to compile one C file, or `KRAIT_PARTS=all` to request sections even for small programs
+and surface errors compiling them. Each mode keeps its own executable and native test records
+in the same cache. For cold measurements, give each mode a new, empty `KRAIT_CACHE`.
+`KRAIT_THREADS` also limits how many C compiler processes Krait
+starts at once for sections and linked sources. `krait build --emit-c FILE` still
+produces one complete C file.
+
 For a program that is linked with more than its own C, Krait asks the linker which files it reads (`-Wl,-t`) and the compiler
 which headers. It keeps their size and time next to the program, and links again when one of them changes, goes, or
 is now found in a folder that comes earlier. The linkers of macOS and GNU ld, gold and lld answer. With one that does not,
@@ -256,7 +276,7 @@ in `krait.toml`, or that of the file if one is given.
 The generated C defines `_DEFAULT_SOURCE` and `_POSIX_C_SOURCE` on non-Apple
 platforms.
 
-### `krait bundle [<file.kr>] [-o <folder>] [--universal] [--sign <identity>] [--notarize <profile>] [--cc-flags "<flags>"] [--json]`
+### `krait bundle [<file.kr>] [-o <folder>] [--target <platform>] [--universal] [--sign <identity>] [--notarize <profile>] [--cc-flags "<flags>"] [--json]`
 
 Makes what users install of a program, in the folder `dist` or that of `-o`: `Name.app` on macOS, and on Linux a
 `.tar.gz` with an `install.sh`. It is made on the system that it is for. What the system has to know is in krait.toml:
@@ -295,6 +315,34 @@ entitlements = "macos/entitlements.plist"
   profile is what `xcrun notarytool store-credentials` made.
 - **On Linux** `./install.sh` puts the program into `~/.local` with its entry, icon and kinds of files, `sudo PREFIX=/usr/local
   ./install.sh` does that for all users, and `./install.sh --remove` takes it away. The program also starts from the folder where it was unpacked.
+
+With a WASI SDK, `krait bundle --target web` creates an installable offline web app in
+`dist/web`. Serve that directory over HTTPS (or localhost while developing). After its first
+successful install the service worker can reload the page and its bundled resources offline.
+The page reserves `index.html`, `app.js`, `app.css` and `app.wasm` at its root, including
+spellings that differ only by case. A resource folder such as `assets` may contain files
+with these names.
+Each site path and build has its own cache. The manifest uses the app name and includes its
+PNG icon when one is configured. Installation is available in supporting browsers, including
+Chrome on Android and Edge on Windows. UI programs need a browser with Wasm JSPI.
+
+Use `krait bundle --target windows-x64` with a WASI SDK and .NET 10 SDK. The first
+publish restores the pinned WebView2 package and Windows targeting packs from NuGet.
+Copy the complete directory under `dist/windows-x64` to the Windows x64 system and open
+`KraitApp.exe`. The host needs .NET 10 Desktop Runtime and Edge WebView2 137+.
+It serves the bundled Wasm and DOM locally through WebView2. `KRAIT_DOTNET` selects
+another dotnet executable.
+
+Use `krait bundle --target android` with a JDK, a WASI SDK, and an Android SDK with
+platform 24 or newer and build-tools. It packages the Krait page in an Android WebView,
+under `dist/android` as a debug-signed APK. The device needs Android 7.0 or newer and a
+Chromium WebView with Wasm JSPI (137+). Install the resulting file with `adb install -r FILE.apk`.
+
+On a Mac with Xcode, an iOS 27 simulator runtime and the WASI SDK, use
+`krait bundle --target ios-simulator` in a UI project. It puts the Wasm application and its
+assets in `dist/ios-simulator/Name.app`. UIKit hosts the page in WebKit with a local origin.
+Install it with `xcrun simctl install booted dist/ios-simulator/Name.app`, then launch its
+`[app].id` with `xcrun simctl launch booted ID`. The simulator uses an ad hoc signature.
 
 An older bundle stays until the new one is whole. With `--json` it prints `{"event":"bundle","made":["dist/Player.app"]}`, and errors as other
 commands do. Installers such as `.dmg`, `.deb`, AppImage and Flatpak are not made.
@@ -638,6 +686,7 @@ milliseconds for each: a rename that concerns hundreds of them takes seconds.
 | `KRAIT_OFFLINE` | the same | `1` is `--offline` |
 | `KRAIT_CACHE` | `run`, `test`, and the commands for packages | the folder for programs that were built and packages that were fetched |
 | `KRAIT_UI_TIMES` | programs with a window | with `1`, how long frames took and what the longest one was spent on, on stderr at the end |
+| `KRAIT_UI_WORK` | native windows | log coordinate queries, tree visits and platform text-cache misses with input bytes per event. Build with `--cc-flags -DKRAIT_UI_ALLOCATIONS` to include the count and requested bytes of Krait value allocations on the UI thread. |
 | `KRAIT_THREADS` | `build --parallel`, and every command that checks a program | number of worker threads (clamped to 1..=64). For the compiler: how many cores check functions at once, all of them by default. What it says does not depend on it |
 | `KRAIT_OPENSSL` | programs that use `std::tls` or `https://` | folder with `libssl` and `libcrypto` to use instead of those that are found, see [WEB.md](WEB.md#https) |
 | `KRAIT_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked`. It is asked about claims that are open without it, for up to 3 seconds each |

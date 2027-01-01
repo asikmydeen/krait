@@ -46,8 +46,7 @@ fn test_add() { // `krait test f.kr`: no screen
 ```
 
 - Elements: `column row grid stack scroll list text button input textarea checkbox select image icon
-  dialog window menu item slider progress tabs tab`. `list(row_height = 24, height = 90)`, or
-  `row_height = |i: i64| -> i64 {..}`, one `for`. `canvas(height = 9, draw = |c: &mut Canvas| { c.rect(0, 0, 9, 9, "red"); })`.
+  dialog window menu item slider progress tabs tab`. `list` takes one `for` with `row_height` (pixels or fn) or `row_index` (`rows::Index`). `canvas(height = 9, draw = |c: &mut Canvas| { c.rect(0, 0, 9, 9, "red"); })`.
 - All have `tip on_key on_drop on_pointer on_hover on_focus on_scroll on_frame`. `inbox` has `every(ms, || -> Msg {..})`, `copy`, `paste`.
 - CSS with `_`: `padding = "8px"`. `class = "p-4"`: CSS files (with
   `@font-face`) or Tailwind in `krait.toml`: `[ui]`, `styles = ["app.css"]`.

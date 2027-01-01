@@ -1,0 +1,62 @@
+//! A UTF-8 terminal screen. Negative row numbers address the bounded scrollback.
+mod std;
+use std::result::Result;
+extern type Handle { drop: kv_close }
+extern fn kv_open(rows: i64, cols: i64, history: i64) -> Handle;
+extern fn kv_feed(t: &Handle, bytes: CStr, length: i64) -> bool;
+extern fn kv_columns(t: &Handle, row: i64) -> i64;
+extern fn kv_line(t: &Handle, row: i64, output: Ptr, capacity: i64) -> i64;
+extern fn kv_resize(t: &Handle, rows: i64, cols: i64) -> bool;
+extern fn kv_history(t: &Handle) -> i64;
+extern fn kv_output(t: &Handle, bytes: Ptr, capacity: i64) -> i64;
+extern fn kv_key(t: &Handle, key: i64, modifiers: i64);
+
+struct Screen { handle: Handle }
+impl Screen {
+    fn open(rows: i64, cols: i64, history: i64) -> Result<Screen, String> {
+        let t = kv_open(rows, cols, history);
+        if ptr_is_null(t as Ptr) { return Result::Err(str_from("invalid screen dimensions or out of memory")); }
+        Result::Ok(Screen { handle: t })
+    }
+    fn feed(&self, bytes: str) -> bool { kv_feed(&self.handle, cstr_from(bytes), bytes.len()) }
+    fn resize(&self, rows: i64, cols: i64) -> bool { kv_resize(&self.handle, rows, cols) }
+    fn history(&self) -> i64 { kv_history(&self.handle) }
+    fn line(&self, row: i64) -> String {
+        let cap = kv_columns(&self.handle, row) * 24;
+        if cap <= 0 { return str_new(); }
+        let data = buffer_filled(cap, 0 as u8);
+        let n = kv_line(&self.handle, row, buffer_ptr(data), cap);
+        str_from_bytes(data, n)
+    }
+    /// Drain this after feed or key, then send the bytes to the child.
+    fn output(&self) -> String {
+        let data = buffer_filled(4096, 0 as u8);
+        let n = kv_output(&self.handle, buffer_ptr(data), buffer_len(data));
+        str_from_bytes(data, n)
+    }
+    fn key(&self, key: i64, modifiers: i64) { kv_key(&self.handle, key, modifiers); }
+}
+
+extern fn kv_cursor(t: &Handle, column: bool) -> i64;
+extern fn kv_run(t: &Handle, row: i64, col: i64, cursor: i64, info: Ptr, data: Ptr, cap: i64) -> i64;
+struct Run { text: String, width: i64, foreground: i64, background: i64, cursor: bool }
+impl Screen {
+    fn cursor(&self) -> (i64, i64) { (kv_cursor(&self.handle, false), kv_cursor(&self.handle, true)) }
+    fn runs(&self, row: i64, show_cursor: bool) -> std::vec::Vec<Run> {
+        let mut out: std::vec::Vec<Run> = std::vec::Vec::new();
+        let cols = kv_columns(&self.handle, row);
+        let (y, x) = self.cursor();
+        let cursor = if show_cursor && y == row { x } else { -1 };
+        let info = buffer_filled(4, 0 as i64);
+        let data = buffer_filled(cols * 24, 0 as u8);
+        let mut col = 0;
+        while col < cols {
+            let n = kv_run(&self.handle, row, col, cursor, buffer_ptr(info), buffer_ptr(data), buffer_len(data));
+            let width = buffer_get(info, 0);
+            if width <= 0 { break; }
+            out.push(Run { text: str_from_bytes(data, n), width: width, foreground: buffer_get(info, 1), background: buffer_get(info, 2), cursor: buffer_get(info, 3) != 0 });
+            col += width;
+        }
+        out
+    }
+}

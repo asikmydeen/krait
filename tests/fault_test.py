@@ -329,7 +329,7 @@ def with_faults(c):
     c = once(c, "return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);", "return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000) + krait_fault_early / 1000000;")
     # A call of any function may fail, once the function has what it was given.
     c, functions = re.subn(
-        r"^((?:__attribute__\(\(noinline\)\) )?static (?:inline )?[^;(\n]*?\b(krait_f_\w+|krait_clo_\d+)\([^;\n]*\) \{\n(?: +[^\n]* = given_\w+;\n)*)",
+        r"^((?:__attribute__\(\(noinline\)\) )?static (?:inline )?[^;(\n]*?\b(krait_f_\w+|krait_clo_\w+)\([^;\n]*\) \{\n(?: +[^\n]* = given_\w+;\n)*)",
         r'\1    krait_fault_call("\2");\n', c, flags=re.M)
     if not functions:
         raise SystemExit("fault_test.py: there are no functions in the generated C")

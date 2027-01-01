@@ -1072,7 +1072,7 @@ static krait_string krait_task_attempt(krait_unit (*run)(void*), void* env, void
     krait_task_join(t, -1);
     krait_string text = krait_string_new();
     if (t->error) {
-        krait_site site = krait_sites[t->at];
+        krait_site site = KRAIT_SITE(t->at);
         const char *form = t->fn ? "%s in `%s`: %s" : "%s%s: %s", *fn = t->fn ? t->fn : "", *file = krait_files[site.file];
         int64_t room = (int64_t)(strlen(t->kind) + strlen(fn) + strlen(t->error) + strlen(file)) + 40;
         text = krait_string_alloc(room);

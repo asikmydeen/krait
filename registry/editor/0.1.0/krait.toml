@@ -1,0 +1,6 @@
+[package]
+name = "editor"
+version = "0.1.0"
+description = "A shared text document with independent edit sessions and revision-checked changes"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/krait"

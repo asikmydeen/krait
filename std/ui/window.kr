@@ -41,7 +41,7 @@ extern fn krait_win_dark() -> bool;
 extern fn krait_win_calm() -> bool;
 extern fn krait_win_was_hidden() -> bool;
 extern fn krait_win_begin();
-extern fn krait_win_end(background: i64) -> bool;
+extern fn krait_win_end(background: i64, last_attempt: bool) -> bool;
 extern fn krait_win_radius(a: i64, b: i64, c: i64, d: i64);
 extern fn krait_win_border(i: i64, width: i64, color: i64);
 extern fn krait_win_stop(color: i64, part: f64, px: i64, how: i64);
@@ -90,6 +90,7 @@ extern fn krait_win_line(x0: i64, y0: i64, x1: i64, y1: i64, width: i64, color: 
 extern fn krait_win_paste() -> String;
 extern fn krait_win_blink(on: bool);
 extern fn krait_win_now() -> i64;
+extern fn krait_win_hit(visits: i64);
 extern fn krait_win_drag();
 extern fn krait_win_options(least_w: i64, least_h: i64, glass: i64, has_bar: bool);
 extern fn krait_win_ask(number: i64, kind: i64, title: str, text: str, yes: str, no: str);
@@ -1007,14 +1008,23 @@ impl<S, M> App<S, M> {
     fn at(&self, x: i64, y: i64) -> i64 {
         let mut found = -1;
         let modal = self.frame.modal();
-        if modal >= 0 { return self.inside_at(modal, 0, 0, x, y, &std::ui::space::same()); }
-        for n in self.frame.on_top() { let m = self.inside_at(n, 0, 0, x, y, &std::ui::space::same()); if m >= 0 { found = m; } }
+        let mut visits = 0;
+        if modal >= 0 {
+            found = self.inside_at(modal, 0, 0, x, y, &std::ui::space::same(), &mut visits);
+        } else {
+            for n in self.frame.on_top() {
+                let m = self.inside_at(n, 0, 0, x, y, &std::ui::space::same(), &mut visits);
+                if m >= 0 { found = m; }
+            }
+        }
+        krait_win_hit(visits);
         found
     }
 
     /// The same in `n`, whose place is from `left` and `top` on. `around` says where that is seen, and
     /// `x` and `y` are there.
-    fn inside_at(&self, n: i64, left: i64, top: i64, x: i64, y: i64, around: &Space) -> i64 {
+    fn inside_at(&self, n: i64, left: i64, top: i64, x: i64, y: i64, around: &Space, visits: &mut i64) -> i64 {
+        visits += 1;
         let b = n + 1;
         if self.frame.boxes.is_gone[b] { return -1; }
         let x0 = left + self.frame.boxes.x[b];
@@ -1034,7 +1044,7 @@ impl<S, M> App<S, M> {
         if c < 0 { return found; }
         if self.frame.has_moves && std::ui::space::is_deep(&self.frame, n) {
             let mut nearest = (-1, 0.0);
-            self.nearest_at(n, left, top, x, y, around, &mut nearest);
+            self.nearest_at(n, left, top, x, y, around, &mut nearest, visits);
             let (m, z) = nearest;
             return m;
         }
@@ -1044,7 +1054,7 @@ impl<S, M> App<S, M> {
             c = self.frame.boxes.first[b];
             while c >= 0 {
                 if std::ui::space::level_of(&self.frame, c) == level {
-                    let m = self.inside_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], u, v, &depth);
+                    let m = self.inside_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], u, v, &depth, visits);
                     if m >= 0 { found = m; }
                 }
                 c = self.frame.boxes.next[c];
@@ -1056,7 +1066,8 @@ impl<S, M> App<S, M> {
 
     /// Of the planes that are in one space with `n`, which is deep, what the one has that is nearest at `x`, `y`, and how near
     /// that is. Of two that are as near it is the later one. So the pointer finds what `draw.c` shows there, also where planes cut each other.
-    fn nearest_at(&self, n: i64, left: i64, top: i64, x: i64, y: i64, around: &Space, best: &mut (i64, f64)) {
+    fn nearest_at(&self, n: i64, left: i64, top: i64, x: i64, y: i64, around: &Space, best: &mut (i64, f64), visits: &mut i64) {
+        visits += 1;
         let b = n + 1;
         if self.frame.boxes.is_gone[b] { return; }
         let x0 = left + self.frame.boxes.x[b];
@@ -1069,7 +1080,7 @@ impl<S, M> App<S, M> {
         let f = self.frame.font_of[n];
         let (u, v) = if own.is_same { (x, y) } else { std::ui::space::back_in(&own, x, y) };
         let is_in = u >= x0 && v >= y0 && u < x0 + self.frame.boxes.w[b] && v < y0 + self.frame.boxes.h[b];
-        let m = if !has_space { self.inside_at(n, left, top, x, y, around) } else if is_in && !self.frame.fonts[f].is_invisible && !self.frame.fonts[f].takes_no_pointer { n } else { -1 };
+        let m = if !has_space { self.inside_at(n, left, top, x, y, around, visits) } else if is_in && !self.frame.fonts[f].is_invisible && !self.frame.fonts[f].takes_no_pointer { n } else { -1 };
         if m >= 0 {
             let mut z = 0.0;
             if !own.is_same { let (a, b, c) = std::ui::matrix::point(&own.m, std::ui::space::px(u), std::ui::space::px(v)); z = c; }
@@ -1082,7 +1093,7 @@ impl<S, M> App<S, M> {
         while level < std::ui::space::NO_LEVEL {
             let mut c = self.frame.boxes.first[b];
             while c >= 0 {
-                if std::ui::space::level_of(&self.frame, c) == level { self.nearest_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], x, y, &inside, best); }
+                if std::ui::space::level_of(&self.frame, c) == level { self.nearest_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], x, y, &inside, best, visits); }
                 c = self.frame.boxes.next[c];
             }
             level = std::ui::space::next_level(&self.frame, n, level);
@@ -1413,7 +1424,9 @@ impl<S, M> App<S, M> {
 
     fn focus(&mut self, n: i64, is_visible: bool) {
         self.frame.focus_on(n, is_visible);
-        if self.pane.edit.past.len() + self.pane.edit.future.len() > 0 {
+        if self.pane.edit.past.len() + self.pane.edit.future.len() > 0 || self.pane.edit.caret != 0 || self.pane.edit.anchor != 0 {
+            self.pane.edit.marked = str_new();
+            self.pane.edit.is_open = false;
             self.pane.kept.push(self.pane.edit.clone());
             if self.pane.kept.len() > KEPT { self.pane.kept.remove(0); }
         }
@@ -1423,7 +1436,6 @@ impl<S, M> App<S, M> {
             if self.pane.kept[i].id == id {
                 self.pane.edit = self.pane.kept.remove(i);
                 self.pane.edit.fit(self.frame.text[n]);
-                self.pane.edit.go(0, false);
                 break;
             }
         }
@@ -1582,6 +1594,9 @@ impl<S, M> App<S, M> {
         let item = std::ui::menu::with_shortcut(&self.frame, &pressed(key_code(code, text.clone()), mods), self.frame.focused);
         if item >= 0 { self.choose(item, self.frame.id_of(item)); return; }
         if self.is_typing() && own >= 0 {
+            if self.frame.kind[self.frame.focused] == std::ui::INPUT && mods == 0 && (code == 6 || code == 7) {
+                if self.tell(key_code(code, text.clone()), mods, true) { return; }
+            }
             let (caret, anchor) = (self.pane.edit.caret, self.pane.edit.anchor);
             if self.edits(own, held, sign.clone()) {
                 if self.pane.edit.has_selection() && (caret != self.pane.edit.caret || anchor != self.pane.edit.anchor) { self.offer(); }
@@ -1605,7 +1620,7 @@ impl<S, M> App<S, M> {
         }
         if (code == 1 || code == 6 || code == 7) && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::SELECT { self.activate(f); return; }
         let text_low = text.to_lower();
-        if self.tell(key_code(code, text), mods) { return; }
+        if self.tell(key_code(code, text), mods, false) { return; }
         if !self.is_typing() && own == 0 && held == 8 && sign == "a" { self.pane.picked.learn(&self.frame); self.pane.picked.select_all(&self.frame); self.pane.is_dirty = true; self.offer(); return; }
         // On a Mac the menu bar has this one.
         if self.frame.window >= 0 && code == 0 && mods == 8 && text_low == "w" { if self.frame.panes[self.frame.pane].can_close { self.send(self.frame.window, std::ui::CLOSE, str_from(""), false); } return; }
@@ -1615,7 +1630,7 @@ impl<S, M> App<S, M> {
     }
 
     /// Gives a key to `on_key` of what has the focus and of all around it.
-    fn tell(&mut self, code: KeyCode, mods: i64) -> bool {
+    fn tell(&mut self, code: KeyCode, mods: i64, field_only: bool) -> bool {
         self.frame.key_path.clear();
         if self.frame.focused < 0 {
             for n in self.frame.roots() { if !self.frame.is_hidden[n] { self.frame.key_path.push(n); } }
@@ -1623,6 +1638,7 @@ impl<S, M> App<S, M> {
         let mut n = self.frame.focused;
         while n >= 0 {
             self.frame.key_path.push(n);
+            if field_only { break; }
             n = self.frame.around(n);
         }
         self.frame.key = pressed(code, mods);
@@ -1637,7 +1653,7 @@ impl<S, M> App<S, M> {
         if self.is_typing() { self.replace(text); return; }
         let f = self.frame.focused;
         if f >= 0 && text == " " { self.activate(f); return; }
-        self.tell(KeyCode::Text(text), 0);
+        self.tell(KeyCode::Text(text), 0, false);
     }
 
     // Screen readers and others that use the window for its user.
@@ -2131,13 +2147,13 @@ impl<S, M> App<S, M> {
         if !self.pane.picked.is_empty { self.pane.picked.learn(&self.frame); }
         if self.frame.has_new_menus { self.hand_menus(); }
         krait_win_can(self.can());
-        // Letters that found no place get one the second time.
+        // Retry with a fresh atlas before presenting what fits.
         for i in 0..2 {
             krait_win_begin();
             let high = krait_win_height() * PIXEL;
             for n in self.frame.on_top() { self.paint(n, 0, 0, 0, high, 1.0, &std::ui::space::same(), (-1, 0)); }
             if std::ui::tip::is_used() && self.pane.is_tip && self.frame.tips.contains(self.pane.tip) { self.paint_tip(); }
-            if krait_win_end(if self.pane.has_glass { 0 } else if krait_win_dark() { 0x0f172aff } else { 0xffffffff }) { break; }
+            if krait_win_end(if self.pane.has_glass { 0 } else if krait_win_dark() { 0x0f172aff } else { 0xffffffff }, i == 1) { break; }
         }
         if !self.pane.is_open { self.pane.is_open = true; krait_win_show(); }
         let sees_frames = self.frame.ears.any & std::ui::FRAME != 0 && std::ui::pointer::watch(&mut self.frame, false);

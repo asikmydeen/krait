@@ -977,6 +977,8 @@ impl<M> Frame<M> {
 
     fn set_row_heights(&mut self, n: i64, total: i64, of: fn(i64) -> i64) { std::ui::rows::set_heights(self, n, total, of); }
 
+    fn set_row_index(&mut self, n: i64, total: i64, index: std::ui::rows::Index) { std::ui::rows::set_index(self, n, total, &index); }
+
     fn set_row_headers(&mut self, n: i64, total: i64, is: fn(i64) -> bool) { std::ui::rows::set_heads(self, n, total, is); }
 
     // The windows of the program. With only the main one, nothing here goes through anything.

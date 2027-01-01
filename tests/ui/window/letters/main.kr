@@ -1,0 +1,42 @@
+// More letters and icons than the first sheets have room for. They grow while a frame is drawn, and all of it has to be there
+// at once: tests/run.sh plays `events.txt`, and `letters.py` looks at the pictures. With an argument everything is twice as
+// large, for a screen with one pixel for a point, since a sheet is full of pixels.
+mod std;
+use std::ui::{Inbox, Ui};
+
+struct Model { page: i64, by: i64 }
+enum Msg { Next }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        stack(width = "100%", height = "100%", background = "white", overflow = "hidden") {
+            if m.page % 2 == 1 {
+                // White on white: only the sheet notices.
+                column(color = "white") { for i in 0..14 { text("Hamburgefonstiv", font_size = (50 + i * 2) * m.by, height = 20 * m.by) } }
+                column(padding_top = 50 * m.by) {
+                    for y in 0..7 { row { for x in 0..10 { cell(y * 10 + x, m.by) } } }
+                }
+            }
+            button(label = "Next", on_click = Msg::Next, width = 40, height = 40) {}
+        }
+    }
+}
+
+/// On the sheet for colors and on the other one in turn. None is as large as another one there, so each has its own place.
+fn cell(i: i64, by: i64) -> Ui<Msg> {
+    let size = (46 + i / 2) * by;
+    ui {
+        row(width = 84 * by, height = 84 * by, align_items = "center", justify_content = "center") {
+            if i % 2 == 0 { icon("colors", width = size, height = size) } else { icon("half", width = size, height = size, color = "#2563eb") }
+        }
+    }
+}
+
+fn main() {
+    let by = if arg_count() > 1 { 2 } else { 1 };
+    let mut o = std::ui::options("Letters");
+    o.width = 900 * by;
+    o.height = 640 * by;
+    std::ui::run_as(o, Model { page: 0, by: by }, Inbox::new(), |m: &mut Model, msg: Msg, inbox: &Inbox<Msg>| { m.page += 1; println("page", m.page); }, view);
+    println("closed");
+}

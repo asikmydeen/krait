@@ -1,0 +1,44 @@
+//! Saturating brightness adjustment on a byte image with one native call per image.
+mod std;
+
+extern fn kl_brighten(p: Ptr, n: i64, amount: u8);
+
+fn levels(pixels: &mut Buffer<u8>, amount: u8) {
+    kl_brighten(buffer_ptr(pixels), buffer_len(pixels), amount);
+}
+
+fn plain(pixels: &mut Buffer<u8>, amount: u8) {
+    for i in 0..buffer_len(pixels) {
+        let value = buffer_get(pixels, i) as i64 + amount as i64;
+        buffer_set(pixels, i, min(255, value) as u8);
+    }
+}
+
+fn test_all_lane_values_and_tails() {
+    for n in 0..34 {
+        for gain in 0..256 {
+            let mut got: Buffer<u8> = buffer_filled(n, 0);
+            let mut want: Buffer<u8> = buffer_filled(n, 0);
+            for i in 0..n {
+                let b = ((i * 37 + gain * 13) % 256) as u8;
+                buffer_set(got, i, b);
+                buffer_set(want, i, b);
+            }
+            levels(&mut got, gain as u8);
+            plain(&mut want, gain as u8);
+            for i in 0..n { assert(buffer_get(got, i) == buffer_get(want, i), "each pixel matches the scalar reference"); }
+        }
+    }
+}
+
+fn main() {
+    let plain_only = arg_count() > 1 && arg(1) == "--scalar";
+    let mut pixels: Buffer<u8> = buffer_filled(1920 * 1080, 0);
+    for i in 0..buffer_len(pixels) { buffer_set(pixels, i, ((i * 17) % 256) as u8); }
+    for i in 0..32 {
+        if plain_only { plain(&mut pixels, 3); } else { levels(&mut pixels, 3); }
+    }
+    let mut sum = 0;
+    for i in 0..buffer_len(pixels) { sum += buffer_get(pixels, i) as i64; }
+    println(sum);
+}

@@ -4,11 +4,12 @@
 mod std;
 use std::result::Maybe;
 use std::ui::{Inbox, Key, KeyCode, Scroll, Ui};
+use std::ui::rows::Index;
 use std::vec::Vec;
 
 const COUNT: i64 = 1000000;
 
-struct Model { high: Vec<i64>, show: i64 }
+struct Model { high: Vec<i64>, index: Index, indexed: bool, show: i64 }
 
 enum Msg { Row(i64), Name, Went(Scroll), Show(i64), Grow(i64) }
 
@@ -18,7 +19,15 @@ fn update(m: &mut Model, msg: Msg) {
         Msg::Name => println("name"),
         Msg::Went(s) => println("at", float_to_str(s.top, 0), "sees", float_to_str(s.height, 0), "of", float_to_str(s.content_height, 0)),
         Msg::Show(i) => { println("shows", i); m.show = i; }
-        Msg::Grow(i) => { println("grows", i); m.high[i] = m.high[i] + 40; }
+        Msg::Grow(i) => {
+            println("grows", i);
+            if m.indexed {
+                let writes = m.index.set(i, m.index.height(i) + 40, m.index.is_header(i));
+                assert(writes > 0 && writes <= 15, "one edit should update at most 15 tree entries");
+            } else {
+                m.high[i] = m.high[i] + 40;
+            }
+        }
     }
 }
 
@@ -29,25 +38,45 @@ fn keys(k: Key) -> Maybe<Msg> {
     }
 }
 
+fn title() -> Ui<Msg> {
+    ui { row(height = 30, background = "#1e3a8a", color = "white") { button(on_click = Msg::Name) { text("Name") } } }
+}
+
+fn item_at(i: i64) -> Ui<Msg> {
+    ui { button(on_click = Msg::Row(i), border_radius = 0, background = if i % 40 == 0 { "#bfdbfe" } else if i % 2 == 0 { "#f1f5f9" } else { "white" }) { text(int_to_str(i)) } }
+}
+
 fn view(m: &Model) -> Ui<Msg> {
     ui {
         column(width = 300, height = 400, on_key = keys, background = "white") {
-            list(label = "Rows", height = 300, on_scroll = Msg::Went, show = m.show, row_height = |i: i64| -> i64 { m.high[i] }, header = |i: i64| -> bool { i % 40 == 0 }) {
-                row(height = 30, background = "#1e3a8a", color = "white") { button(on_click = Msg::Name) { text("Name") } }
-                for i in 0..COUNT {
-                    button(on_click = Msg::Row(i), border_radius = 0, background = if i % 40 == 0 { "#bfdbfe" } else if i % 2 == 0 { "#f1f5f9" } else { "white" }) { text(int_to_str(i)) }
+            if m.indexed {
+                list(label = "Rows", height = 300, on_scroll = Msg::Went, show = m.show, row_index = m.index) {
+                    title()
+                    for i in 0..COUNT { item_at(i) }
+                }
+            } else {
+                list(label = "Rows", height = 300, on_scroll = Msg::Went, show = m.show, row_height = |i: i64| -> i64 { m.high[i] }, header = |i: i64| -> bool { i % 40 == 0 }) {
+                    title()
+                    for i in 0..COUNT { item_at(i) }
                 }
             }
         }
     }
 }
 
-fn main() {
+fn run(indexed: bool) {
     let mut high: Vec<i64> = Vec::new();
-    for i in 0..COUNT { high.push(if i % 40 == 0 { 25 } else { 20 + i * 7919 % 41 }); }
+    let mut heads: Vec<bool> = Vec::new();
+    for i in 0..COUNT {
+        high.push(if i % 40 == 0 { 25 } else { 20 + i * 7919 % 41 });
+        if indexed { heads.push(i % 40 == 0); }
+    }
+    let index = if indexed { Index::from_rows(&high, &heads) } else { Index::new(0, 1) };
     let mut o = std::ui::options("Rows");
     o.width = 300;
     o.height = 400;
-    std::ui::run_as(o, Model { high: high, show: -1 }, Inbox::new<Msg>(), |m: &mut Model, msg: Msg, inbox: &Inbox<Msg>| { update(m, msg); }, view);
+    std::ui::run_as(o, Model { high: high, index: index, indexed: indexed, show: -1 }, Inbox::new<Msg>(), |m: &mut Model, msg: Msg, inbox: &Inbox<Msg>| { update(m, msg); }, view);
     println("closed");
 }
+
+fn main() { run(false); }

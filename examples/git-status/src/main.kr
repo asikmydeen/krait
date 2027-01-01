@@ -1,0 +1,13 @@
+mod std;
+mod git;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    if arg_count() == 4 && arg(1) == "--diff" {
+        print(git::diff("text", arg(2), arg(3))?);
+    } else {
+        let path = if arg_count() > 1 { arg(1) } else { "." };
+        for entry in git::status(path)? { println(f"{entry.flags} {entry.path}"); }
+    }
+    Result::Ok(())
+}

@@ -1,0 +1,9 @@
+[package]
+name = "ui_kit"
+version = "0.1.0"
+description = "A navigation shell, command palette and virtual data table for desktop and web"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/krait"
+
+[ui]
+styles = ["src/kit.css"]

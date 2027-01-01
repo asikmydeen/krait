@@ -81,6 +81,25 @@ fn is_blank(s: str) -> bool { s.trim() == "" }
 
 fn ends_blank(s: str) -> bool { s.len() > 0 && str_byte(s, s.len() - 1) <= 32 }
 
+// Keep the text either side of an externally edited field attached to its caret.
+// An offset inside the changed range stays put if it still fits, on a scalar boundary.
+fn adjusted(pos: i64, prefix: i64, suffix: i64, old_len: i64, text: str) -> i64 {
+    let mut next = if pos <= prefix {
+        pos
+    } else if pos >= old_len - suffix {
+        text.len() - (old_len - pos)
+    } else {
+        min(pos, text.len() - suffix)
+    };
+    if next > 0 && next < text.len() && text.byte(next) >= 128 && text.byte(next) < 192 {
+        let mut lead = next;
+        while lead > 0 && next - lead < 3 && text.byte(lead) >= 128 && text.byte(lead) < 192 { lead -= 1; }
+        // A lone continuation byte from an imported file is itself a valid position.
+        if str_raw_slice(text, lead, min(text.len(), lead + 4)).valid_up_to() > next - lead { next = lead; }
+    }
+    next
+}
+
 impl Editing {
     fn from(&self) -> i64 { min(self.caret, self.anchor) }
 
@@ -98,14 +117,22 @@ impl Editing {
 
     /// Keeps what is typed in `text`, which may be shorter than before.
     fn fit(&mut self, text: str) {
-        self.caret = min(self.caret, text.len());
-        self.anchor = min(self.anchor, text.len());
         if self.seen != text {
+            let limit = min(self.seen.len(), text.len());
+            let mut prefix = 0;
+            let mut suffix = 0;
+            while prefix < limit && self.seen.byte(prefix) == text.byte(prefix) { prefix += 1; }
+            while suffix < limit - prefix && self.seen.byte(self.seen.len() - suffix - 1) == text.byte(text.len() - suffix - 1) { suffix += 1; }
+            self.caret = adjusted(min(self.caret, self.seen.len()), prefix, suffix, self.seen.len(), text);
+            self.anchor = adjusted(min(self.anchor, self.seen.len()), prefix, suffix, self.seen.len(), text);
             self.seen = str_from(text);
             self.past.clear();
             self.future.clear();
             self.bytes = 0;
             self.is_open = false;
+        } else {
+            self.caret = min(self.caret, text.len());
+            self.anchor = min(self.anchor, text.len());
         }
     }
 

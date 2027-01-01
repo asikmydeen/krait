@@ -1,0 +1,67 @@
+// A signed height in the reference vector marks a header. Its prefix sums are computed from scratch.
+mod std;
+use std::ui::rows::Index;
+use std::vec::Vec;
+
+fn verify(index: &Index, rows: &Vec<i64>) {
+    assert(index.len() == rows.len(), "length");
+    let mut pixels = 0;
+    let mut before = -1;
+    for i in 0..rows.len() {
+        let h = abs(rows[i]);
+        if rows[i] < 0 { before = i; }
+        assert(index.height(i) == h && index.is_header(i) == (rows[i] < 0), "row attributes");
+        assert(index.top(i) == pixels, "prefix height");
+        assert(index.row_at(pixels) == i && index.row_at(pixels + h - 1) == i, "pixel lookup");
+        assert(index.header_before(i) == before, "preceding header");
+        pixels += h;
+    }
+    assert(index.top(rows.len()) == pixels && index.row_at(pixels) == rows.len(), "total height");
+    assert(index.header_before(rows.len()) == before, "last header");
+    let mut after = rows.len();
+    let mut i = rows.len();
+    while i > 0 {
+        i -= 1;
+        assert(index.next_header(i) == after, "following header");
+        if rows[i] < 0 { after = i; }
+    }
+    assert(index.header_before(-1) == -1 && index.next_header(-1) == after, "first header");
+}
+
+fn main() {
+    let mut rows: Vec<i64> = Vec::new();
+    let mut index = Index::new(0, 1);
+    let shared = index.clone();
+    verify(&shared, &rows);
+    for i in 0..66 {
+        let h = 1 + i * 31 % 53;
+        let head = i % 17 == 0;
+        rows.push(if head { -h } else { h });
+        index.push(h, head);
+    }
+    verify(&shared, &rows);
+    for step in 0..12 {
+        let i = step * 7919 % rows.len();
+        match step % 4 {
+            0 => {
+                let h = step + 77;
+                let head = step % 8 == 0;
+                assert(index.set(i, h, head) > 0, "tree edit");
+                assert(index.set(i, h, head) == 0, "unchanged row");
+                rows[i] = if head { -h } else { h };
+            }
+            1 => { index.insert(i, 12, true); rows.insert(i, -12); }
+            2 => { let to = (i + 31) % rows.len(); index.move_row(i, to); let v = rows.remove(i); rows.insert(to, v); }
+            _ => { index.remove(i); rows.remove(i); }
+        }
+        verify(&shared, &rows);
+    }
+    let mut heights: Vec<i64> = Vec::new();
+    let mut heads: Vec<bool> = Vec::new();
+    for v in &rows { heights.push(abs(v)); heads.push(v < 0); }
+    let rebuilt = Index::from_rows(&heights, &heads);
+    verify(&rebuilt, &rows);
+    while rows.len() > 0 { index.remove(rows.len() - 1); rows.pop(); }
+    verify(&shared, &rows);
+    println("row positions and headers agree");
+}

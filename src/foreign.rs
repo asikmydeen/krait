@@ -374,8 +374,8 @@ impl<'a> CGen<'a> {
         };
         self.pass_mark(x, inner);
         if let ExprKind::Str(s) = &inner.kind {
-            self.tmp_counter += 1;
-            let name = format!("krait_text_{}", self.tmp_counter);
+            self.text_counter += 1;
+            let name = format!("krait_text_{}", self.text_counter);
             let _ = writeln!(self.protos, "static {p}_literal {name} = {{ NULL, {}, {} }};", c_string(s), s.len());
             return Ok((format!("&{name}"), format!("{p}_into_literal")));
         }

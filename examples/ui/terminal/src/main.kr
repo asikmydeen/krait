@@ -1,0 +1,126 @@
+mod std;
+mod pty;
+mod vt;
+use std::result::{Maybe, Result};
+use std::ui::{Inbox, Key, KeyCode, Timer, Ui};
+use std::vec::Vec;
+
+struct Model {
+    child: pty::Child, screen: vt::Screen, timer: Timer, rows: i64, cols: i64,
+    lines: Vec<Vec<vt::Run>>, pending: String, draft: String, offset: i64, status: String,
+}
+enum Msg { Poll, Draft(String), Enter, Key(i64, i64), Bytes(String), Control(i64), Back, Live }
+
+fn init(argv: &Vec<String>, inbox: &Inbox<Msg>) -> Result<Model, String> {
+    let screen = vt::Screen::open(20, 72, 500)?;
+    let child = pty::Child::start(argv, 20, 72)?;
+    Result::Ok(Model { child: child, screen: screen, timer: inbox.every(20, || -> Msg { Msg::Poll }),
+        rows: 20, cols: 72, lines: Vec::new(), pending: str_new(), draft: str_new(), offset: 0, status: str_new() })
+}
+
+fn paint(m: &mut Model) {
+    m.offset = min(m.offset, m.screen.history());
+    m.lines.clear();
+    for row in 0..m.rows { m.lines.push(m.screen.runs(row - m.offset, m.offset == 0)); }
+}
+
+fn poll(m: &mut Model) {
+    let rows = max(1, min(200, (std::ui::window::krait_win_height() - 68) / 20));
+    let cols = max(1, min(400, std::ui::window::krait_win_width() / 9));
+    if (rows != m.rows || cols != m.cols) && m.child.resize(rows, cols) && m.screen.resize(rows, cols) {
+        m.rows = rows; m.cols = cols; paint(m);
+    }
+    let mut changed = false;
+    // Limit a turn so a very chatty child cannot starve the window.
+    for i in 0..16 {
+        match m.child.read() {
+            Result::Err(why) => { m.status = why; break; },
+            Result::Ok(s) => {
+                if s == "" { break; }
+                m.screen.feed(s);
+                str_push(&mut m.pending, m.screen.output());
+                changed = true;
+            },
+        }
+    }
+    if m.pending != "" {
+        let n = m.child.write(m.pending);
+        if n < 0 { m.pending = str_new(); }
+        else if n > 0 { m.pending = str_raw_slice(m.pending, n, m.pending.len()); }
+    }
+    if changed { paint(m); }
+    let code = m.child.status();
+    if code >= 0 && m.child.eof() { m.status = f"Process exited with status {code}"; m.timer.stop(); }
+}
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Poll => poll(m),
+        Msg::Draft(s) => { m.draft = s; },
+        Msg::Bytes(s) => { str_push(&mut m.pending, s); m.offset = 0; poll(m); },
+        Msg::Enter => { str_push(&mut m.pending, m.draft); str_push(&mut m.pending, "\r"); m.draft = str_new(); m.offset = 0; poll(m); },
+        Msg::Key(k, mods) => { m.screen.key(k, mods); str_push(&mut m.pending, m.screen.output()); poll(m); },
+        Msg::Control(c) => { let one = buffer_filled(1, c as u8); str_push(&mut m.pending, str_from_bytes(one, 1)); poll(m); },
+        Msg::Back => { m.offset = min(m.screen.history(), m.offset + max(1, m.rows - 1)); paint(m); },
+        Msg::Live => { m.offset = 0; paint(m); },
+
+    }
+}
+
+fn keys(k: Key) -> Maybe<Msg> {
+    let mods = (if k.shift { 1 } else { 0 }) + (if k.alt { 2 } else { 0 }) + (if k.control { 4 } else { 0 });
+    let key = match k.code {
+        KeyCode::Text(s) => {
+            if k.control && s.len() == 1 {
+                let c = s.byte(0) as i64;
+                if (c >= 64 && c <= 95) || (c >= 97 && c <= 122) { return Maybe::Yes(Msg::Control(c & 31)); }
+            }
+            if !k.command && !k.control && s != "" { return Maybe::Yes(Msg::Bytes(if k.alt { str_from_bytes(buffer_filled(1, 27 as u8), 1) + s } else { s })); }
+            0
+        },
+        KeyCode::Enter => 1, KeyCode::Tab => 2, KeyCode::Backspace => 3, KeyCode::Escape => 4,
+        KeyCode::Up => 5, KeyCode::Down => 6, KeyCode::Left => 7, KeyCode::Right => 8,
+        KeyCode::Delete => 10, KeyCode::Home => 11, KeyCode::End => 12, KeyCode::PageUp => 13, KeyCode::PageDown => 14,
+        KeyCode::Function(n) => if n >= 1 && n <= 12 { 256 + n } else { 0 },
+    };
+    if key == 0 { Maybe::No } else { Maybe::Yes(Msg::Key(key, mods)) }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(class = "terminal", on_key = keys) {
+            scroll(label = "Terminal output", class = "viewport") {
+                column {
+                    for line in m.lines {
+                        row(class = "line") {
+                            for span in line {
+                                text(span.text, width = span.width * 9, height = 20, flex_shrink = 0.0, color = std::ui::rgb(span.foreground), background = std::ui::rgb(span.background), class = "glyphs")
+                            }
+                        }
+                    }
+                }
+            }
+            row {
+                button(on_click = Msg::Back) { text("Earlier output") }
+                button(on_click = Msg::Live) { text("Live output") }
+                if m.status != "" { text(m.status) }
+            }
+            input(label = "Terminal input", placeholder = "Type a command, then Return", class = "input", value = m.draft, on_input = Msg::Draft, on_submit = Msg::Enter)
+        }
+    }
+}
+fn main() -> i64 {
+    let mut argv: Vec<String> = Vec::new();
+    for i in 1..arg_count() { argv.push(str_from(arg(i))); }
+    if argv.len() == 0 { argv.push(str_from("/bin/sh")); }
+    let inbox = Inbox::new<Msg>();
+    match init(&argv, &inbox) {
+        Result::Err(why) => { println(why); 1 },
+        Result::Ok(model) => {
+            let mut o = std::ui::options("Terminal");
+            o.width = 720; o.height = 480;
+            std::ui::run_as(o, model, inbox, update, view);
+            0
+        },
+    }
+}

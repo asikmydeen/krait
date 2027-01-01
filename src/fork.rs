@@ -341,7 +341,8 @@ impl<'a> CGen<'a> {
             self.in_task = outside;
             let ct = self.reg.ctype(&ty);
             let name = self.task_name();
-            let job = format!("krait_job{}", name);
+            // Local task numbers restart in each function. Workers and their argument types have file scope.
+            let job = format!("krait_job{}_{}", name, mangle(&self.cur_fn));
             let mut w = String::from("typedef struct {");
             for (n, t, _) in &vars {
                 let _ = write!(w, " {t} v_{n};");

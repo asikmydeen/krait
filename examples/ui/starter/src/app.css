@@ -1,0 +1,8 @@
+.notebook { height: 100%; padding: 24px; gap: 16px; color: #20382e; background: #f5f6ec; }
+.title { font-size: 30px; font-weight: 700; }
+.composer { gap: 8px; }
+.field { flex: 1; min-width: 0; padding: 10px; background: #fff; border: 1px solid #8ca592; border-radius: 6px; }
+.add { padding: 10px 15px; background: #315342; color: #fff; border-radius: 6px; }
+.add:disabled { opacity: 0.5; }
+.notes { flex: 1; min-height: 0; }
+.note { height: 42px; align-items: center; border-bottom: 1px solid #d3decf; }

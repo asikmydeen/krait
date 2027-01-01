@@ -1,0 +1,6 @@
+[package]
+name = "fuzzy"
+version = "0.1.0"
+description = "Rank picker results by matched letters, word boundaries and adjacency"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/krait"

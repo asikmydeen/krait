@@ -124,6 +124,7 @@ pub fn records(file: &str, program: &Program, checked: &Checked, names: &[String
             }
             let cc = crate::cc::compiler().ok()?;
             identity.push_str(&crate::cc::fingerprint(&cc)?);
+            identity.push_str(&cache::parts_recipe(crate::parts::asked()));
             if !linked.is_empty() { identity.push_str(&format!(" {linked:?}")); }
         }
         cache::private_dir(&dir).ok()?;

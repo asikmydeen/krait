@@ -5,7 +5,7 @@
 //! that code generation left in is a place that can stop, whatever the reason it
 //! was left in. When something is not understood, it is reported.
 
-use crate::ast::{sites, Foreign, Item, Program, Source, Span, StructDecl};
+use crate::ast::{site_of, sites, Foreign, Item, Program, Source, Span, StructDecl};
 use crate::check::{ContractReport, ContractStatus};
 use crate::codegen_c::{c_name, mangle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -547,7 +547,7 @@ pub fn audit_from(program: &Program, reports: &[ContractReport], c: &str, only_r
     };
 
     let places = sites();
-    let place = |code: usize| code.checked_sub(1).and_then(|i| places.get(i)).copied();
+    let place = |code: usize| site_of(&places, code);
     // A closure belongs to the function it is written in.
     let home = |n: usize| {
         let mut at = n;

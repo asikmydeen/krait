@@ -57,7 +57,7 @@ const ELEMENTS: &[Element] = &[
     Element { name: "grid", kind: "GRID", first: None, properties: &["columns", "gap", "padding"], events: &[], has_children: true },
     Element { name: "stack", kind: "STACK", first: None, properties: &["padding"], events: &[], has_children: true },
     Element { name: "scroll", kind: "SCROLL", first: None, properties: &["horizontal", "show", "gap", "padding"], events: &[], has_children: true },
-    Element { name: "list", kind: "ROLL", first: None, properties: &["row_height", "header", "show", "padding"], events: &[], has_children: true },
+    Element { name: "list", kind: "ROLL", first: None, properties: &["row_height", "header", "row_index", "show", "padding"], events: &[], has_children: true },
     Element { name: "dialog", kind: "DIALOG", first: None, properties: &["gap", "padding"], events: &[("on_close", "CLOSE")], has_children: true },
     Element { name: "window", kind: "WINDOW", first: Some("title"), properties: &["title", "width", "height", "min_width", "min_height", "glass", "has_title_bar", "resizable", "gap", "padding"], events: &[("on_close", "CLOSE")], has_children: true },
     Element { name: "text", kind: "TEXT", first: Some("text"), properties: &["text"], events: &[], has_children: false },
@@ -181,6 +181,7 @@ struct Sight {
     parent: i64,
     heights: Option<Expr>,
     headers: Option<Expr>,
+    index: Option<Expr>,
 }
 
 struct Lower {
@@ -213,6 +214,7 @@ struct Lower {
     has_tips: bool,
     /// Whether a `list` has rows of several heights or headers among them, and whether one has something that stays at its top.
     has_talls: bool,
+    has_index: bool,
     has_stuck: bool,
     /// The `list` whose rows are looked for among what is in it.
     sight: Option<Sight>,
@@ -556,7 +558,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. }) => Some(name.clone()),
         _ => None,
     });
-    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons, tops: HashSet::new(), images: Vec::new(), has_keys: false, has_ears: false, has_canvas: false, has_gauges: false, has_tabs: false, has_tips: false, has_talls: false, has_stuck: false, sight: None, asks: [false; 2] };
+    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons, tops: HashSet::new(), images: Vec::new(), has_keys: false, has_ears: false, has_canvas: false, has_gauges: false, has_tabs: false, has_tips: false, has_talls: false, has_index: false, has_stuck: false, sight: None, asks: [false; 2] };
     for item in &program.items {
         match item {
             Item::Fn(f) if message_of(&f.ret).is_some() => {
@@ -626,9 +628,10 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         ("std::ui::fonts::names", l.looks.fonts.names()),
     ];
     // These say whether something is there that this program does not have.
-    let switches: [(bool, &[&str]); 9] = [
+    let switches: [(bool, &[&str]); 10] = [
         (l.has_ears, &["std::ui::pointer::is_used"]),
         (l.has_talls, &["std::ui::rows::is_used"]),
+        (l.has_index, &["std::ui::rows::uses_index"]),
         (l.has_stuck, &["std::ui::stuck::is_used"]),
         (has_tiles, &["std::ui::tiles::is_used", "std::ui::tiles::has_tiles"]),
         (has_clips, &["std::ui::clip::is_used", "std::ui::clip::has_clip"]),
@@ -1627,7 +1630,7 @@ impl Lower {
         let mut is_named = false;
         let mut seen = HashSet::new();
         let mut own_look: Vec<(String, String, Span)> = Vec::new();
-        let mut of_rows = [None, None];
+        let mut of_rows = [None, None, None];
         for a in args {
             let here = a.span;
             let (label, mut value) = named(a);
@@ -1708,6 +1711,13 @@ impl Lower {
                 self.expr(&mut value, place);
                 let set = run(ask("set_amount", vec![plus("__n", own, here), var(&format!("std::ui::gauge::{}", which), here), value], here));
                 if constant { site.make.push(set) } else { out.push(set) }
+            } else if el.name == "list" && property == "row_index" {
+                self.has_talls = true;
+                self.has_index = true;
+                self.has_stuck = true;
+                self.said.properties.push((value.span, property.clone()));
+                self.expr(&mut value, place);
+                of_rows[2] = Some(value);
             } else if el.name == "list" && (property == "header" || property == "row_height" && self.is_function(&value, place)) {
                 if !self.is_function(&value, place) {
                     self.error(here, "`header` of a `list` takes a function that says which rows are headers, `header = |i: i64| -> bool { ... }`; one above all rows stands in the block, before the `for`".to_string());
@@ -1835,7 +1845,9 @@ impl Lower {
             self.error(span, "`image` needs a `label`, which is what a screen reader says; write `label = \"...\"`, or `label = \"\"` for one that says nothing new".to_string());
         }
         if el.name == "list" {
-            if !seen.contains("row_height") {
+            if seen.contains("row_index") && (seen.contains("row_height") || seen.contains("header")) {
+                self.error(span, "`row_index` supplies both row heights and headers; leave out `row_height` and `header`".to_string());
+            } else if !seen.contains("row_height") && !seen.contains("row_index") {
                 self.error(span, "`list` needs the height of each row; write `row_height = 32`, in pixels".to_string());
             }
             let stmts = inside.map(|b| b.stmts).unwrap_or_default();
@@ -1845,8 +1857,8 @@ impl Lower {
                 return;
             }
             self.has_stuck |= stmts.iter().any(|s| !is_for(s) && !matches!(s.kind, StmtKind::Let { .. }));
-            let [heights, headers] = of_rows;
-            let outer = self.sight.replace(Sight { node: plus("__n", own, span), parent: own, heights, headers });
+            let [heights, headers, index] = of_rows;
+            let outer = self.sight.replace(Sight { node: plus("__n", own, span), parent: own, heights, headers, index });
             self.children(stmts, own, site, out, within);
             self.sight = outer;
             return;
@@ -2058,11 +2070,12 @@ impl Lower {
         let (from, to, many) = (format!("__s{}", id), format!("__e{}", id), format!("__c{}", id));
         // The header of the rows that can be seen may be far above them.
         let next = |start: &str| match &sight {
-            Some(Sight { node, headers: Some(_), .. }) if is_range => {
+            Some(s) if is_range && (s.headers.is_some() || s.index.is_some()) => {
+                let node = &s.node;
                 let row = at(ExprKind::Binary(BinOp::Sub, Box::new(var(&index, span)), Box::new(var(start, span))), span);
                 plus_expr(var(start, span), ask("row_after", vec![node.clone(), row], span), span)
             }
-            Some(Sight { node, headers: Some(_), .. }) => ask("row_after", vec![node.clone(), var(&index, span)], span),
+            Some(s) if s.headers.is_some() || s.index.is_some() => ask("row_after", vec![s.node.clone(), var(&index, span)], span),
             _ => plus_expr(var(&index, span), int(1, span), span),
         };
         let next = next(&from);
@@ -2071,7 +2084,7 @@ impl Lower {
             let n = &s.node;
             let mut out = Vec::new();
             let mut count = total;
-            for (of, method) in [(&s.heights, "set_row_heights"), (&s.headers, "set_row_headers")] {
+            for (of, method) in [(&s.heights, "set_row_heights"), (&s.headers, "set_row_headers"), (&s.index, "set_row_index")] {
                 let Some(of) = of else { continue };
                 if out.is_empty() {
                     out.push(bind(&many, false, std::mem::replace(&mut count, var(&many, span))));

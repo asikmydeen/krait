@@ -1,0 +1,42 @@
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { draft: String, notes: Vec<String> }
+enum Msg { Draft(String), Add }
+
+fn start() -> Model { Model { draft: str_new(), notes: Vec::new() } }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Draft(text) => { m.draft = text; }
+        Msg::Add => {
+            let note = m.draft.trim();
+            if note != "" { m.notes.push(note); m.draft = str_new(); }
+        }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(class = "notebook") {
+            text("Notebook", class = "title")
+            row(class = "composer") {
+                input(label = "New note", placeholder = "Write a note", value = m.draft, on_input = Msg::Draft, on_submit = Msg::Add, class = "field")
+                button(disabled = m.draft.trim() == "", on_click = Msg::Add, class = "add") { text("Add note") }
+            }
+            list(label = "Notes", row_height = 42, class = "notes") {
+                for note in m.notes { row(class = "note") { text(note) } }
+            }
+        }
+    }
+}
+
+fn main() { std::ui::run("Notebook", start(), update, view); }
+
+fn test_add_a_note() {
+    let mut w = std::ui::test::open(start(), update, view);
+    w.type_into("New note", "Buy coffee");
+    w.submit("New note");
+    assert(w.has_text("Buy coffee") && w.value("New note") == "", "the note is saved and the input clears");
+}

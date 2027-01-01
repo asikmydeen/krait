@@ -1,0 +1,141 @@
+{
+  "host": "macOS-27.3-arm64-arm-64bit",
+  "cpu": "Apple M5 Pro",
+  "versions": {
+    "Krait": "krait 0.5.1",
+    "Blood": "blood 0.0.29"
+  },
+  "rounds": 6,
+  "load_before": [
+    59.51708984375,
+    123.92724609375,
+    127.275390625
+  ],
+  "load_after": [
+    64.8369140625,
+    121.8095703125,
+    126.45263671875
+  ],
+  "samples": {
+    "Krait": {
+      "model_trace_ms": [
+        0.453125,
+        0.4375,
+        0.421875,
+        0.40625,
+        1.671875,
+        0.46875
+      ],
+      "window": [
+        {
+          "launch_to_first_present_ms": 375.195291665932,
+          "initial_visible_rows": 7,
+          "frames": 7,
+          "event_to_draw_p50_ms": 0.88,
+          "event_to_draw_p99_ms": 1.51
+        },
+        {
+          "launch_to_first_present_ms": 348.86679199917126,
+          "initial_visible_rows": 7,
+          "frames": 7,
+          "event_to_draw_p50_ms": 0.72,
+          "event_to_draw_p99_ms": 1.44
+        },
+        {
+          "launch_to_first_present_ms": 348.18954133243096,
+          "initial_visible_rows": 7,
+          "frames": 7,
+          "event_to_draw_p50_ms": 0.68,
+          "event_to_draw_p99_ms": 1.29
+        },
+        {
+          "launch_to_first_present_ms": 331.475208332904,
+          "initial_visible_rows": 7,
+          "frames": 7,
+          "event_to_draw_p50_ms": 0.95,
+          "event_to_draw_p99_ms": 2.2
+        },
+        {
+          "launch_to_first_present_ms": 689.1573336661168,
+          "initial_visible_rows": 7,
+          "frames": 7,
+          "event_to_draw_p50_ms": 0.71,
+          "event_to_draw_p99_ms": 1.7
+        },
+        {
+          "launch_to_first_present_ms": 786.8301253324717,
+          "initial_visible_rows": 7,
+          "frames": 7,
+          "event_to_draw_p50_ms": 0.68,
+          "event_to_draw_p99_ms": 1.55
+        }
+      ]
+    },
+    "Blood": {
+      "model_trace_ms": [
+        0.219640625,
+        0.16833203125,
+        0.16294140625,
+        0.197738921875,
+        0.191111984375,
+        0.2672701875
+      ],
+      "window": [
+        {
+          "launch_to_first_present_ms": 263.26566633269977,
+          "initial_visible_rows": 7,
+          "scene_input_to_present_return_ms": [
+            43.182292,
+            2.516416,
+            2.402666
+          ]
+        },
+        {
+          "launch_to_first_present_ms": 335.7948333323293,
+          "initial_visible_rows": 7,
+          "scene_input_to_present_return_ms": [
+            36.079333,
+            2.179,
+            0.729167
+          ]
+        },
+        {
+          "launch_to_first_present_ms": 279.82583333277944,
+          "initial_visible_rows": 7,
+          "scene_input_to_present_return_ms": [
+            35.712292,
+            2.104416,
+            1.648291
+          ]
+        },
+        {
+          "launch_to_first_present_ms": 312.46637466620086,
+          "initial_visible_rows": 7,
+          "scene_input_to_present_return_ms": [
+            44.979208,
+            2.574083,
+            4.588625
+          ]
+        },
+        {
+          "launch_to_first_present_ms": 427.9379583322225,
+          "initial_visible_rows": 7,
+          "scene_input_to_present_return_ms": [
+            44.11625,
+            1.281416,
+            1.098083
+          ]
+        },
+        {
+          "launch_to_first_present_ms": 1286.167541332361,
+          "initial_visible_rows": 7,
+          "scene_input_to_present_return_ms": [
+            44.136375,
+            2.961375,
+            4.331209
+          ]
+        }
+      ]
+    }
+  }
+}

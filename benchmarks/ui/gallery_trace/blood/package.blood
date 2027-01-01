@@ -1,0 +1,10 @@
+Package {
+    name: "fieldnotes-trace"
+    src: "."
+    entry: "fieldnotes_trace.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "fuzzy" },
+    ]
+    caps: [.Stdio]
+}

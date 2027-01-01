@@ -592,17 +592,36 @@ void kw_glass(int64_t x, int64_t y, int64_t w, int64_t h, int64_t bend) {
 }
 
 /* ---- Letters and icons. Each letter is drawn once for each quarter of a pixel, and then copied. */
-typedef struct { gpu_texture* texture; int x, y, high; } kw_sheet;
+/* Most windows have few of them, and the largest sheets would take 20 MB. So a sheet begins with this many pixels on each side, the one
+   for colors only when something with colors comes. When one is full, the frame is drawn again with one where all of it has room.
+   `y` and `high` go on below its end for what has none, and `widest` is the widest of all that came. */
+static const int kw_first_side[2] = { 1024, 512 };
+typedef struct { gpu_texture* texture; int side, x, y, high, widest; } kw_sheet;
 static kw_sheet kw_sheets[2];           /* gray ones, and those with colors */
 typedef struct { uint64_t key[2]; float x, y, w, h; float u, v; bool has_color, is_used; } kw_glyph;
 static kw_glyph* kw_glyphs;
 static size_t kw_glyph_count, kw_glyph_room;
 static bool kw_is_full;                 /* a sheet was full in this frame */
 
+/* An empty sheet instead of the one that is there. A frame that still shows that one keeps it. */
+static bool kw_new_sheet(int i, int side) {
+    gpu_texture* t = gpu_texture_new(side, side, i ? GPU_COLOR : GPU_GRAY, 0);
+    if (!t) return false;
+    if (kw_sheets[i].texture) gpu_texture_free(kw_sheets[i].texture);
+    kw_sheets[i] = (kw_sheet){ .texture = t, .side = side };
+    return true;
+}
+/* Between two frames, when a sheet was full: all letters go, and it gets as high as all rows were together, if it can. As its rows are longer
+   then, that is enough at once. Without memory for that it stays as it is. */
 static void kw_forget_glyphs(void) {
     memset(kw_glyphs, 0, kw_glyph_room * sizeof *kw_glyphs);
     kw_glyph_count = 0;
-    for (int i = 0; i < 2; i++) kw_sheets[i].x = kw_sheets[i].y = kw_sheets[i].high = 0;
+    for (int i = 0; i < 2; i++) {
+        kw_sheet* s = &kw_sheets[i];
+        int side = s->side;
+        while (side < SHEET && (side < s->y + s->high || side < s->widest)) side *= 2;
+        if (side == s->side || !kw_new_sheet(i, side)) s->x = s->y = s->high = s->widest = 0;
+    }
 }
 
 static size_t kw_slot(const uint64_t key[2]) {
@@ -628,24 +647,31 @@ static kw_glyph* kw_keep_glyph(const kw_glyph* g) {
     return to;
 }
 
-/* A place for `w` x `h` pixels on a sheet, or NULL when that is full. They begin at its `x` and `y`. */
-static kw_sheet* kw_place(bool has_color, int w, int h) {
-    kw_sheet* s = &kw_sheets[has_color];
-    if (s->x + w > SHEET) { s->x = 0; s->y += s->high; s->high = 0; }
-    if (s->y + h > SHEET) { kw_is_full = true; return NULL; }
-    return s;
-}
-static void kw_put_on(kw_sheet* s, kw_glyph* g, const uint8_t* pixels, int w, int h) {
-    gpu_texture_fill(s->texture, s->x, s->y, w, h, pixels, (size_t)w * (g->has_color ? 4 : 1));
-    g->w = (float)w; g->h = (float)h; g->u = (float)s->x; g->v = (float)s->y;
+/* Puts `w` x `h` pixels, at most SHEET each, on a sheet, and says in `g` where. A glyph without room stays without a size.
+   The next attempt starts with empty sheets. */
+static void kw_put_on(kw_glyph* g, const uint8_t* pixels, int w, int h) {
+    kw_sheet* s = &kw_sheets[g->has_color];
+    /* As long as nothing is on it, nobody notices another one. */
+    int side = kw_first_side[g->has_color];
+    while (side < w || side < h) side *= 2;
+    if (!s->x && !s->y && !s->high && s->side < side && !kw_new_sheet(g->has_color, side)) { fprintf(stderr, "error: the window has no memory for its letters\n"); exit(2); }
+    if (s->x + w > s->side) { s->x = 0; s->y += s->high; s->high = 0; }
+    if (w > s->side || s->y + h > s->side) kw_is_full = true;
+    else {
+        gpu_texture_fill(s->texture, s->x, s->y, w, h, pixels, (size_t)w * (g->has_color ? 4 : 1));
+        g->w = (float)w; g->h = (float)h; g->u = (float)s->x; g->v = (float)s->y;
+    }
     s->x += w;
     if (h > s->high) s->high = h;
+    if (w > s->widest) s->widest = w;
 }
 static void kw_add_from(const kw_glyph* g, float x, float y, kw_v4 color) {
+    if (g->w == 0) return;
+    float side = (float)kw_sheets[g->has_color].side;
     kw_shape* s = kw_add(g->has_color ? SH_PICTURE : SH_GLYPH);
     s->box = (kw_v4){ x, y, g->w, g->h };
     s->color = color;
-    s->uv = (kw_v4){ g->u / SHEET, g->v / SHEET, (g->u + g->w) / SHEET, (g->v + g->h) / SHEET };
+    s->uv = (kw_v4){ g->u / side, g->v / side, (g->u + g->w) / side, (g->v + g->h) / side };
 }
 
 static const kw_glyph* kw_glyph_of(uint64_t font, uint32_t glyph, int quarter) {
@@ -654,11 +680,7 @@ static const kw_glyph* kw_glyph_of(uint64_t font, uint32_t glyph, int quarter) {
     if (kw_glyphs[at].is_used) return &kw_glyphs[at];
     sys_bitmap b = sys_glyph(font, glyph, kw_px, quarter);
     kw_glyph n = { .key = { key[0], key[1] }, .x = (float)b.x, .y = (float)b.y, .has_color = b.has_color, .is_used = true };
-    if (b.pixels && b.w <= SHEET && b.h <= SHEET) {
-        kw_sheet* s = kw_place(b.has_color, b.w, b.h);
-        if (!s) { free(b.pixels); return NULL; }
-        kw_put_on(s, &n, b.pixels, b.w, b.h);
-    }
+    if (b.pixels && b.w <= SHEET && b.h <= SHEET) kw_put_on(&n, b.pixels, b.w, b.h);
     free(b.pixels);
     return kw_keep_glyph(&n);
 }
@@ -668,7 +690,7 @@ static void kw_add_glyph(uint64_t font, uint32_t glyph, double x, double y, int6
     y = round(y);
     if (x > (double)kw_clip.z + 200 || y + 400 < (double)kw_clip.y) return;
     const kw_glyph* g = kw_glyph_of(font, glyph, (int)((x - whole) * 4));
-    if (g && g->w != 0) kw_add_from(g, (float)whole + g->x, (float)y + g->y, kw_rgba(color));
+    kw_add_from(g, (float)whole + g->x, (float)y + g->y, kw_rgba(color));
 }
 
 /* ---- Textures for layers. One that nobody needs any more is there for the next, and goes after a while. */
@@ -1362,13 +1384,11 @@ void kw_icon(int64_t icon, int64_t x, int64_t y, int64_t w, int64_t h, int64_t c
     const kw_glyph* g = &kw_glyphs[kw_slot(key)];
     if (!g->is_used) {
         int iw = (int)wide, ih = (int)high;
-        kw_sheet* sheet = kw_place(has_color, iw, ih);
-        if (!sheet) return;
         uint8_t* pixels = calloc((size_t)iw * (size_t)ih, has_color ? 4 : 1);
         if (!pixels) abort();
         sys_icon(pixels, iw, ih, has_color, v, has_color ? color : 0xff);
         kw_glyph n = { .key = { key[0], key[1] }, .has_color = has_color, .is_used = true };
-        kw_put_on(sheet, &n, pixels, iw, ih);
+        kw_put_on(&n, pixels, iw, ih);
         free(pixels);
         g = kw_keep_glyph(&n);
     }
@@ -1669,10 +1689,8 @@ static void kw_draw_open(void) {
     /* The first step of a play comes some time after the first frame, longer on a busy machine, and a picture that moves would be on its way by then. */
     const char* play = getenv("KRAIT_UI_PLAY");
     if (play && !strncmp(play, "stop", 4)) kw_stop_clock(kw_clock());
-    for (int i = 0; i < 2; i++) {
-        kw_sheets[i].texture = gpu_texture_new(SHEET, SHEET, i ? GPU_COLOR : GPU_GRAY, 0);
-        if (!kw_sheets[i].texture) { fprintf(stderr, "error: the window has no memory for its letters\n"); exit(2); }
-    }
+    /* The GPU wants a texture for both in each frame, also where nothing is on them. */
+    for (int i = 0; i < 2; i++) if (!kw_new_sheet(i, 1)) { fprintf(stderr, "error: the window has no memory for its letters\n"); exit(2); }
     kw_glyph_room = 4096;
     kw_glyphs = calloc(kw_glyph_room, sizeof *kw_glyphs);
     kw_picture_room = 64;
@@ -1748,11 +1766,11 @@ static void kw_wait_for_change(void) {
     if (at < INFINITY) kw_again_at(kw_on, at);
 }
 
-/* Shows the frame. Returns false when it has to be drawn again, since the letters did not fit
-   on their sheets any more. `background` is behind everything. */
-bool kw_end(int64_t background) {
+/* Allow one retry with empty, possibly larger sheets. If the visible frame alone exceeds their capacity,
+   present its other shapes and the glyphs that fit, as kw_draw_into does for an offscreen target. */
+bool kw_end(int64_t background, bool last_attempt) {
     if (!kw_on->shot) sys_over();
-    if (kw_is_full) return false;
+    if (kw_is_full && !last_attempt) return false;
     kw_time_part(PART_PAINT);
     pthread_mutex_lock(&kw_lock);
     kw_on->frames_drawn++;

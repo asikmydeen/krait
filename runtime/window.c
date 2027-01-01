@@ -1,7 +1,7 @@
 /* What a program calls of `window.m`, which is compiled apart from it. */
 extern int kw_main(int (*run)(void), size_t stack);
 extern void kw_open(const char* title, int64_t n, int64_t w, int64_t h), kw_show(void), kw_begin(void);
-extern bool kw_end(int64_t background), kw_dark(void), kw_calm(void);
+extern bool kw_end(int64_t background, bool last_attempt), kw_dark(void), kw_calm(void);
 extern bool kw_await(void (*call)(void));
 extern void kw_call(void);
 extern void kw_window(int64_t number), kw_window_open(int64_t number, const char* title, int64_t n, int64_t w, int64_t h, bool can_resize, bool can_close), kw_window_close(int64_t number), kw_window_title(const char* title, int64_t n);
@@ -29,6 +29,8 @@ extern void kw_caret_is(int64_t x, int64_t y, int64_t w, int64_t h), kw_cursor(i
 extern bool kw_is_read(void), kw_leans(void);
 extern void kw_filter_by(int64_t kind, double amount, int64_t x, int64_t y, int64_t color), kw_matrix(int64_t i, double x), kw_blend_as(int64_t mode), kw_layer_begin(double opacity, double scale), kw_layer_end(void), kw_space(int64_t what), kw_glass(int64_t x, int64_t y, int64_t w, int64_t h, int64_t bend);
 extern int64_t kw_now_is(void);
+extern void kw_hit(int64_t visits);
+static void krait_win_hit(int64_t visits) { kw_hit(visits); }
 extern void kw_drag(void), kw_options(int64_t least_w, int64_t least_h, int64_t glass, bool has_bar), kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int64_t lengths[4]);
 extern void kw_tick(bool on), kw_stop_light(int64_t l, int64_t a, int64_t b), kw_gradient(int64_t how, int64_t x, int64_t y, int64_t wide, int64_t high);
 extern void kw_blink(bool on), kw_can(int64_t what);
@@ -54,6 +56,10 @@ static int64_t krait_win_measures(krait_str t, int64_t size, int64_t weight, int
     return lines;
 }
 static void krait_win_open(krait_str title, int64_t w, int64_t h) {
+#ifdef KRAIT_UI_ALLOCATIONS
+    extern void kw_count_allocations(void (*read_counts)(uint64_t*, uint64_t*));
+    kw_count_allocations(krait_ui_counted);
+#endif
     kw_open(title.ptr, title.len, w, h);
     krait_ui_measures = krait_win_measures;
 }
@@ -91,7 +97,7 @@ static krait_string krait_win_event_text(void) { return krait_win_text_of(kw_eve
 static krait_string krait_win_paste(void) { return krait_win_text_of(kw_paste()); }
 static void krait_win_show(void) { kw_show(); }
 static void krait_win_begin(void) { kw_begin(); }
-static bool krait_win_end(int64_t background) { return kw_end(background); }
+static bool krait_win_end(int64_t background, bool last_attempt) { return kw_end(background, last_attempt); }
 static bool krait_win_dark(void) { return kw_dark(); }
 static bool krait_win_calm(void) { return kw_calm(); }
 extern bool kw_was_hidden(void);

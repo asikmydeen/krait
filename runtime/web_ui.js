@@ -186,7 +186,10 @@ export function page(tables) {
       return [el, id]
     }
     function over(t) { overIs = moved(OVER, OF_HOVER, overIs, t) }
-    function focused(t) { focusIs = moved(FOCUS, OF_FOCUS, focusIs, t) }
+    function focused(t) {
+      if (isTyped(t)) t.$wasFocused = true
+      focusIs = moved(FOCUS, OF_FOCUS, focusIs, t)
+    }
 
     function scrolled(el) {
       const top = el.scrollTop + (el.$shift || 0), left = el.scrollLeft
@@ -291,10 +294,12 @@ export function page(tables) {
       const control = !isAlt && e.ctrlKey, command = isMac ? e.metaKey : control, other = isMac ? control : e.metaKey
       const mods = (e.shiftKey ? 1 : 0) + (other ? 2 : 0) + (!isAlt && e.altKey ? 4 : 0) + (command ? 8 : 0)
       if (code == 3 && mods < 2) return
-      if (isTyped(el) && code == 1 && (kind == INPUT || command)) return send(SUBMIT, el)
+      if (isTyped(el) && code == 1 && (kind == INPUT || command)) return send(SUBMIT, el, [], "", e)
       if (mods < 2 && ((kind == BUTTON || kind == SELECT) && (code == 1 || e.key == " ") || kind == CHECKBOX && e.key == " " || kind == SELECT && (code == 6 || code == 7 || isSign))) return
       if (el && isControl(kind) && more.key(e, el, code, mods)) return
-      const own = isTyped(el) && isForText(code, mods, e.key.toLowerCase(), kind == AREA)
+      // In a single-line search field, a key handler can choose the row above or below.
+      const vertical = kind == INPUT && !mods && (code == 6 || code == 7)
+      const own = isTyped(el) && !vertical && isForText(code, mods, e.key.toLowerCase(), kind == AREA)
       if (own && mods < 2 || !tables.keys && !(code == 2 && dialogs.length)) return
       send(KEY, el, [code, mods, own ? 1 : 0], code ? "" : e.key, e)
     }
@@ -440,7 +445,7 @@ export function page(tables) {
           // Of each row its number, where it begins, how high it is, and where the part of a header ends.
           el.$all = large(i)
           el.$each = []
-          for (let count = words[i + 2], k = (i += 3); count--; k = i += 7) el.$each.push([large(k), large(k + 2), words[k + 4], large(k + 5)])
+          for (let count = words[i + 2], k = (i += 3); count--; k = i += 8) el.$each.push([large(k), large(k + 2), large(k + 4), large(k + 6)])
         }
         size(el)
       }
@@ -523,7 +528,8 @@ export function page(tables) {
 
     // The caret stays before what was behind it, or else where it was.
     function write(el) {
-      if (doc.activeElement != el) { el.value = el.$v; return }
+      // Until the first focus the field keeps the browser's initial caret.
+      if (!el.$wasFocused && doc.activeElement != el) { el.value = el.$v; return }
       const old = el.value, now = el.$v, from = el.selectionStart, to = el.selectionEnd, way = el.selectionDirection
       const place = i => now.startsWith(old.slice(0, i)) ? i : now.endsWith(old.slice(i)) ? now.length - (old.length - i) : Math.min(i, now.length)
       const a = place(from), b = place(to)

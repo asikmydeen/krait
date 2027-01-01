@@ -1,0 +1,132 @@
+mod std;
+mod fuzzy;
+mod terminal;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+use terminal::{Event, Screen};
+
+const USAGE: str = "picker [-f QUERY | -q QUERY] [--exact] [--no-sort] [--file PATH]";
+struct Options { query: String, file: String, filter: bool, exact: bool, sorted: bool, help: bool }
+
+fn options() -> Result<Options, String> {
+    let mut o = Options { query: str_from(""), file: str_from(""), filter: false, exact: false, sorted: true, help: false };
+    let mut i = 1;
+    while i < arg_count() {
+        let a = arg(i);
+        i += 1;
+        match a {
+            "-h" | "--help" => { o.help = true; },
+            "--exact" => { o.exact = true; },
+            "--no-sort" => { o.sorted = false; },
+            "-f" | "--filter" | "-q" | "--query" | "--file" => {
+                if i == arg_count() { return Result::Err(format("missing argument for {}", [str_from(a)])); }
+                if a == "--file" { o.file = str_from(arg(i)); }
+                else { o.query = str_from(arg(i)); o.filter = a == "-f" || a == "--filter"; }
+                i += 1;
+            },
+            _ => { return Result::Err(format("unknown argument {}", [str_from(a)])); },
+        }
+    }
+    Result::Ok(o)
+}
+
+struct Picker { query: String, hits: Vec<i64>, selected: i64, top: i64 }
+
+fn backspace(s: str) -> String {
+    if s.len() == 0 { return str_from(""); }
+    let mut from = s.len() - 1;
+    while from > 0 && (s.byte(from) & 192) == 128 { from -= 1; }
+    str_raw_slice(s, 0, from)
+}
+
+fn paste(text: str) -> String {
+    let mut clean = str_from("");
+    let mut from = 0;
+    for i in 0..text.len() {
+        let c = text.byte(i);
+        if c < 32 || c == 127 {
+            str_push(&mut clean, str_raw_slice(text, from, i));
+            if c == 9 || c == 10 || c == 13 { str_push(&mut clean, " "); }
+            from = i + 1;
+        }
+    }
+    str_push(&mut clean, str_raw_slice(text, from, text.len()));
+    clean
+}
+
+fn refresh(p: &mut Picker, lines: &Vec<String>, o: &Options) {
+    p.hits = fuzzy::filter(p.query, lines, o.exact, o.sorted);
+    p.top = 0;
+    p.selected = 0;
+}
+
+fn show(p: &mut Picker, lines: &Vec<String>, screen: &mut Screen) -> bool {
+    let height = screen.height();
+    let visible = max(0, height - 2);
+    p.selected = max(0, min(p.selected, p.hits.len() - 1));
+    p.top = min(p.top, p.selected);
+    p.top = max(p.top, p.selected - max(1, visible) + 1);
+    p.top = min(p.top, max(0, p.hits.len() - visible));
+    screen.line(0, f"> {p.query}", false);
+    screen.line(1, f"{p.hits.len()} / {lines.len()}", false);
+    for row in 0..visible {
+        let index = p.top + row;
+        if index < p.hits.len() { screen.line(2 + row, lines[p.hits[index]], index == p.selected); }
+        else { screen.line(2 + row, "", false); }
+    }
+    screen.present()
+}
+
+fn pick(lines: &Vec<String>, o: &Options) -> Result<i64, String> {
+    let mut screen = Screen::open()?;
+    let mut p = Picker { query: str_from(o.query), hits: Vec::new(), selected: 0, top: 0 };
+    refresh(&mut p, lines, o);
+    loop {
+        if !show(&mut p, lines, &mut screen) { return Result::Err(str_from("cannot update the terminal")); }
+        let page = max(1, screen.height() - 2);
+        match screen.read() {
+            Event::Text(s) => { str_push(&mut p.query, s); refresh(&mut p, lines, o); },
+            Event::Paste(s) => { str_push(&mut p.query, paste(s)); refresh(&mut p, lines, o); },
+            Event::Backspace => { p.query = backspace(p.query); refresh(&mut p, lines, o); },
+            Event::Clear => { p.query = str_from(""); refresh(&mut p, lines, o); },
+            Event::Up => { p.selected -= 1; }, Event::Down => { p.selected += 1; },
+            Event::PageUp => { p.selected -= page; }, Event::PageDown => { p.selected += page; },
+            Event::Home => { p.selected = 0; }, Event::End => { p.selected = p.hits.len() - 1; },
+            Event::Wheel(d) => { p.selected += d; },
+            Event::Click(_, y) => { if y >= 2 && y < page + 2 && p.top + y - 2 < p.hits.len() { p.selected = p.top + y - 2; } },
+            Event::Accept => { return Result::Ok(if p.hits.len() > 0 { p.hits[p.selected] } else { -1 }); },
+            Event::Cancel => { return Result::Ok(-2); },
+            _ => {},
+        }
+    }
+}
+
+fn run() -> Result<i64, String> {
+    let o = options()?;
+    if o.help {
+        println(USAGE);
+        println("Read one candidate per line from stdin or a file. -f prints matches, -q opens a picker.");
+        return Result::Ok(0);
+    }
+    if o.file == "" && !o.filter && terminal::stdin_is_terminal() { return Result::Err(str_from("pipe candidate lines to picker or pass --file PATH")); }
+    let reader = if o.file == "" { Reader::stdin() } else { Reader::open(o.file)? };
+    let mut lines: Vec<String> = Vec::new();
+    while let Maybe::Yes(line) = reader.line()? { lines.push(line); }
+    if o.filter {
+        let hits = fuzzy::filter(o.query, &lines, o.exact, o.sorted);
+        for i in 0..hits.len() { println(lines[hits[i]]); }
+        return Result::Ok(if hits.len() > 0 { 0 } else { 1 });
+    }
+    let index = pick(&lines, &o)?;
+    if index < 0 { return Result::Ok(if index == -2 { 130 } else { 1 }); }
+    println(lines[index]);
+    Result::Ok(0)
+}
+
+fn main() -> i64 {
+    match run() {
+        Result::Ok(code) => code,
+        Result::Err(why) => { terminal::diagnostic(why); 2 },
+    }
+}

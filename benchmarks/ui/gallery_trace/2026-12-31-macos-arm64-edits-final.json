@@ -1,0 +1,78 @@
+{
+  "platform": "macOS-27.3-arm64-arm-64bit",
+  "cpu": "Apple M5 Pro",
+  "compiler": "krait 0.5.1",
+  "rounds": 6,
+  "load_before": [
+    160.923828125,
+    119.50048828125,
+    108.40966796875
+  ],
+  "load_after": [
+    72.89990234375,
+    107.87158203125,
+    107.14306640625
+  ],
+  "samples": {
+    "off": [
+      {
+        "ms": 55704.592167,
+        "new_objects": 1
+      },
+      {
+        "ms": 30419.160625,
+        "new_objects": 0
+      },
+      {
+        "ms": 22152.609416,
+        "new_objects": 0
+      },
+      {
+        "ms": 15099.129417,
+        "new_objects": 0
+      },
+      {
+        "ms": 12379.395291,
+        "new_objects": 0
+      },
+      {
+        "ms": 15843.808583,
+        "new_objects": 0
+      },
+      {
+        "ms": 10629.840083,
+        "new_objects": 0
+      }
+    ],
+    "all": [
+      {
+        "ms": 13493.670541,
+        "new_objects": 18
+      },
+      {
+        "ms": 4425.983292,
+        "new_objects": 1
+      },
+      {
+        "ms": 4418.999459,
+        "new_objects": 1
+      },
+      {
+        "ms": 4090.496667,
+        "new_objects": 1
+      },
+      {
+        "ms": 4556.091125,
+        "new_objects": 1
+      },
+      {
+        "ms": 3217.1965,
+        "new_objects": 1
+      },
+      {
+        "ms": 2374.073125,
+        "new_objects": 1
+      }
+    ]
+  }
+}

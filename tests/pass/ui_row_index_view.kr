@@ -1,0 +1,85 @@
+// The incremental list and the callback list receive the same structural edits at the same scroll offset.
+mod std;
+use std::ui::rows::Index;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Item { id: i64, height: i64, header: bool }
+struct Model { items: Vec<Item>, rows: Index, indexed: bool, picked: i64 }
+
+fn item(x: &Item) -> Ui<i64> {
+    ui { button(on_click = x.id) { text(int_to_str(x.id)) } }
+}
+
+fn view(m: &Model) -> Ui<i64> {
+    ui {
+        if m.indexed {
+            list(label = "Rows", height = 100, row_index = m.rows) {
+                text("Name", height = 12)
+                for x in &m.items key x.id { item(&x) }
+            }
+        } else {
+            list(label = "Rows", height = 100, row_height = |i: i64| -> i64 { m.items[i].height }, header = |i: i64| -> bool { m.items[i].header }) {
+                text("Name", height = 12)
+                for x in &m.items key x.id { item(&x) }
+            }
+        }
+    }
+}
+
+fn start(indexed: bool) -> Model {
+    let mut m = Model { items: Vec::new(), rows: Index::new(0, 1), indexed: indexed, picked: -1 };
+    for i in 0..63 {
+        let h = 16 + i * 7 % 13;
+        m.items.push(Item { id: i, height: h, header: i % 6 == 0 });
+        if indexed { m.rows.push(h, i % 6 == 0); }
+    }
+    m
+}
+
+fn edit(m: &mut Model, step: i64) {
+    match step {
+        0 => { m.items.insert(0, Item { id: 90, height: 44, header: true }); if m.indexed { m.rows.insert(0, 44, true); } }
+        1 => { m.items[6].height = 75; if m.indexed { m.rows.set(6, 75, m.items[6].header); } }
+        2 => { m.items[7].header = false; if m.indexed { m.rows.set(7, m.items[7].height, false); } }
+        3 => { let row = m.items.remove(19); m.items.insert(6, row); if m.indexed { m.rows.move_row(19, 6); } }
+        4 => { m.items.remove(0); if m.indexed { m.rows.remove(0); } }
+        _ => {
+            // A different index of the same length with different row positions and headers.
+            let mut heights: Vec<i64> = Vec::new();
+            let mut heads: Vec<bool> = Vec::new();
+            for i in 0..m.items.len() {
+                let h = 14 + i * 17 % 29;
+                m.items[i].height = h;
+                m.items[i].header = i % 9 == 0;
+                heights.push(h);
+                heads.push(i % 9 == 0);
+            }
+            if m.indexed { m.rows = Index::from_rows(&heights, &heads); }
+        }
+    }
+}
+
+fn update(m: &mut Model, id: i64) { m.picked = id; }
+
+fn main() {
+    let mut a = std::ui::test::open(start(true), update, view);
+    let mut b = std::ui::test::open(start(false), update, view);
+    a.scroll("Rows", 190);
+    b.scroll("Rows", 190);
+    for step in 0..6 {
+        edit(&mut a.model, step);
+        edit(&mut b.model, step);
+        a.refresh();
+        b.refresh();
+        assert(a.places() == b.places(), "edited rows and sticky headers must have the same boxes");
+        let at = a.frame.top[a.scroller("Rows")];
+        assert(at == b.frame.top[b.scroller("Rows")], "scroll offset after an edit");
+        let row = a.model.rows.row_at(at / 64);
+        let label = int_to_str(a.model.items[row].id);
+        a.click(label);
+        b.click(label);
+        assert(a.model.picked == b.model.picked && a.model.picked == a.model.items[row].id, "visible row action");
+    }
+    println("indexed and callback views agree");
+}

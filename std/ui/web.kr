@@ -232,7 +232,7 @@ impl<S, M> App<S, M> {
         match kind {
             1 => { if !self.frame.is_disabled[n] { self.happens(n, std::ui::CLICK); } }
             2 => { self.send(n, std::ui::INPUT_TEXT, krait_page_text(), false); }
-            3 => { self.happens(n, std::ui::SUBMIT); }
+            3 => { if self.happens(n, std::ui::SUBMIT) { krait_page_taken(); } }
             4 => { self.send(n, std::ui::CHANGE, str_from(""), x == 1); }
             6 => { self.happens(n, std::ui::CLOSE); }
             7 => {
@@ -345,8 +345,10 @@ impl<S, M> App<S, M> {
         self.frame.key_path.clear();
         if focused < 0 { for n in self.frame.roots() { if !self.frame.is_hidden[n] { self.frame.key_path.push(n); } } }
         let mut n = focused;
+        let field_only = n >= 0 && self.frame.kind[n] == std::ui::INPUT && mods == 0 && (code == 6 || code == 7);
         while n >= 0 {
             self.frame.key_path.push(n);
+            if field_only { break; }
             n = self.frame.around(n);
         }
         self.frame.key = key;
@@ -463,7 +465,7 @@ impl<S, M> App<S, M> {
                     let row = std::ui::rows::number(&self.frame, n, i);
                     put_large(row);
                     put_large(std::ui::rows::top(&self.frame, n, row));
-                    krait_page_put(std::ui::rows::high(&self.frame, n, row));
+                    put_large(std::ui::rows::high(&self.frame, n, row));
                     put_large(if std::ui::rows::is_head(&self.frame, n, row) { std::ui::rows::top(&self.frame, n, std::ui::rows::end_of(&self.frame, n, row)) } else { 0 });
                 }
             }

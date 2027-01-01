@@ -310,6 +310,10 @@ impl<S, M> Window<S, M> {
         if item >= 0 { self.frame.key_path.clear(); self.send(item, std::ui::CLICK, "", false); return; }
         if focused >= 0 && !key.control && !key.alt && !key.command {
             let code = std::ui::menu::number_of(&key) / 16;
+            if !key.shift && self.frame.kind[focused] == std::ui::INPUT && (code == 6 || code == 7) {
+                self.frame.key_path.clear();
+                self.frame.key_path.push(focused);
+            }
             if std::ui::gauge::is_used() && self.frame.kind[focused] == std::ui::SLIDER {
                 if let Maybe::Yes(to) = self.frame.gauges[self.frame.total[focused]].by_key(code) {
                     self.frame.key_path.clear();

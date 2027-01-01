@@ -18,6 +18,18 @@ your own.
 
 [`audio`](audio/0.1.4/README.md) brings C and Objective-C that is compiled into the program, and is an example of `[link]` for each system.
 
+## UI packages
+
+| Package | Use |
+|---|---|
+| [editor](editor/0.1.0) | Share a document and undo history between editing sessions with separate selections. |
+| [highlight](highlight/0.1.0) | Compute byte ranges to colour Krait source in a pane. |
+| [git](git/0.1.0) | Inspect a working tree and produce unified text patches through libgit2. |
+| [fuzzy](fuzzy/0.1.0) | Rank text candidates and return their original indices. The terminal picker and Fieldnotes share this matcher. |
+| [pty](pty/0.1.0) and [vt](vt/0.1.0) | Start a child on a pseudoterminal, resize it, and project its output into a graphical window. |
+| [terminal](terminal/0.1.0) | Read terminal events, draw cells and restore terminal modes after a session. |
+| [ui_kit](ui_kit/0.1.0) | Compose a navigation shell, virtualized data table and searchable command palette with desktop and browser styling. |
+
 ## How fast they are
 
 Each row is one task: a program with the package, and the same one with a library of each other

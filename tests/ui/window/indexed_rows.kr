@@ -1,0 +1,4 @@
+mod std;
+mod rows;
+
+fn main() { rows::run(true); }
