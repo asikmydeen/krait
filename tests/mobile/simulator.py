@@ -68,6 +68,10 @@ def phone():
         raise RuntimeError("install an iOS simulator runtime in Xcode")
     runtime, device = max(pairs, key=lambda p: (tuple(map(int, p[0]["version"].split("."))), int(p[1]["name"][7:])))
     udid = sim("create", f"Saanru test {os.getpid()}", device["identifier"], runtime["identifier"])
+    # With a keyboard for words that are put together. Only a phone that is turned on for the first time reads this.
+    settings = Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data/Library/Preferences/.GlobalPreferences.plist"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_bytes(plistlib.dumps({"AppleKeyboards": ["en_US@sw=QWERTY;hw=Automatic", "ja_JP-Romaji@sw=QWERTY-Japanese;hw=Automatic"], "AppleKeyboardsExpanded": 1}))
     try:
         sim("boot", udid)
         sim("bootstatus", udid, "-b", timeout=300)
@@ -105,35 +109,92 @@ def xcuitest(udid, tmp, name):
         "-parallel-testing-enabled", "NO", f"-only-testing:BundleUI/BundleUI/{name}", "test", timeout=480)
 
 
+OPENS = """mod std;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Model { said: String }
+enum Msg { Open(Vec<String>) }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) { match msg { Msg::Open(all) => { for p in all { m.said = file_read(p); print(m.said); } } } }
+
+fn view(m: &Model) -> Ui<Msg> { ui { text(m.said) } }
+
+fn main() {
+    let inbox = Inbox::new<Msg>();
+    std::ui::app::on_open(&inbox, |all: Vec<String>| -> Msg { Msg::Open(all) });
+    std::ui::run_as(std::ui::options("Opens"), Model { said: str_new() }, inbox, update, view);
+}
+"""
+
+
 def bundle(tmp, saanru):
     project = tmp / "notebook"
     run(saanru, "new", "--ui", project)
     app, = json.loads(run(saanru, "bundle", project, "--target", "ios-simulator", "-o", tmp / "dist", "--json"))["made"]
     run("codesign", "--verify", "--strict", app)
+    # One without a window runs as in a terminal, also if it has the library of the system for views.
+    plain = tmp / "plain"
+    plain.mkdir()
+    (plain / "saanru.toml").write_text('[package]\nname = "plain"\nentry = "main.snru"\n\n[link.ios]\nframeworks = ["UIKit"]\n')
+    (plain / "main.snru").write_text('fn main() -> i64 { println(arg(1)); 3 }\n')
+    opens = tmp / "opens"
+    opens.mkdir()
+    (opens / "saanru.toml").write_text('[package]\nname = "opens"\nentry = "main.snru"\n\n[app]\nid = "org.saanrulang.tests.touch"\nopens = ["krt"]\n')
+    (opens / "main.snru").write_text(OPENS)
+    (opens / "a.krt").write_text("what is in it\n")
     with phone() as (udid, what):
+        r = subprocess.run([saanru, "run", plain, "--target", "ios-simulator", "--device", udid, "--", "two words"], capture_output=True, text=True, timeout=180)
+        assert (r.returncode, r.stdout) == (3, "two words\n"), r
+        # A kind of files that the system does not know is opened with the program that says so.
+        said = tmp / "said.txt"
+        with started(saanru, udid, opens, said):
+            time.sleep(2)
+            sim("openurl", udid, (opens / "a.krt").as_uri())
+            for _ in range(50):
+                if said.read_text():
+                    break
+                time.sleep(0.2)
+        assert said.read_text() == "what is in it\n", said.read_text()
         sim("install", udid, app)
         xcuitest(udid, tmp, "testNotebook")
         print(f"{what}: installed notebook accepted input, added a note, resumed and passed the accessibility audit")
 
 
-def touch(tmp, saanru):
-    said = tmp / "said.txt"
-    with phone() as (udid, what), said.open("w") as out:
-        program = subprocess.Popen([saanru, "run", repo / "tests/mobile/touch", "--target", "ios-simulator", "--device", udid], stdout=out, stderr=subprocess.DEVNULL)
+@contextlib.contextmanager
+def started(saanru, udid, name, said):
+    """A program of `touch` or with its `id`, as long as it runs: its number. What it prints goes to `said`."""
+    with said.open("w") as out:
+        program = subprocess.Popen([saanru, "run", repo / "tests/mobile/touch" / name, "--target", "ios-simulator", "--device", udid], stdout=out, stderr=subprocess.DEVNULL)
         try:
             # Otherwise XCUITest would start it by itself, and nobody would see what it prints.
             for _ in range(600):
-                if "UIKitApplication:org.saanrulang.tests.touch" in sim("spawn", udid, "launchctl", "list"):
+                found = [l.split()[0] for l in sim("spawn", udid, "launchctl", "list").splitlines() if "UIKitApplication:org.saanrulang.tests.touch" in l]
+                if found:
                     break
-                assert program.poll() is None, "it does not start"
+                assert program.poll() is None, f"{name} does not start"
                 time.sleep(0.2)
-            xcuitest(udid, tmp, "testTouch")
+            yield found[0]
         finally:
             subprocess.run(["xcrun", "simctl", "terminate", udid, "org.saanrulang.tests.touch"], capture_output=True)
             program.wait(30)
-        want = (repo / "tests/mobile/touch/expected.txt").read_text()
-        assert said.read_text() == want, f"the program heard\n{said.read_text()}"
-        print(f"{what}: fingers, the keyboard, menus, questions, a sheet, rotation and the accessibility audit passed")
+
+
+def touch(tmp, saanru):
+    said = tmp / "said.txt"
+    with phone() as (udid, what):
+        for name, test, want in (("main.snru", "testTouch", "expected.txt"), ("hard.snru", "testHard", "hard.txt")):
+            with started(saanru, udid, name, said):
+                xcuitest(udid, tmp, test)
+            want = (repo / "tests/mobile/touch" / want).read_text()
+            assert said.read_text() == want, f"{name} heard\n{said.read_text()}"
+        # Nothing is left of windows that are closed. The last one may still be on its way.
+        with started(saanru, udid, "windows.snru", said) as number:
+            while said.read_text().count("\n") < 16:
+                time.sleep(0.2)
+            left = [l.split() for l in run("heap", number, stderr=subprocess.DEVNULL).splitlines() if " KWView " in l]
+            assert len(left) == 1 and int(left[0][0]) <= 2, f"after eight windows there are {left}"
+        print(f"{what}: fingers, the keyboard, menus, questions, sheets, rotation and the accessibility audit passed")
 
 
 def plays(tmp, saanru, names):

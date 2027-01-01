@@ -20,6 +20,8 @@ pub struct App {
     pub name: Option<String>,
     pub icon: Option<String>,
     pub category: Option<&'static Category>,
+    /// Which of the builds of a version it is. Who hands out programs takes each only once.
+    pub build: Option<String>,
     /// Endings of the files it opens, without the dot, and what comes before `:` in links.
     pub opens: Vec<String>,
     pub schemes: Vec<String>,
@@ -77,14 +79,18 @@ const CATEGORIES: [Category; 19] = [
     category("video", "video", "AudioVideo;Video;"),
 ];
 
-/// Kinds of files that both systems know. Others get a kind of their own on Linux.
-const KINDS: [(&str, &str); 32] = [
-    ("aac", "audio/aac"), ("aiff", "audio/x-aiff"), ("csv", "text/csv"), ("epub", "application/epub+zip"), ("flac", "audio/flac"), ("gif", "image/gif"),
-    ("html", "text/html"), ("jpeg", "image/jpeg"), ("jpg", "image/jpeg"), ("json", "application/json"), ("m3u", "audio/x-mpegurl"), ("m4a", "audio/mp4"),
-    ("md", "text/markdown"), ("mkv", "video/x-matroska"), ("mov", "video/quicktime"), ("mp3", "audio/mpeg"), ("mp4", "video/mp4"), ("ogg", "audio/ogg"),
-    ("opus", "audio/ogg"), ("pdf", "application/pdf"), ("png", "image/png"), ("sql", "application/sql"), ("svg", "image/svg+xml"), ("tiff", "image/tiff"),
-    ("toml", "application/toml"), ("txt", "text/plain"), ("wav", "audio/x-wav"), ("webm", "video/webm"), ("webp", "image/webp"), ("xml", "application/xml"),
-    ("yaml", "application/yaml"), ("zip", "application/zip"),
+/// Kinds of files that the systems know, as Linux and as Apple call them. Others get a kind of their own.
+const KINDS: [(&str, &str, &str); 32] = [
+    ("aac", "audio/aac", "public.aac-audio"), ("aiff", "audio/x-aiff", "public.aiff-audio"), ("csv", "text/csv", "public.comma-separated-values-text"),
+    ("epub", "application/epub+zip", "org.idpf.epub-container"), ("flac", "audio/flac", "org.xiph.flac"), ("gif", "image/gif", "com.compuserve.gif"),
+    ("html", "text/html", "public.html"), ("jpeg", "image/jpeg", "public.jpeg"), ("jpg", "image/jpeg", "public.jpeg"), ("json", "application/json", "public.json"),
+    ("m3u", "audio/x-mpegurl", "public.m3u-playlist"), ("m4a", "audio/mp4", "com.apple.m4a-audio"), ("md", "text/markdown", "net.daringfireball.markdown"),
+    ("mkv", "video/x-matroska", "org.matroska.mkv"), ("mov", "video/quicktime", "com.apple.quicktime-movie"), ("mp3", "audio/mpeg", "public.mp3"),
+    ("mp4", "video/mp4", "public.mpeg-4"), ("ogg", "audio/ogg", "org.xiph.ogg-audio"), ("opus", "audio/ogg", "org.xiph.ogg-audio"), ("pdf", "application/pdf", "com.adobe.pdf"),
+    ("png", "image/png", "public.png"), ("sql", "application/sql", "org.iso.sql"), ("svg", "image/svg+xml", "public.svg-image"), ("tiff", "image/tiff", "public.tiff"),
+    ("toml", "application/toml", "public.toml"), ("txt", "text/plain", "public.plain-text"), ("wav", "audio/x-wav", "com.microsoft.waveform-audio"),
+    ("webm", "video/webm", "org.webmproject.webm"), ("webp", "image/webp", "org.webmproject.webp"), ("xml", "application/xml", "public.xml"),
+    ("yaml", "application/yaml", "public.yaml"), ("zip", "application/zip", "public.zip-archive"),
 ];
 
 /// The first system whose windows can draw in step with the screen, see `runtime/window.m`.
@@ -96,7 +102,7 @@ const BUNDLING: &str = "SAANRU_BUNDLING";
 /// Reads `[app]`. A key that is not known is an error: a typing mistake would only show on the
 /// machine of a user.
 pub fn app(table: &Table, line: usize) -> Result<App, Error> {
-    let known = ["id", "name", "icon", "category", "opens", "schemes", "resources", "macos", "ios"];
+    let known = ["id", "name", "icon", "category", "build", "opens", "schemes", "resources", "macos", "ios"];
     only(table, &known, "app")?;
     let at = |key: &str| table.get(key).map_or(line, |e| e.line);
     let wrong = |key: &str, msg: String| Error { line: at(key), msg };
@@ -125,6 +131,11 @@ pub fn app(table: &Table, line: usize) -> Result<App, Error> {
     if icon.as_deref().is_some_and(|i| !inside(i)) {
         return Err(wrong("icon", "`icon` takes a file in this folder, as in `icon = \"assets/icon.png\"`".into()));
     }
+    let build = string(table, "build")?;
+    // The most that Google takes.
+    if build.as_deref().is_some_and(|b| version(b).is_none_or(|v| v[0] == 0 || v[0] > 2_100_000_000) || b.contains('.') || b.starts_with('0')) {
+        return Err(wrong("build", "`build` takes a whole number that grows with each build that you hand out, as in `build = 7`".into()));
+    }
     let resources = words("resources", "[\"assets/covers\"]", &inside)?;
     for (i, r) in resources.iter().enumerate() {
         if let Some(other) = resources[..i].iter().find(|o| last(o) == last(r)) {
@@ -138,6 +149,7 @@ pub fn app(table: &Table, line: usize) -> Result<App, Error> {
         name,
         icon,
         category,
+        build,
         opens: words("opens", "[\"mp3\", \"flac\"]", &ending)?,
         schemes: words("schemes", "[\"player\"]", &scheme)?,
         resources,
@@ -167,7 +179,7 @@ pub fn app(table: &Table, line: usize) -> Result<App, Error> {
             return Err(wrong("icon", "`icon` takes a file in this folder, as in `icon = \"assets/phone.png\"`".into()));
         }
         to.team = string(own, "team")?;
-        if to.team.as_deref().is_some_and(|t| t.len() != 10 || !t.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())) {
+        if to.team.as_deref().is_some_and(|t| !ios::is_team(t)) {
             return Err(wrong("team", "`team` takes the ten letters and numbers that Apple has for who signs the program, as in `team = \"A1B2C3D4E5\"`; they are at developer.apple.com under Membership".into()));
         }
     }
@@ -250,31 +262,41 @@ struct Wish<'a> {
     sign: Option<&'a str>,
     notarize: Option<&'a str>,
     is_universal: bool,
-    is_json: bool,
+    /// For the compiler, as they were given here.
+    flags: Vec<&'a str>,
     cc_flags: Option<&'a str>,
 }
 
 impl<'a> Wish<'a> {
     fn new(line: &'a crate::flags::Line, manifest: &'a Manifest, app: &'a App, entry: &Path) -> Result<Wish<'a>, String> {
-        let stem = || entry.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let program = manifest.name.clone().unwrap_or_else(stem);
+        let program = program(manifest, entry);
+        // On a phone nobody sees this name, and Xcode takes `$(HOME)` in it for a variable.
+        let is_phone = line.value("--target").is_some_and(|t| t.starts_with("ios"));
         let wish = Wish {
             name: app.name.clone().unwrap_or_else(|| program.clone()),
-            program,
+            program: if is_phone { program.replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "-").trim_matches('-').to_string() } else { program },
             version: manifest.version.clone().unwrap_or_else(|| "0.1.0".into()),
             sign: line.value("--sign"),
             notarize: line.value("--notarize"),
             is_universal: line.has("--universal"),
-            is_json: line.has("--json"),
+            flags: ["--json", "--no-check"].into_iter().filter(|f| line.has(f)).chain(line.values("--link").flat_map(|l| ["--link", l])).collect(),
             cc_flags: line.value("--cc-flags"),
             app,
             manifest,
         };
-        if !can_be_a_file(&wish.name) || !can_be_a_file(&wish.program) {
-            return Err(format!("`{}` cannot be the name of a file; give the program another one with `name` in `[app]`", wish.name));
+        if let Some(wrong) = [&wish.name, &wish.program].into_iter().find(|n| !can_be_a_file(n)) {
+            return Err(format!("`{wrong}` cannot be the name of a file; give the program another one with `name` in `[app]`"));
         }
         Ok(wish)
     }
+
+    /// The version as Apple takes it, in up to three numbers: `1.2.0-beta` is 1.2.0.
+    fn numbers(&self) -> &str { self.version.split(['-', '+']).next().unwrap_or_default() }
+}
+
+/// What the program is called: as its package, or else as its file.
+fn program(manifest: &Manifest, entry: &Path) -> String {
+    manifest.name.clone().unwrap_or_else(|| entry.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
 fn entry(line: &crate::flags::Line, manifest: &Manifest) -> PathBuf {
@@ -284,8 +306,8 @@ fn entry(line: &crate::flags::Line, manifest: &Manifest) -> PathBuf {
 /// An app for a phone that `saanru run` starts: its folder, the program in there, and its identifier.
 pub struct ToRun { pub app: PathBuf, pub program: PathBuf, pub id: String }
 
-/// Makes one, which stays in the cache, for the simulator or for the phone with this identifier. Nobody has to have written `[app]` for that.
-pub fn to_run(line: &crate::flags::Line, phone: Option<&str>) -> Result<ToRun, String> {
+/// Makes one in `work`, for the simulator or for the phone with this identifier. Nobody has to have written `[app]` for that.
+pub fn to_run(line: &crate::flags::Line, phone: Option<&str>, work: &Path) -> Result<ToRun, String> {
     let from = line.files.first().map_or(Path::new("."), Path::new);
     let manifest = match crate::manifest::find(from) {
         Some(path) => crate::manifest::load_own(&path).map_err(|e| e.to_string())?,
@@ -293,18 +315,15 @@ pub fn to_run(line: &crate::flags::Line, phone: Option<&str>) -> Result<ToRun, S
         None => crate::manifest::parse("", &from.with_file_name(crate::manifest::MANIFEST_FILE)).map_err(|e| e.to_string())?,
     };
     let entry = entry(line, &manifest);
-    let plain: String = entry.file_stem().unwrap_or_default().to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let app = manifest.app.clone().unwrap_or_else(|| App { id: format!("org.saanrulang.run.{plain}"), ..App::default() });
-    let wish = Wish::new(line, &manifest, &app, &entry)?;
-    let root = crate::cache::root().ok_or("there is no place for a cache; SAANRU_CACHE sets one")?;
     let whole = entry.canonicalize().map_err(|e| format!("cannot read {}: {e}", entry.display()))?;
-    let to = root.join("apps").join(&crate::lock::sha256(whole.to_string_lossy().as_bytes())[..16]).join(if phone.is_none() { "simulator" } else { "device" });
-    let work = to.join(format!("work-{}", crate::cache::unique()));
-    crate::cache::private_dir(&work).map_err(|e| crate::cache::denied(&root, &e))?;
-    let made = phone.map_or_else(|| ios::simulator(&wish, &entry, &work, &to), |p| ios::device(&wish, &entry, &work, &to, p));
-    let _ = std::fs::remove_dir_all(&work);
-    let app_folder = made?.pop().ok_or("there is no app")?;
-    Ok(ToRun { program: app_folder.join(&wish.program), app: app_folder, id: app.id.clone() })
+    let app = manifest.app.clone().unwrap_or_else(|| {
+        // Each program has files of its own on a phone, and Apple gives an identifier to one team only. So two never have the same.
+        let (name, own) = (program(&manifest, &entry).replace(|c: char| !c.is_ascii_alphanumeric(), "-"), crate::lock::sha256(whole.to_string_lossy().as_bytes()));
+        App { id: format!("org.saanrulang.run.{name}-{}", &own[..8]), ..App::default() }
+    });
+    let wish = Wish::new(line, &manifest, &app, &entry)?;
+    let made = phone.map_or_else(|| ios::simulator(&wish, &entry, work, work), |p| ios::device(&wish, &entry, work, p))?;
+    Ok(ToRun { program: made.join(&wish.program), app: made, id: app.id.clone() })
 }
 
 /// Makes the bundle and gives its paths: the last one is what to hand out.
@@ -326,7 +345,7 @@ pub fn run(line: &crate::flags::Line) -> Result<Vec<PathBuf>, String> {
             "windows-x64" => windows::desktop(&wish, &entry, &work, to),
             "android" => android::apk(&wish, &entry, &work, to),
             "web" => page::make(&wish, &entry, &work, to),
-            "ios-simulator" => ios::simulator(&wish, &entry, &work, &to.join("ios-simulator")),
+            "ios-simulator" => ios::simulator(&wish, &entry, &work, &to.join("ios-simulator")).map(|made| vec![made]),
             "ios" => ios::store(&wish, &entry, &work, to),
             _ => Err(format!("unknown bundle target `{target}`; use `ios`, `ios-simulator`, `android`, `web`, `windows-x64` or omit `--target` for this desktop")),
         }
@@ -352,9 +371,7 @@ fn build(wish: &Wish, entry: &Path, to: &Path, target: Option<&str>, link: &str)
     if let Some(t) = target {
         saanru.args(["--target", t]);
     }
-    if wish.is_json {
-        saanru.arg("--json");
-    }
+    saanru.args(&wish.flags);
     let flags = [link, wish.cc_flags.unwrap_or("")].join(" ");
     if !flags.trim().is_empty() {
         saanru.args(["--cc-flags", flags.trim()]);
@@ -465,11 +482,9 @@ fn escaped(text: &str) -> String {
 fn string_of(text: &str) -> String { format!("<string>{}</string>", escaped(text)) }
 
 /// What Info.plist says: what both systems ask for, and `more`.
-fn info(wish: &Wish, more: Vec<(&str, String)>) -> String {
+fn info(wish: &Wish, is_phone: bool, more: Vec<(&str, String)>) -> String {
     let (app, string) = (wish.app, string_of);
     let list = |all: &[String]| format!("<array>{}</array>", all.iter().map(|t| string(t)).collect::<String>());
-    // Apple takes up to three numbers here; `1.2.0-beta` is 1.2.0.
-    let numbers = wish.version.split(['-', '+']).next().unwrap_or_default().to_string();
     let mut keys = vec![
         ("CFBundleDevelopmentRegion", string("en")),
         ("CFBundleDisplayName", string(&wish.name)),
@@ -478,17 +493,18 @@ fn info(wish: &Wish, more: Vec<(&str, String)>) -> String {
         ("CFBundleInfoDictionaryVersion", string("6.0")),
         ("CFBundleName", string(&wish.name)),
         ("CFBundlePackageType", string("APPL")),
-        ("CFBundleShortVersionString", string(&numbers)),
-        ("CFBundleVersion", string(&numbers)),
+        ("CFBundleShortVersionString", string(wish.numbers())),
+        ("CFBundleVersion", string(app.build.as_deref().unwrap_or(wish.numbers()))),
     ];
     keys.extend(more);
     if let Some(c) = app.category {
         keys.push(("LSApplicationCategoryType", string(&format!("public.app-category.{}", c.apple))));
     }
     if !app.opens.is_empty() {
+        let (key, all) = if is_phone { ("LSItemContentTypes", ios::kinds(wish)) } else { ("CFBundleTypeExtensions", app.opens.clone()) };
         let kind = format!(
-            "<array><dict><key>CFBundleTypeName</key>{}<key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key>{}</dict></array>",
-            string(&format!("File of {}", wish.name)), list(&app.opens)
+            "<array><dict><key>CFBundleTypeName</key>{}<key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>{key}</key>{}</dict></array>",
+            string(&format!("File of {}", wish.name)), list(&all)
         );
         keys.push(("CFBundleDocumentTypes", kind));
     }
@@ -534,7 +550,7 @@ fn mac(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result<Vec<PathBuf>
     if wish.app.icon.is_some() {
         keys.push(("CFBundleIconFile", string_of("AppIcon")));
     }
-    plist(wish, info(wish, keys), wish.app.macos.info.as_deref(), work, &inside.join("Info.plist"))?;
+    plist(wish, info(wish, false, keys), wish.app.macos.info.as_deref(), work, &inside.join("Info.plist"))?;
     // From the inside out, since a signature covers those of what is in it.
     let who = wish.sign.unwrap_or("-");
     let sign = |path: &Path, whole: bool| {
@@ -583,7 +599,9 @@ fn plist(wish: &Wish, text: String, more: Option<&str>, work: &Path, to: &Path) 
 
 /// Adds the keys of one file that the other one does not have.
 fn merge(from: &Path, to: &Path) -> Result<(), String> {
-    tool("/usr/libexec/PlistBuddy", |c| { c.arg("-c").arg(format!("Merge {}", from.display())).arg(to); }).map(drop)
+    let to = to.canonicalize().map_err(|e| format!("cannot read {}: {e}", to.display()))?;
+    // This is a language of its own, in which a path with a space would be two words.
+    tool("/usr/libexec/PlistBuddy", |c| { c.current_dir(from.parent().unwrap_or(from)).arg("-c").arg(format!("Merge {}", last(&from.to_string_lossy()))).arg(to); }).map(drop)
 }
 
 /// Makes an icon of all sizes that the Finder and the Dock ask for.
@@ -726,7 +744,7 @@ fn linux(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result<Vec<PathBu
 
 /// What kind of file one with this ending is for Linux.
 fn kind_of(wish: &Wish, ending: &str) -> String {
-    KINDS.iter().find(|(e, _)| *e == ending).map_or_else(|| format!("application/x-{}-{ending}", wish.program.to_lowercase().replace(' ', "-")), |(_, kind)| kind.to_string())
+    KINDS.iter().find(|(e, ..)| *e == ending).map_or_else(|| format!("application/x-{}-{ending}", wish.program.to_lowercase().replace(' ', "-")), |(_, kind, _)| kind.to_string())
 }
 
 fn desktop(wish: &Wish) -> String {
@@ -754,7 +772,7 @@ fn quoted(word: &str) -> String {
 
 /// The kinds of files that Linux does not know yet.
 fn own_kinds(wish: &Wish) -> Option<String> {
-    let own: Vec<&String> = wish.app.opens.iter().filter(|e| KINDS.iter().all(|(k, _)| k != e)).collect();
+    let own: Vec<&String> = wish.app.opens.iter().filter(|e| KINDS.iter().all(|(k, ..)| k != e)).collect();
     if own.is_empty() {
         return None;
     }
@@ -801,8 +819,8 @@ mod tests {
 
     #[test]
     fn app_of_a_manifest() {
-        let app = read("[app]\nid = \"com.example.a-b\"\nname = \"Ä & B\"\ncategory = \"music\"\nopens = [\"mp3\"]\nschemes = [\"a+b\"]\nresources = [\"assets/covers\", \"LICENSE\"]\n[app.macos]\nminimum = \"15\"\n").unwrap();
-        assert_eq!((app.id.as_str(), app.name.as_deref(), app.category.unwrap().apple, app.macos.minimum.as_deref()), ("com.example.a-b", Some("Ä & B"), "music", Some("15")));
+        let app = read("[app]\nid = \"com.example.a-b\"\nname = \"Ä & B\"\ncategory = \"music\"\nbuild = 7\nopens = [\"mp3\"]\nschemes = [\"a+b\"]\nresources = [\"assets/covers\", \"LICENSE\"]\n[app.macos]\nminimum = \"15\"\n").unwrap();
+        assert_eq!((app.id.as_str(), app.name.as_deref(), app.category.unwrap().apple, app.build.as_deref(), app.macos.minimum.as_deref()), ("com.example.a-b", Some("Ä & B"), "music", Some("7"), Some("15")));
         for (text, line, wrong) in [
             ("[app]\nname = \"A\"", 1, "`[app]` needs an `id`"),
             ("[app]\nid = \"player\"", 2, "`[app]` needs an `id`"),
@@ -810,6 +828,9 @@ mod tests {
             ("[app]\nid = \"a.b\"\nnmae = \"A\"", 3, "`[app]` has no `nmae`; did you mean `name`?"),
             ("[app]\nid = \"a.b\"\nname = \"A/B\"", 3, "`name` becomes the name of a file"),
             ("[app]\nid = \"a.b\"\ncategory = \"musik\"", 3, "there is no category `musik`; take one of business"),
+            ("[app]\nid = \"a.b\"\nbuild = 0", 3, "`build` takes a whole number"),
+            ("[app]\nid = \"a.b\"\nbuild = \"1.2\"", 3, "`build` takes a whole number"),
+            ("[app]\nid = \"a.b\"\nbuild = 2100000001", 3, "`build` takes a whole number"),
             ("[app]\nid = \"a.b\"\nopens = [\".mp3\"]", 3, "`opens` takes an array"),
             ("[app]\nid = \"a.b\"\nresources = [\"../x\"]", 3, "`resources` takes an array"),
             ("[app]\nid = \"a.b\"\nresources = [\"a/x\", \"b/x\"]", 3, "`a/x` and `b/x` would both be `x`"),

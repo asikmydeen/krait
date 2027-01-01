@@ -152,6 +152,50 @@ fn secure(address: str) -> Result<(), String> {
     Result::Ok(())
 }
 
+fn secured(address: str) -> Result<Stream, String> {
+    let c = std::tls::Client::new()?;
+    c.add_ca(option("ca"))?;
+    c.connect(address)
+}
+
+/// Reads all that comes, but not before all of it can be there, and shows how it ended.
+fn pull(address: str) -> Result<(), String> {
+    let s = secured(address)?;
+    s.write("go")?;
+    sleep_ms(400);
+    let mut n = 0;
+    loop {
+        match s.read(4096) {
+            Result::Ok(t) => { if t.len() == 0 { println("end after", n); break; } n += t.len(); }
+            Result::Err(e) => { println("cut off"); break; }
+        }
+    }
+    Result::Ok(())
+}
+
+/// Says much, and perhaps that this is all, and goes.
+fn push(address: str, n: i64) -> Result<(), String> {
+    let s = secured(address)?;
+    s.write(str_from("0123456789").repeat(n / 10))?;
+    if option("end") != "close" { s.shutdown(); }
+    s.close();
+    Result::Ok(())
+}
+
+/// Many connections, each after the last one is closed.
+fn often(address: str, n: i64) -> Result<(), String> {
+    let mut good = 0;
+    for i in 0..n {
+        let s = secured(address)?;
+        s.set_deadline(3000);
+        s.write("hello\n")?;
+        match s.read(100) { Result::Ok(t) => { if t == "hello\n" { good += 1; } } Result::Err(e) => println(e) }
+        s.close();
+    }
+    println("good", good);
+    Result::Ok(())
+}
+
 /// Sends back what comes over TLS.
 fn secure_echo() -> Result<(), String> {
     let config = std::tls::Server::new(option("cert"), option("key"))?;
@@ -184,7 +228,10 @@ fn main() -> Result<(), String> {
         "download" => download(arg(2)),
         "meet" => meet(arg(2)),
         "secure" => secure(arg(2)),
+        "pull" => pull(arg(2)),
+        "push" => push(arg(2), arg(3).to_int()),
+        "often" => often(arg(2), arg(3).to_int()),
         "secure-echo" => secure_echo(),
-        _ => Result::Err(str_from("ask, again, together, upload, download, meet, secure or secure-echo")),
+        _ => Result::Err(str_from("ask, again, together, upload, download, meet, secure, pull, push, often or secure-echo")),
     }
 }

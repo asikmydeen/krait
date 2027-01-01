@@ -81,6 +81,12 @@ fn is_blank(s: str) -> bool { s.trim() == "" }
 
 fn ends_blank(s: str) -> bool { s.len() > 0 && str_byte(s, s.len() - 1) <= 32 }
 
+/// Where the letter begins that has the byte `at`, or the nearest place in the text.
+fn start_of_letter(text: str, at: i64) -> i64 {
+    let near = max(min(at, text.len()), 0);
+    adjusted(near, near, 0, text.len(), text)
+}
+
 // Keep the text either side of an externally edited field attached to its caret.
 // An offset inside the changed range stays put if it still fits, on a scalar boundary.
 fn adjusted(pos: i64, prefix: i64, suffix: i64, old_len: i64, text: str) -> i64 {

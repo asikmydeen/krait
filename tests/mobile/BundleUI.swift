@@ -115,4 +115,51 @@ final class BundleUI: XCTestCase {
         _ = wait(app.staticTexts["2 taps"])
         try audit(app)
     }
+
+    /// `touch/hard.snru`, in the same way.
+    func testHard() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "org.saanrulang.tests.touch")
+        app.activate()
+        // Who misses a button that is off does not mean the one beside it.
+        let off = wait(app.buttons["Off"], 25), on = app.buttons["On"]
+        off.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -2, dy: 0)).tap()
+        on.tap()
+        _ = wait(app.staticTexts["1 on, 0 slow"])
+        // Fingers count that come while the program is busy.
+        app.buttons["Slow"].tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        _ = wait(app.staticTexts["1 on, 3 slow"])
+        // Two taps choose a word of any text, and the next one is for what is under it.
+        app.staticTexts["Words to choose from"].coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).doubleTap()
+        wait(app.menuItems["Copy"].firstMatch).tap()
+        on.tap()
+
+        // Two questions come one after the other, and one that is asked when a sheet goes comes after that.
+        app.buttons["Twice"].tap()
+        wait(app.alerts["First?"].buttons["Yes"]).tap()
+        wait(app.alerts["Second?"].buttons["No"]).tap()
+        app.buttons["Sheet"].tap()
+        wait(app.buttons["Leave"]).tap()
+        wait(app.alerts["Left?"].buttons["Yes"]).tap()
+
+        // A finger in a dialog does not move the page behind it.
+        let place = on.frame
+        app.buttons["Dialog"].tap()
+        let words = wait(app.staticTexts["In a dialog"])
+        let middle = words.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -200)))
+        app.buttons["Fine"].tap()
+        _ = wait(on)
+        XCTAssertEqual(on.frame, place)
+
+        // Who goes on to the next field goes on typing at once.
+        app.textFields["Name"].tap()
+        app.textFields["Name"].typeText("kite\tred")
+        app.buttons["Send"].tap()
+
+        // A word that is still being put together is there for the button that is tapped then.
+        wait(app.buttons["Next keyboard"]).tap()
+        for sign in ["k", "a", "t", "a"] { wait(app.keys[sign]).tap() }
+        app.buttons["Send"].tap()
+    }
 }

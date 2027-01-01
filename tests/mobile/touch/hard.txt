@@ -1,0 +1,10 @@
+on 1
+slow 1
+slow 2
+slow 3
+on 2
+first true
+second false
+left true
+send kite red
+send kite redかた

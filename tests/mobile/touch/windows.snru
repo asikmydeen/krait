@@ -1,0 +1,22 @@
+// Opens a window and closes it again, over and over: `simulator.py` looks what is left of them.
+mod std;
+use std::ui::{Inbox, Ui};
+
+struct Model { count: i64 }
+enum Msg { Tick }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) { m.count += 1; println(m.count); }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        text(f"{m.count}")
+        if m.count % 2 == 1 { window("Other") { text("In the other window") } }
+    }
+}
+
+fn main() {
+    let inbox = Inbox::new<Msg>();
+    // A sheet takes half a second to come, and as long to go.
+    let timer = inbox.every(700, || -> Msg { Msg::Tick });
+    std::ui::run_as(std::ui::options("Windows"), Model { count: 0 }, inbox, update, view);
+}

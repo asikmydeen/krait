@@ -118,8 +118,9 @@ fn variables(before: &str) -> Vec<(String, std::ffi::OsString)> {
 }
 
 fn in_simulator(line: &Line, wanted: Option<&str>) -> Result<ExitCode, String> {
+    let stay = Stay::new()?;
     // First what can be wrong with the program.
-    let made = crate::bundle::to_run(line, None)?;
+    let made = crate::bundle::to_run(line, None, &stay.folder)?;
     let on = choose(simulators(&simctl(&["list", "devices", "--json"])?), wanted)?;
     if !on.is_on {
         eprintln!("starting the simulator `{}`", on.name);
@@ -128,24 +129,27 @@ fn in_simulator(line: &Line, wanted: Option<&str>) -> Result<ExitCode, String> {
     // One that is on already may be without a window on purpose.
     let has_window = || ["Simulator", "DeviceHub"].iter().any(|n| Command::new("pgrep").args(["-xq", n]).status().is_ok_and(|s| s.success()));
     if !on.is_on || has_window() { show(&on.id); }
-    if !has_views(&made.program)? {
+    let program = std::fs::read(&made.program).map_err(|e| format!("cannot read {}: {e}", made.program.display()))?;
+    if !has_window_code(&program) {
         // Nobody would see it, so it is no app there, and the tool says how it ends.
         let mut c = Command::new("xcrun");
         c.args(["simctl", "spawn", &on.id]).arg(&made.program).args(&line.program).envs(variables("SIMCTL_CHILD_"));
-        let ended = c.status().map_err(|e| format!("cannot run `xcrun`: {e}"))?;
-        return Ok(ended.code().and_then(|c| u8::try_from(c).ok()).map_or(ExitCode::FAILURE, ExitCode::from));
+        return stay.start(c)?.wait().map(status).map_err(|e| e.to_string());
     }
     simctl(&["install", &on.id, &made.app.display().to_string()])?;
-    let said = Said::new()?;
+    let said = stay.folder.join("status");
     let mut c = Command::new("xcrun");
     c.args(["simctl", "launch", "--console", "--terminate-running-process", &on.id, &made.id]).args(&line.program).envs(variables("SIMCTL_CHILD_"));
     // It reads and writes files of this machine.
-    c.env(format!("SIMCTL_CHILD_{STATUS}"), &said.0);
+    c.env(format!("SIMCTL_CHILD_{STATUS}"), &said);
     if let Ok(here) = std::env::current_dir() { c.env("SIMCTL_CHILD_SAANRU_UI_FOLDER", here); }
-    hand_on(c, &made.id)?;
+    hand_on(stay.start({ c.stdout(Stdio::piped()); c })?, &made.id)?;
     // Without that something else ended it: an error of the system in it, its user, or the next start.
-    Ok(said.read().and_then(|s| s.trim().parse::<u8>().ok()).map_or(ExitCode::FAILURE, ExitCode::from))
+    Ok(std::fs::read_to_string(said).ok().and_then(|s| s.trim().parse::<u8>().ok()).map_or(ExitCode::FAILURE, ExitCode::from))
 }
+
+/// How a tool ended that ends as the program does.
+fn status(ended: std::process::ExitStatus) -> ExitCode { ended.code().and_then(|c| u8::try_from(c).ok()).map_or(ExitCode::FAILURE, ExitCode::from) }
 
 /// Brings up the window of a simulator: that of Simulator, or since Xcode 27 that of Device Hub. Without either the program runs all the same.
 fn show(id: &str) {
@@ -156,34 +160,31 @@ fn show(id: &str) {
     let _ = c.stderr(Stdio::null()).status();
 }
 
-/// Whether this program is linked with what shows something.
-fn has_views(program: &Path) -> Result<bool, String> {
-    let bytes = std::fs::read(program).map_err(|e| format!("cannot read {}: {e}", program.display()))?;
-    let name = b"/UIKit.framework/UIKit\0";
-    Ok(bytes.windows(name.len()).any(|w| w == name))
-}
+/// Whether `runtime/window/ios.m` is in this program, which is what reads that variable.
+fn has_window_code(program: &[u8]) -> bool { program.windows(STATUS.len()).any(|w| w == STATUS.as_bytes()) }
 
 /// On a phone with a cable, or one that Xcode knows.
 fn on_device(line: &Line, wanted: Option<&str>) -> Result<ExitCode, String> {
-    let said = Said::new()?;
+    let stay = Stay::new()?;
     let devicectl = |args: &[&str]| output(Command::new("xcrun").arg("devicectl").args(args));
-    devicectl(&["list", "devices", "--json-output", &said.0.display().to_string()])?;
-    let phone = connected(phones(&said.read().unwrap_or_default()), wanted)?;
+    let list = stay.folder.join("phones");
+    devicectl(&["list", "devices", "--json-output", &list.display().to_string()])?;
+    let phone = connected(phones(&std::fs::read_to_string(list).unwrap_or_default()), wanted)?;
     // Only for this one may Apple give the signature.
-    let made: ToRun = crate::bundle::to_run(line, Some(&phone.udid))?;
+    let made: ToRun = crate::bundle::to_run(line, Some(&phone.udid), &stay.folder)?;
     eprintln!("putting it on `{}`", phone.name);
     devicectl(&["device", "install", "app", "--device", &phone.id, &made.app.display().to_string()])?;
     let mut c = Command::new("xcrun");
     c.args(["devicectl", "--quiet", "device", "process", "launch", "--console", "--terminate-existing", "--device", &phone.id, &made.id, "--"]).args(&line.program).envs(variables("DEVICECTL_CHILD_"));
     // This tool ends as the program does, and what it prints went through a terminal.
-    let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cannot run `xcrun`: {e}"))?;
-    let (Some(from), Some(errors)) = (child.stdout.take(), child.stderr.take()) else { return Err("`xcrun` has no output".into()) };
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut tool = stay.start(c)?;
+    let (Some(from), Some(errors)) = (tool.child.stdout.take(), tool.child.stderr.take()) else { return Err("`xcrun` has no output".into()) };
     std::thread::scope(|s| {
         s.spawn(|| pass(errors, std::io::stderr()));
         pass(from, crate::output::Stdout);
     });
-    let ended = child.wait().map_err(|e| e.to_string())?;
-    Ok(ended.code().and_then(|c| u8::try_from(c).ok()).map_or(ExitCode::FAILURE, ExitCode::from))
+    tool.wait().map(status).map_err(|e| e.to_string())
 }
 
 fn pass(mut from: impl std::io::Read, mut to: impl std::io::Write) {
@@ -229,21 +230,47 @@ fn connected(all: Vec<Phone>, wanted: Option<&str>) -> Result<Phone, String> {
     })
 }
 
-/// A file in which something else says something.
-struct Said(PathBuf);
+/// A folder for what a run needs as long as it lasts. Ctrl-C and the time limits of other tools end this process without a word. So there is another one that waits for its end, however that comes:
+/// it hears of that by a lock, which the system gives up with the process that has it. Then it ends what was started here and still runs, and takes the folder away.
+struct Stay { folder: PathBuf, _lock: std::fs::File }
 
-impl Said {
-    fn new() -> Result<Said, String> {
+impl Stay {
+    fn new() -> Result<Stay, String> {
         let root = crate::cache::root().ok_or("there is no place for a cache; SAANRU_CACHE sets one")?;
-        crate::cache::private_dir(&root).map_err(|e| crate::cache::denied(&root, &e))?;
-        Ok(Said(root.canonicalize().unwrap_or(root).join(format!("said-{}", crate::cache::unique()))))
+        let make = || {
+            let folder = root.join(format!("tmp-phone-{}", crate::cache::unique()));
+            crate::cache::private_dir(&folder)?;
+            let folder = folder.canonicalize()?;
+            let lock = std::fs::File::create(folder.join("lock"))?;
+            lock.lock()?;
+            let mut c = Command::new("lockf");
+            c.arg("-k").arg(folder.join("lock")).args(["sh", "-c", "kill $(cat \"$0/started\"); rm -rf \"$0\""]).arg(&folder);
+            // Ctrl-C is for all that belong together in a terminal, and this one does not.
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::process_group(&mut c, 0);
+            c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+            Ok(Stay { folder, _lock: lock })
+        };
+        make().map_err(|e| crate::cache::denied(&root, &e))
     }
 
-    fn read(&self) -> Option<String> { std::fs::read_to_string(&self.0).ok() }
+    fn start(&self, mut c: Command) -> Result<Started, String> {
+        let child = c.spawn().map_err(|e| format!("cannot run `{}`: {e}", c.get_program().to_string_lossy()))?;
+        let number = self.folder.join("started");
+        let _ = std::fs::write(&number, child.id().to_string());
+        Ok(Started { child, number })
+    }
 }
 
-impl Drop for Said {
-    fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); }
+/// Something that was started, and the file with its number, which goes when it has ended: another process can have that number then.
+struct Started { child: std::process::Child, number: PathBuf }
+
+impl Started {
+    fn wait(mut self) -> std::io::Result<std::process::ExitStatus> {
+        let ended = self.child.wait();
+        let _ = std::fs::remove_file(&self.number);
+        ended
+    }
 }
 
 /// Among what a program prints is a line of the tool that started it, somewhere: `ID: 123`. This takes that one out, and holds back nothing that cannot be it.
@@ -265,11 +292,10 @@ impl Sieve {
     }
 }
 
-/// Runs what starts the program in the simulator, and hands on what that prints.
-fn hand_on(mut c: Command, id: &str) -> Result<(), String> {
+/// Hands on what the program in the simulator prints, as long as it runs.
+fn hand_on(mut tool: Started, id: &str) -> Result<(), String> {
     use std::io::{Read, Write};
-    let mut child = c.stdout(Stdio::piped()).spawn().map_err(|e| format!("cannot run `xcrun`: {e}"))?;
-    let mut from = child.stdout.take().ok_or("`xcrun` has no output")?;
+    let mut from = tool.child.stdout.take().ok_or("`xcrun` has no output")?;
     let mut sieve = Sieve::new(id);
     let (mut out, mut room, mut kept) = (crate::output::Stdout, [0; 65536], Vec::new());
     while let Ok(n @ 1..) = from.read(&mut room) {
@@ -278,7 +304,7 @@ fn hand_on(mut c: Command, id: &str) -> Result<(), String> {
         let _ = out.write_all(&kept).and_then(|()| out.flush());
     }
     let _ = out.write_all(&sieve.held).and_then(|()| out.flush());
-    child.wait().map(drop).map_err(|e| e.to_string())
+    tool.wait().map(drop).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

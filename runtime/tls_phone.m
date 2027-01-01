@@ -34,6 +34,8 @@ static nw_protocol_definition_t kt_records(void) {
                         size = n;
                         is_end = is_last;
                         for (size_t i = 0; i < n;) {
+                            /* Whatever begins after a goodbye has to end as well. */
+                            if (!r.have) found->had_goodbye = false;
                             if (r.have < 5) { r.head[r.have++] = b[i++]; if (r.have == 5) r.left = (size_t)r.head[3] << 8 | r.head[4]; }
                             else { size_t part = MIN(r.left, n - i); r.left -= part; i += part; }
                             if (r.have < 5 || r.left) continue;
@@ -115,14 +117,18 @@ static void kt_wait_for_them(void) { dispatch_group_wait(kt_leaving, dispatch_ti
     dispatch_io_close(near, DISPATCH_IO_STOP);
     if (is_left) dispatch_group_leave(kt_leaving);
 }
+/* What came is not all there is. The program asks for that once it has read what there was. */
+- (void)loses:(nw_error_t)e { lost = e && nw_error_get_error_domain(e) == nw_error_domain_posix ? nw_error_get_error_code(e) : ECONNRESET; }
 /* From the net to the program, as fast as that reads. */
 - (void)hear {
     nw_connection_receive(to, 1, 65536, ^(dispatch_data_t data, nw_content_context_t context, bool is_last, nw_error_t e) {
         bool is_end = e || (is_last && (!context || nw_content_context_get_is_final(context)));
         void (^then)(void) = ^{
+            /* The number of its socket can be that of another one by then. */
+            if (self->is_over) return;
             if (!is_end) { [self hear]; return; }
             self->has_heard_all = true;
-            if (e || !self->found->had_goodbye) self->lost = e && nw_error_get_error_domain(e) == nw_error_domain_posix ? nw_error_get_error_code(e) : ECONNRESET;
+            if (e || !self->found->had_goodbye) [self loses:e];
             shutdown(self->fd, SHUT_WR);
             if (self->has_said_all || e) [self end];
         };
@@ -165,7 +171,9 @@ static void kt_wait_for_them(void) { dispatch_group_wait(kt_leaving, dispatch_ti
             [self say];
         } else if (state == nw_connection_state_failed || (state == nw_connection_state_waiting && e && !self->is_open)) {
             /* One that waits would try again when the phone has another network. The program decides about that. */
-            if (self->is_open) [self end]; else [self fail:e];
+            if (!self->is_open) { [self fail:e]; return; }
+            if (!self->has_heard_all) [self loses:e];
+            [self end];
         }
     });
     nw_connection_start(to);

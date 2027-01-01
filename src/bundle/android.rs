@@ -80,12 +80,12 @@ pub(super) fn apk(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result<V
         if std::fs::read(&icon).ok().and_then(|b| png_size(&b)).is_none() { return Err("the Android app icon must be a PNG image".into()); }
     } else { write(&icon, include_bytes!("../../runtime/web_app/icon-192.png"))?; }
     let manifest = work.join("AndroidManifest.xml");
-    write(&manifest, format!(r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{}" android:versionCode="1" android:versionName="{}">
+    write(&manifest, format!(r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{}" android:versionCode="{}" android:versionName="{}">
 <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="{}"/>
 <application android:label="@string/app_name" android:icon="@drawable/saanru_icon" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
 <activity android:name="org.saanrulang.webhost.SaanruActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|keyboardHidden|screenSize">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
-</activity></application></manifest>"#, escaped(&wish.app.id), escaped(&wish.version).replace('"', "&quot;"), api))?;
+</activity></application></manifest>"#, escaped(&wish.app.id), wish.app.build.as_deref().unwrap_or("1"), escaped(&wish.version).replace('"', "&quot;"), api))?;
     let compiled = work.join("resources.zip");
     tool(&sdk_tool("aapt2"), |c| { c.args(["compile", "--dir"]).arg(&resources).arg("-o").arg(&compiled); })?;
     let base = work.join("base.apk");

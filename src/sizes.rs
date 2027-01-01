@@ -15,11 +15,13 @@ const HEIGHTS: &str = "700,360";
 const TEXTS: &str = "100,130,200,300";
 
 /// The answer, once the program has ended.
+#[cfg(unix)]
 pub struct Answer {
     file: std::path::PathBuf,
     _folder: crate::Scratch,
 }
 
+#[cfg(unix)]
 impl Answer {
     /// Without how many there are, and a line for each size of letters.
     pub fn read(&self) -> Option<String> {
@@ -36,6 +38,7 @@ fn asks(saanru: &std::path::Path, asked: String) -> Command {
 }
 
 /// What is asked with the usual sizes, for `saanru preview`: a line for each range of widths.
+#[cfg(unix)]
 pub fn begin(saanru: &std::path::Path, files: &[String], program: &[OsString]) -> Result<(std::process::Child, Answer), String> {
     let folder = crate::Scratch::temporary("sizes")?;
     let file = folder.0.join("answer");

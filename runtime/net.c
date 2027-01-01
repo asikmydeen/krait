@@ -171,11 +171,20 @@ static void saanru_net_leave(saanru_net* s) {
     saanru_crowd_free(c);
 }
 
+/* If something has come that nobody has read, Linux tells the other side that the connection broke, which loses what that has not read yet. With TLS 1.3 a server always says
+   something that is not for the program, so a client that only writes would lose the end of it. */
+static void saanru_net_discard(int fd) {
+    char rest[4096];
+    for (int i = 0; i < 256 && recv(fd, rest, sizeof rest, MSG_DONTWAIT) > 0; i++) {}
+}
 static void saanru_net_close(void* socket) {
     saanru_net* s = (saanru_net*)socket;
     int fd = s->watch.fd;
     if (fd < 0) return;
-    if (s->layer) s->layer->free(s);
+    if (s->layer) {
+        s->layer->free(s);
+        saanru_net_discard(fd);
+    }
     s->layer = NULL;
     saanru_watch_close(&s->watch);
     s->watch.fd = -1;

@@ -1,11 +1,7 @@
 /* What a program has of a phone besides its view, which `ios.m` includes: menus, questions, files of the user, notifications, and sheets for its other windows. */
 
-/* What presents something for a window: the topmost of what is there already. */
-static UIViewController* kw_top(KWOwn* o) {
-    UIViewController* v = o->page;
-    while (v.presentedViewController && !v.presentedViewController.isBeingDismissed) v = v.presentedViewController;
-    return v;
-}
+@interface KWSheet : UINavigationController <UIAdaptivePresentationControllerDelegate> { @public KWOwn* own; }
+@end
 
 /* ---- Menus. The system opens one at a button, so there is a button that nobody sees. */
 /* An icon whose letters are `size` high. The system gives one without colors of its own that of the line. */
@@ -95,6 +91,36 @@ static void kw_build_bar(id<UIMenuBuilder> to) {
 
 /* ---- Questions for the user that the system asks. The answer is an event with the same `number`. */
 enum { ASK_OPEN = 1, ASK_FOLDER, ASK_SAVE, ASK_CONFIRM };
+@interface KWQuestion : NSObject { @public KWOwn* own; UIViewController* shown; }
+@end
+@implementation KWQuestion
+@end
+static NSMutableArray<KWQuestion*>* kw_questions;   /* those that nobody has seen yet */
+/* Shows one after the other, over all that is there. The system shows nothing over what comes or goes at the moment, and tells nobody, so a question would never have an answer then. */
+static void kw_next_question(void) {
+    static bool is_waiting;
+    while (kw_questions.count && !is_waiting) {
+        KWOwn* o = kw_questions[0]->own;
+        UIViewController* top = o->sheet ?: o->page, *shown = kw_questions[0]->shown;
+        while ([top.presentedViewController isKindOfClass:KWSheet.class]) top = top.presentedViewController;
+        /* If its window is closed it has its answer. */
+        if (o->of && (!top.viewIfLoaded.window || top.presentedViewController || top.isBeingPresented || top.isBeingDismissed)) {
+            is_waiting = true;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20), dispatch_get_main_queue(), ^{ is_waiting = false; kw_next_question(); });
+            return;
+        }
+        [kw_questions removeObjectAtIndex:0];
+        if (o->of) [top presentViewController:shown animated:YES completion:nil];
+    }
+}
+static void kw_ask_with(KWOwn* o, UIViewController* shown) {
+    KWQuestion* q = [KWQuestion new];
+    q->own = o;
+    q->shown = shown;
+    if (!kw_questions) kw_questions = [NSMutableArray new];
+    [kw_questions addObject:q];
+    kw_next_question();
+}
 static int64_t kw_open_question = -1;           /* in a test, where nothing is shown */
 /* Each question has one answer, also when its window goes. */
 static void kw_answer(KWOwn* o, int64_t number, bool is_yes, NSString* text) {
@@ -139,6 +165,7 @@ void kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int6
         KWOwn* o = kw_own();
         kw_later(^{
             [o->asks addObject:@(number)];
+            if (!o->of) { kw_answer(o, number, false, @""); return; }
             if (kw_is_play) { kw_play_question(number, title); return; }
             if (kind == ASK_CONFIRM) {
                 UIAlertController* a = [UIAlertController alertControllerWithTitle:title message:text preferredStyle:UIAlertControllerStyleAlert];
@@ -146,7 +173,7 @@ void kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int6
                 UIAlertAction* go = [UIAlertAction actionWithTitle:yes style:UIAlertActionStyleDefault handler:^(UIAlertAction* it) { kw_answer(o, number, true, @""); }];
                 [a addAction:go];
                 a.preferredAction = go;
-                [kw_top(o) presentViewController:a animated:YES completion:nil];
+                kw_ask_with(o, a);
                 return;
             }
             NSMutableArray<UTType*>* types = [NSMutableArray new];
@@ -167,7 +194,7 @@ void kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int6
             p.delegate = picked;
             p.presentationController.delegate = picked;
             objc_setAssociatedObject(p, "picked", picked, OBJC_ASSOCIATION_RETAIN);
-            [kw_top(o) presentViewController:p animated:YES completion:nil];
+            kw_ask_with(o, p);
         });
     }
 }
@@ -257,8 +284,6 @@ static void sys_takes(void) {}
 @end
 
 /* ---- Other windows are sheets, each over the one before. Only one of them can be on its way at a time. */
-@interface KWSheet : UINavigationController <UIAdaptivePresentationControllerDelegate> { @public KWOwn* own; }
-@end
 @implementation KWSheet
 - (void)close { [own->view push:(kw_event){ .kind = EV_CLOSE }]; }
 /* The program decides. If it closes the window, the sheet goes. */
@@ -284,10 +309,11 @@ static KWSheet* kw_sheet_for(KWOwn* o, double wide, double high) {
     return s;
 }
 /* Shows what is missing and takes away what is over, one after the other. */
+static bool kw_is_stacking;
 static void kw_stack(void) {
-    static bool is_busy;
-    if (is_busy) return;
-    void (^then)(void) = ^{ is_busy = false; kw_stack(); };
+    /* Without a screen nothing can come up. The next one asks again. */
+    if (kw_is_stacking || !kw_owns[0]->page.viewIfLoaded.window) return;
+    void (^then)(void) = ^{ kw_is_stacking = false; kw_stack(); };
     UIViewController* at = kw_owns[0]->page;
     for (NSUInteger i = 1; i <= kw_owns.count; i++) {
         KWOwn* o = i < kw_owns.count ? kw_owns[i] : nil;
@@ -300,11 +326,19 @@ static void kw_stack(void) {
             return;
         }
         if (!next && !o) return;
-        is_busy = true;
+        kw_is_stacking = true;
         if (next) { [at dismissViewControllerAnimated:YES completion:then]; return; }
         [at presentViewController:o->sheet animated:YES completion:then];
         for (KWOwn* one in kw_owns) [one->view push:(kw_event){ .kind = EV_FOCUS, .key = one == o }];
         if (!o->field) [o->view becomeFirstResponder];
         return;
     }
+}
+/* The screen that all of this was on is gone. On the next one the sheets come again, but no question does, so that is a no. */
+static void kw_unstack(void) {
+    for (KWOwn* o in kw_owns) for (NSNumber* n in [o->asks copy]) kw_answer(o, n.longLongValue, false, @"");
+    [kw_questions removeAllObjects];
+    kw_is_stacking = false;
+    KWPage* page = kw_owns[0]->page;
+    if (page.presentedViewController) [page dismissViewControllerAnimated:NO completion:^{ kw_stack(); }];
 }

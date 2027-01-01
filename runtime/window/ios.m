@@ -113,6 +113,7 @@ enum { SLOP = 10, FAR = 50 };                   /* so far a finger can move and 
 @end
 
 static void kw_reads_no_more(KWOwn* o);         /* typing.m */
+static void kw_settle(KWOwn* o);
 
 @interface KWView : UIView { @public
     KWOwn* own;
@@ -120,7 +121,8 @@ static void kw_reads_no_more(KWOwn* o);         /* typing.m */
     bool is_over_text;                          /* of the finger: what it does there but for scrolling is up to the system */
     bool is_wheel;                              /* there is none, but something scrolls as if there were */
     int means;
-    int64_t finger;                             /* its number */
+    __weak UITouch* touch;                      /* the one finger that counts as long as it is down */
+    int64_t finger, settled;                    /* its number, and that of the last one that did not wait for its answer */
     CGPoint from, now, to;                      /* where it went down, where it is, and where a click is meant to be */
     int taps;
     kw_way_of ways[4];
@@ -263,6 +265,7 @@ static int64_t kw_mods(UIKeyModifierFlags f) {
 /* What a user does here, unless the window is closed already. */
 - (void)push:(kw_event)e {
     if (!own || !own->of) { free(e.text); return; }
+    if (e.kind == EV_DOWN) kw_settle(own);
     e.window = own->number;
     kw_push(e);
 }
@@ -270,8 +273,9 @@ static int64_t kw_mods(UIKeyModifierFlags f) {
 /* Nobody presses it any more, and nothing happens. */
 - (void)letGo { [self push:EV_UP at:CGPointMake(-1, -1) key:0 clicks:-1]; }
 
-/* Fingers, and the pointer of a mouse, which some have with an iPad. */
+/* Fingers, and the pointer of a mouse, which some have with an iPad. While one finger is down others do nothing, wherever they are: the field is a view of its own, which hands on what it gets. */
 static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointer; }
+- (bool)counts:(NSSet<UITouch*>*)all { return touch && [all containsObject:touch]; }
 - (void)mouse:(int)kind with:(UITouch*)t of:(UIEvent*)e {
     if (kind == EV_DOWN) button = e.buttonMask & UIEventButtonMaskSecondary ? 1 : 0;
     CGPoint p = [t locationInView:self];
@@ -279,18 +283,21 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
 }
 - (void)touchesBegan:(NSSet<UITouch*>*)all withEvent:(UIEvent*)e {
     UITouch* t = all.anyObject;
-    if (kw_is_mouse(t)) [self mouse:EV_DOWN with:t of:e]; else [self beginsAt:[t locationInView:self] taps:(int)t.tapCount];
+    if (kw_is_mouse(t)) { [self mouse:EV_DOWN with:t of:e]; return; }
+    if (is_down && !is_up) return;
+    touch = t;
+    [self beginsAt:[t locationInView:self] taps:(int)t.tapCount];
 }
 - (void)touchesMoved:(NSSet<UITouch*>*)all withEvent:(UIEvent*)e {
     UITouch* t = all.anyObject;
-    if (kw_is_mouse(t)) [self mouse:EV_MOVE with:t of:e]; else [self movesTo:[t locationInView:self]];
+    if (kw_is_mouse(t)) [self mouse:EV_MOVE with:t of:e]; else if ([self counts:all]) [self movesTo:[touch locationInView:self]];
 }
 - (void)touchesEnded:(NSSet<UITouch*>*)all withEvent:(UIEvent*)e {
     UITouch* t = all.anyObject;
-    if (kw_is_mouse(t)) [self mouse:EV_UP with:t of:e]; else [self endsAt:[t locationInView:self]];
+    if (kw_is_mouse(t)) [self mouse:EV_UP with:t of:e]; else if ([self counts:all]) [self endsAt:[touch locationInView:self]];
 }
 /* The system has it now, or it scrolls. */
-- (void)touchesCancelled:(NSSet<UITouch*>*)all withEvent:(UIEvent*)e { if (kw_is_mouse(all.anyObject)) [self letGo]; else [self lost]; }
+- (void)touchesCancelled:(NSSet<UITouch*>*)all withEvent:(UIEvent*)e { if (kw_is_mouse(all.anyObject)) [self letGo]; else if ([self counts:all]) [self lost]; }
 - (void)hovers:(UIHoverGestureRecognizer*)g {
     bool is_gone = g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled;
     [self push:is_gone ? EV_LEAVE : EV_MOVE at:[g locationInView:self] key:0 clicks:0];
@@ -316,8 +323,16 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
     finger = ++count;
     [self push:EV_FINGER at:p key:finger clicks:n];
 }
+/* A tap at a place, with all that a mouse would do there. */
+- (void)tapsAt:(CGPoint)p {
+    if (!is_pressed) [self push:EV_DOWN at:p key:0 clicks:taps];
+    is_pressed = false;
+    [self push:EV_UP at:p key:0 clicks:0];
+    [self push:EV_LEAVE at:p key:0 clicks:0];
+}
 - (void)beginsAt:(CGPoint)p taps:(int)n {
-    if (is_down) return;
+    /* The program is busy, and has not yet said what the last finger was for, which is up again. If it did not move, all it can have been is a tap. */
+    if (is_down && !has_moved && !stops && !is_over_text) { settled = finger; [self tapsAt:from]; }
     /* One that stops what still glides does nothing else. */
     stops = [own->scroller halt];
     [self asksAt:p taps:n];
@@ -333,7 +348,7 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
     pthread_mutex_lock(&kw_lock);
     kw_answer_of a = kw_finger_is;
     pthread_mutex_unlock(&kw_lock);
-    if (a.finger != number || (is_down && finger == number && !(means & FINGER_ASKED))) return;
+    if (number <= settled || a.finger != number || (is_down && finger == number && !(means & FINGER_ASKED))) return;
     /* It is something else by now, so nobody else says that this one has gone. */
     if (!is_down || finger != number) { if ((a.means & FINGER_KINDS) == FINGER_TAKEN) [self letGo]; return; }
     means = a.means;
@@ -383,7 +398,7 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
     if (means & FINGER_ASKED) return;
     if (kind == (fabs(dx) > fabs(dy) ? FINGER_ASIDE : FINGER_UPRIGHT)) {
         means = FINGER_TAKEN;
-        [self push:EV_DOWN at:from key:0 clicks:1];
+        [self push:EV_DOWN at:to key:0 clicks:1];
         [self push:EV_MOVE at:p key:0 clicks:0];
         return;
     }
@@ -401,11 +416,10 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
         return;
     }
     if (is_held || stops || is_over_text || (has_moved && !is_pressed)) return;
+    /* Two taps choose a word, as everywhere on this system. */
+    if (taps == 2 && means & FINGER_READS) { [self push:EV_HELD at:to key:0 clicks:0]; return; }
     kw_reads_no_more(own);
-    if (!is_pressed) [self push:EV_DOWN at:to key:0 clicks:taps];
-    is_pressed = false;
-    [self push:EV_UP at:to key:0 clicks:0];
-    [self push:EV_LEAVE at:to key:0 clicks:0];
+    [self tapsAt:to];
 }
 - (void)lost {
     if (!is_down) return;
@@ -716,10 +730,18 @@ static void sys_close(kw_win* w) {
             if (o->sheet) { kw_stack(); [kw_owns.lastObject->view push:(kw_event){ .kind = EV_FOCUS, .key = 1 }]; }
             [NSNotificationCenter.defaultCenter removeObserver:o->view];
             [o->view endKeys];
+            [o->view wait:false];
+            /* Each of these has this one, so none of them would ever go. */
             o->field = nil;
             o->reader = nil;
             o->view = nil;
             o->screen = nil;
+            o->scroller = nil;
+            o->page = nil;
+            o->sheet = nil;
+            o->elements = nil;
+            o->outer = nil;
+            o->first = nil;
         }
     });
     w->sys->it = nil;
@@ -774,8 +796,9 @@ static void* kw_program(void* arg) {
     [o->view reads:nil];
     if (!o->field) [o->view becomeFirstResponder];
     kw_opens([self of:options.URLContexts]);
-    if (is_first) dispatch_semaphore_signal(kw_ready);
+    if (is_first) dispatch_semaphore_signal(kw_ready); else kw_stack();
 }
+- (void)sceneDidDisconnect:(UIScene*)scene { kw_unstack(); self.window = nil; }
 - (NSArray<NSURL*>*)of:(NSSet<UIOpenURLContext*>*)all { NSMutableArray* out = [NSMutableArray new]; for (UIOpenURLContext* one in all) [out addObject:one.URL]; return out; }
 - (void)scene:(UIScene*)scene openURLContexts:(NSSet<UIOpenURLContext*>*)all { kw_opens([self of:all]); }
 - (void)tell:(bool)on { if (kw_is_play) return; for (KWOwn* o in kw_owns) [o->view push:(kw_event){ .kind = EV_FOCUS, .key = on }]; }
@@ -795,6 +818,7 @@ static void* kw_program(void* arg) {
     bool was = kw_is_asleep;
     kw_is_asleep = false;
     for (size_t i = 0; i < kw_all_count; i++) kw_all[i]->is_hidden = false;
+    pthread_cond_broadcast(&kw_drawn);
     pthread_mutex_unlock(&kw_lock);
     if (was) for (KWOwn* o in kw_owns) [o->view push:(kw_event){ .kind = EV_AGAIN }];
 }
@@ -813,7 +837,8 @@ static void* kw_program(void* arg) {
 - (void)buildMenuWithBuilder:(id<UIMenuBuilder>)to { [super buildMenuWithBuilder:to]; kw_build_bar(to); }
 - (UISceneConfiguration*)application:(UIApplication*)a configurationForConnectingSceneSession:(UISceneSession*)session options:(UISceneConnectionOptions*)o {
     UISceneConfiguration* c = [UISceneConfiguration configurationWithName:nil sessionRole:session.role];
-    c.delegateClass = KWScene.class;
+    /* The system can ask for one on a screen beside the phone, which shows the same as the phone if nobody has it. */
+    if ([session.role isEqualToString:UIWindowSceneSessionRoleApplication]) c.delegateClass = KWScene.class;
     return c;
 }
 @end

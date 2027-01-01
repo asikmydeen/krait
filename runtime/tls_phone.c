@@ -60,7 +60,7 @@ static bool saanru_tls_start(void* socket, void* context, saanru_str host) {
 }
 
 /* ---- A connection. Its end of the pair is read and written like any socket, but at the end one has to ask how it came. */
-typedef struct { void* wire; int version; } saanru_tls;
+typedef struct { void* wire; int version; bool has_ended; } saanru_tls;
 static int64_t saanru_tls_read(saanru_net* s, void* to, int64_t most) {
     int64_t n;
     while ((n = saanru_net_try_read(s, to, most)) == SAANRU_NET_BLOCKS)
@@ -79,10 +79,11 @@ static int64_t saanru_tls_write(saanru_net* s, const char* from, int64_t n) {
     return 0;
 }
 static bool saanru_tls_holds(saanru_net* s) { (void)s; return false; }
-static void saanru_tls_finish(saanru_net* s) { (void)s; }
+static void saanru_tls_finish(saanru_net* s) { ((saanru_tls*)s->inner)->has_ended = true; }
 static void saanru_tls_free(saanru_net* s) {
     saanru_tls* t = (saanru_tls*)s->inner;
-    saanru_wire_leave(t->wire, s->broken);
+    /* One that has said all it had to say gives nothing up, though nothing more can be written. */
+    saanru_wire_leave(t->wire, s->broken && !t->has_ended);
     free(t);
     s->inner = NULL;
 }

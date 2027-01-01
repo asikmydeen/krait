@@ -20,7 +20,9 @@ static NSString* kw_number_said(KWItem* i) {
 
 @implementation KWElement
 - (void)want:(int)what {
-    if (own && own->of) kw_push((kw_event){ .kind = EV_DO, .window = own->number, .key = item->node, .mods = item->ident, .clicks = what });
+    if (!own || !own->of) return;
+    if (what != DO_SHOW) kw_settle(own);
+    kw_push((kw_event){ .kind = EV_DO, .window = own->number, .key = item->node, .mods = item->ident, .clicks = what });
 }
 - (BOOL)isAccessibilityElement { return !kids.count; }
 - (NSArray*)accessibilityElements { return kids.count ? kids : nil; }

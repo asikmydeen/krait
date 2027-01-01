@@ -28,11 +28,12 @@ static KWPlace* kw_place(NSUInteger at) { KWPlace* p = [KWPlace new]; p->at = at
 @end
 static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; return r; }
 
-@interface KWBox : UITextSelectionRect { @public CGRect is; bool is_first, is_last; }
+@interface KWBox : UITextSelectionRect { @public CGRect is; bool is_first, is_last, is_leftward; }
 @end
 @implementation KWBox
 - (CGRect)rect { return is; }
-- (NSWritingDirection)writingDirection { return NSWritingDirectionNatural; }
+/* On which side of it the handles are. */
+- (NSWritingDirection)writingDirection { return is_leftward ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight; }
 - (BOOL)containsStart { return is_first; }
 - (BOOL)containsEnd { return is_last; }
 - (BOOL)isVertical { return NO; }
@@ -53,6 +54,7 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
     KWOwn* own;
     int64_t node, ident, heard;                 /* `heard`: the number of the last event from here */
     bool is_area, is_leaving;
+    bool is_typed;                              /* what it tells now comes from a key */
     NSMutableString* text;
     NSRange chosen, marked;
     KWUndo* undo;
@@ -110,7 +112,8 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
 /* ---- What changes the text. The program does the same with its own, if this is still the element with the focus. */
 - (void)tell:(kw_event)e {
     e.edit = heard = ++kw_edits;
-    if (e.kind != EV_KEY) { e.key = node; e.mods = ident; }
+    /* Which text it is for, as the focus can be elsewhere by then. Who types means the one that has it then, so that is below 0. */
+    if (e.kind == EV_DO) { e.key = node; e.mods = ident; } else e.clicks = is_typed ? -ident : ident;
     [self.host push:e];
 }
 - (void)press:(int64_t)key { [self tell:(kw_event){ .kind = EV_KEY, .key = key, .text = strdup("") }]; }
@@ -136,19 +139,24 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
 }
 - (BOOL)hasText { return text.length > 0; }
 - (void)insertText:(NSString*)t {
-    if ([t isEqualToString:@"\n"] || [t isEqualToString:@"\r"]) {
-        if (marked.length) { [self unmarkText]; return; }
+    bool is_return = [t isEqualToString:@"\n"] || [t isEqualToString:@"\r"];
+    if (is_return && marked.length) { [self unmarkText]; return; }
+    is_typed = true;
+    if (is_return) {
         if (is_area) [self put:@"\n" in:chosen];
         [self press:1];
     } else if ([t isEqualToString:@"\t"]) [self press:3];
     else [self write:t];
+    is_typed = false;
 }
 - (void)deleteBackward {
     if (marked.length) { [self setMarkedText:@"" selectedRange:NSMakeRange(0, 0)]; return; }
     NSRange r = chosen;
     if (!r.length && r.location) r = [text rangeOfComposedCharacterSequenceAtIndex:r.location - 1];
     if (r.length) [self put:@"" in:r];
+    is_typed = true;
     [self press:4];
+    is_typed = false;
 }
 - (void)replaceRange:(UITextRange*)range withText:(NSString*)t {
     NSRange r = [self of:range];
@@ -170,6 +178,15 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
     [self tell:(kw_event){ .kind = EV_MARK, .text = strdup(t.UTF8String ?: "") }];
 }
 - (void)unmarkText { if (marked.length) [self write:[text substringWithRange:marked]]; }
+/* Something else happens now, so a word that is still being put together is there as it is. */
+- (void)settle {
+    if (!marked.length) return;
+    [self.inputDelegate textWillChange:self];
+    [self.inputDelegate selectionWillChange:self];
+    [self unmarkText];
+    [self.inputDelegate selectionDidChange:self];
+    [self.inputDelegate textDidChange:self];
+}
 - (UITextRange*)markedTextRange { return marked.length ? kw_range(marked) : nil; }
 - (UITextRange*)selectedTextRange { return kw_range(chosen); }
 /* A finger has chosen something else, or the keyboard has. It has to hear of that, or it would correct a word where the caret is now. */
@@ -271,7 +288,15 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
     CGRect c = [self here:o];
     return CGRectMake(c.origin.x, c.origin.y, 2, c.size.height);
 }
-- (bool)sees:(NSUInteger)at { int64_t o[4]; return [self ask:WHERE_CARET of:kw_bytes(text, at) and:0 is:o] && CGRectIntersectsRect([self here:o], CGRectInset(self.bounds, -2, 0)); }
+/* Whether a handle at this place can be seen, and then at which side of its box that is. */
+- (bool)sees:(NSUInteger)at in:(KWBox*)b isLast:(bool)is_last {
+    int64_t o[4];
+    if (![self ask:WHERE_CARET of:kw_bytes(text, at) and:0 is:o]) return false;
+    CGRect c = [self here:o];
+    if (!CGRectIntersectsRect(c, CGRectInset(self.bounds, -2, 0))) return false;
+    b->is_leftward = (CGRectGetMinX(c) > CGRectGetMidX(b->is)) != is_last;
+    return true;
+}
 - (NSArray<UITextSelectionRect*>*)selectionRectsForRange:(UITextRange*)r {
     NSRange is = [self of:r];
     NSMutableArray<KWBox*>* all = [NSMutableArray new];
@@ -287,7 +312,7 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
     }
     pthread_mutex_unlock(&kw_lock);
     /* The handles are where it begins and ends, if that can be seen. */
-    if (all.count) { all.firstObject->is_first = [self sees:is.location]; all.lastObject->is_last = [self sees:NSMaxRange(is)]; }
+    if (all.count) { all.firstObject->is_first = [self sees:is.location in:all.firstObject isLast:false]; all.lastObject->is_last = [self sees:NSMaxRange(is) in:all.lastObject isLast:true]; }
     return all;
 }
 - (CGRect)firstRectForRange:(UITextRange*)r {
@@ -323,7 +348,7 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
     int64_t o[4];
     return !CGRectContainsPoint(self.bounds, p) || [self ask:WHERE_MINE of:llround((p.x + c.x) * 64) and:llround((p.y + c.y) * 64) is:o];
 }
-- (void)touchesBegan:(NSSet<UITouch*>*)all withEvent:(UIEvent*)e { [self.host touchesBegan:all withEvent:e]; if (own) own->view->is_over_text = true; }
+- (void)touchesBegan:(NSSet<UITouch*>*)all withEvent:(UIEvent*)e { [self.host touchesBegan:all withEvent:e]; if ([self.host counts:all]) self.host->is_over_text = true; }
 - (void)touchesMoved:(NSSet<UITouch*>*)all withEvent:(UIEvent*)e { [self.host touchesMoved:all withEvent:e]; }
 - (void)touchesEnded:(NSSet<UITouch*>*)all withEvent:(UIEvent*)e { [self.host touchesEnded:all withEvent:e]; }
 - (void)touchesCancelled:(NSSet<UITouch*>*)all withEvent:(UIEvent*)e { [self.host touchesCancelled:all withEvent:e]; }
@@ -346,7 +371,8 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
     self.selectedTextRange = word ?: kw_range(NSMakeRange(0, text.length));
 }
 - (void)selectAll:(id)s { self.selectedTextRange = kw_range(NSMakeRange(0, text.length)); }
-- (void)pressesBegan:(NSSet<UIPress*>*)all withEvent:(UIPressesEvent*)e { if (![self.host keys:all isText:true]) [super pressesBegan:all withEvent:e]; }
+/* While a word is being put together all keys are for that. */
+- (void)pressesBegan:(NSSet<UIPress*>*)all withEvent:(UIPressesEvent*)e { if (marked.length || ![self.host keys:all isText:true]) [super pressesBegan:all withEvent:e]; }
 - (void)pressesEnded:(NSSet<UIPress*>*)all withEvent:(UIPressesEvent*)e { [self.host endKeys]; [super pressesEnded:all withEvent:e]; }
 - (void)pressesCancelled:(NSSet<UIPress*>*)all withEvent:(UIPressesEvent*)e { [self.host endKeys]; [super pressesCancelled:all withEvent:e]; }
 @end
@@ -410,10 +436,17 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
 }
 @end
 
+static void kw_settle(KWOwn* o) { [o->field settle]; }
+/* What is down on a view that goes now would never come up. */
+static void kw_lets_go(KWOwn* o) {
+    [o->view endKeys];
+    if (o->view->is_over_text) [o->view lost];
+}
 static void kw_reads_no_more(KWOwn* o) {
     KWReader* r = o ? o->reader : nil;
     if (!r) return;
     o->reader = nil;
+    if (o->of) kw_lets_go(o);
     r->is_leaving = true;
     [r->menu dismissMenu];
     if (r.isFirstResponder) { if (o->field) [o->field becomeFirstResponder]; else [o->view becomeFirstResponder]; }
@@ -459,6 +492,7 @@ static void kw_types(KWOwn* o, KWTyping* t) {
     if (t->node < 0) {
         if (!f) return;
         o->field = nil;
+        kw_lets_go(o);
         f->is_leaving = true;
         /* Keys go to the view then. The keyboard leaves with that. */
         if (f.isFirstResponder) [o->view becomeFirstResponder];

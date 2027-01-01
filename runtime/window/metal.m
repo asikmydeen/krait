@@ -450,16 +450,25 @@ static gpu_texture* gpu_texture_new(int w, int h, int format, int use) {
 }
 /* A frame that uses it holds it, too. */
 static void gpu_texture_free(gpu_texture* t) { t->t = nil; free(t); }
-static void gpu_texture_fill(gpu_texture* t, int x, int y, int w, int h, const void* pixels, size_t bytes_per_row) {
-    @autoreleasepool {
-        [t->t replaceRegion:MTLRegionMake2D((NSUInteger)x, (NSUInteger)y, (NSUInteger)w, (NSUInteger)h) mipmapLevel:0 withBytes:pixels bytesPerRow:bytes_per_row];
-        if (t->t.mipmapLevelCount < 2) return;
+/* The smaller ones come from the first. A phone refuses all work on the GPU while nobody sees the program, so then this waits for somebody. */
+static void mt_make_smaller(id<MTLTexture> t) {
+    for (int tries = 0; tries < 5; tries++) {
         id<MTLCommandBuffer> commands = [mt_queue commandBuffer];
         id<MTLBlitCommandEncoder> e = [commands blitCommandEncoder];
-        [e generateMipmapsForTexture:t->t];
+        [e generateMipmapsForTexture:t];
         [e endEncoding];
         [commands commit];
         [commands waitUntilCompleted];
+        if (commands.status != MTLCommandBufferStatusError) return;
+        pthread_mutex_lock(&kw_lock);
+        while (kw_is_asleep) pthread_cond_wait(&kw_drawn, &kw_lock);
+        pthread_mutex_unlock(&kw_lock);
+    }
+}
+static void gpu_texture_fill(gpu_texture* t, int x, int y, int w, int h, const void* pixels, size_t bytes_per_row) {
+    @autoreleasepool {
+        [t->t replaceRegion:MTLRegionMake2D((NSUInteger)x, (NSUInteger)y, (NSUInteger)w, (NSUInteger)h) mipmapLevel:0 withBytes:pixels bytesPerRow:bytes_per_row];
+        if (t->t.mipmapLevelCount > 1) mt_make_smaller(t->t);
     }
 }
 static void gpu_texture_read(gpu_texture* t, void* pixels, size_t bytes_per_row) {

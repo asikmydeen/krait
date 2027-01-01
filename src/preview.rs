@@ -19,6 +19,7 @@ pub fn is_on() -> bool {
 }
 
 /// What the flags say about the window, as steps, and the same for the small window.
+#[cfg_attr(not(unix), allow(dead_code))]
 struct Start {
     steps: Vec<String>,
     told: Vec<String>,

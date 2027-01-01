@@ -1,0 +1,59 @@
+// What went wrong once with fingers on a phone. `BundleUI.swift` plays it, and `simulator.py` compares what this
+// prints with `hard.txt`.
+mod std;
+use std::ui::{Inbox, Ui};
+
+struct Model { ons: i64, count: i64, name: String, kind: String, has_sheet: bool, has_dialog: bool }
+enum Msg { On, Off, Slow, Name(String), Kind(String), Send, Sheet, Close, Leave, Left(bool), Twice, First(bool), Second(bool), Dialog, Fine }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::On => { m.ons += 1; println("on", m.ons); }
+        Msg::Off => println("off"),
+        // The next fingers come while it is busy.
+        Msg::Slow => { m.count += 1; println("slow", m.count); sleep_ms(400); }
+        // Who types is faster than this.
+        Msg::Name(s) => { m.name = s; sleep_ms(80); }
+        Msg::Kind(s) => { m.kind = s; }
+        Msg::Send => println("send", m.name, m.kind),
+        Msg::Sheet => { m.has_sheet = true; }
+        Msg::Close => { m.has_sheet = false; }
+        Msg::Leave => { m.has_sheet = false; inbox.confirm("Left?", "", "Yes", "No", |yes: bool| -> Msg { Msg::Left(yes) }); }
+        Msg::Left(yes) => println("left", yes),
+        Msg::Twice => {
+            inbox.confirm("First?", "", "Yes", "No", |yes: bool| -> Msg { Msg::First(yes) });
+            inbox.confirm("Second?", "", "Yes", "No", |yes: bool| -> Msg { Msg::Second(yes) });
+        }
+        Msg::First(yes) => println("first", yes),
+        Msg::Second(yes) => println("second", yes),
+        Msg::Dialog => { m.has_dialog = true; }
+        Msg::Fine => { m.has_dialog = false; }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        scroll(label = "All", class = "all") {
+            text("Words to choose from")
+            row(class = "line") {
+                button(on_click = Msg::Off, disabled = true, class = "press") { text("Off") }
+                button(on_click = Msg::On, class = "press") { text("On") }
+                button(on_click = Msg::Slow, class = "press") { text("Slow") }
+                text(f"{m.ons} on, {m.count} slow")
+            }
+            row(class = "line") {
+                button(on_click = Msg::Twice, class = "press") { text("Twice") }
+                button(on_click = Msg::Sheet, class = "press") { text("Sheet") }
+                button(on_click = Msg::Dialog, class = "press") { text("Dialog") }
+            }
+            input(label = "Name", placeholder = "Name", value = m.name, on_input = Msg::Name, class = "field")
+            input(label = "Kind", placeholder = "Kind", value = m.kind, on_input = Msg::Kind, class = "field")
+            button(on_click = Msg::Send, class = "press") { text("Send") }
+            for i in 0..40 { text(f"Line {i}") }
+            if m.has_dialog { dialog(label = "Notice", on_close = Msg::Fine) { text("In a dialog") button(on_click = Msg::Fine, class = "press") { text("Fine") } } }
+        }
+        if m.has_sheet { window("Sheet", on_close = Msg::Close) { column(class = "all") { button(on_click = Msg::Leave, class = "press") { text("Leave") } } } }
+    }
+}
+
+fn main() { std::ui::run_as(std::ui::options("Hard"), Model { ons: 0, count: 0, name: str_new(), kind: str_new(), has_sheet: false, has_dialog: false }, Inbox::new<Msg>(), update, view); }

@@ -1412,6 +1412,60 @@ def with_tls(c, path, env, note, full):
     with Tiny(whole, server) as tiny:
         said = client("ask", "GET", f"https://localhost:{tiny.port}/", f"ca={path('ca.pem')}", env=env)
         check("one that ends as it should" + note, said.endswith("whole\n"), said)
+
+    def hello(s, n):
+        s.sendall(s.recv(100))
+        s.recv(100)
+    with Tiny(hello, server) as tiny:
+        same("connections one after the other" + note, client("often", f"localhost:{tiny.port}", 50, f"ca={path('ca.pem')}", env=env), "good 50\n")
+
+    # The client reads late, so much of this waits on its way when the connection ends.
+    def much(how):
+        def serve(s, n):
+            s.recv(100)
+            s.sendall(b"x" * 300_000)
+            how(s)
+        return serve
+
+    def reset(s):
+        time.sleep(0.2)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+
+    def in_a_record(s, n):
+        come, go = ssl.MemoryBIO(), ssl.MemoryBIO()
+        o = server.wrap_bio(come, go, server_side=True)
+
+        def until(step):
+            while True:
+                try:
+                    return step()
+                except ssl.SSLWantReadError:
+                    s.sendall(go.read())
+                    come.write(s.recv(65536))
+        until(o.do_handshake)
+        until(lambda: o.read(100))
+        o.write(b"\r\n")  # As large as a goodbye.
+        o.write(b"x" * 1000)
+        s.sendall(go.read()[:-500])
+    for name, serve, context_of, want in (("a proper end", much(lambda s: s.unwrap()), server, "end after 300000\n"), ("an end without a word", much(lambda s: None), server, "cut off\n"),
+                                          ("a reset", much(reset), server, "cut off\n"), ("an end within a record", in_a_record, None, "cut off\n")):
+        with Tiny(serve, context_of) as tiny:
+            same(f"{name} for who reads late" + note, client("pull", f"localhost:{tiny.port}", f"ca={path('ca.pem')}", env=env), want)
+
+    def count(s, n):
+        time.sleep(0.3)
+        size = 0
+        while data := s.recv(65536):
+            size += len(data)
+        tiny.asked.append(size)
+    for end in ("shutdown", "close"):
+        with Tiny(count, server) as tiny:
+            said = client("push", f"localhost:{tiny.port}", 1_000_000, f"ca={path('ca.pem')}", f"end={end}", env=env)
+            for _ in range(100):
+                if tiny.asked:
+                    break
+                time.sleep(0.1)
+            same(f"all that was said before the {end} arrives" + note, (said, tiny.asked), ("", [1_000_000]))
     with Tiny(lambda s, n: (read_request(s), s.sendall(f"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{tiny.port}/\r\nContent-Length: 0\r\n\r\n".encode()), s.unwrap()), server) as tiny:
         said = client("ask", "GET", f"https://localhost:{tiny.port}/", f"ca={path('ca.pem')}", env=env)
         check("no redirect from https to http" + note, "which is not encrypted" in said, said)

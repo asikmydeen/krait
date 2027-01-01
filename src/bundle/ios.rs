@@ -2,7 +2,7 @@
 //! machine, and one for a device gets that of a team from Xcode: only Xcode can ask Apple for certificates and profiles. It wants a project for that, which is written here
 //! and in which nothing is left to compile.
 
-use super::{build, icon_side, merge, plist, replace, resources, string_of, tool, write, Wish};
+use super::{build, copy_file, icon_side, merge, plist, replace, resources, string_of, tool, version, write, Wish, KINDS};
 use crate::phone;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -10,14 +10,18 @@ use std::process::{Command, Stdio};
 /// The folder for files of the program in an app, as `runtime/app.c` has it. Beside them would be names of the system.
 const FILES: &str = "files";
 
+/// What the app is called until it is done. Xcode would look for variables in a name like `Pay $(NOW)`.
+const APP: &str = "App.app";
+
 pub(super) fn minimum<'a>(wish: &Wish<'a>) -> &'a str { wish.app.ios.minimum.as_deref().unwrap_or(phone::OLDEST) }
 
-/// `Name.app` without a signature.
-pub(super) fn app(wish: &Wish, entry: &Path, work: &Path, is_simulator: bool) -> Result<PathBuf, String> {
-    if !cfg!(target_os = "macos") {
-        return Err("a program for iOS needs Xcode, so it is bundled on a Mac".into());
-    }
-    let app = work.join(format!("{}.app", wish.name));
+fn needs_a_mac() -> Result<(), String> {
+    if cfg!(target_os = "macos") { Ok(()) } else { Err("a program for iOS needs Xcode, so it is bundled on a Mac".into()) }
+}
+
+/// The app without a signature.
+fn app(wish: &Wish, entry: &Path, work: &Path, is_simulator: bool) -> Result<PathBuf, String> {
+    let app = work.join(APP);
     std::fs::create_dir_all(&app).map_err(|e| format!("cannot make the folder {}: {e}", app.display()))?;
     build(wish, entry, &app.join(&wish.program), Some(if is_simulator { phone::SIMULATOR } else { phone::DEVICE }), "")?;
     resources(wish.manifest, &wish.app.resources, &app.join(FILES))?;
@@ -39,26 +43,49 @@ pub(super) fn app(wish: &Wish, entry: &Path, work: &Path, is_simulator: bool) ->
     if !wish.app.opens.is_empty() {
         // The program gets the file itself, not a copy of it.
         keys.push(("LSSupportsOpeningDocumentsInPlace", "<true/>".into()));
+        let new: String = wish.app.opens.iter().filter(|e| is_new(e)).map(|e| format!(
+            "<dict><key>UTTypeIdentifier</key>{}<key>UTTypeDescription</key>{}<key>UTTypeConformsTo</key><array><string>public.data</string></array><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array>{}</array></dict></dict>",
+            string_of(&own_kind(wish, e)), string_of(&format!("File of {}", wish.name)), string_of(e)
+        )).collect();
+        if !new.is_empty() { keys.push(("UTImportedTypeDeclarations", format!("<array>{new}</array>"))); }
     }
     let info = app.join("Info.plist");
-    plist(wish, super::info(wish, keys), wish.app.ios.info.as_deref(), work, &info)?;
+    plist(wish, super::info(wish, true, keys), wish.app.ios.info.as_deref(), work, &info)?;
     if let Some(from) = wish.app.ios.icon.as_ref().or(wish.app.icon.as_ref()) {
         icon(&wish.manifest.dir.join(from), minimum(wish), is_simulator, work, &app)?;
         merge(&work.join("icon.plist"), &info)?;
     }
-    plist(wish, PRIVACY.into(), wish.app.ios.privacy.as_deref(), work, &app.join("PrivacyInfo.xcprivacy"))?;
+    let privacy = app.join("PrivacyInfo.xcprivacy");
+    plist(wish, PRIVACY.replace("WHAT", &format!("<dict>{LOOKS}</dict>")), wish.app.ios.privacy.as_deref(), work, &privacy)?;
+    // A list of the project has taken the place of this one.
+    if !std::fs::read_to_string(&privacy).is_ok_and(|t| t.contains("NSPrivacyAccessedAPICategoryFileTimestamp")) {
+        tool("plutil", |c| { c.args(["-insert", "NSPrivacyAccessedAPITypes.0", "-xml", &format!("<dict>{LOOKS}</dict>")]).arg(&privacy); })?;
+    }
     Ok(app)
+}
+
+/// The system has no kind for files with this ending.
+fn is_new(ending: &str) -> bool { ["mkv", "sql", "toml"].contains(&ending) || KINDS.iter().all(|(e, ..)| *e != ending) }
+fn own_kind(wish: &Wish, ending: &str) -> String { format!("{}.{ending}", wish.app.id) }
+
+/// The kinds of files that the program opens. Endings do not count here. What the system does not know gets a kind of this program, and stays with the name that others
+/// have for it, which a newer system may know.
+pub(super) fn kinds(wish: &Wish) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for e in &wish.app.opens {
+        let known = KINDS.iter().find(|(k, ..)| k == e).map(|(.., kind)| kind.to_string());
+        for kind in known.into_iter().chain(is_new(e).then(|| own_kind(wish, e))) { if !all.contains(&kind) { all.push(kind); } }
+    }
+    all
 }
 
 /// Apple wants a reason for some functions of the system that a program calls. Of these `runtime/files.c` has one: it looks how large files are and when they changed, those of the program and those that its user
 /// has chosen. What the program does with what it learns of its user, only the one who writes it can say, with `privacy`.
 const PRIVACY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array><dict>
-<key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
-<key>NSPrivacyAccessedAPITypeReasons</key><array><string>C617.1</string><string>3B52.1</string></array>
-</dict></array></dict></plist>
+<plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array>WHAT</array></dict></plist>
 "#;
+const LOOKS: &str = "<key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryFileTimestamp</string><key>NSPrivacyAccessedAPITypeReasons</key><array><string>C617.1</string><string>3B52.1</string></array>";
 
 /// All sizes of the icon, which Xcode puts into one file, and what Info.plist says of it in `icon.plist`. A phone cuts the corners itself and shows black where one can see through, so
 /// that becomes white.
@@ -82,14 +109,15 @@ fn icon(from: &Path, minimum: &str, is_simulator: bool, work: &Path, app: &Path)
 fn sign(app: &Path) -> Result<(), String> { tool("codesign", |c| { c.args(["--force", "--sign", "-"]).arg(app); }).map(drop) }
 
 /// Puts the app into this folder.
-pub(super) fn simulator(wish: &Wish, entry: &Path, work: &Path, folder: &Path) -> Result<Vec<PathBuf>, String> {
+pub(super) fn simulator(wish: &Wish, entry: &Path, work: &Path, folder: &Path) -> Result<PathBuf, String> {
+    needs_a_mac()?;
     if wish.is_universal || wish.notarize.is_some() || wish.sign.is_some() {
         return Err("a program for the simulator has a signature of this Mac; leave out `--sign`, `--notarize` and `--universal`".into());
     }
     let app = app(wish, entry, work, true)?;
     sign(&app)?;
     std::fs::create_dir_all(folder).map_err(|e| format!("cannot make the folder {}: {e}", folder.display()))?;
-    Ok(vec![replace(&app, &folder.join(format!("{}.app", wish.name)))?])
+    replace(&app, &folder.join(format!("{}.app", wish.name)))
 }
 
 /// The teams that Xcode knows from the accounts in its settings, with their names.
@@ -106,6 +134,9 @@ fn teams(said: &str) -> Vec<(String, String)> {
 
 /// Who signs: the team that the project names, or else the only one that Xcode knows.
 fn team(wish: &Wish) -> Result<String, String> {
+    if let Some(t) = wish.sign.filter(|t| !is_team(t)) {
+        return Err(format!("for a phone `--sign` takes the ten letters and numbers that Apple has for a team, as in `--sign A1B2C3D4E5`, and not `{t}`; they are at developer.apple.com under Membership"));
+    }
     if let Some(t) = wish.sign.or(wish.app.ios.team.as_deref()) { return Ok(t.to_string()); }
     let said = ["IDEProvisioningTeamByIdentifier", "IDEProvisioningTeams"].iter().find_map(|key| tool("defaults", |c| { c.args(["read", "com.apple.dt.Xcode", key]); }).ok());
     match teams(&said.unwrap_or_default()).as_slice() {
@@ -117,6 +148,8 @@ fn team(wish: &Wish) -> Result<String, String> {
         }
     }
 }
+
+pub(super) fn is_team(text: &str) -> bool { text.len() == 10 && text.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) }
 
 /// Runs Xcode without its window. Of all that it says an error has a line of its own.
 fn xcodebuild(make: impl FnOnce(&mut Command)) -> Result<(), String> {
@@ -139,15 +172,18 @@ fn refused(said: &str) -> String {
         let last: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
         return format!("Xcode cannot sign it:\n{}", last[last.len().saturating_sub(12)..].join("\n"));
     }
-    let has_no_account = errors.iter().any(|e| e.contains("Account"));
-    let hint = if has_no_account { "\nadd your Apple account in the settings of Xcode under Apple Accounts, or look there whether it is still signed in" } else { "" };
+    let says = |what: &str| errors.iter().any(|e| e.contains(what));
+    let hint = if says("cannot be registered") {
+        "\nsomebody else has this identifier already; choose another `id` in `[app]` of saanru.toml"
+    } else if says("Account") {
+        "\nadd your Apple account in the settings of Xcode under Apple Accounts, or look there whether it is still signed in"
+    } else { "" };
     format!("Xcode cannot sign it: {}{hint}", errors.join("\n"))
 }
 
-/// A project of Xcode around `app`, and its one target. What is in there is copied as it is. Only Info.plist goes through Xcode, which writes into it with what it was made: Apple asks for that.
+/// A project of Xcode around the app in `work`, and its one target. What is in there is copied as it is. Only Info.plist goes through Xcode, which writes into it with what it was made: Apple asks for that.
+/// All names in it are ours, and all paths begin at its own folder: in those of a user could be something that Xcode takes for a variable.
 fn project(wish: &Wish, app: &Path, work: &Path, team: &str) -> Result<PathBuf, String> {
-    let quoted = |t: &str| format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\""));
-    let whole = |p: &Path| p.canonicalize().map(|p| quoted(&p.to_string_lossy())).map_err(|e| format!("cannot read {}: {e}", p.display()));
     let id = |n: usize| format!("{n:024X}");
     let (mut parts, mut refs, mut copied) = (String::new(), String::new(), String::new());
     let all = std::fs::read_dir(app).map_err(|e| format!("cannot read {}: {e}", app.display()))?;
@@ -155,66 +191,79 @@ fn project(wish: &Wish, app: &Path, work: &Path, team: &str) -> Result<PathBuf, 
     all.sort();
     for (i, path) in all.iter().enumerate() {
         let (file, use_of) = (id(100 + 2 * i), id(101 + 2 * i));
-        let kind = if path.is_dir() { "folder" } else { "file" };
-        parts += &format!("{file} = {{isa = PBXFileReference; lastKnownFileType = {kind}; path = {}; sourceTree = \"<absolute>\"; }};\n{use_of} = {{isa = PBXBuildFile; fileRef = {file}; }};\n", whole(path)?);
+        let (kind, name) = (if path.is_dir() { "folder" } else { "file" }, path.file_name().unwrap_or_default().to_string_lossy());
+        parts += &format!("{file} = {{isa = PBXFileReference; lastKnownFileType = {kind}; path = \"../{APP}/{name}\"; sourceTree = SOURCE_ROOT; }};\n{use_of} = {{isa = PBXBuildFile; fileRef = {file}; }};\n");
         refs += &format!("{file}, ");
         copied += &format!("{use_of}, ");
     }
     let mut settings = vec![
-        ("CODE_SIGN_STYLE", "Automatic".to_string()), ("COPY_PHASE_STRIP", "NO".into()), ("DEVELOPMENT_TEAM", team.into()), ("EXECUTABLE_NAME", quoted(&wish.program)), ("GENERATE_INFOPLIST_FILE", "NO".into()),
-        ("INFOPLIST_FILE", whole(&app.join("Info.plist"))?), ("IPHONEOS_DEPLOYMENT_TARGET", minimum(wish).into()), ("PRODUCT_BUNDLE_IDENTIFIER", quoted(&wish.app.id)), ("PRODUCT_NAME", quoted(&wish.name)),
+        ("CODE_SIGN_STYLE", "Automatic".to_string()), ("COPY_PHASE_STRIP", "NO".into()), ("DEVELOPMENT_TEAM", team.into()), ("EXECUTABLE_NAME", format!("\"{}\"", wish.program)), ("GENERATE_INFOPLIST_FILE", "NO".into()),
+        ("INFOPLIST_EXPAND_BUILD_SETTINGS", "NO".into()), ("INFOPLIST_FILE", format!("\"../{APP}/Info.plist\"")), ("IPHONEOS_DEPLOYMENT_TARGET", minimum(wish).into()), ("PRODUCT_BUNDLE_IDENTIFIER", format!("\"{}\"", wish.app.id)), ("PRODUCT_NAME", "App".into()),
         ("SDKROOT", "iphoneos".into()), ("SKIP_INSTALL", "NO".into()), ("STRIP_INSTALLED_PRODUCT", "NO".into()), ("TARGETED_DEVICE_FAMILY", "\"1,2\"".into()),
     ];
-    if let Some(own) = &wish.app.ios.entitlements { settings.push(("CODE_SIGN_ENTITLEMENTS", whole(&wish.manifest.dir.join(own))?)); }
+    let folder = work.join("xcode");
+    if let Some(own) = &wish.app.ios.entitlements {
+        copy_file(&wish.manifest.dir.join(own), &folder.join("own.entitlements"))?;
+        settings.push(("CODE_SIGN_ENTITLEMENTS", "own.entitlements".into()));
+    }
     let settings: String = settings.iter().map(|(k, v)| format!("{k} = {v}; ")).collect();
-    let name = quoted(&wish.name);
     let text = format!("// !$*UTF8*$!
 {{ archiveVersion = 1; classes = {{ }}; objectVersion = 56; rootObject = {P}; objects = {{
 {P} = {{isa = PBXProject; buildConfigurationList = {PL}; compatibilityVersion = \"Xcode 14.0\"; mainGroup = {G}; projectDirPath = \"\"; targets = ({T}, ); }};
 {G} = {{isa = PBXGroup; children = ({refs}{A}, ); sourceTree = \"<group>\"; }};
-{T} = {{isa = PBXNativeTarget; buildConfigurationList = {TL}; buildPhases = ({C}, ); buildRules = (); dependencies = (); name = {name}; productName = {name}; productReference = {A}; productType = \"com.apple.product-type.application\"; }};
-{A} = {{isa = PBXFileReference; explicitFileType = wrapper.application; path = {product}; sourceTree = BUILT_PRODUCTS_DIR; }};
+{T} = {{isa = PBXNativeTarget; buildConfigurationList = {TL}; buildPhases = ({C}, ); buildRules = (); dependencies = (); name = App; productName = App; productReference = {A}; productType = \"com.apple.product-type.application\"; }};
+{A} = {{isa = PBXFileReference; explicitFileType = wrapper.application; path = {APP}; sourceTree = BUILT_PRODUCTS_DIR; }};
 {C} = {{isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = \"\"; dstSubfolderSpec = 1; files = ({copied}); runOnlyForDeploymentPostprocessing = 0; }};
 {PL} = {{isa = XCConfigurationList; buildConfigurations = ({PC}, ); defaultConfigurationName = Release; }};
 {PC} = {{isa = XCBuildConfiguration; name = Release; buildSettings = {{ }}; }};
 {TL} = {{isa = XCConfigurationList; buildConfigurations = ({TC}, ); defaultConfigurationName = Release; }};
 {TC} = {{isa = XCBuildConfiguration; name = Release; buildSettings = {{ {settings}}}; }};
 {parts}}}; }}
-", product = quoted(&format!("{}.app", wish.name)), P = id(1), G = id(2), T = id(3), A = id(4), C = id(5), PL = id(6), PC = id(7), TL = id(8), TC = id(9));
-    let to = work.join("xcode").join(format!("{}.xcodeproj", wish.name));
+", P = id(1), G = id(2), T = id(3), A = id(4), C = id(5), PL = id(6), PC = id(7), TL = id(8), TC = id(9));
+    let to = folder.join("App.xcodeproj");
     write(&to.join("project.pbxproj"), text)?;
     Ok(to)
 }
 
 /// What all calls of Xcode have in common.
-fn with_project(c: &mut Command, wish: &Wish, project: &Path, work: &Path) {
-    c.arg("-project").arg(project).args(["-scheme", &wish.name, "-configuration", "Release", "-allowProvisioningUpdates", "-derivedDataPath"]).arg(work.join("xcode/data"));
+fn with_project(c: &mut Command, project: &Path, work: &Path) {
+    c.arg("-project").arg(project).args(["-scheme", "App", "-configuration", "Release", "-allowProvisioningUpdates", "-derivedDataPath"]).arg(work.join("xcode/data"));
 }
 
-/// Puts an app into this folder that runs on the phone with this identifier, which Apple learns of.
-pub(super) fn device(wish: &Wish, entry: &Path, work: &Path, folder: &Path, phone: &str) -> Result<Vec<PathBuf>, String> {
+/// Makes an app that runs on the phone with this identifier, which Apple learns of.
+pub(super) fn device(wish: &Wish, entry: &Path, work: &Path, phone: &str) -> Result<PathBuf, String> {
     let team = team(wish)?;
     let app = app(wish, entry, work, false)?;
     let project = project(wish, &app, work, &team)?;
     xcodebuild(|c| {
-        with_project(c, wish, &project, work);
+        with_project(c, &project, work);
         c.args(["-allowProvisioningDeviceRegistration", "-destination", &format!("id={phone}"), "build"]);
     })?;
-    let name = format!("{}.app", wish.name);
-    Ok(vec![replace(&work.join("xcode/data/Build/Products/Release-iphoneos").join(&name), &folder.join(&name))?])
+    Ok(work.join("xcode/data/Build/Products/Release-iphoneos").join(APP))
 }
 
 /// Makes `Name.ipa`, which TestFlight and the App Store take.
 pub(super) fn store(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
+    needs_a_mac()?;
     if wish.is_universal || wish.notarize.is_some() {
         return Err("`--universal` and `--notarize` are for a Mac; leave them out with `--target ios`".into());
+    }
+    // What Apple refuses, and would only say after the upload.
+    if wish.app.ios.icon.is_none() && wish.app.icon.is_none() {
+        return Err("Apple takes no program without an icon; add one of 1024 x 1024 to `[app]`, as in `icon = \"assets/icon.png\"`".into());
+    }
+    if version(wish.numbers()).is_none() {
+        return Err(format!("Apple takes one to three numbers for a version, and not `{}`; write `version` in `[package]` like `1.2.0`", wish.version));
+    }
+    if wish.app.build.is_none() && wish.numbers() != wish.version {
+        return Err(format!("Apple sees only {} of the version `{}`, and takes each only once; add `build = 1` to `[app]`, and count it up with each upload", wish.numbers(), wish.version));
     }
     let team = team(wish)?;
     let app = app(wish, entry, work, false)?;
     let project = project(wish, &app, work, &team)?;
     let (archive, how, out) = (work.join("xcode/app.xcarchive"), work.join("xcode/how.plist"), work.join("xcode/out"));
     xcodebuild(|c| {
-        with_project(c, wish, &project, work);
+        with_project(c, &project, work);
         c.args(["-destination", "generic/platform=iOS", "-archivePath"]).arg(&archive).arg("archive");
     })?;
     let keys = [("method", "app-store-connect"), ("destination", "export"), ("signingStyle", "automatic"), ("teamID", &team)];
@@ -242,5 +291,7 @@ mod tests {
         let said = "Build\n/x/Notes.xcodeproj: error: No Accounts: Add a new account in Accounts settings. (in target 'Notes' from project 'Notes')\n/x/Notes.xcodeproj: error: No Accounts: Add a new account in Accounts settings. (in target 'Notes' from project 'Notes')\n** BUILD FAILED **\n";
         assert_eq!(refused(said), "Xcode cannot sign it: No Accounts: Add a new account in Accounts settings.\nadd your Apple account in the settings of Xcode under Apple Accounts, or look there whether it is still signed in");
         assert_eq!(refused("one\n\ntwo\n"), "Xcode cannot sign it:\none\ntwo");
+        let said = refused("x: error: The app identifier \"com.example.notes\" cannot be registered to your development team because it is not available. (in target 'App' from project 'App')\n");
+        assert!(said.ends_with("choose another `id` in `[app]` of saanru.toml"), "{said}");
     }
 }

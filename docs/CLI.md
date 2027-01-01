@@ -259,9 +259,9 @@ first one a system for its simulator, from the settings of Xcode under Component
 [STDLIB](STDLIB.md#on-an-iphone-or-ipad).
 
 - **What it prints** is printed here. The arguments go to the program, and so do all variables whose name begins with `SAANRU_`. The command ends with the program, with its exit status. If something else ends the program, that is 1.
-  A second start ends the one that runs.
+  A second start ends the one that runs, and Ctrl-C ends both.
 - **`--device`** takes the name of a simulator or of a phone, such as `"iPad Air"`. Without it that is the simulator that is on, or else the newest iPhone of Xcode, which is turned on.
-- **Nobody has to write `[app]`** for that. Without an `id` a program is `org.saanrulang.run.NAME`, and two with the same name replace each other.
+- **Nobody has to write `[app]`** for that. Without it a program has an `id` from its name and its folder, so each has files of its own there.
 - **A program without a window** runs in the simulator as in a terminal.
 - **A coding agent** can use a program there: `SAANRU_UI_PLAY='click 200 90;type tea;shot tea.png;quit' saanru run --target ios-simulator` presses, types and makes a picture, as on a desktop. The window has the size that the program asks for then, and there is a
   mouse. Without it, `xcrun simctl io booted screenshot all.png` makes one of the whole screen.
@@ -310,6 +310,7 @@ id = "com.example.player"          # needed: the name of your site backwards, an
 name = "Player"                    # what users see; without it the name of the package
 icon = "assets/icon.png"           # a square of 1024 pixels, or 512; on Linux also an SVG
 category = "music"
+build = 7                          # which build of this version it is, for who hands it out: see below
 opens = ["mp3", "flac"]            # endings of the files it can open
 schemes = ["player"]               # links that begin with `player:`
 resources = ["assets/covers"]      # files and folders that come with it
@@ -369,6 +370,11 @@ Chromium WebView with Wasm JSPI (137+). Install the resulting file with `adb ins
 On a Mac with Xcode, `saanru bundle --target ios` makes `dist/Name.ipa`, which TestFlight and the App Store take. In it is the program itself, without a browser: that of `saanru new --ui` has 1.6 MB.
 
 ```toml
+[app]
+id = "com.example.player"
+icon = "assets/icon.png"           # needed here, in 1024 x 1024
+build = 7                          # counts the uploads of one version
+
 [app.ios]
 team = "A1B2C3D4E5"                # who signs: at developer.apple.com under Membership. Not needed if Xcode knows only one team
 icon = "assets/phone.png"          # one that fills its square, if `icon` does not: the phone cuts the corners itself
@@ -379,7 +385,8 @@ privacy = "ios/privacy.plist"      # what it does with what it learns of its use
 ```
 
 - **Who can do that**: a member of the Apple Developer Program, whose account is in the settings of Xcode. Xcode makes the certificates and profiles that are missing.
-- **To put it on TestFlight**, make the app once at App Store Connect, with the `id` of `[app]`, and then hand the file to Transporter, a program of Apple. Each upload needs a new `version` in `[package]`.
+- **To put it on TestFlight**, make the app once at App Store Connect, with the `id` of `[app]`, and then hand the file to Transporter, a program of Apple.
+- **Each upload** needs a new `version` in `[package]`, or a new `build` in `[app]`. Of a version such as `1.2.0-beta.2` Apple sees only 1.2.0, so these need a `build`.
 - **Apple asks** whether the program encrypts. `https://` is done by the system, which counts as no. `ITSAppUsesNonExemptEncryption` in `info` answers once for all.
 - **`PrivacyInfo.xcprivacy`** says by itself why a program of Saanru looks at the size and the time of files. What a program collects about its user, only `privacy` can say.
 - **The local network**: the system asks the user before the program gets to other devices there. `NSLocalNetworkUsageDescription` in `info` says why it wants to.

@@ -947,7 +947,7 @@ A program with a window runs there as it is: `saanru run --target ios-simulator`
 | The main window | is the whole screen, or the part of it that an iPad gives the program. `width`, `height` and the title do nothing. It follows when the phone is turned, and when its user wants dark colors or larger letters |
 | The clock and the camera | the view stays clear of them, as of everything that covers a window. Its background goes on behind them, and the clock is dark or light, as it can be read there |
 | A tap | is a click. A finger that moves scrolls what is under it, which goes on by itself and springs back at its ends. What takes the `Down` of `on_pointer` has the finger for itself |
-| Holding | opens the `menu` of what is there. On a `text` without one it selects the word, with the handles and the menu of the system, if [it can be selected](#selecting-texts) |
+| Holding | opens the `menu` of what is there. On a `text` without one it selects the word, as two taps do, with the handles and the menu of the system, if [it can be selected](#selecting-texts) |
 | Another `window` | comes up as a sheet. Pulling it down sends `on_close` |
 | `select`, `menu`, `inbox.confirm`, `open_file`, `save_file` | are those of the system. The path of a file is good until the program ends |
 | A menu in the bar | is above the window on an iPad. Its shortcuts work with every keyboard |

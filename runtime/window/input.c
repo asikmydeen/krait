@@ -263,7 +263,7 @@ static void in_finger_moves(int32_t id, double x, double y) {
     if (!in_finger.scrolls) ds_stop(in_finger_stays);
     if (!in_finger.scrolls && in_finger.means == (fabs(dx) > fabs(dy) ? FINGER_ASIDE : FINGER_UPRIGHT)) {
         in_finger.means = FINGER_TAKEN;
-        ds_push((kw_event){ .kind = EV_DOWN, .x = in_finger.x, .y = in_finger.y, .mods = in_mods(), .clicks = 1 });
+        ds_push((kw_event){ .kind = EV_DOWN, .x = in_finger.to_x, .y = in_finger.to_y, .mods = in_mods(), .clicks = 1 });
         ds_push((kw_event){ .kind = EV_MOVE, .x = x, .y = y, .mods = in_mods() });
         return;
     }

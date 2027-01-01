@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 import zlib
 from pathlib import Path
@@ -225,7 +226,9 @@ XCRUN = r"""#!/bin/bash
 echo "xcrun $*" >>"$CALLS"
 case "$*" in
 *" list devices "*) for to in "$@"; do :; done; cp "$PHONES" "$to" ;;
+*" install app "*) for app in "$@"; do :; done; rm -rf "$CALLS.app"; cp -R "$app" "$CALLS.app" ;;
 *" launch "*)
+    if [ "$SLEEPS" ]; then echo $$ >"$SLEEPS"; exec sleep 100; fi
     while [ "$1" != -- ]; do shift; done
     shift
     printf 'heard %s\r\n' "$@"
@@ -267,8 +270,8 @@ def phone(at, tools):
         expect(what, (1, True), (status, err.startswith("error: " + message) or err))
 
     teams.write_text("")
-    app = at / "dist/ios-simulator/Mein Spieler & Co.app"
-    expect("for the simulator", (0, "made dist/ios-simulator/Mein Spieler & Co.app\n", ""), saanru("bundle", "--target", "ios-simulator"))
+    app = at / "my dist/ios-simulator/Mein Spieler & Co.app"
+    expect("for the simulator", (0, "made my dist/ios-simulator/Mein Spieler & Co.app\n", ""), saanru("bundle", "--target", "ios-simulator", "-o", "my dist"))
     files = ["AppIcon60x60@2x.png", "AppIcon76x76@2x~ipad.png", "Assets.car", "Info.plist", "PrivacyInfo.xcprivacy", "files/covers/deep/a.txt", "files/words.txt", "player"]
     found = lambda root: sorted(str(f.relative_to(root)) for f in root.rglob("*") if f.is_file())
     expect("its files", sorted([*files, "_CodeSignature/CodeResources"]), found(app))
@@ -277,27 +280,46 @@ def phone(at, tools):
     want = {"CFBundleIdentifier": "com.example.my-player", "CFBundleName": "Mein Spieler & Co", "CFBundleExecutable": "player", "CFBundleShortVersionString": "1.2.0", "MinimumOSVersion": "18.0", "UIDeviceFamily": [1, 2],
             "CFBundleSupportedPlatforms": ["iPhoneSimulator"], "NSCameraUsageDescription": "To see", "LSSupportsOpeningDocumentsInPlace": True}
     expect("its Info.plist", want, {k: info.get(k) for k in want})
+    opens = ["public.mp3", "com.example.my-player.krt"]
+    expect("the files that it opens", (opens, [(opens[1], ["krt"])]), (info["CFBundleDocumentTypes"][0]["LSItemContentTypes"], [(t["UTTypeIdentifier"], t["UTTypeTagSpecification"]["public.filename-extension"]) for t in info["UTImportedTypeDeclarations"]]))
     expect("its icon", "AppIcon", info["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"])
     privacy = plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes())
     expect("what Apple asks about", (False, ["NSPrivacyAccessedAPICategoryFileTimestamp"]), (privacy.get("NSPrivacyTracking"), [x["NSPrivacyAccessedAPIType"] for x in privacy["NSPrivacyAccessedAPITypes"]]))
 
+    refused("a version that others have too", "Apple sees only 1.2.0 of the version `1.2.0-beta`, and takes each only once; add `build = 1`", "bundle", "--target", "ios")
+    whole = (MANIFEST % "").replace('category =', 'build = 7\ncategory =') + section
+    manifest = at / "saanru.toml"
+    manifest.write_text(whole)
     refused("nobody signs", "Apple has to know who signs a program for a phone, and Xcode has no account", "bundle", "--target", "ios")
     teams.write_text(one % ", {\n teamID = F6G7H8I9J0;\n teamName = Robin;\n }")
     refused("several could sign", "Xcode has accounts of several teams: `A1B2C3D4E5` (My Company), `F6G7H8I9J0` (Robin); name the one that signs with `team`", "bundle", "--target", "ios")
     teams.write_text(one % "")
     refused("Xcode does not", "Xcode cannot sign it: No Accounts: Add a new account in Accounts settings.\nadd your Apple account", "bundle", "--target", "ios", REFUSES="1")
     refused("a flag of macOS", "`--universal` and `--notarize` are for a Mac", "bundle", "--target", "ios", "--universal")
+    refused("who signs for a Mac", "for a phone `--sign` takes the ten letters and numbers that Apple has for a team", "bundle", "--target", "ios", "--sign", "Apple Distribution: Me (A1B2C3D4E5)")
+
+    # What Apple refuses after the upload is refused here before that.
+    manifest.write_text(whole.replace("1.2.0-beta", "v1"))
+    refused("a version without numbers", "Apple takes one to three numbers for a version, and not `v1`", "bundle", "--target", "ios")
+    manifest.write_text(whole.replace('icon = "icon.png"\n', ""))
+    refused("no icon", "Apple takes no program without an icon", "bundle", "--target", "ios")
+    # Xcode would look for variables in such a name.
+    manifest.write_text(whole.replace("Mein Spieler & Co", "Pay $(NOW) & $$"))
+    (at / "ios/info.plist").write_bytes(plistlib.dumps({"NSCameraUsageDescription": "To see $(HOME)"}))
+    (at / "ios/privacy.plist").write_bytes(plistlib.dumps({"NSPrivacyAccessedAPITypes": [{"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults", "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]}]}))
     refused("a phone starts no programs", "the program uses `exec`, and a phone starts no other programs", "bundle", "src/shell.snru", "--target", "ios")
-    expect("for the store", (0, "made dist/Mein Spieler & Co.ipa\n", ""), saanru("bundle", "--target", "ios"))
+    expect("for the store", (0, "made dist/Pay $(NOW) & $$.ipa\n", ""), saanru("bundle", "--target", "ios"))
     how = plistlib.loads(Path(f"{calls}.plist").read_bytes())
     expect("how it is signed", ("app-store-connect", "A1B2C3D4E5"), (how["method"], how["teamID"]))
-    with zipfile.ZipFile(at / "dist/Mein Spieler & Co.ipa") as pack:
+    with zipfile.ZipFile(at / "dist/Pay $(NOW) & $$.ipa") as pack:
         pack.extractall(at / "ipa")
-    app = at / "ipa/Payload/Mein Spieler & Co.app"
+    app = at / "ipa/Payload/App.app"
     expect("the files for the store", sorted([*files, "PkgInfo"]), found(app))
     info = plistlib.loads((app / "Info.plist").read_bytes())
-    want = {**want, "CFBundleSupportedPlatforms": ["iPhoneOS"], "DTPlatformName": "iphoneos"}
+    want = {**want, "CFBundleName": "Pay $(NOW) & $$", "CFBundleVersion": "7", "NSCameraUsageDescription": "To see $(HOME)", "CFBundleSupportedPlatforms": ["iPhoneOS"], "DTPlatformName": "iphoneos"}
     expect("the Info.plist for the store", want, {k: info.get(k) for k in want})
+    privacy = plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes())
+    expect("what Apple asks about, with what the project says", ["NSPrivacyAccessedAPICategoryFileTimestamp", "NSPrivacyAccessedAPICategoryUserDefaults"], [x["NSPrivacyAccessedAPIType"] for x in privacy["NSPrivacyAccessedAPITypes"]])
     built = run("vtool", "-show-build", app / "player")[1]
     expect("what it is for", (True, True), ("platform IOS\n" in built, "minos 18.0\n" in built))
     expect("no path of this machine on a phone", False, str(at).encode() in (app / "player").read_bytes())
@@ -305,6 +327,43 @@ def phone(at, tools):
     expect("on a phone", (7, "heard one\nheard two three\n", "putting it on `Robins iPhone`\nand an error\n"), saanru("run", "--target", "ios", "--", "one", "two three"))
     said = calls.read_text()
     expect("for that phone only", (True, True), ("-destination id=0000-1" in said, " install app --device ID-1 " in said))
+
+    # Programs that say nothing of themselves have files of their own all the same.
+    ids = []
+    for name in ("one", "two"):
+        (at.parent / name / "src").mkdir(parents=True)
+        (at.parent / name / "saanru.toml").write_text(f'[package]\nname = "{name}"\nversion = "0.1.0"\nentry = "src/main.snru"\n')
+        (at.parent / name / "src/main.snru").write_text("extern fn sqlite3_libversion_number() -> i32;\nfn half(x: i64) -> i64 requires { x > 0 } { x / 2 }\nfn main() { println(half(arg_count() - 1), sqlite3_libversion_number()); }\n")
+        for more in ([], ["--no-check"]):
+            expect(f"flags for the compiler {more}", (7, "putting it on `Robins iPhone`\nand an error\n"), saanru("run", at.parent / name, "--target", "ios", "--link", "sqlite3", *more)[::2])
+            app = Path(f"{calls}.app")
+            expect(f"what they do {more}", (True, not more), ("libsqlite3" in run("otool", "-L", app / name)[1], b"precondition violated" in (app / name).read_bytes()))
+        ids.append(plistlib.loads((app / "Info.plist").read_bytes())["CFBundleIdentifier"])
+        expect("the one that is started", True, f" {ids[-1]} --" in calls.read_text())
+    expect("each has an identifier", (True, True, True), (ids[0].startswith("org.saanrulang.run.one-"), ids[1].startswith("org.saanrulang.run.two-"), ids[0][-8:] != ids[1][-8:]))
+
+    # Nothing of a run is left, also if something else ends it without a word.
+    def soon(test):
+        until = time.monotonic() + 20
+        while not test() and time.monotonic() < until:
+            time.sleep(0.05)
+        return test()
+
+    def gone(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+    left = lambda: [p.name for p in (tools / "cache").iterdir() if p.name.startswith("tmp-")]
+    expect("nothing is left of a run", True, soon(lambda: not left()) or left())
+    started = tools / "started"
+    killed = subprocess.Popen([SAANRU, "run", "--target", "ios"], cwd=at, env={**env, "SLEEPS": str(started)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    expect("it runs", True, soon(lambda: started.exists() and started.read_text() != ""))
+    killed.kill()
+    killed.wait()
+    expect("nor of one that was killed", (True, True), (soon(lambda: gone(int(started.read_text()))), soon(lambda: not left()) or left()))
+
     refused("another phone", "there is no iPhone or iPad `Ada`; this Mac knows `Robins iPhone`", "run", "--target", "ios", "--device", "Ada")
     phones.write_text('{ "result": { "devices": [] } }')
     refused("no phone", "no iPhone or iPad is connected; this Mac knows none yet", "run", "--target", "ios")

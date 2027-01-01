@@ -386,7 +386,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
 | `bundle.rs`, `std/ui/app.snru`, `runtime/app.c` | `tests/bundle_test.py $K` on macOS and Linux, and with `--window` |
 | `bundle/ios.rs`, `phone.rs` | the same on a Mac with Xcode, where stand-ins sign and are the phone; `tests/mobile/simulator.py $K --bundle` |
-| `runtime/window/{ios,typing,device,voice}.m`, what is for `PHONE` in `std/ui/window.snru` | `tests/mobile/simulator.py $K --touch` (2 min): XCUITest taps, types, scrolls and turns a phone that it makes for itself |
+| `runtime/window/{ios,typing,device,voice}.m`, what is for `PHONE` in `std/ui/window.snru` | `tests/mobile/simulator.py $K --touch` (3 min): XCUITest taps, types, scrolls and turns a phone that it makes for itself. What once went wrong is in `tests/mobile/touch/hard.snru` |
 | `runtime/window/{apple,steps}.m` and `metal.m` on a phone | `tests/mobile/simulator.py $K --plays` (4 min, or with a name such as `edit`): what programs print and show there is the same as on a Mac |
 | `runtime/tls_phone.{c,m}` | `tests/net_test.py --short --simulator DEVICE tls client websocket` with a simulator that is on: the clients run there, and the servers here |
 | `std/ui/app.snru`, `tray`, `runtime/window/{told,session}.c`, `system.m` | `tests/pass/ui_app.snru`, `tests/fail/ui_tray.snru`; `tests/ui/window/told/` on macOS and Linux; `tests/ui/window/told.py $K` on both, which is the desktop on Linux; `tests/web/ui.py $K --only told`. A play shows no notification and no icon: look at those by hand, and at the question of macOS before the first notification |
