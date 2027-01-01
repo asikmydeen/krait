@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-compiler=${1:?pass the path to krait}
+compiler=${1:?pass the path to saanru}
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 adapters="$root/runtime/adapters"
@@ -12,7 +12,7 @@ case $(uname -s) in
     *) echo "requires macOS or Linux" >&2; exit 1 ;;
 esac
 lib="$build/libpixels.$ext"
-"$compiler" compute "$root/examples/compute/pixels.kr" --map intensity --lib \
+"$compiler" compute "$root/examples/compute/pixels.snru" --map intensity --lib \
     --backend cpu --workers 2 --grain 1 --max-elements 4 -o "$lib"
 link="-Wl,-rpath,$build"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -I"$adapters" "$here/pixels.c" \
@@ -35,7 +35,7 @@ headers=${NODE_INCLUDE:-$(node -p 'require("path").resolve(process.execPath, "..
 node "$here/pixels.js" "$build/pixels.node"
 echo "Node passed"
 for op in sum scan; do
-    "$compiler" compute "$root/examples/compute/pixels.kr" --map intensity --lib \
+    "$compiler" compute "$root/examples/compute/pixels.snru" --map intensity --lib \
         --op "$op" --backend cpu --workers 2 --grain 1 -o "$build/lib$op.$ext"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -I"$adapters" "$here/reduce.c" \
         -L"$build" "-l$op" "$link" -o "$build/reduce"

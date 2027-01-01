@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Checks the arithmetic of `krait proofs -o evidence.json`, without the compiler.
+"""Checks the arithmetic of `saanru proofs -o evidence.json`, without the compiler.
 
 Every proof in the file is a sum of facts with factors. This adds each one up with
 exact integers and compares. A fact that is an invariant has to be proved in the file
 as well. It is written from the description in docs/TRUST.md
-and shares no code with Krait. What it does not do is derive the claims and facts
-from the program: `krait proofs file.kr --verify evidence.json` does that.
+and shares no code with Saanru. What it does not do is derive the claims and facts
+from the program: `saanru proofs file.snru --verify evidence.json` does that.
 
 usage: python3 check_evidence.py evidence.json...
 """
@@ -103,7 +103,7 @@ def check(claim, proof, part):
 def check_file(path):
     with open(path) as f:
         evidence = json.load(f)
-    if evidence.get("krait_evidence") != 1:
+    if evidence.get("saanru_evidence") != 1:
         raise Wrong("not a file of evidence, or one of another version")
     proofs = unproved = 0
     for function in evidence["functions"]:

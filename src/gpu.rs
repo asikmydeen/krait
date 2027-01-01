@@ -159,25 +159,25 @@ fn literal(e: &Expr) -> Option<i128> {
 }
 
 fn float_literal(x: f64) -> String {
-    format!("kg_float(c, {}u)", (x as f32).to_bits())
+    format!("saanru_gpu_float(c, {}u)", (x as f32).to_bits())
 }
 
 fn number(n: i128, r: Rep) -> String {
     match r {
         Rep::U => format!("{n}u"),
-        Rep::I => format!("((kg_i){n})"),
+        Rep::I => format!("((saanru_gpu_i){n})"),
         Rep::UL => format!("{n}ul"),
-        _ if n == i64::MIN.into() => "((kg_l)((kg_ul)1 << 63))".to_string(),
-        _ => format!("((kg_l){n}l)"),
+        _ if n == i64::MIN.into() => "((saanru_gpu_l)((saanru_gpu_ul)1 << 63))".to_string(),
+        _ => format!("((saanru_gpu_l){n}l)"),
     }
 }
 
 fn cast_to(r: Rep, text: &str) -> String {
     match r {
-        Rep::U => format!("((kg_u)({text}))"),
-        Rep::I => format!("((kg_i)({text}))"),
-        Rep::UL => format!("((kg_ul)({text}))"),
-        _ => format!("((kg_l)({text}))"),
+        Rep::U => format!("((saanru_gpu_u)({text}))"),
+        Rep::I => format!("((saanru_gpu_i)({text}))"),
+        Rep::UL => format!("((saanru_gpu_ul)({text}))"),
+        _ => format!("((saanru_gpu_l)({text}))"),
     }
 }
 
@@ -236,13 +236,13 @@ impl<'a> CGen<'a> {
         Ok(match t {
             Type::Bool => "bool".into(),
             Type::F32 => "float".into(),
-            Type::Unit | Type::Never => "kg_u".into(),
+            Type::Unit | Type::Never => "saanru_gpu_u".into(),
             Type::Ref(x, false) => self.gtype(l, x, span)?,
-            Type::Ref(x, true) => format!("KG_THR {}*", self.gtype(l, x, span)?),
-            _ if rep(t) != Rep::Other => ["kg_u", "kg_i", "kg_l", "kg_ul"][rep(t) as usize].into(),
+            Type::Ref(x, true) => format!("SAANRU_GPU_THR {}*", self.gtype(l, x, span)?),
+            _ if rep(t) != Rep::Other => ["saanru_gpu_u", "saanru_gpu_i", "saanru_gpu_l", "saanru_gpu_ul"][rep(t) as usize].into(),
             _ if matches!(t, Type::Array(..) | Type::Tuple(_) | Type::Named(_)) || word_buffer(t) => {
                 if let Some(i) = l.types.iter().position(|x| x == t) {
-                    return Ok(format!("kg_t{i}"));
+                    return Ok(format!("saanru_gpu_t{i}"));
                 }
                 let mut code = String::from("typedef struct {");
                 match t {
@@ -257,7 +257,7 @@ impl<'a> CGen<'a> {
                                 }
                             }
                         }
-                        let _ = write!(code, " kg_u tag; kg_u w[{}];", self.gwords(t) - 1);
+                        let _ = write!(code, " saanru_gpu_u tag; saanru_gpu_u w[{}];", self.gwords(t) - 1);
                     }
                     _ => {
                         let parts = self.gparts(t).unwrap_or_default();
@@ -268,14 +268,14 @@ impl<'a> CGen<'a> {
                             let _ = write!(code, " {} f{};", self.gtype(l, t, span)?, i);
                         }
                         if parts.is_empty() {
-                            code.push_str(" kg_u none;");
+                            code.push_str(" saanru_gpu_u none;");
                         }
                     }
                 }
                 let i = l.types.len();
                 l.types.push(t.clone());
-                let _ = writeln!(l.type_code, "{code} }} kg_t{i};");
-                format!("kg_t{i}")
+                let _ = writeln!(l.type_code, "{code} }} saanru_gpu_t{i};");
+                format!("saanru_gpu_t{i}")
             }
             _ => return self.gno(format!("it uses a value of type `{t}`"), span),
         })
@@ -284,16 +284,16 @@ impl<'a> CGen<'a> {
     /// The words of the value of `x`, which must be cheap to repeat.
     fn gpack(&self, t: &Type, x: &str) -> Vec<String> {
         match t {
-            Type::F32 => vec![format!("kg_bits({x})")],
+            Type::F32 => vec![format!("saanru_gpu_bits({x})")],
             Type::Unit | Type::Never => Vec::new(),
-            Type::I64 | Type::U64 | Type::IntLit => vec![format!("(kg_u)({x})"), format!("(kg_u)((kg_ul)({x}) >> 32)")],
+            Type::I64 | Type::U64 | Type::IntLit => vec![format!("(saanru_gpu_u)({x})"), format!("(saanru_gpu_u)((saanru_gpu_ul)({x}) >> 32)")],
             Type::Array(e, n) => (0..*n).flat_map(|i| self.gpack(e, &format!("{x}.d[{i}]"))).collect(),
             Type::Named(n) if self.enums.contains_key(n) => {
                 std::iter::once(format!("{x}.tag")).chain((0..self.gwords(t) - 1).map(|i| format!("{x}.w[{i}]"))).collect()
             }
             _ => match self.gparts(t) {
                 Some(ps) => ps.iter().enumerate().flat_map(|(i, (_, t))| self.gpack(t, &format!("{x}.f{i}"))).collect(),
-                None => vec![format!("(kg_u)({x})")],
+                None => vec![format!("(saanru_gpu_u)({x})")],
             },
         }
     }
@@ -302,15 +302,15 @@ impl<'a> CGen<'a> {
         let name = self.gtype(l, t, span)?;
         Ok(match t {
             Type::Unit | Type::Never => "0u".into(),
-            Type::F32 => format!("kg_float(c, {})", w[0]),
+            Type::F32 => format!("saanru_gpu_float(c, {})", w[0]),
             Type::Bool => format!("(({}) != 0u)", w[0]),
-            Type::I64 | Type::U64 | Type::IntLit => format!("(({name})((kg_ul)({}) | ((kg_ul)({}) << 32)))", w[0], w[1]),
+            Type::I64 | Type::U64 | Type::IntLit => format!("(({name})((saanru_gpu_ul)({}) | ((saanru_gpu_ul)({}) << 32)))", w[0], w[1]),
             Type::Array(e, n) => {
                 let k = self.gwords(e);
                 let parts = (0..*n).map(|i| self.gunpack(l, e, &w[i * k..(i + 1) * k], span)).collect::<Res<Vec<_>>>()?;
-                format!("KG_MK({name}, {{{}}})", parts.join(", "))
+                format!("SAANRU_GPU_MK({name}, {{{}}})", parts.join(", "))
             }
-            Type::Named(n) if self.enums.contains_key(n) => format!("KG_MK({name}, {}, {{{}}})", w[0], w[1..].join(", ")),
+            Type::Named(n) if self.enums.contains_key(n) => format!("SAANRU_GPU_MK({name}, {}, {{{}}})", w[0], w[1..].join(", ")),
             _ => match self.gparts(t) {
                 Some(ps) => {
                     let (mut at, mut parts) = (0, Vec::new());
@@ -319,7 +319,7 @@ impl<'a> CGen<'a> {
                         parts.push(self.gunpack(l, t, &w[at..at + k], span)?);
                         at += k;
                     }
-                    format!("KG_MK({name}, {})", if parts.is_empty() { "0u".into() } else { parts.join(", ") })
+                    format!("SAANRU_GPU_MK({name}, {})", if parts.is_empty() { "0u".into() } else { parts.join(", ") })
                 }
                 None => format!("(({name})({}))", w[0]),
             },
@@ -494,9 +494,9 @@ impl<'a> CGen<'a> {
                         let t = self.type_of(i);
                         let at = self.gval(l, i, &t)?;
                         if known {
-                            format!("{b}.d[(kg_u)({at})]")
+                            format!("{b}.d[(saanru_gpu_u)({at})]")
                         } else {
-                            format!("{b}.d[kg_index(c, (kg_ul)({at}), {n}u)]")
+                            format!("{b}.d[saanru_gpu_index(c, (saanru_gpu_ul)({at}), {n}u)]")
                         }
                     }
                 }
@@ -518,7 +518,7 @@ impl<'a> CGen<'a> {
                 let value = self.gexpr(l, base)?;
                 let v = self.gkeep(l, &ty, &value, base.span)?;
                 let at = self.gval(l, index, &self.type_of(index))?;
-                format!("kg_read(c, {v}.f0.f0, {v}.f0.f1, {v}.f1, (kg_ul)({at}))")
+                format!("saanru_gpu_read(c, {v}.f0.f0, {v}.f0.f1, {v}.f1, (saanru_gpu_ul)({at}))")
             }
             ExprKind::Var(_) | ExprKind::Field(..) | ExprKind::Index(..) => self.gplace(l, e)?,
             ExprKind::Borrow(x, false) => self.gexpr(l, x)?,
@@ -527,7 +527,7 @@ impl<'a> CGen<'a> {
                 let Type::Tuple(ts) = &t else { return self.gno("this tuple", e.span) };
                 let name = self.gtype(l, &t, e.span)?;
                 let parts = self.gvals(l, &items.iter().zip(ts.iter().cloned()).collect::<Vec<_>>())?;
-                format!("KG_MK({name}, {})", parts.join(", "))
+                format!("SAANRU_GPU_MK({name}, {})", parts.join(", "))
             }
             ExprKind::StructLit(_, _, fields) => {
                 let name = self.gtype(l, &t, e.span)?;
@@ -536,20 +536,20 @@ impl<'a> CGen<'a> {
                 let values = self.gvals(l, &fields.iter().map(|(n, e)| (e, kind(n))).collect::<Vec<_>>())?;
                 let parts: Vec<String> =
                     decl.iter().filter_map(|(n, _)| fields.iter().position(|(f, _)| f == n).map(|i| values[i].clone())).collect();
-                format!("KG_MK({name}, {})", if parts.is_empty() { "0u".into() } else { parts.join(", ") })
+                format!("SAANRU_GPU_MK({name}, {})", if parts.is_empty() { "0u".into() } else { parts.join(", ") })
             }
             ExprKind::ArrayLit(items) => {
                 let Type::Array(x, _) = &t else { return self.gno("this array", e.span) };
                 let name = self.gtype(l, &t, e.span)?;
                 let parts = self.gvals(l, &items.iter().map(|e| (e, (**x).clone())).collect::<Vec<_>>())?;
-                format!("KG_MK({name}, {{{}}})", parts.join(", "))
+                format!("SAANRU_GPU_MK({name}, {{{}}})", parts.join(", "))
             }
             ExprKind::ArrayRepeat(x, n) => {
                 let Type::Array(el, _) = &t else { return self.gno("this array", e.span) };
                 let one = self.gval(l, x, el)?;
                 let one = self.gkeep(l, el, &one, e.span)?;
                 let all = self.gvar(l, &t, e.span)?;
-                let text = format!("for (kg_u i = 0; i < {n}u; ++i) {all}.d[i] = {one};");
+                let text = format!("for (saanru_gpu_u i = 0; i < {n}u; ++i) {all}.d[i] = {one};");
                 self.gput(l, Ins { text, call: None, reads: [one].into(), writes: [all.clone()].into(), kills: Some(all.clone()) });
                 all
             }
@@ -561,7 +561,7 @@ impl<'a> CGen<'a> {
                 if t.is_float() {
                     return self.gno("it computes with floating-point numbers", e.span);
                 }
-                format!("kg_sub_l(c, 0, {})", self.gval(l, x, &Type::I64)?)
+                format!("saanru_gpu_sub_l(c, 0, {})", self.gval(l, x, &Type::I64)?)
             }
             ExprKind::Binary(BinOp::And | BinOp::Or, a, b) => {
                 let and = matches!(e.kind, ExprKind::Binary(BinOp::And, ..));
@@ -609,7 +609,7 @@ impl<'a> CGen<'a> {
                         // A `u64` and a signed number.
                         let of = |t: &Type| if *t == Type::U64 { Type::U64 } else { Type::I64 };
                         let v = self.gvals(l, &[(&**a, of(&ta)), (&**b, of(&tb))])?;
-                        return Ok(if ta == Type::U64 { format!("(kg_order({}, {}) {text} 0)", v[0], v[1]) } else { format!("(0 {text} kg_order({}, {}))", v[1], v[0]) });
+                        return Ok(if ta == Type::U64 { format!("(saanru_gpu_order({}, {}) {text} 0)", v[0], v[1]) } else { format!("(0 {text} saanru_gpu_order({}, {}))", v[1], v[0]) });
                     };
                     let v = self.gvals(l, &[(&**a, want.clone()), (&**b, want)])?;
                     return Ok(format!("({} {text} {})", v[0], v[1]));
@@ -642,7 +642,7 @@ impl<'a> CGen<'a> {
                 }
                 let (lo, hi) = crate::check::int_type_range(ty).unwrap_or((i64::MIN.into(), i64::MAX.into()));
                 let value = self.gval(l, x, &Type::I64)?;
-                let value = if known { value } else { format!("kg_fit(c, {value}, {}, {})", number(lo, Rep::L), number(hi, Rep::L)) };
+                let value = if known { value } else { format!("saanru_gpu_fit(c, {value}, {}, {})", number(lo, Rep::L), number(hi, Rep::L)) };
                 if rep(ty) == Rep::L { value } else { cast_to(rep(ty), &value) }
             }
             ExprKind::Cast(x, ty) => {
@@ -672,10 +672,10 @@ impl<'a> CGen<'a> {
                 }
                 let v = if from == Type::IntLit { self.gval(l, x, &Type::I64)? } else { self.gexpr(l, x)? };
                 match ty {
-                    Type::U8 => format!("((kg_u)({v}) & 255u)"),
-                    Type::U16 => format!("((kg_u)({v}) & 65535u)"),
-                    Type::I8 => format!("((kg_i)((kg_u)({v}) << 24) >> 24)"),
-                    Type::I16 => format!("((kg_i)((kg_u)({v}) << 16) >> 16)"),
+                    Type::U8 => format!("((saanru_gpu_u)({v}) & 255u)"),
+                    Type::U16 => format!("((saanru_gpu_u)({v}) & 65535u)"),
+                    Type::I8 => format!("((saanru_gpu_i)((saanru_gpu_u)({v}) << 24) >> 24)"),
+                    Type::I16 => format!("((saanru_gpu_i)((saanru_gpu_u)({v}) << 16) >> 16)"),
                     _ if rep(ty) != Rep::Other => cast_to(rep(ty), &v),
                     _ => v,
                 }
@@ -724,16 +724,16 @@ impl<'a> CGen<'a> {
                         let value = self.gexpr(l, &args[0])?;
                         let v = self.gkeep(l, &ty, &value, args[0].span)?;
                         if name == "buffer_len" {
-                            format!("((kg_l){v}.f1)")
+                            format!("((saanru_gpu_l){v}.f1)")
                         } else {
                             let at = self.gval(l, &args[1], &self.type_of(&args[1]))?;
-                            format!("kg_read(c, {v}.f0, {v}.f1, (kg_l){v}.f1, (kg_ul)({at}))")
+                            format!("saanru_gpu_read(c, {v}.f0, {v}.f1, (saanru_gpu_l){v}.f1, (saanru_gpu_ul)({at}))")
                         }
                     }
                     ("len", Type::Array(_, n)) => number(n as i128, Rep::L),
                     ("assert", _) => {
                         let v = self.gval(l, &args[0], &Type::Bool)?;
-                        let text = format!("if (!({v})) kg_fail(c, KG_TRAP);");
+                        let text = format!("if (!({v})) saanru_gpu_fail(c, SAANRU_GPU_TRAP);");
                         self.gput(l, Ins { reads: vars_in(&text), text, ..Default::default() });
                         "0u".into()
                     }
@@ -757,7 +757,7 @@ impl<'a> CGen<'a> {
                         }
                         let v = self.gval(l, &args[0], &Type::I64)?;
                         let v = self.gkeep(l, &Type::I64, &v, e.span)?;
-                        let v = format!("({v} < 0 ? kg_sub_l(c, 0, {v}) : {v})");
+                        let v = format!("({v} < 0 ? saanru_gpu_sub_l(c, 0, {v}) : {v})");
                         if rep(&t) == Rep::L { v } else { cast_to(rep(&t), &v) }
                     }
                     _ => return self.gno(calls(name), e.span),
@@ -811,16 +811,16 @@ impl<'a> CGen<'a> {
         };
         if *ty == Type::F32 {
             let v = self.gfloat_args(l, a, b)?;
-            return Ok(format!("kg_{name}_f(c, {}, {})", v[0], v[1]));
+            return Ok(format!("saanru_gpu_{name}_f(c, {}, {})", v[0], v[1]));
         }
         if matches!(op, BinOp::Shl | BinOp::Shr) {
             // Shifts are done in 64 bits: the left operand may lose bits only there.
             let wide = if *ty == Type::U64 || rep(&self.type_of(a)) == Rep::UL { Type::U64 } else { Type::I64 };
             let tb = self.type_of(b);
             let v = self.gvals(l, &[(a, wide.clone()), (b, tb)])?;
-            let n = if known { format!("(kg_u)({})", v[1]) } else { format!("kg_shift(c, (kg_ul)({}))", v[1]) };
+            let n = if known { format!("(saanru_gpu_u)({})", v[1]) } else { format!("saanru_gpu_shift(c, (saanru_gpu_ul)({}))", v[1]) };
             let r = if op == BinOp::Shl {
-                cast_to(rep(&wide), &format!("(kg_ul)({}) << {n}", v[0]))
+                cast_to(rep(&wide), &format!("(saanru_gpu_ul)({}) << {n}", v[0]))
             } else {
                 format!("({} >> {n})", v[0])
             };
@@ -834,7 +834,7 @@ impl<'a> CGen<'a> {
                 return Ok(format!("({} {text} {})", v[0], v[1]));
             }
             let top = crate::check::int_type_range(ty).unwrap().1;
-            return Ok(format!("kg_{name}_u(c, {}, {}, {top}u)", v[0], v[1]));
+            return Ok(format!("saanru_gpu_{name}_u(c, {}, {}, {top}u)", v[0], v[1]));
         }
         if rep(ty) == Rep::I && matches!(want, Ok(Type::U32 | Type::I32)) && (known || op.is_bitwise()) && self.gcommon_is_i32(a, b) {
             let v = self.gvals(l, &[(a, Type::I32), (b, Type::I32)])?;
@@ -851,7 +851,7 @@ impl<'a> CGen<'a> {
         let r = if known || op.is_bitwise() {
             format!("({} {text} {})", v[0], v[1])
         } else {
-            format!("kg_{name}_{}(c, {}, {})", if wide == Type::U64 { "ul" } else { "l" }, v[0], v[1])
+            format!("saanru_gpu_{name}_{}(c, {}, {})", if wide == Type::U64 { "ul" } else { "l" }, v[0], v[1])
         };
         Ok(self.gfit(r, &wide, ty, known))
     }
@@ -875,7 +875,7 @@ impl<'a> CGen<'a> {
         let (lo, hi) = crate::check::int_type_range(to).unwrap();
         // A `u64` that is too large for `i64` turns negative.
         let lo = if *from == Type::U64 { 0 } else { lo };
-        cast_to(rep(to), &format!("kg_fit(c, (kg_l)({text}), {}, {})", number(lo, Rep::L), number(hi, Rep::L)))
+        cast_to(rep(to), &format!("saanru_gpu_fit(c, (saanru_gpu_l)({text}), {}, {})", number(lo, Rep::L), number(hi, Rep::L)))
     }
 
     fn gvariant(&mut self, l: &mut Low<'a>, name: &str, args: &[&'a Expr], span: Span) -> Res<String> {
@@ -893,7 +893,7 @@ impl<'a> CGen<'a> {
                 continue;
             }
             l.heap = true;
-            let at = self.gkeep(l, &Type::U32, &format!("kg_new(c, {}u)", w.len()), span)?;
+            let at = self.gkeep(l, &Type::U32, &format!("saanru_gpu_new(c, {}u)", w.len()), span)?;
             let text: String = w.iter().enumerate().map(|(i, w)| format!("c->heap[{at} + {i}u] = {w}; ")).collect();
             self.gput(l, Ins { reads: vars_in(&text), text, ..Default::default() });
             // Nothing reads the box before it is filled: both are in one lane,
@@ -903,7 +903,7 @@ impl<'a> CGen<'a> {
         if words.is_empty() {
             words.push("0u".into());
         }
-        Ok(format!("KG_MK({ty}, {tag}u, {{{}}})", words.join(", ")))
+        Ok(format!("SAANRU_GPU_MK({ty}, {tag}u, {{{}}})", words.join(", ")))
     }
 
     fn gcall(&mut self, l: &mut Low<'a>, name: &str, args: &[&'a Expr], span: Span) -> Res<String> {
@@ -940,7 +940,7 @@ impl<'a> CGen<'a> {
             return self.gissue(l, m, vars, &ret, span);
         }
         let Some(k) = l.fns.iter().position(|f| f.name == name) else { return self.gno(calls(name), span) };
-        let call = format!("kg_f{k}({})", std::iter::once("c".to_string()).chain(parts).collect::<Vec<_>>().join(", "));
+        let call = format!("saanru_gpu_f{k}({})", std::iter::once("c".to_string()).chain(parts).collect::<Vec<_>>().join(", "));
         if lends || ret == Type::Unit {
             return self.gkeep(l, &ret, &call, span);
         }
@@ -1107,9 +1107,9 @@ impl<'a> CGen<'a> {
         let ret = Type::Tuple([wide.clone(), if signed { Type::I64 } else { Type::Unit }].into_iter().chain(kept.iter().map(|(_, t, _)| t.clone())).collect());
         let m = l.count;
         let join = |a: &str, b: &str, known: Type| match (op, rep(&known)) {
-            (BinOp::Add, Rep::U) => format!("kg_add_u(c, {a}, {b}, {}u)", crate::check::int_type_range(&known).unwrap().1),
-            (BinOp::Add, Rep::UL) => format!("kg_add_ul(c, {a}, {b})"),
-            (BinOp::Add, _) => format!("kg_add_l(c, {a}, {b})"),
+            (BinOp::Add, Rep::U) => format!("saanru_gpu_add_u(c, {a}, {b}, {}u)", crate::check::int_type_range(&known).unwrap().1),
+            (BinOp::Add, Rep::UL) => format!("saanru_gpu_add_ul(c, {a}, {b})"),
+            (BinOp::Add, _) => format!("saanru_gpu_add_l(c, {a}, {b})"),
             (op, _) => format!("({a} {} {b})", crate::check::op_text(op)),
         };
         let ret_name = self.gtype(l, &ret, span)?;
@@ -1121,7 +1121,7 @@ impl<'a> CGen<'a> {
             let (round, end, join_node) = (s.gnode(l), s.gnode(l), s.gnode(l));
             s.gend(l, Term::Branch(c, round, end), end);
             let last: Vec<String> = ["0".to_string(), "0".into()].into_iter().chain(mine.iter().cloned()).collect();
-            s.gset(l, &out, &format!("KG_MK({ret_name}, {})", last.join(", ")));
+            s.gset(l, &out, &format!("SAANRU_GPU_MK({ret_name}, {})", last.join(", ")));
             s.gend(l, Term::Goto(join_node), round);
             s.gopen(l);
             let busy = std::mem::replace(&mut l.f.busy, 2);
@@ -1141,9 +1141,9 @@ impl<'a> CGen<'a> {
                 }
                 let rest = s.gissue(l, m, args, &ret, span)?;
                 let total = s.gkeep(l, &wide, &join(&one, &format!("{rest}.f0"), wide.clone()), span)?;
-                let size = if signed { format!("kg_add_l(c, {rest}.f1, {one} < 0 ? kg_sub_l(c, 0, {one}) : {one})") } else { "0".into() };
+                let size = if signed { format!("saanru_gpu_add_l(c, {rest}.f1, {one} < 0 ? saanru_gpu_sub_l(c, 0, {one}) : {one})") } else { "0".into() };
                 let parts: Vec<String> = [total, size].into_iter().chain((0..kept.len()).map(|i| format!("{rest}.f{}", i + 2))).collect();
-                s.gset(l, &out, &format!("KG_MK({ret_name}, {})", parts.join(", ")));
+                s.gset(l, &out, &format!("SAANRU_GPU_MK({ret_name}, {})", parts.join(", ")));
                 Ok(())
             })();
             l.f.busy = busy;
@@ -1156,9 +1156,9 @@ impl<'a> CGen<'a> {
         if signed {
             let (lo, hi) = crate::check::int_type_range(&t).unwrap();
             let most = (-lo).min(hi);
-            let text = format!("kg_fit(c, kg_add_l(c, {done}.f1, {var} < 0 ? kg_sub_l(c, 0, (kg_l){var}) : (kg_l){var}), 0, {});", number(most, Rep::L));
+            let text = format!("saanru_gpu_fit(c, saanru_gpu_add_l(c, {done}.f1, {var} < 0 ? saanru_gpu_sub_l(c, 0, (saanru_gpu_l){var}) : (saanru_gpu_l){var}), 0, {});", number(most, Rep::L));
             self.gput(l, Ins { reads: vars_in(&text), text, ..Default::default() });
-            self.gset(l, &var, &cast_to(rep(&t), &format!("(kg_l){var} + {done}.f0")));
+            self.gset(l, &var, &cast_to(rep(&t), &format!("(saanru_gpu_l){var} + {done}.f0")));
         } else {
             self.gset(l, &var, &join(&var, &format!("{done}.f0"), t));
         }
@@ -1209,7 +1209,7 @@ impl<'a> CGen<'a> {
             return self.gno("a contract calls a recursive function", c.span);
         }
         let v = self.gval(l, c, &Type::Bool)?;
-        let text = format!("if (!({v})) kg_fail(c, KG_TRAP);");
+        let text = format!("if (!({v})) saanru_gpu_fail(c, SAANRU_GPU_TRAP);");
         self.gput(l, Ins { reads: vars_in(&text), text, ..Default::default() });
         Ok(())
     }
@@ -1399,7 +1399,7 @@ impl<'a> CGen<'a> {
     fn gcases(&mut self, l: &mut Low<'a>, v: &str, t: &Type, cases: &[(&'a Pattern, &'a Block)], cut: bool, span: Span) -> Res<()> {
         let Some(((p, body), rest)) = cases.split_first() else {
             if !matches!(t, Type::Named(_)) {
-                self.gput(l, Ins { text: "kg_fail(c, KG_TRAP);".into(), ..Default::default() });
+                self.gput(l, Ins { text: "saanru_gpu_fail(c, SAANRU_GPU_TRAP);".into(), ..Default::default() });
             }
             return Ok(());
         };
@@ -1594,7 +1594,7 @@ impl<'a> CGen<'a> {
             collect_calls_block(&f.body, &mut calls);
             for clause in f.requires.iter().chain(&f.ensures) { collect_calls_expr(clause, &mut calls); }
             if closures.is_empty() || calls.iter().any(|n| n != &f.name && !closures.contains(n)) {
-                return self.gno("it has effects, such as printing, or calls code that is not Krait", f.span);
+                return self.gno("it has effects, such as printing, or calls code that is not Saanru", f.span);
             }
         }
         for (name, t) in &f.params {
@@ -1625,7 +1625,7 @@ impl<'a> CGen<'a> {
                 .zip(&f.params)
                 .map(|(v, (_, t))| Ok(format!("{} {v}", self.gtype(l, t, f.span)?)))
                 .collect::<Res<_>>()?;
-            let head = format!("KG_FN {ret} kg_f{k}({})", std::iter::once("KG_THR kg_cx *c".to_string()).chain(params).collect::<Vec<_>>().join(", "));
+            let head = format!("SAANRU_GPU_FN {ret} saanru_gpu_f{k}({})", std::iter::once("SAANRU_GPU_THR saanru_gpu_cx *c".to_string()).chain(params).collect::<Vec<_>>().join(", "));
             let _ = writeln!(l.protos, "{head};");
             let mut code = format!("{head} {{\n    (void)c;\n");
             for (v, t) in fun.vars.iter().skip(fun.params.len()) {
@@ -1650,7 +1650,7 @@ impl<'a> CGen<'a> {
     fn gdeclare(&self, l: &mut Low<'a>, v: &str, t: &Type) -> Res<String> {
         let t = if let Type::Ref(x, _) = t { x } else { t };
         let name = self.gtype(l, t, Span::new(0, 0))?;
-        let zero = if name.starts_with("kg_t") { "{0}" } else { "0" };
+        let zero = if name.starts_with("saanru_gpu_t") { "{0}" } else { "0" };
         Ok(format!("{name} {v} = {zero};"))
     }
 
@@ -1764,8 +1764,8 @@ impl<'a> CGen<'a> {
             Rep::I => format!("(int64_t)(int32_t)out[{i}]"),
             Rep::L => format!("(int64_t)((uint64_t)out[{i}] | (uint64_t)out[{}] << 32)", i + 1),
             Rep::UL => format!("((uint64_t)out[{i}] | (uint64_t)out[{}] << 32)", i + 1),
-            Rep::Other if *t == Type::F32 => format!("kg_from_bits(out[{i}])"),
-            Rep::Other if *t == Type::Unit => "(krait_unit)0".into(),
+            Rep::Other if *t == Type::F32 => format!("saanru_gpu_from_bits(out[{i}])"),
+            Rep::Other if *t == Type::Unit => "(saanru_unit)0".into(),
             Rep::Other => format!("out[{i}] != 0"),
         }
     }
@@ -1795,7 +1795,7 @@ impl<'a> CGen<'a> {
         }
         let count = imports.len();
         let data = if count == 0 { "NULL".to_string() }
-                   else { format!("(kg_import[]){{ {} }}", imports.join(", ")) };
+                   else { format!("(saanru_gpu_import[]){{ {} }}", imports.join(", ")) };
         words.push("0".into());
         let n = self.gwords(&f.ret);
         let value = self.gvalue_c(&f.ret, &mut 0);
@@ -1804,7 +1804,7 @@ impl<'a> CGen<'a> {
         let _ = writeln!(self.protos, "static {ret} {name}_gpu({});", if params.is_empty() { "void".into() } else { params.join(", ") });
         let _ = writeln!(
             out,
-            "static {ret} {name}_gpu({}) {{\n    uint32_t in[] = {{ {} }}, out[{}];\n    if (kg_call({id}, {}, in, out, {n}, {data}, {count})) return {value};\n    return {normal}{});\n}}",
+            "static {ret} {name}_gpu({}) {{\n    uint32_t in[] = {{ {} }}, out[{}];\n    if (saanru_gpu_call({id}, {}, in, out, {n}, {data}, {count})) return {value};\n    return {normal}{});\n}}",
             if params.is_empty() { "void".into() } else { params.join(", ") },
             words.join(", "),
             n.max(1),
@@ -1837,15 +1837,15 @@ impl<'a> CGen<'a> {
             for (v, ty) in ps {
                 let ty = if let Type::Ref(x, _) = ty { x } else { ty };
                 let n = self.gwords(ty);
-                let words: Vec<String> = (at..at + n).map(|i| format!("KG_S(sp + {i}u)")).collect();
+                let words: Vec<String> = (at..at + n).map(|i| format!("SAANRU_GPU_S(sp + {i}u)")).collect();
                 let _ = write!(load, "{v} = {}; ", self.gunpack(l, ty, &words, span)?);
                 for (i, w) in self.gpack(ty, v).iter().enumerate() {
-                    let _ = write!(store, "KG_S(sp + {}u) = {w}; ", at + i);
+                    let _ = write!(store, "SAANRU_GPU_S(sp + {}u) = {w}; ", at + i);
                 }
                 at += n;
             }
             t.args.push(at);
-            let _ = writeln!(starts, "        if (pc == KG_FNS + {m}u) {{ {load}pc = {m}u; }}");
+            let _ = writeln!(starts, "        if (pc == SAANRU_GPU_FNS + {m}u) {{ {load}pc = {m}u; }}");
             let _ = writeln!(packs, "                if (pc == {m}u) {{ {store}}}");
         }
         for (m, f) in funs.iter_mut().enumerate() {
@@ -1871,7 +1871,7 @@ impl<'a> CGen<'a> {
             state.insert(0, format!("{m}u"));
             for (n, p) in preds.iter().enumerate() {
                 if *p > 1 && n != 0 {
-                    state.insert(n, format!("KG_OTHER + {}u", t.others));
+                    state.insert(n, format!("SAANRU_GPU_OTHER + {}u", t.others));
                     t.others += 1;
                 }
             }
@@ -1889,7 +1889,7 @@ impl<'a> CGen<'a> {
             while let Some((site, next)) = todo.pop() {
                 let s = t.sites[site].clone();
                 let k = s.children.len();
-                let base = |i: usize| format!("KG_S(sp - {}u)", s.size - i);
+                let base = |i: usize| format!("SAANRU_GPU_S(sp - {}u)", s.size - i);
                 for (j, c) in s.children.iter().enumerate() {
                     let ret = t.rets.len();
                     t.rets.push((site, j));
@@ -1907,7 +1907,7 @@ impl<'a> CGen<'a> {
                             at += w.len();
                             let _ = write!(code, "{v} = {}; ", self.gunpack(l, ty, &w, span)?);
                         }
-                        let _ = writeln!(rets, "        if (pc == KG_RETS + {ret}u) {{ {code}KG_S(sp - 1u) = KG_RETS + {}u; open -= 1u; pc = {}u; }}", ret + 1, d.f);
+                        let _ = writeln!(rets, "        if (pc == SAANRU_GPU_RETS + {ret}u) {{ {code}SAANRU_GPU_S(sp - 1u) = SAANRU_GPU_RETS + {}u; open -= 1u; pc = {}u; }}", ret + 1, d.f);
                         continue;
                     }
                     let mut code = String::new();
@@ -1922,9 +1922,9 @@ impl<'a> CGen<'a> {
                     }
                     let _ = writeln!(code, "            sp -= {}u;", s.size);
                     let words: String = (0..n).map(|i| format!("rv{i} = {}; ", base(c.result + i))).collect();
-                    let _ = writeln!(joins, "        if (pc == KG_JOINS + {site}u) {{ {words}pc = KG_RETS + {ret}u; }}");
+                    let _ = writeln!(joins, "        if (pc == SAANRU_GPU_JOINS + {site}u) {{ {words}pc = SAANRU_GPU_RETS + {ret}u; }}");
                     self.gtree(l, f, &takes, &returns, &live, &state, next, &mut code, &mut t, &mut todo)?;
-                    let _ = writeln!(rets, "        if (pc == KG_RETS + {ret}u) {{\n{code}        }}");
+                    let _ = writeln!(rets, "        if (pc == SAANRU_GPU_RETS + {ret}u) {{\n{code}        }}");
                 }
             }
         }
@@ -1938,7 +1938,7 @@ impl<'a> CGen<'a> {
         out.push_str(&l.type_code);
         let _ = writeln!(
             out,
-            "#define KG_FNS {nf}u\n#define KG_JOINS {}u\n#define KG_RETS {}u\n#define KG_OTHER {}u\n#define KG_NONE {}u\n#define KG_BOTTOM {}u\n#define KG_FRAME {frame}u\n#define KG_USES_HEAP {}",
+            "#define SAANRU_GPU_FNS {nf}u\n#define SAANRU_GPU_JOINS {}u\n#define SAANRU_GPU_RETS {}u\n#define SAANRU_GPU_OTHER {}u\n#define SAANRU_GPU_NONE {}u\n#define SAANRU_GPU_BOTTOM {}u\n#define SAANRU_GPU_FRAME {frame}u\n#define SAANRU_GPU_USES_HEAP {}",
             2 * nf,
             2 * nf + ns,
             2 * nf + ns + t.rets.len(),
@@ -1949,7 +1949,7 @@ impl<'a> CGen<'a> {
         let mut table = |name: &str, v: Vec<usize>| {
             let v = if v.is_empty() { vec![0] } else { v };
             let text: Vec<String> = v.iter().map(|n| format!("{n}u")).collect();
-            let _ = writeln!(out, "KG_TABLE kg_u kg_{name}[] = {{ {} }};", text.join(", "));
+            let _ = writeln!(out, "SAANRU_GPU_TABLE saanru_gpu_u saanru_gpu_{name}[] = {{ {} }};", text.join(", "));
         };
         table("args", t.args.clone());
         table("ret_site", t.rets.iter().map(|r| r.0).collect());
@@ -1963,20 +1963,20 @@ impl<'a> CGen<'a> {
         table("child_result", children().map(|c| c.result).collect());
         for (site, _) in t.rets.iter().enumerate().filter(|(_, (_, j))| *j == 0).map(|(i, (s, _))| (s, i)).collect::<BTreeMap<_, _>>() {
             let first = t.rets.iter().position(|r| r == &(*site, 0)).unwrap();
-            let _ = writeln!(out, "#define kg_first_ret_{site} (KG_RETS + {first}u)");
+            let _ = writeln!(out, "#define saanru_gpu_first_ret_{site} (SAANRU_GPU_RETS + {first}u)");
         }
         out.push_str(include_str!("../runtime/gpu/machine.h"));
         out.push_str(&l.protos);
         out.push_str(&l.helpers);
         let list = |text: &dyn Fn(usize) -> String| (0..rv).map(text).collect::<Vec<_>>().join(" ");
         let lane = include_str!("../runtime/gpu/lane.h")
-            .replace("/*VARS*/", &format!("    kg_u {};\n{vars}", (0..rv).map(|i| format!("rv{i} = 0")).collect::<Vec<_>>().join(", ")))
+            .replace("/*VARS*/", &format!("    saanru_gpu_u {};\n{vars}", (0..rv).map(|i| format!("rv{i} = 0")).collect::<Vec<_>>().join(", ")))
             .replace("/*PACK*/", &packs)
             .replace("/*STATES*/", &format!("{others}{rets}"))
             .replace("/*STARTS*/", &format!("{starts}{joins}"))
             .replace("/*ENTRIES*/", &entries)
             .replace("/*TO_OUT*/", &list(&|i| format!("if (rn > {i}u) c->out[slot + {i}u] = rv{i};")))
-            .replace("/*TO_STACK*/", &list(&|i| format!("if (rn > {i}u) KG_S(at + {i}u) = rv{i};")))
+            .replace("/*TO_STACK*/", &list(&|i| format!("if (rn > {i}u) SAANRU_GPU_S(at + {i}u) = rv{i};")))
             .replace("/*TO_RECORD*/", &list(&|i| format!("if (rn > {i}u) r[4u + at + {i}u] = rv{i};")));
         out.push_str(&lane);
         Ok(out)
@@ -2010,7 +2010,7 @@ impl<'a> CGen<'a> {
         };
         match &node.term {
             // Not reached: the checker wants a `return` on every path.
-            Term::Open => out.push_str("kg_fail(c, KG_TRAP);\n"),
+            Term::Open => out.push_str("saanru_gpu_fail(c, SAANRU_GPU_TRAP);\n"),
             Term::Goto(to) => goto(self, l, *to, out, t, todo)?,
             Term::Branch(c, a, b) => {
                 let _ = writeln!(out, "if ({c}) {{");
@@ -2024,7 +2024,7 @@ impl<'a> CGen<'a> {
                 for (i, w) in words.iter().enumerate() {
                     let _ = write!(out, "rv{i} = {w}; ");
                 }
-                let _ = writeln!(out, "rn = {}u; pc = sp ? KG_S(sp - 1u) : KG_BOTTOM;", words.len());
+                let _ = writeln!(out, "rn = {}u; pc = sp ? SAANRU_GPU_S(sp - 1u) : SAANRU_GPU_BOTTOM;", words.len());
             }
             Term::Calls(calls, next) => {
                 let types: HashMap<&String, &Type> = f.vars.iter().map(|(v, t)| (v, t)).collect();
@@ -2060,13 +2060,13 @@ impl<'a> CGen<'a> {
                 }
                 site.size = at + 1;
                 for (i, w) in store.iter().enumerate().filter(|(_, w)| !w.is_empty()) {
-                    let _ = writeln!(out, "KG_S(sp + {i}u) = {w};");
+                    let _ = writeln!(out, "SAANRU_GPU_S(sp + {i}u) = {w};");
                 }
                 let id = t.sites.len();
                 let k = site.children.len();
                 // The states after the calls get their numbers later, one site
                 // after the other, so they go by a name for now.
-                let _ = writeln!(out, "KG_S(sp + {at}u) = kg_first_ret_{id}; sp += {}u;{}", at + 1, if k > 1 { format!(" open += {}u;", k - 1) } else { String::new() });
+                let _ = writeln!(out, "SAANRU_GPU_S(sp + {at}u) = saanru_gpu_first_ret_{id}; sp += {}u;{}", at + 1, if k > 1 { format!(" open += {}u;", k - 1) } else { String::new() });
                 let (_, m, args) = calls[0].call.as_ref().unwrap();
                 for (a, (v, _)) in args.iter().zip(&takes[*m]) {
                     let _ = write!(out, "{v} = {a}; ");

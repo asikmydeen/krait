@@ -39,12 +39,12 @@ jobs:
           curl -fsSL --retry 3 -o sdk.tgz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-arm64-macos.tar.gz
           echo '257b6c4cf1fa06006418c59e7c53a5ccf7d7020a8f18698ddef5550c17db3109  sdk.tgz' | shasum -a 256 -c -
           tar xf sdk.tgz
-          echo "KRAIT_WASM_CC=$PWD/wasi-sdk-35.0-arm64-macos/bin/clang" >> "$GITHUB_ENV"
-          echo "KRAIT_WASM_LD=$PWD/wasi-sdk-35.0-arm64-macos/bin/wasm-ld" >> "$GITHUB_ENV"
+          echo "SAANRU_WASM_CC=$PWD/wasi-sdk-35.0-arm64-macos/bin/clang" >> "$GITHUB_ENV"
+          echo "SAANRU_WASM_LD=$PWD/wasi-sdk-35.0-arm64-macos/bin/wasm-ld" >> "$GITHUB_ENV"
       - run: cargo build --release --locked
-      - run: sh tests/compute/suite.sh target/release/krait
+      - run: sh tests/compute/suite.sh target/release/saanru
         env:
-          KRAIT_REQUIRE_ALL: '1'
+          SAANRU_REQUIRE_ALL: '1'
   wasi-command:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -63,14 +63,14 @@ jobs:
           tar xf runtime.txz
           echo "WASI_SDK_PATH=$PWD/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"
           echo "WASMTIME=$PWD/wasmtime-v52.0.1-x86_64-linux/wasmtime" >> "$GITHUB_ENV"
-      - run: python3 -B tests/wasi/commands.py target/release/krait
+      - run: python3 -B tests/wasi/commands.py target/release/saanru
   mobile-host:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --release --locked
-      - run: python3 -B tests/mobile/simulator.py target/release/krait
+      - run: python3 -B tests/mobile/simulator.py target/release/saanru
       - name: Test the packaged UI on an iOS 27 simulator
         run: |
           if ! xcrun simctl list runtimes --json | python3 -c 'import json, sys; sys.exit(not any(r.get("platform") == "iOS" and r.get("isAvailable") and int(r["version"].split(".")[0]) >= 27 for r in json.load(sys.stdin)["runtimes"]))'; then
@@ -80,4 +80,4 @@ jobs:
           arch=$(uname -m)
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/wasi-sdk.tgz" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-${arch}-macos.tar.gz"
           tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/wasi-sdk.tgz"
-          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk-35.0-${arch}-macos" python3 -B tests/mobile/simulator.py target/release/krait --bundle
+          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk-35.0-${arch}-macos" python3 -B tests/mobile/simulator.py target/release/saanru --bundle

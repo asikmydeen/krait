@@ -1,5 +1,5 @@
-//! What packages of Krait need of npm, PyPI and crates.io. A package lists that in the same
-//! files as a project does (`interop/npm/package.json` and its relatives), and `krait install`
+//! What packages of Saanru need of npm, PyPI and crates.io. A package lists that in the same
+//! files as a project does (`interop/npm/package.json` and its relatives), and `saanru install`
 //! adds it to those of the project. So the files of the project and the locks of the native
 //! tools always say all that is installed.
 //!
@@ -332,9 +332,9 @@ fn local(source: Source, text: &str) -> Option<(String, String, String)> {
 fn no_file(source: Source, e: &Entry, path: &str) -> String {
     let file = source.file();
     let (place, add) = match source {
-        Source::Npm => ("npm", format!("krait install npm {}@VERSION", e.name)),
-        Source::Pypi => ("PyPI", format!("krait install pypi {}==VERSION", e.name)),
-        Source::Rust => ("crates.io", format!("krait install rust {}@VERSION", e.name)),
+        Source::Npm => ("npm", format!("saanru install npm {}@VERSION", e.name)),
+        Source::Pypi => ("PyPI", format!("saanru install pypi {}==VERSION", e.name)),
+        Source::Rust => ("crates.io", format!("saanru install rust {}@VERSION", e.name)),
     };
     format!("{file}:{}: `{}` comes from {path}, which is only on this computer; publish it to {place} or a git repository, then ask for that, as in `{add}`", e.line, e.name)
 }
@@ -367,7 +367,7 @@ fn portable(source: Source, e: &Entry, folder: Option<&Path>, root: &Path) -> Re
     })
 }
 
-/// Refuses what would not work for somebody else, for `krait publish`, and says what others
+/// Refuses what would not work for somebody else, for `saanru publish`, and says what others
 /// do not get. `texts` are those of `FILES` as they are published.
 pub fn publishable(texts: &[Option<String>; FILES.len()], adapters: Option<&str>) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
@@ -393,7 +393,7 @@ pub fn publishable(texts: &[Option<String>; FILES.len()], adapters: Option<&str>
         }
     }
     if adapters.is_some_and(rust::has_adapters) {
-        notes.push("interop/rust/src/lib.rs has code, which programs that use the package do not get; put it into a `.kr` file, between the braces of an `extern rust fn`".to_string());
+        notes.push("interop/rust/src/lib.rs has code, which programs that use the package do not get; put it into a `.snru` file, between the braces of an `extern rust fn`".to_string());
     }
     Ok(notes)
 }
@@ -403,7 +403,7 @@ pub fn publishable(texts: &[Option<String>; FILES.len()], adapters: Option<&str>
 fn parse_record(text: &str) -> Result<Vec<Added>, String> {
     let doc = toml::parse(text).map_err(|e| format!("{}: {}", e.line, e.msg))?;
     if doc.root.get("version").and_then(|e| e.value.text()) != Some(FORMAT) {
-        return Err(format!("1: it has another format than {FORMAT}, which this Krait writes"));
+        return Err(format!("1: it has another format than {FORMAT}, which this Saanru writes"));
     }
     let mut all = Vec::new();
     for source in Source::ALL {
@@ -431,8 +431,8 @@ fn write_record(root: &Path, all: &[Added]) -> Result<(), String> {
         };
     }
     let mut out = format!(
-        "# `krait install` writes this file. Commit it, and do not edit it. What it lists is in\n\
-         # the files next to it because packages of Krait need it, and goes when they do.\nversion = {FORMAT}\n"
+        "# `saanru install` writes this file. Commit it, and do not edit it. What it lists is in\n\
+         # the files next to it because packages of Saanru need it, and goes when they do.\nversion = {FORMAT}\n"
     );
     for a in all {
         out.push_str(&format!("\n[[{}]]\nname = {}\n", a.source.name(), quote(&a.name)));
@@ -594,7 +594,7 @@ fn plan(source: Source, root: &Path, packages: &[Package], record: &[Added]) -> 
         let texts: Vec<&str> = w.by.iter().map(|(_, t)| t.as_str()).collect();
         let Some(text) = together(source, &texts) else {
             let all: Vec<String> = w.by.iter().map(|(p, t)| format!("\n  `{p}` asks for {}", shown(source, &w.name, &w.when, t))).collect();
-            return Err(format!("nothing suits everybody who needs `{}`; choose one yourself with `krait install {} ...`:{}", w.name, source.name(), all.concat()));
+            return Err(format!("nothing suits everybody who needs `{}`; choose one yourself with `saanru install {} ...`:{}", w.name, source.name(), all.concat()));
         };
         match ours.iter().find(|a| a.name == w.name && a.when == w.when && same(source, &a.asked, &text)) {
             Some(a) => plan.keep.push((*a).clone()),
@@ -627,7 +627,7 @@ impl Before {
             };
             files.push((path, bytes));
         }
-        let folders = ["interop", "interop/npm", "interop/npm/node_modules", "interop/python", "interop/rust", "interop/rust/target", "interop/rust/src", ".krait/python", ".krait/rust"];
+        let folders = ["interop", "interop/npm", "interop/npm/node_modules", "interop/python", "interop/rust", "interop/rust/target", "interop/rust/src", ".saanru/python", ".saanru/rust"];
         Ok(Before { files, new: folders.iter().map(|d| root.join(d)).filter(|d| !d.exists()).collect() })
     }
 
@@ -691,7 +691,7 @@ impl Done {
         }
         for source in self.changed.iter().filter(|s| self.root.join(s.file()).is_file()) {
             if let Err(e) = super::restore(*source, &self.root, false) {
-                return format!("{error}\n{e}\nthe files are as they were; `krait install {}` installs what they list", source.name());
+                return format!("{error}\n{e}\nthe files are as they were; `saanru install {}` installs what they list", source.name());
             }
         }
         error
@@ -723,7 +723,7 @@ pub fn settle(root: &Path, packages: &[Package], all: bool, offline: bool) -> Re
     if offline {
         if !busy.is_empty() || !rest.is_empty() {
             let names: Vec<&str> = busy.iter().chain(&rest).map(|s| s.place()).collect();
-            done.notes.push(format!("packages of {} were left out, because they need the network; run `krait install` without `--offline`", names.join(" and ")));
+            done.notes.push(format!("packages of {} were left out, because they need the network; run `saanru install` without `--offline`", names.join(" and ")));
         }
         return Ok(done);
     }
@@ -847,8 +847,8 @@ fn tidy(source: Source, root: &Path) -> Result<(), String> {
             let blank = matches!(lsp::parse(&text), Some(Json::Obj(all)) if all.iter().all(no_dependency));
             (blank, &["package.json", "package-lock.json"], &["interop/npm/node_modules"])
         }
-        Source::Pypi => (text.trim().is_empty(), &["requirements.txt"], &[".krait/python"]),
-        Source::Rust => (rust::is_blank(dir), &["Cargo.toml", "Cargo.lock", "krait.rs", "src/lib.rs"], &["interop/rust/target", ".krait/rust"]),
+        Source::Pypi => (text.trim().is_empty(), &["requirements.txt"], &[".saanru/python"]),
+        Source::Rust => (rust::is_blank(dir), &["Cargo.toml", "Cargo.lock", "saanru.rs", "src/lib.rs"], &["interop/rust/target", ".saanru/rust"]),
     };
     if !blank {
         return Ok(());
@@ -943,7 +943,7 @@ mod tests {
     #[test]
     fn record_is_read_as_it_was_written() {
         let added = |source, name: &str, when: &str, asked: &str, written: &str| Added { source, name: name.into(), when: when.into(), asked: asked.into(), written: written.into() };
-        let dir = std::env::temp_dir().join(format!("krait-needs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("saanru-needs-{}", std::process::id()));
         fs::create_dir_all(dir.join("interop")).unwrap();
         let all = [added(Source::Npm, "@a/b", "", "^3", "^3.1.0"), added(Source::Npm, "x", "", "*", "*"), added(Source::Rust, "c", "cfg(unix)", "{ version = \"1\" }", "{ version = \"1\" }")];
         write_record(&dir, &all).unwrap();

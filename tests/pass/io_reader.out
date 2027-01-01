@@ -41,6 +41,6 @@ text '4' the end
 text '1' text '2' text '3' text '2'
 3000
 text '1' true text '2'
-cannot read /nonexistent/krait: No such file or directory (os error 2)
+cannot read /nonexistent/saanru: No such file or directory (os error 2)
 cannot read /tmp: Is a directory (os error 21)
-cannot read /tmp/krait_io_reader_test.txt: No such file or directory (os error 2)
+cannot read /tmp/saanru_io_reader_test.txt: No such file or directory (os error 2)

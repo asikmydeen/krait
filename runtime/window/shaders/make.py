@@ -70,7 +70,7 @@ def main():
             sys.exit("needs glslangValidator; install it with `apt install glslang-tools` or `brew install glslang`")
         words = compiled(folder)
         valid(words, folder)
-    lines = ["/* Made by make.py from the shaders in this folder, so do not edit it.", f"   sources: {sources()} */", "#ifndef KRAIT_WINDOW_SHADERS", "#define KRAIT_WINDOW_SHADERS", "#include <stdint.h>"]
+    lines = ["/* Made by make.py from the shaders in this folder, so do not edit it.", f"   sources: {sources()} */", "#ifndef SAANRU_WINDOW_SHADERS", "#define SAANRU_WINDOW_SHADERS", "#include <stdint.h>"]
     for name, w in words.items():
         lines.append(f"static const uint32_t kw_spv_{name}[] = {{")
         lines += ["".join(f"0x{x:x}," for x in w[i:i + 24]) for i in range(0, len(w), 24)]

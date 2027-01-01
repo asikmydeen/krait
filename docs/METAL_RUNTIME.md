@@ -4,14 +4,14 @@ The standalone Objective-C host targets Apple Silicon macOS. Link it only for Me
 
 ## Call contract
 
-`kr_metal` returns zero on success. Zero elements succeed without reading the source, accessing data or initializing Metal. For nonempty calls provide trusted, NUL-terminated UTF-8 Metal source and two accessible ranges of `4 * count` bytes. Keep all arguments alive through return. Input and output may overlap within one call. Across calls, give each writer exclusive access. An optional separate error buffer receives a bounded NUL-terminated diagnostic on failure and an empty string on success when capacity permits.
+`saanru_compute_metal` returns zero on success. Zero elements succeed without reading the source, accessing data or initializing Metal. For nonempty calls provide trusted, NUL-terminated UTF-8 Metal source and two accessible ranges of `4 * count` bytes. Keep all arguments alive through return. Input and output may overlap within one call. Across calls, give each writer exclusive access. An optional separate error buffer receives a bounded NUL-terminated diagnostic on failure and an empty string on success when capacity permits.
 
 The emitter must provide a kernel with this layout and write every result. The host checks the kernel name and type but does not validate shader memory accesses or reflect argument types.
 
 ```metal
 #include <metal_stdlib>
 using namespace metal;
-kernel void kr_map(device const uint *input [[buffer(0)]],
+kernel void saanru_compute_map(device const uint *input [[buffer(0)]],
                    device uint *output [[buffer(1)]],
                    constant uint &count [[buffer(2)]],
                    uint tid [[thread_position_in_grid]]) {
@@ -27,14 +27,14 @@ Four calls can enter the host at once. A shared command queue retains encoded re
 
 Compilation is serialized. A process-local FIFO holds 16 successful pipelines on one device with fixed compiler options. Exact UTF-8 bytes identify entries. Sources over 256 KiB bypass insertion. Eviction leaves active callers' strong references intact. There is no persistent binary archive. The device, queue and cache live until process exit.
 
-Set `KRAIT_METAL_DIAGNOSTICS=1` before the first nonempty call for device identity, limits, dispatch sizing, copied bytes per successful map and live/peak requested buffer bytes on stderr. Requested bytes include both buffers for admitted calls, even during compilation and failed requests. They exclude compiler, cache and driver overhead and do not measure physical residency.
+Set `SAANRU_METAL_DIAGNOSTICS=1` before the first nonempty call for device identity, limits, dispatch sizing, copied bytes per successful map and live/peak requested buffer bytes on stderr. Requested bytes include both buffers for admitted calls, even during compilation and failed requests. They exclude compiler, cache and driver overhead and do not measure physical residency.
 
 ## Standalone verification
 
 From the repository root on a Mac with a current Xcode SDK run
 
 ```sh
-MTL_DEBUG_LAYER=1 KRAIT_METAL_DIAGNOSTICS=1 sh tests/metal_runtime/run.sh
+MTL_DEBUG_LAYER=1 SAANRU_METAL_DIAGNOSTICS=1 sh tests/metal_runtime/run.sh
 ```
 
 The first executable links a C caller against the production host. The second includes the host in a test translation unit to inject each buffer allocation failure and inspect cache and accounting state. Exit 77 means no default device was available. Tests cover zero and irregular sizes, in-place maps, canaries, unsigned wraparound, float rounding, malformed source, missing entry point, diagnostic truncation and 12 callers cycling through 20 kernels. Injected failures do not simulate physical memory pressure or GPU faults.
@@ -44,26 +44,26 @@ The first executable links a C caller against the production host. The second in
 Include `runtime/compute_resident.h` and link the same host. Generated builds must stage
 `compute_resident.h` beside `compute.h` and call the new functions explicitly.
 Only ordinary single-input maps with four-byte elements support this API
-(`KR_STRIDE=1`, no `KR_PREFIX` or `KR_TREE_GROUP`). Existing `kr_metal` calls
+(`SAANRU_COMPUTE_STRIDE=1`, no `SAANRU_COMPUTE_PREFIX` or `SAANRU_COMPUTE_TREE_GROUP`). Existing `saanru_compute_metal` calls
 retain their one-shot behavior.
 
 ```c
 int transform(const void *input, void *output, uint32_t n,
               const char *first, const char *second, char *err, size_t cap) {
-    kr_metal_handle h = 0;
+    saanru_compute_metal_handle h = 0;
     const char *chain[] = {first, second};
-    if (kr_metal_create(n, &h, err, cap)) return 1;
-    int failed = kr_metal_upload(h, input, n, err, cap) ||
-                 kr_metal_maps(h, chain, 2, err, cap) ||
-                 kr_metal_maps(h, chain, 1, err, cap) ||
-                 kr_metal_download(h, output, n, err, cap);
-    int release_failed = kr_metal_release(h, NULL, 0);
+    if (saanru_compute_metal_create(n, &h, err, cap)) return 1;
+    int failed = saanru_compute_metal_upload(h, input, n, err, cap) ||
+                 saanru_compute_metal_maps(h, chain, 2, err, cap) ||
+                 saanru_compute_metal_maps(h, chain, 1, err, cap) ||
+                 saanru_compute_metal_download(h, output, n, err, cap);
+    int release_failed = saanru_compute_metal_release(h, NULL, 0);
     return failed || release_failed;
 }
 ```
 
 Create requires a zeroed handle and a positive element count.
-When defined, `KR_RESIDENT_LIMIT` caps that count inclusively. Each handle owns
+When defined, `SAANRU_COMPUTE_RESIDENT_LIMIT` caps that count inclusively. Each handle owns
 two tracked shared Metal buffers totaling `8 * count` bytes until release.
 The one-shot requested-byte counters exclude these allocations. Upload and
 download require exactly the original count. Upload again to replace the data.
@@ -90,7 +90,7 @@ failures, and stale handles in addition to the one-shot tests.
 Build a single-input scalar map with `compute --backend metal --lib`.
 Include [compute_resident_map.h](../runtime/compute_resident_map.h) with
 the runtime directory on your include path. Create and upload once, then
-call `kr_compute_resident(handle, repeats, err, cap)` for each batch.
+call `saanru_compute_resident(handle, repeats, err, cap)` for each batch.
 Each batch applies the compiled map 1 to 256 times in one submission.
 Download the result when needed and release the handle. Check each return
 code and keep all handle operations in the library that created the handle.

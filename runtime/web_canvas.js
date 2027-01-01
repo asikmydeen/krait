@@ -1,4 +1,4 @@
-// What a program draws in a `canvas`, in a page that has one. `std/ui/canvas.kr` says it in numbers, and this goes through them, as
+// What a program draws in a `canvas`, in a page that has one. `std/ui/canvas.snru` says it in numbers, and this goes through them, as
 // `runtime/window/canvas.c` does in a window. They are kept, since a `<canvas>` is empty again when it gets another size.
 
 // How many numbers belong to each call.

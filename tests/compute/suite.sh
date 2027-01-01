@@ -1,8 +1,8 @@
 #!/bin/sh
-# Run after building Krait. GPU hardware is required only for explicit device tests.
+# Run after building Saanru. GPU hardware is required only for explicit device tests.
 set -eu
 cd "$(dirname "$0")/../.."
-bin=${1:-target/release/krait}
+bin=${1:-target/release/saanru}
 if [ "$#" -gt 0 ]; then shift; fi
 sh tests/gpu/float.sh "$bin" "$@"
 python3 -B tests/gpu/collection_inputs.py "$bin" "$@"

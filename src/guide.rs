@@ -1,4 +1,4 @@
-//! `krait guide`: the language on one page, and a page for each topic that needs more.
+//! `saanru guide`: the language on one page, and a page for each topic that needs more.
 
 const PAGE: &str = include_str!("../docs/AGENT.md");
 

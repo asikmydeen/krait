@@ -5,7 +5,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-BIN=./target/release/krait
+BIN=./target/release/saanru
 if [ ! -x "$BIN" ]; then
     echo "error: $BIN not found; run: cargo build --release" >&2
     exit 1
@@ -18,18 +18,18 @@ fi
 . tests/languages.sh
 fail=0
 total=0
-for f in tests/pass/*.kr tests/native/task_*.kr tests/native/port_*.kr tests/native/extern_*.kr tests/native/python_*.kr tests/native/rust_*.kr; do
-    n=$(basename "$f" .kr)
+for f in tests/pass/*.snru tests/native/task_*.snru tests/native/port_*.snru tests/native/extern_*.snru tests/native/python_*.snru tests/native/rust_*.snru; do
+    n=$(basename "$f" .snru)
     case "$n" in *javascript*) continue ;; esac
     has_languages "$n" || continue
     total=$((total + 1))
     # `leaks` only sees what `malloc` gives, and what `main` drops before the program ends.
-    if ! "$BIN" build "$f" -o "/tmp/krait_leak_$n" --cc-flags "$(cc_flags_of "$f")-DKRAIT_CHECK_MEMORY" >/dev/null 2>&1; then
+    if ! "$BIN" build "$f" -o "/tmp/saanru_leak_$n" --cc-flags "$(cc_flags_of "$f")-DSAANRU_CHECK_MEMORY" >/dev/null 2>&1; then
         echo "FAIL (build): $f"
         fail=$((fail + 1))
         continue
     fi
-    res=$(leaks --atExit -- "/tmp/krait_leak_$n" 2>&1 | grep -aoE "[0-9]+ leaks? for [0-9]+ total leaked bytes" | head -1)
+    res=$(leaks --atExit -- "/tmp/saanru_leak_$n" 2>&1 | grep -aoE "[0-9]+ leaks? for [0-9]+ total leaked bytes" | head -1)
     if [ "$res" != "0 leaks for 0 total leaked bytes" ]; then
         echo "FAIL (leak): $f => ${res:-no summary}"
         fail=$((fail + 1))
@@ -39,12 +39,12 @@ done
 if [ "$PYTHON_OK" -eq 1 ]; then
     total=$((total + 1))
     dir=$(mktemp -d)
-    "$BIN" build tests/library/guest.kr --lib --emit-c "$dir/guest.c" -o "$dir/guest.lib" >"$dir/log" 2>&1 &&
+    "$BIN" build tests/library/guest.snru --lib --emit-c "$dir/guest.c" -o "$dir/guest.lib" >"$dir/log" 2>&1 &&
         cc -w -I "$(dirname "$(find "$dir" -name guest.h | head -1)")" "$dir/guest.c" tests/library/guest_host.c -o "$dir/host" -lpthread -lm >"$dir/log" 2>&1 &&
         leaks --atExit -- "$dir/host" >"$dir/log" 2>&1
     res=$(grep -aoE "[0-9]+ leaks? for [0-9]+ total leaked bytes" "$dir/log" | head -1)
     if [ "$res" != "0 leaks for 0 total leaked bytes" ]; then
-        echo "FAIL (leak): tests/library/guest.kr => ${res:-no summary}"
+        echo "FAIL (leak): tests/library/guest.snru => ${res:-no summary}"
         tail -5 "$dir/log" | sed 's/^/    | /'
         fail=$((fail + 1))
     fi

@@ -1,4 +1,0 @@
-// Without `[app]` in a krait.toml there is no such file.
-mod std;
-
-fn main() { println(std::ui::app::resource("covers/a.png")); }

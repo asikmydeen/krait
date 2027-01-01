@@ -1,4 +1,4 @@
-//! `krait fmt`: canonical formatting.
+//! `saanru fmt`: canonical formatting.
 //!
 //! The AST has no trivia, so comments, blank lines and the line breaks in long
 //! expressions are looked up in the source by position. Formatting must never change

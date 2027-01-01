@@ -1,0 +1,7 @@
+# Terminal screen and scrollback
+
+`vt::Screen::open(rows, cols, history)` creates an independent UTF-8 screen using libvterm 0.3.x. Feed arbitrary chunks of child output with `feed(bytes)`. Character decoding and escape parsing persist between calls. Use `line(row)` for screen text. Negative row numbers read bounded scrollback, with `-1` immediately above row zero. `history()` returns the number of saved rows. The history stores whole libvterm cells, with attached combining marks and wide-cell continuations. The grid is limited to 1024 rows by 1024 columns, and the history to 10,000 rows.
+
+The library handles cursor movement, erase, scrolling regions, alternate screens, SGR, UTF-8 and terminal queries. `key(code, modifiers)` uses libvterm key codes and its Shift/Alt/Ctrl bitmask. After `feed` or `key`, drain `output()` and send the resulting terminal replies to the child. `resize(rows, cols)` updates the grid. Resize the child PTY separately.
+
+Use `runs(row, show_cursor)` for spans of adjacent cells with the same RGB foreground and background. Their width is in cells. A visible cursor splits out its own reverse-color span. `cursor()` returns its row and column, or (−1, −1) when the child hides it. SGR indexed colors use the current palette. Graphics payloads, host clipboard integration and clickable OSC hyperlinks are outside the public wrapper. Install `libvterm-dev` on Ubuntu or `libvterm` with Homebrew. [Runnable host and build flags](../../../examples/ui/terminal)

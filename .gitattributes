@@ -1,1 +1,5 @@
 /LICENSE text eol=lf
+
+# The foreign-language fixtures contain only CR line endings.
+/tests/native/javascript_lines.snru -text whitespace=cr-at-eol
+/tests/native/python_lines.snru -text whitespace=cr-at-eol

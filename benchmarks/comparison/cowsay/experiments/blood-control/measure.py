@@ -24,7 +24,7 @@ digest = baseline["digest"]
 
 
 def with_file_size(source):
-    # Match Krait's regular-file reservation while keeping the pipe path and reading to EOF.
+    # Match Saanru's regular-file reservation while keeping the pipe path and reading to EOF.
     original = """pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let input = std.bytes.Bytes.new()"""
     replacement = """pub fn main() needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
@@ -81,9 +81,9 @@ def describe(rows):
     medians = {name: {key: statistics.median(r["values"][name][key] for r in rows)
                       for key in vals} for name, vals in programs.items()}
     paired = {}
-    comparisons = [("krait", "blood"), ("perl", "krait"), ("perl", "blood")]
+    comparisons = [("saanru", "blood"), ("perl", "saanru"), ("perl", "blood")]
     if "blood_sized" in programs:
-        comparisons += [("krait", "blood_sized"), ("blood_sized", "blood"), ("perl", "blood_sized")]
+        comparisons += [("saanru", "blood_sized"), ("blood_sized", "blood"), ("perl", "blood_sized")]
     for a, b in comparisons:
         ratios = [r["values"][a]["wall_ms"] / r["values"][b]["wall_ms"] for r in rows]
         rng = random.Random(9189)
@@ -119,14 +119,14 @@ def benchmark(args, work):
             raise ValueError(f"expected original cowsay 3.03 at {args.oracle / name}")
     for name in ("package.blood", "main.blood"):
         shutil.copyfile(HERE / name, work / name)
-    krait_source = args.krait_source or FIXTURE / "experiments" / "baseline" / "main.kr"
-    krait = work / "krait-cow"
+    saanru_source = args.saanru_source or FIXTURE / "experiments" / "baseline" / "main.snru"
+    saanru = work / "saanru-cow"
     blood = work / "blood-cow"
-    subprocess.run([args.krait, "build", krait_source, "--opt-level", "2", "-o", krait],
+    subprocess.run([args.saanru, "build", saanru_source, "--opt-level", "2", "-o", saanru],
                    cwd=work, stdout=sys.stderr, check=True)
     subprocess.run([args.blood, "build", "--release", "--opt", "2", "-o", blood, "--db", work / "db"],
                    cwd=work, stdout=sys.stderr, check=True)
-    commands = dict(krait=[krait], blood=[blood], perl=[args.perl, args.oracle / "cowsay", "-W", "40"])
+    commands = dict(saanru=[saanru], blood=[blood], perl=[args.perl, args.oracle / "cowsay", "-W", "40"])
     reservation = None
     if args.size_control:
         source = with_file_size((HERE / "main.blood").read_text())
@@ -153,13 +153,13 @@ def benchmark(args, work):
                 cpu=cpu, logical_cpus=os.cpu_count(), context="shared unpinned host, fresh processes, "
                 "file stdin, /dev/null stdout, one complete verification per renderer before timing",
                 versions={name: subprocess.check_output([exe, "--version"], text=True).strip()
-                          for name, exe in [("krait", args.krait), ("blood", args.blood)]},
+                          for name, exe in [("saanru", args.saanru), ("blood", args.blood)]},
                 cc=subprocess.check_output([os.environ.get("CC", "cc"), "--version"], text=True).splitlines()[0],
                 perl_version=subprocess.check_output([args.perl, "-e", "print $^V"], text=True),
                 hashes={name: digest(path.read_bytes()) for name, path in
-                        [("krait_compiler", args.krait), ("blood_compiler", args.blood), ("perl", args.perl),
-                         ("krait_source", krait_source), ("blood_source", HERE / "main.blood"),
-                         ("krait_program", krait), ("blood_program", blood), ("input", full)]},
+                        [("saanru_compiler", args.saanru), ("blood_compiler", args.blood), ("perl", args.perl),
+                         ("saanru_source", saanru_source), ("blood_source", HERE / "main.blood"),
+                         ("saanru_program", saanru), ("blood_program", blood), ("input", full)]},
                 file_reservation_control=reservation,
                 cow_files=baseline["ORACLE_FILES"], parity=parity, input_bytes=full.stat().st_size,
                 opt_level=2, order_seed=74077, samples=rows, summary=describe(rows), empty=startup,
@@ -168,10 +168,10 @@ def benchmark(args, work):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ("krait", "blood", "oracle"):
+    for name in ("saanru", "blood", "oracle"):
         p.add_argument("--" + name, required=True, type=lambda s: Path(s).resolve())
     p.add_argument("--perl", type=lambda s: Path(s).resolve(), default=Path("/usr/bin/perl"))
-    p.add_argument("--krait-source", type=lambda s: Path(s).resolve(), help="Krait renderer to compare (default: original whole-input implementation)")
+    p.add_argument("--saanru-source", type=lambda s: Path(s).resolve(), help="Saanru renderer to compare (default: original whole-input implementation)")
     p.add_argument("--size-control", action="store_true", help="also test Blood with file-size reservation")
     p.add_argument("--rounds", type=int)
     args = p.parse_args()

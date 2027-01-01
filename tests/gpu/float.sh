@@ -4,11 +4,11 @@ set -eu
 compiler=$1
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-"$compiler" build tests/gpu/float.kr -o "$tmp/cpu"
+"$compiler" build tests/gpu/float.snru -o "$tmp/cpu"
 "$tmp/cpu" > "$tmp/want"
-"$compiler" build tests/gpu/float.kr --gpu tree,pair,series,divide,scale,residue -o "$tmp/gpu"
+"$compiler" build tests/gpu/float.snru --gpu tree,pair,series,divide,scale,residue -o "$tmp/gpu"
 for mode in off host auto metal; do
-    KRAIT_GPU=$mode KRAIT_GPU_FIRST=4 KRAIT_GPU_REPORT=1 "$tmp/gpu" > "$tmp/got" 2> "$tmp/$mode"
+    SAANRU_GPU=$mode SAANRU_GPU_FIRST=4 SAANRU_GPU_REPORT=1 "$tmp/gpu" > "$tmp/got" 2> "$tmp/$mode"
     diff -u "$tmp/want" "$tmp/got"
 done
 test "$(grep -c 'done by the host' "$tmp/host")" -eq 10

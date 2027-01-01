@@ -24,10 +24,10 @@ def run_checked(cmd, cwd):
     subprocess.run(cmd, cwd=cwd, check=True, timeout=120, stdout=subprocess.DEVNULL)
 
 
-def commands(work, upstream, krait, node, cxx):
-    kr = work / "krait-awfy"
+def commands(work, upstream, saanru, node, cxx):
+    kr = work / "saanru-awfy"
     cc = work / "cpp-awfy"
-    run_checked([krait, "build", ROOT / "main.kr", "--opt-level", "3", "-o", kr], work)
+    run_checked([saanru, "build", ROOT / "main.snru", "--opt-level", "3", "-o", kr], work)
     run_checked([cxx, "-std=c++17", "-O3", "-ffp-contract=off", "-I", upstream / "C++/src",
                  ROOT / "driver.cpp", "-o", cc], work)
 
@@ -49,15 +49,15 @@ if not runner.inner_benchmark_loop(int(count)):
     result = {}
     for task, args in CASES.items():
         result[task] = {
-            "Krait": [kr, task, *args], "C++": [cc, task, args[0]],
+            "Saanru": [kr, task, *args], "C++": [cc, task, args[0]],
             "Node.js": [node, js, upstream / "JavaScript", task, args[0]],
             "CPython": [sys.executable, "-B", py, upstream / "Python", task, args[0]],
         }
         for cmd in result[task].values():
             run_checked(cmd, work)
-    # Also check small inputs through Krait's independent interpreter.
+    # Also check small inputs through Saanru's independent interpreter.
     for args in (["sieve", "1"], ["mandelbrot", "30", "13243"]):
-        run_checked([krait, "run", "--interp", ROOT / "main.kr", "--", *args], work)
+        run_checked([saanru, "run", "--interp", ROOT / "main.snru", "--", *args], work)
     return result
 
 
@@ -91,7 +91,7 @@ def measure(work, hyperfine, matrix, rounds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--awfy", type=Path, required=True, help="unmodified upstream checkout")
-    parser.add_argument("--krait", type=Path, required=True)
+    parser.add_argument("--saanru", type=Path, required=True)
     parser.add_argument("--hyperfine", type=Path, required=True, help="hyperfine 2.0.0")
     parser.add_argument("--rounds", type=int, default=8)
     args = parser.parse_args()
@@ -101,18 +101,18 @@ def main():
         parser.error("use the clean upstream benchmark revision " + UPSTREAM)
     if args.rounds < 1:
         parser.error("rounds must be positive")
-    krait, hyperfine = args.krait.resolve(), args.hyperfine.resolve()
+    saanru, hyperfine = args.saanru.resolve(), args.hyperfine.resolve()
     version = output(hyperfine, "--version")
     if version != "hyperfine 2.0.0":
         parser.error("expected hyperfine 2.0.0")
     node, cxx = shutil.which("node"), shutil.which("clang++")
     if not node or not cxx:
         parser.error("requires Node.js and clang++ on PATH")
-    with TemporaryDirectory(prefix="krait-awfy-") as tmp:
+    with TemporaryDirectory(prefix="saanru-awfy-") as tmp:
         work = Path(tmp)
-        peers = commands(work, repo / "benchmarks", krait, node, cxx)
+        peers = commands(work, repo / "benchmarks", saanru, node, cxx)
         rows = measure(work, hyperfine, peers, args.rounds)
-    versions = {"krait": output(krait, "version"), "node": output(node, "--version"),
+    versions = {"saanru": output(saanru, "version"), "node": output(node, "--version"),
                 "python": platform.python_version(), "cxx": output(cxx, "--version").splitlines()[0],
                 "hyperfine": version, "os": platform.platform()}
     print(json.dumps({"upstream_commit": UPSTREAM, "versions": versions, "rounds": args.rounds,

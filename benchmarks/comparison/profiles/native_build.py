@@ -55,20 +55,20 @@ def replay_args(template, source, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("krait", "cmark", "spec-text"):
+    for name in ("saanru", "cmark", "spec-text"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=3)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
-    compiler = args.krait.resolve(strict=True)
+    compiler = args.saanru.resolve(strict=True)
     cc = shutil.which(os.environ.get("CC", "cc"))
     if not cc:
         parser.error("a native C compiler must be on PATH or in CC")
     spec = b"\n\n".join([args.spec_text.read_bytes()] * 16)
     if hashlib.sha256(spec).hexdigest() != INPUT:
         raise ValueError("unexpected input fixture")
-    main_kr = "examples/commonmark/main.kr"
+    main_kr = "examples/commonmark/main.snru"
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
         env = {**os.environ, "CC": cc}
@@ -82,7 +82,7 @@ def main():
         wrapper.write_text(CAPTURE)
         wrapper.chmod(0o700)
         capture_env = {**env, "CC": str(wrapper), "PROBE_CC": cc, "PROBE_ARGS": str(capture),
-                       "PROBE_C": str(source), "KRAIT_CACHE": str(tmp / "cache-capture")}
+                       "PROBE_C": str(source), "SAANRU_CACHE": str(tmp / "cache-capture")}
         captured = tmp / "captured"
         subprocess.run([compiler, "build", main_kr, "-o", captured], env=capture_env,
                        cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
@@ -95,7 +95,7 @@ def main():
         libs = [arg for arg in template if arg.startswith("-l")]
         c_flags = [arg for arg in template if arg not in libs]
         print(json.dumps(dict(host=platform.platform(),
-                              krait=subprocess.check_output([compiler, "version"], text=True).strip(),
+                              saanru=subprocess.check_output([compiler, "version"], text=True).strip(),
                               cc=subprocess.check_output([cc, "--version"], text=True).splitlines()[0],
                               native_args=template, c_bytes=source.stat().st_size,
                               c_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
@@ -103,7 +103,7 @@ def main():
         for i in range(args.rounds):
             d = tmp / str(i)
             d.mkdir()
-            env["KRAIT_CACHE"] = str(d / "cache")
+            env["SAANRU_CACHE"] = str(d / "cache")
             row = {"round": i + 1}
             order = ["stock", "combined", "split"]
             order = order[i % 3:] + order[:i % 3]

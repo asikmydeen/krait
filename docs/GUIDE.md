@@ -1,31 +1,31 @@
-# A guide to Krait
+# A guide to Saanru
 
-Krait is a small Rust-flavoured systems language with two backends (an
+Saanru is a small Rust-flavoured systems language with two backends (an
 interpreter and a C code generator) and contracts you can actually check.
 This guide walks through the language feature by feature; `SPEC.md` is the
 precise reference.
 
-Every complete program here is valid Krait, and `tests/guide_check.py`
-(part of the test suite) checks them. Run one with `krait run file.kr`.
+Every complete program here is valid Saanru, and `tests/guide_check.py`
+(part of the test suite) checks them. Run one with `saanru run file.snru`.
 
 ## Getting started
 
 ```sh
 cargo build --release                 # build the compiler
-./target/release/krait run hello.kr    # run a program
-./target/release/krait build hello.kr -o hello   # compile it natively
+./target/release/saanru run hello.snru    # run a program
+./target/release/saanru build hello.snru -o hello   # compile it natively
 ```
 
 ```
-$ krait run hello.kr
-hello, krait
+$ saanru run hello.snru
+hello, saanru
 ```
 
 
 
-```krait
+```saanru
 fn main() {
-    println("hello, krait");
+    println("hello, saanru");
 }
 ```
 
@@ -35,14 +35,14 @@ and the exit status is 1.
 
 ## Values and variables
 
-```krait
+```saanru
 fn main() {
     let answer = 42;              // immutable
     let mut count = 0;            // mutable
     count = count + 1;
     let pi = 3.5;                 // float
     let ok = true;                // bool
-    let name = "krait";           // str: an immutable string literal
+    let name = "saanru";           // str: an immutable string literal
     println(answer);
     println(count);
     println(pi);
@@ -56,7 +56,7 @@ Types: `i8..i64`, `u8..u64`, `f32`, `f64`, `bool`, `str`, `String` (heap),
 function values. Integers of different widths may be mixed in arithmetic, which
 gives the type that holds both; anything narrower needs a cast with `as`.
 
-```krait
+```saanru
 fn main() {
     let n = 7;
     println(n as f64 / 2.0);
@@ -66,10 +66,10 @@ fn main() {
 
 ## Constants
 
-```krait
+```saanru
 const MAX: i64 = 100;
 const DOUBLE_MAX: i64 = MAX * 2;
-const NAME: str = "krait";
+const NAME: str = "saanru";
 const PI: f64 = 3.14;
 
 fn main() {
@@ -87,7 +87,7 @@ known to the range analysis.
 
 ## Control flow
 
-```krait
+```saanru
 fn main() {
     let mut i = 0;
     while i < 3 {
@@ -129,7 +129,7 @@ fn main() {
 `if`, `match` and blocks can also be values. Each branch ends in an expression
 without `;`, or leaves:
 
-```krait
+```saanru
 fn main() {
     let n = 7;
     let size = if n > 5 { "big" } else { "small" };
@@ -143,7 +143,7 @@ fn main() {
 
 `if let` and `while let` match a pattern directly:
 
-```krait
+```saanru
 mod std;
 use std::result::Maybe;
 
@@ -169,7 +169,7 @@ fn main() {
 A `while` loop can state invariants that the compiler proves by induction, so
 contracts about loop results can be proved statically:
 
-```krait
+```saanru
 fn sum_to(n: i64) -> i64
     requires { n >= 0 }
     ensures { result >= 0 }
@@ -193,7 +193,7 @@ fn main() {
 
 ## Functions and contracts
 
-```krait
+```saanru
 fn abs(x: i64) -> i64
     ensures { result >= 0 }
 {
@@ -217,14 +217,14 @@ fn main() {
 
 - `requires` is checked when the function is called; `ensures` when it returns,
   with `result` bound to the return value.
-- `krait contracts file.kr` reports which clauses are proved at compile time
+- `saanru contracts file.snru` reports which clauses are proved at compile time
   and which are checked at run time. The range analysis proves things like
   `result >= 0` for `abs`; everything unproved is still enforced at run time.
 - In a native build, `--no-check` removes the run-time checks (fast mode).
 
 ## Structs, enums and matching
 
-```krait
+```saanru
 struct Point {
     x: f64,
     y: f64,
@@ -261,7 +261,7 @@ fn main() {
 A pattern can also be a range, `1..=5`, or a name for the value: `n => ...`, `n @ 1..=5 => ...`.
 It can look into structs, tuples and enums as deep as they go:
 
-```krait
+```saanru
 struct Point { x: i64, y: i64 }
 enum Shape { Dot(Point), Line(Point, Point) }
 
@@ -291,7 +291,7 @@ arrays print as `[1, 2, 3]`, `Point { x: 1.000000, y: 2.000000 }` and
 `std::result` has `Result<T, E>` (`Ok` or `Err`) and `Maybe<T>` (`Yes` or `No`).
 `e?` gives the value inside, or returns the failure from the function at once:
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 
@@ -317,7 +317,7 @@ fn main() {
 The function must return the same kind: a `Result` with the same error type, or a
 `Maybe`. `main` can return a `Result` too, so `?` works there:
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 
@@ -333,10 +333,10 @@ fn main() -> Result<(), String> {
 
 ## Ownership
 
-Krait has move semantics. A value of a non-`Copy` type (structs, enums,
+Saanru has move semantics. A value of a non-`Copy` type (structs, enums,
 arrays of non-`Copy`, `String`, `Buffer`, closures) moves when used:
 
-```krait
+```saanru
 struct P { x: i64 }
 
 fn main() {
@@ -352,7 +352,7 @@ Reading through a place (`a[i]`, `p.x`) does not move.
 
 ## References
 
-```krait
+```saanru
 fn bump(n: &mut i64) {
     n = n + 1;
 }
@@ -389,7 +389,7 @@ While a value is borrowed, it cannot be read, written or borrowed again. A
 Borrows end at the last use of the reference variable (NLL-style), so `y` is
 usable again as soon as `r` is not used any more:
 
-```krait
+```saanru
 fn main() {
     let mut y = 10;
     let s = &mut y;
@@ -404,7 +404,7 @@ fn main() {
 Struct fields can hold references too, with the borrow lasting for the
 enclosing scope:
 
-```krait
+```saanru
 struct Acc {
     total: &mut i64,
 }
@@ -430,7 +430,7 @@ fn main() {
 
 Tuples group values of different types; fields are `.0`, `.1`, and `let (a, b) = ...` destructures:
 
-```krait
+```saanru
 fn divmod(a: i64, b: i64) -> (i64, i64) {
     return (a / b, a % b);
 }
@@ -447,7 +447,7 @@ fn main() {
 
 ## Generics
 
-```krait
+```saanru
 struct Pair<A, B> {
     first: A,
     second: B,
@@ -473,7 +473,7 @@ A struct or enum can give defaults to its last type parameters:
 
 ## Methods and traits
 
-```krait
+```saanru
 struct Counter {
     value: i64,
 }
@@ -514,7 +514,7 @@ fn main() {
 
 A `dyn Trait` holds any implementing type and dispatches at run time:
 
-```krait
+```saanru
 trait Show {
     fn show(&self) -> String;
 }
@@ -543,7 +543,7 @@ fn main() {
 A reference to a trait object (`&dyn Trait`, `&mut dyn Trait`) lets a function
 accept any implementer without taking ownership:
 
-```krait
+```saanru
 trait Show {
     fn show(&self) -> String;
 }
@@ -571,7 +571,7 @@ fn main() {
 
 ## Closures
 
-```krait
+```saanru
 fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
     return f(x);
 }
@@ -590,7 +590,7 @@ Closures capture by value at creation and are `Copy`. What a closure would write
 number from outside is lost, so the compiler refuses it. Lend the variable instead, in a
 block that ends the borrow:
 
-```krait
+```saanru
 fn each(xs: &[i64; 3], f: fn(i64)) {
     for x in xs { f(x); }
 }
@@ -607,7 +607,7 @@ fn main() {
 
 The name of a function works as a value too:
 
-```krait
+```saanru
 fn apply(f: fn(i64) -> i64, x: i64) -> i64 { f(x) }
 fn double(x: i64) -> i64 { x * 2 }
 
@@ -620,7 +620,7 @@ So does a variant with a value in it: `read(path).map_err(Error::Io)`.
 
 Function values can take references, so large values need no copy:
 
-```krait
+```saanru
 struct Config { name: String, limit: i64 }
 
 fn check(c: &Config, rule: fn(&Config) -> bool) -> bool { rule(c) }
@@ -638,7 +638,7 @@ fn main() {
 
 `str` is a borrowed literal; `String` is an owned heap string.
 
-```krait
+```saanru
 fn main() {
     let mut s = str_new();
     str_push(s, "hello");
@@ -663,8 +663,8 @@ A `String` can be passed where a `str` is expected.
 
 ## Modules and packages
 
-```krait
-// main.kr   (guide: fragment - needs math.kr next to it)
+```saanru
+// main.snru   (guide: fragment - needs math.snru next to it)
 mod math;
 use math::square;
 
@@ -674,8 +674,8 @@ fn main() {
 }
 ```
 
-```krait
-// math.kr   (guide: fragment)
+```saanru
+// math.snru   (guide: fragment)
 fn square(n: i64) -> i64 {
     return n * n;
 }
@@ -684,14 +684,14 @@ fn cube(n: i64) -> i64 {
 }
 ```
 
-`mod name;` loads `name.kr` or `name/mod.kr`; items are namespaced and `use`
-imports them. A package has a `krait.toml`:
+`mod name;` loads `name.snru` or `name/mod.snru`; items are namespaced and `use`
+imports them. A package has a `saanru.toml`:
 
 ```toml
 [package]
 name = "demo"
 version = "0.1.0"
-entry = "src/main.kr"
+entry = "src/main.snru"
 
 [dependencies]
 libx = "../libx"
@@ -701,7 +701,7 @@ libs = "sqlite3 m"
 sources = ["interop/shop.c"]
 ```
 
-`krait new demo` scaffolds one. With a manifest you can run `krait run` with no
+`saanru new demo` scaffolds one. With a manifest you can run `saanru run` with no
 file argument.
 
 ## The standard library
@@ -725,7 +725,7 @@ file argument.
 | `std::dirs` | data, cache, config, music, downloads |
 | `std::settings` | `open` gives a `Settings`: get, set and the same for other types, save |
 
-```krait
+```saanru
 mod std;
 
 fn main() {
@@ -755,7 +755,7 @@ fn main() {
 A `Reader` goes through a file or stdin one line after the other. It has only that line in memory, so the
 file can have any size:
 
-```krait
+```saanru
 mod std;
 use std::io::Reader;
 use std::result::{Maybe, Result};
@@ -777,7 +777,7 @@ cannot be read is an `Err`, which the `?` hands on. For lines that may be too lo
 
 `file_read` has the whole text at once, for programs that need all of it:
 
-```krait
+```saanru
 fn main() {
     println(arg_count());
     let path = arg(1);
@@ -797,7 +797,7 @@ fn main() {
 
 ## Calling C
 
-```krait
+```saanru
 extern fn atan2(y: f64, x: f64) -> f64;
 
 extern struct Timespec {
@@ -815,18 +815,18 @@ fn main() {
 }
 ```
 
-`krait bind sqlite3.h --out sqlite3.kr` writes the declarations for a C header, with the
+`saanru bind sqlite3.h --out sqlite3.snru` writes the declarations for a C header, with the
 structs and callbacks they need ([FFI.md](FFI.md)).
 
 Link libraries with `--link m` or `[link] libs` in the manifest, which can also have source files and frameworks
 ([FFI.md](FFI.md#linking-libraries)). `CStr` and
-`Ptr` cross the boundary; C can call back into Krait closures. See
+`Ptr` cross the boundary; C can call back into Saanru closures. See
 `tests/native/` for sqlite3 examples (native only - the interpreter has no real
 pointers).
 
 ## Threads
 
-```krait
+```saanru
 fn fill(b: &mut Buffer<i64>, index: i64, value: i64) {
     buffer_set(b, index, value);
 }
@@ -852,7 +852,7 @@ own, and nobody writes what is lent to it with `&` ([SPEC.md](SPEC.md), "Concurr
 A program that waits for several things at once uses tasks. `async` starts one, and `.await` waits for
 its value:
 
-```krait
+```saanru
 mod std;
 
 async fn load(name: String, ms: i64) -> String {
@@ -886,7 +886,7 @@ limits and errors in tasks are in [STDLIB.md](STDLIB.md#stdtask).
 The packages of Python and npm are used like modules, and so are crates of Rust. Functions in these languages can be
 in the program itself:
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 use python::statistics;
@@ -902,7 +902,7 @@ extern rust fn initials(name: str) -> String {
 
 fn main() -> Result<(), String> {
     println(statistics.median([3, 1, 2]), share(1, 8), initials("Ada Lovelace"));
-    let u = url.URL.new("https://krait.example/docs?page=2");
+    let u = url.URL.new("https://saanru.example/docs?page=2");
     let page: String = u.searchParams.get("page");
     println(page, u.hostname);
     let n: i64 = python::int("12a")?;      // an exception is an `Err`
@@ -913,28 +913,28 @@ fn main() -> Result<(), String> {
 
 ```text
 2 12.5% AL
-2 krait.example
+2 saanru.example
 error: ValueError: invalid literal for int() with base 10: '12a'
 ```
 
-`krait install pypi numpy`, `krait install npm lodash` and `krait install rust regex` add packages to a project, for
+`saanru install pypi numpy`, `saanru install npm lodash` and `saanru install rust regex` add packages to a project, for
 `use python::numpy;`, `use npm::lodash;` and `use rust::regex::Regex;`. [INTEROP.md](INTEROP.md) has the conversions, functions as callbacks, arrays without a copy and what a
 call costs.
 
 ## Backends and errors
 
-- `krait run` compiles the program once and reuses the binary; `--interp` uses
+- `saanru run` compiles the program once and reuses the binary; `--interp` uses
   the interpreter (the reference semantics), as does a machine without a C
   compiler.
-- `krait build` emits C11 and compiles it with `cc` (`--target`, `--opt-level`,
+- `saanru build` emits C11 and compiles it with `cc` (`--target`, `--opt-level`,
   `--native`, `--lto`, `--memoize`, `--parallel` are available).
-- `krait check --json` prints machine-readable diagnostics; runtime errors and
+- `saanru check --json` prints machine-readable diagnostics; runtime errors and
   compile errors carry stable codes such as `E_MOVED_VALUE` or
   `E_RUNTIME_BOUNDS`.
-- `krait doc` renders Markdown from `///` item comments and `//!` module
+- `saanru doc` renders Markdown from `///` item comments and `//!` module
   comments.
-- `krait fmt` formats, `krait check --watch` re-checks on change,
-  `krait lsp` speaks the Language Server Protocol, and `krait test` runs every
+- `saanru fmt` formats, `saanru check --watch` re-checks on change,
+  `saanru lsp` speaks the Language Server Protocol, and `saanru test` runs every
   zero-argument function named `test_*` (a test passes when it returns `true`
   or `()`, or fails with a runtime error such as a failed `assert`).
 
@@ -943,13 +943,13 @@ call costs.
 - [SPEC.md](SPEC.md) - the precise language reference.
 - [STDLIB.md](STDLIB.md) - every standard library function and builtin.
 - [CLI.md](CLI.md) - every command, flag, environment variable and exit code.
-- [FFI.md](FFI.md) - using existing C libraries, callbacks, `krait bind`.
-- [INTEROP.md](INTEROP.md) - packages of Python, npm and Rust in a program, and Krait in other languages.
+- [FFI.md](FFI.md) - using existing C libraries, callbacks, `saanru bind`.
+- [INTEROP.md](INTEROP.md) - packages of Python, npm and Rust in a program, and Saanru in other languages.
 - [WEB.md](WEB.md) - web servers and clients, HTTPS and WebSockets.
-- [PERFORMANCE.md](PERFORMANCE.md) - how Krait is fast and the benchmark numbers.
+- [PERFORMANCE.md](PERFORMANCE.md) - how Saanru is fast and the benchmark numbers.
 - [SEMANTICS.md](SEMANTICS.md) - evaluation, traps, analyses and soundness notes.
 - [DEVELOPING.md](DEVELOPING.md) - compiler architecture and how to extend it.
-- [THESIS.md](THESIS.md) - how Krait compares with Rattle, with measured numbers.
+- [THESIS.md](THESIS.md) - how Saanru compares with Rattle, with measured numbers.
 - [TRUST.md](TRUST.md) - what is trusted, and the known holes.
 - [ROADMAP.md](ROADMAP.md) - what is done and what is planned.
 
@@ -958,10 +958,10 @@ call costs.
 Runnable programs live in `examples/`:
 
 ```sh
-krait run examples/hello.kr
-krait run examples/fib.kr
-krait run examples/closures.kr
-krait run examples/json.kr
-krait run examples/threads.kr
-krait run examples/wordfreq.kr examples/sample.txt
+saanru run examples/hello.snru
+saanru run examples/fib.snru
+saanru run examples/closures.snru
+saanru run examples/json.snru
+saanru run examples/threads.snru
+saanru run examples/wordfreq.snru examples/sample.txt
 ```

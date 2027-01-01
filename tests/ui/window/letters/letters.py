@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Whether all icons of `main.kr` are in both pictures: `letters.py SHOT1.png SHOT2.png`. The first one is of the frame in which the
+"""Whether all icons of `main.snru` are in both pictures: `letters.py SHOT1.png SHOT2.png`. The first one is of the frame in which the
 sheets grew, and the second of a later one, where they were large already."""
 
 import os

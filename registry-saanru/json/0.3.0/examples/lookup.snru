@@ -1,0 +1,42 @@
+// Compare repeated shuffled lookups on an ordered object, its index and a list.
+mod std;
+mod json;
+use std::result::Result;
+use std::vec::Vec;
+
+fn main() -> Result<(), String> {
+    let n = 1024;
+    let mut keys: Vec<String> = Vec::new();
+    let mut object = str_from("{");
+    let mut list = str_from("[");
+    for i in 0..n {
+        if i > 0 { str_push(object, ","); str_push(list, ","); }
+        let key = format("k{}", [int_to_str(i)]);
+        keys.push(key.clone());
+        str_push(object, format("\"{}\":{}", [key, int_to_str(i)]));
+        str_push(list, int_to_str(i));
+    }
+    str_push(object, "}");
+    str_push(list, "]");
+    let value = json::parse_strict(object)?;
+    let array = json::parse(list)?;
+    let mut sum = 0;
+    let start = monotonic_ms();
+    if arg(1) == "index" {
+        let members = value.as_object().unwrap();
+        for pass in 0..400 {
+            for i in 0..n { sum += members.get(keys[(i * 997 + pass) % n]).as_int().unwrap(); }
+        }
+    } else if arg(1) == "object" {
+        for pass in 0..400 {
+            for i in 0..n { sum += value.get_int(keys[(i * 997 + pass) % n])?; }
+        }
+    } else if arg(1) == "array" {
+        for pass in 0..400 {
+            for i in 0..n { sum += array.at((i * 997 + pass) % n).as_int().unwrap(); }
+        }
+    } else { return Result::Err(str_from("expected object, index or array")); }
+    assert(sum == 400 * n * (n - 1) / 2, "lookup checksum");
+    println(sum, monotonic_ms() - start);
+    Result::Ok(())
+}

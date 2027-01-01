@@ -8,9 +8,9 @@ root = Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory() as tmp:
     project = Path(tmp)
     example = root / 'examples/laws'
-    law = project / 'LAWS.kr'
+    law = project / 'LAWS.snru'
     law.write_bytes((example / law.name).read_bytes())
-    file = project / 'numbers.kr'
+    file = project / 'numbers.snru'
     broken = (example / file.name).read_text().replace('return 0;', 'return x;')
     file.write_text(broken)
     cmd = [sys.executable, root / 'tools/repair.py', sys.argv[1], file, 'clamp',

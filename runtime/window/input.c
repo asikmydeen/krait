@@ -83,7 +83,7 @@ static int in_edges(void) {
     else if (x >= wide || (is_above && x >= wide - 16)) edges |= 8;
     return edges;
 }
-/* What it looks like, by the numbers of `cursor_name` in std/ui/style.kr, and from 16 on those for edges. `shape` is the
+/* What it looks like, by the numbers of `cursor_name` in std/ui/style.snru, and from 16 on those for edges. `shape` is the
    number that Wayland has for it. */
 static const struct { uint8_t shape; const char* names[3]; } in_cursors[] = {
     { 1, { "default", "left_ptr" } }, { 4, { "pointer", "hand2" } }, { 9, { "text", "xterm" } }, { 15, { "not-allowed", "crossed_circle" } }, { 16, { "grab", "openhand", "hand1" } }, { 17, { "grabbing", "closedhand", "fleur" } },

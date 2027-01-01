@@ -127,7 +127,7 @@ pub fn note(path: &Path) {
         let mut recording = s.borrow_mut();
         if let Some(inputs) = recording.as_mut() {
             if path.starts_with(crate::loader::BUNDLED) {
-                // Normally these are embedded modules. A relative KRAIT_PATH can
+                // Normally these are embedded modules. A relative SAANRU_PATH can
                 // also put a genuine disk probe under the same spelling.
                 if SUMMARY_INPUTS.with(|s| s.get()) { *recording = None; }
                 return;
@@ -136,7 +136,7 @@ pub fn note(path: &Path) {
                 let metadata = fs::metadata(path);
                 if SUMMARY_INPUTS.with(|s| s.get()) && (inputs.len() >= 1024
                     || metadata.as_ref().is_ok_and(|m| !m.is_file() || m.len() > 4 * 1024 * 1024
-                        || path.file_name().is_some_and(|n| n == "krait.toml")
+                        || path.file_name().is_some_and(|n| n == crate::manifest::MANIFEST_FILE)
                         || m.len() + inputs.iter().map(|i| match &i.state {
                             State::File(_, Ok(b)) => b.len() as u64, _ => 0
                         }).sum::<u64>() > 16 * 1024 * 1024)) {
@@ -259,7 +259,7 @@ impl Input {
 fn input_digest(path: &Path, state: &State) -> Option<String> {
     match state {
         State::Missing((ErrorKind::NotFound, _)) => Some("-".into()),
-        State::File(target, Ok(bytes)) if path.file_name()? != "krait.toml" && bytes.len() <= 4 * 1024 * 1024 => {
+        State::File(target, Ok(bytes)) if path.file_name()? != crate::manifest::MANIFEST_FILE && bytes.len() <= 4 * 1024 * 1024 => {
             let mut hash = crate::lock::Sha256::new();
             let name = target.as_os_str().as_encoded_bytes();
             hash.update(&(name.len() as u64).to_le_bytes());
@@ -326,10 +326,10 @@ mod tests {
 
     #[test]
     fn prepared_syntax_depends_on_bytes_target_and_file_id() {
-        let file = "edge.kr";
+        let file = "edge.snru";
         let input = "fn value() -> i64 { 1 }";
-        let first = Path::new("one/edge.kr");
-        let second = Path::new("two/edge.kr");
+        let first = Path::new("one/edge.snru");
+        let second = Path::new("two/edge.snru");
         start();
         let original = parse(file, first, input.into(), 0).unwrap_or_else(|_| panic!("valid module"));
         let same = parse(file, first, input.into(), 0).unwrap_or_else(|_| panic!("valid module"));
@@ -351,9 +351,9 @@ mod tests {
 
     #[test]
     fn lookup_and_read_use_one_observation() {
-        let root = std::env::temp_dir().join(format!("krait-watch-observation-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("saanru-watch-observation-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
-        let path = root.join("module.kr");
+        let path = root.join("module.snru");
         start();
         note(&path);
         fs::write(&path, "first").unwrap();

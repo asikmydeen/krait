@@ -1,0 +1,38 @@
+//! Git index and worktree status, and unified patches of in-memory text, through libgit2.
+mod std;
+use std::result::Result;
+use std::vec::Vec;
+
+extern type Snapshot { drop: kgit_status_free }
+extern type Patch { drop: kgit_patch_free }
+extern fn kgit_status(path: CStr, why: Ptr) -> Snapshot;
+extern fn kgit_count(s: &Snapshot) -> i64;
+extern fn kgit_path(s: &Snapshot, i: i64) -> Ptr;
+extern fn kgit_flags(s: &Snapshot, i: i64) -> i64;
+extern fn kgit_diff(path: CStr, before: CStr, a: i64, after: CStr, b: i64, why: Ptr) -> Patch;
+extern fn kgit_patch_text(p: &Patch) -> Ptr;
+
+struct Entry { path: String, flags: i64 }
+
+/// The flags of git_status_t, including staged and worktree changes on the same file.
+fn status(path: str) -> Result<Vec<Entry>, String> {
+    if path.contains("\0") { return Result::Err(str_from("Git path contains a NUL byte")); }
+    let why: Buffer<u8> = buffer_filled(512, 0);
+    let s = kgit_status(cstr_from(path), buffer_ptr(why));
+    if ptr_is_null(s as Ptr) { return Result::Err(str_from(ptr_read_str(buffer_ptr(why)))); }
+    let mut entries: Vec<Entry> = Vec::new();
+    for i in 0..kgit_count(&s) {
+        entries.push(Entry { path: str_from(ptr_read_str(kgit_path(&s, i))), flags: kgit_flags(&s, i) });
+    }
+    Result::Ok(entries)
+}
+
+/// A unified patch with Git's context, hunk boundaries and missing-newline markers.
+fn diff(path: str, before: str, after: str) -> Result<String, String> {
+    if path.contains("\0") || before.contains("\0") || after.contains("\0") { return Result::Err(str_from("diff expects a path and text without NUL bytes")); }
+    if before == after { return Result::Ok(str_new()); }
+    let why: Buffer<u8> = buffer_filled(512, 0);
+    let patch = kgit_diff(cstr_from(path), cstr_from(before), before.len(), cstr_from(after), after.len(), buffer_ptr(why));
+    if ptr_is_null(patch as Ptr) { return Result::Err(str_from(ptr_read_str(buffer_ptr(why)))); }
+    Result::Ok(str_from(ptr_read_str(kgit_patch_text(&patch))))
+}

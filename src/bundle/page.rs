@@ -1,4 +1,4 @@
-//! Bundle a Krait page as an installable, offline web app. Each scope and build gets its own cache.
+//! Bundle a Saanru page as an installable, offline web app. Each scope and build gets its own cache.
 
 use super::{build, copy_file, png_size, replace, write, Wish};
 use std::path::{Path, PathBuf};
@@ -9,21 +9,21 @@ pub(super) fn make(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result<
     }
     let page = work.join("site");
     build(wish, entry, &page, Some("web"), "")?;
-    let own = page.join("krait-install");
-    if own.exists() { return Err("an app resource uses the reserved web app name `krait-install`".into()); }
+    let own = page.join("saanru-install");
+    if own.exists() { return Err("an app resource uses the reserved web app name `saanru-install`".into()); }
     std::fs::create_dir(&own).map_err(|e| format!("cannot create {}: {e}", own.display()))?;
     write(&own.join("icon-192.png"), include_bytes!("../../runtime/web_app/icon-192.png"))?;
     write(&own.join("icon-512.png"), include_bytes!("../../runtime/web_app/icon-512.png"))?;
     let mut icons = vec![
-        r#"{"src":"krait-install/icon-192.png","sizes":"192x192","type":"image/png"}"#.to_owned(),
-        r#"{"src":"krait-install/icon-512.png","sizes":"512x512","type":"image/png"}"#.to_owned(),
+        r#"{"src":"saanru-install/icon-192.png","sizes":"192x192","type":"image/png"}"#.to_owned(),
+        r#"{"src":"saanru-install/icon-512.png","sizes":"512x512","type":"image/png"}"#.to_owned(),
     ];
     if let Some(icon) = &wish.app.icon {
         copy_file(&wish.manifest.dir.join(icon), &own.join("app.png"))?;
         let bytes = std::fs::read(own.join("app.png")).map_err(|e| e.to_string())?;
         let (width, height) = png_size(&bytes).filter(|&(w, h)| w > 0 && h > 0)
             .ok_or("the web app icon must be a PNG image")?;
-        icons.push(format!(r#"{{"src":"krait-install/app.png","sizes":"{width}x{height}","type":"image/png"}}"#));
+        icons.push(format!(r#"{{"src":"saanru-install/app.png","sizes":"{width}x{height}","type":"image/png"}}"#));
     }
     let name = crate::json_str(&wish.name);
     let manifest = format!(r#"{{"id":"./","name":{name},"short_name":{name},"start_url":"./","scope":"./","display":"standalone","icons":[{}]}}"#, icons.join(","));
@@ -34,7 +34,7 @@ pub(super) fn make(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result<
     write(&own.join("install.js"), include_str!("../../runtime/web_app/install.js"))?;
     let index = page.join("index.html");
     let html = std::fs::read_to_string(&index).map_err(|e| e.to_string())?;
-    write(&index, html.replacen("<title>", "<link rel=\"manifest\" href=\"manifest.webmanifest\">\n<script src=\"krait-install/install.js\" defer></script>\n<title>", 1))?;
+    write(&index, html.replacen("<title>", "<link rel=\"manifest\" href=\"manifest.webmanifest\">\n<script src=\"saanru-install/install.js\" defer></script>\n<title>", 1))?;
     let mut assets = Vec::new();
     files(&page, &page, &mut assets)?;
     assets.sort();

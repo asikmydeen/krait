@@ -1,4 +1,4 @@
-"""Compare a libgit2-backed Krait status and text patch with Git in an isolated repository."""
+"""Compare a libgit2-backed Saanru status and text patch with Git in an isolated repository."""
 import os
 from pathlib import Path
 import subprocess
@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 binary = Path(sys.argv[1]).resolve()
-with tempfile.TemporaryDirectory(prefix="krait-git-") as directory:
+with tempfile.TemporaryDirectory(prefix="saanru-git-") as directory:
     repo = Path(directory)
     env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, LC_ALL="C")
 

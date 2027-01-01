@@ -2,5 +2,5 @@
 8
 90
 1999000
-RuntimeError: a function of Krait can only be called on the thread that made it
+RuntimeError: a function of Saanru can only be called on the thread that made it
 True

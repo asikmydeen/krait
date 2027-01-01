@@ -1,0 +1,54 @@
+//! A player without sound for `tests/mpris.py`: it does what the lines on stdin say, and prints the commands that come.
+mod std;
+mod media;
+use media::{Key, Session, Track};
+use std::io::Reader;
+use std::result::{Maybe, Result};
+
+fn key(name: str) -> Key {
+    match name {
+        "play" => Key::Play,
+        "pause" => Key::Pause,
+        "toggle" => Key::Toggle,
+        "stop" => Key::Stop,
+        "next" => Key::Next,
+        "previous" => Key::Previous,
+        _ => Key::Seek,
+    }
+}
+
+fn obey(session: &Session, line: str) -> Result<(), String> {
+    let words = line.split("|");
+    match words[0] {
+        "take" => { session.take(key(words[1]), words[2] == "on"); }
+        "take all" => { session.take_all(); }
+        "show" => {
+            let track = Track::new(words[1]).with_artist(words[2]).with_album(words[3]).with_length(words[4].to_float());
+            if words[5] == "" { session.now_playing(&track)?; } else { session.now_playing(&track.with_cover(std::fs::read(words[5])?))?; }
+        }
+        "playing" => { session.playing(words[1].to_float(), words[2].to_float()); }
+        "paused" => { session.paused(words[1].to_float()); }
+        "clear" => { session.clear(); }
+        _ => { return Result::Err(format("what is {}?", [str_from(line)])); }
+    }
+    Result::Ok(())
+}
+
+fn main() -> Result<(), String> {
+    let id = arg(1);
+    let session = media::open(id, "A Player")?;
+    println("open");
+    let port = session.port();
+    let keys = port.clone();
+    let hear = async {
+        while let Maybe::Yes(n) = keys.receive() { println(media::command(n)); }
+    };
+    let mut lines = Reader::stdin();
+    while let Maybe::Yes(line) = lines.line()? {
+        println(match obey(&session, line) { Result::Ok(_) => str_from("done"), Result::Err(e) => format("error: {}", [e]) });
+    }
+    port.close();
+    hear.await;
+    println("closed");
+    Result::Ok(())
+}

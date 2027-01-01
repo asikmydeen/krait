@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-KRAIT = os.path.abspath("target/release/krait")
+SAANRU = os.path.abspath("target/release/saanru")
 BITS = {"u8": (0, 8), "i32": (1, 32), "i64": (1, 64), "u64": (0, 64)}
 EDGES = [0, 1, 2, 3, 7, 63, 64, 255, 2**31, 2**32 - 1, 2**32, 2**53 + 1, 2**63 - 1, 2**63, 2**63 + 1, 2**64 - 2, 2**64 - 1]
 
@@ -172,7 +172,7 @@ def main():
     a = p.parse_args()
     values = traps = 0
     with tempfile.TemporaryDirectory() as tmp:
-        src = os.path.join(tmp, "m.kr")
+        src = os.path.join(tmp, "m.snru")
         for seed in range(a.seed, a.seed + a.runs):
             rng = random.Random(seed)
             text, want = "", {}
@@ -185,7 +185,7 @@ def main():
             with open(src, "w") as out:
                 out.write(text + "fn main() {}\n")
             for mode in ([], ["--interp"]):
-                r = subprocess.run([KRAIT, "test", src, "--json", *mode], capture_output=True, text=True)
+                r = subprocess.run([SAANRU, "test", src, "--json", *mode], capture_output=True, text=True)
                 got = {}
                 for line in (r.stdout + "\n" + r.stderr).split("\n"):
                     if line.startswith("{") and "test" in (d := json.loads(line)):
@@ -195,7 +195,7 @@ def main():
                     passed = '"status":"ok"' in line
                     trapped = "E_RUNTIME_OVERFLOW" in line or "E_RUNTIME_DIV" in line
                     if passed != (v is not None) or trapped != (v is None) or "wrong proof" in line:
-                        keep = os.path.join(tempfile.gettempdir(), f"u64_{seed}.kr")
+                        keep = os.path.join(tempfile.gettempdir(), f"u64_{seed}.snru")
                         with open(keep, "w") as out:
                             out.write(text)
                         print(f"seed {seed} {mode}: {name} should {'trap' if v is None else f'give {v}'}: {line}\n{r.stderr[:500]}\nThe program is {keep}")

@@ -1,11 +1,11 @@
-//! Compare the named declarations of a Krait package before monomorphization.
+//! Compare the named declarations of a Saanru package before monomorphization.
 //! A saved manifest contains data only and can be compared without the old checkout.
 use super::{diagnostics, io_error, stale, Result, USAGE};
 use crate::{ast::*, loader, lsp::{self, Json as J}, registry};
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
-const SCHEMA: &str = "krait.source-api.v2";
-const DECLARATIONS_ONLY: &str = "krait.source-api.v1";
+const SCHEMA: &str = "saanru.source-api.v2";
+const DECLARATIONS_ONLY: &str = "saanru.source-api.v1";
 
 #[derive(Default)]
 struct Api {
@@ -73,7 +73,7 @@ pub(super) fn command(args: &[String]) -> Result<(String, bool)> {
 
 fn read(path: &Path) -> Result<Api> {
     if path.extension().and_then(|s| s.to_str()) != Some("json") || path.is_dir() { return source_api(path); }
-    let invalid = || ("snapshot", format!("expected a source API snapshot from `krait agent api`: {}", path.display()));
+    let invalid = || ("snapshot", format!("expected a source API snapshot from `saanru agent api`: {}", path.display()));
     let json = lsp::parse(&fs::read_to_string(path).map_err(io_error)?).ok_or_else(invalid)?;
     let schema = json.get("schema").and_then(J::as_str);
     if !matches!(schema, Some(SCHEMA | DECLARATIONS_ONLY)) || json.get("version") != Some(&J::Num(1.0))
@@ -111,11 +111,11 @@ fn read(path: &Path) -> Result<Api> {
 
 fn source_api(path: &Path) -> Result<Api> {
     let root = if path.is_dir() {
-        // Published packages expose src/lib.kr even when the executable entry is elsewhere.
-        if !path.join("krait.toml").is_file() { return Err(("target", format!("missing krait.toml in {}", path.display()))); }
-        path.join("src/lib.kr")
+        // Published packages expose src/lib.snru even when the executable entry is elsewhere.
+        if !path.join(crate::manifest::MANIFEST_FILE).is_file() { return Err(("target", format!("missing saanru.toml in {}", path.display()))); }
+        path.join("src/lib.snru")
     } else {
-        if path.extension().and_then(|s| s.to_str()) != Some("kr") { return Err(("target", "expected a package directory or .kr source".into())); }
+        if path.extension().and_then(|s| s.to_str()) != Some(crate::loader::SOURCE_EXTENSION) { return Err(("target", "expected a package directory or .snru source".into())); }
         path.to_owned()
     };
     let root = root.canonicalize().map_err(io_error)?;

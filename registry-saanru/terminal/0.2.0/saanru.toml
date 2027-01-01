@@ -1,0 +1,13 @@
+[package]
+name = "terminal"
+version = "0.2.0"
+description = "Interactive terminal input and incremental screen output on macOS and Linux"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/saanru"
+
+[link.macos]
+libs = ["ncurses"]
+sources = ["interop/terminal.c"]
+[link.linux]
+sources = ["interop/terminal.c"]
+libs = ["ncursesw"]

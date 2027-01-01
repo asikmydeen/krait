@@ -76,7 +76,7 @@ def main():
     process.exitCode = w.start(instance); })();""")
         for kind in ("return", "propagate"):
             for owners, exits in ((2, 1), (2, 2), (4, 2), (4, 4), (8, 12)):
-                src, c, exe, wasm = (work / name for name in ("app.kr", "app.c", "app", "app.wasm"))
+                src, c, exe, wasm = (work / name for name in ("app.snru", "app.c", "app", "app.wasm"))
                 src.write_text(fixture(kind, owners, exits))
                 build = [compiler, "build", src, "--opt-level", "2"]
                 run(work, *build, "-o", exe, "--emit-c", c)
@@ -87,10 +87,10 @@ def main():
                     for command in ([exe], ["node", "--no-warnings", runner, wasm]):
                         assert run(work, *command, argument) == (expected + "\n").encode(), (command, n)
                 source = c.read_text()
-                start = source.rindex(" krait_f_pick(int64_t")
+                start = source.rindex(" saanru_f_pick(int64_t")
                 body = source[start:source.index("\n}\n", start)]
                 print(json.dumps(dict(kind=kind, owners=owners, early_exits=exits,
-                                      drop_sites=body.count("krait_drop_String("), pick_c_bytes=len(body),
+                                      drop_sites=body.count("saanru_drop_String("), pick_c_bytes=len(body),
                                       native_text_bytes=native_text(exe), wasm_code_bytes=wasm_code(wasm),
                                       wasm_file_bytes=wasm.stat().st_size)), flush=True)
 

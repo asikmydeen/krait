@@ -1,4 +1,4 @@
-//! The part of TOML that `krait.toml` and `packages.lock` are written in: sections, also
+//! The part of TOML that `saanru.toml` and `packages.lock` are written in: sections, also
 //! dotted and repeated ones (`[[package]]`), strings on one line, arrays and inline tables.
 //! Everything else that can stand after `=` is kept as the text it is. Every entry knows
 //! where it was, so that a command can change one and leave the rest of the file alone.
@@ -380,14 +380,14 @@ mod tests {
     #[test]
     fn toml_values_and_sections() {
         let doc = parse(
-            "\u{feff}top = 1\r\n[package] # one\nname = \"a # b\" # two\nword = src/main.kr\n\
+            "\u{feff}top = 1\r\n[package] # one\nname = \"a # b\" # two\nword = src/main.snru\n\
              esc = \"\\\"\\\\\\t\\u00e9\\U0001F600\"\nraw = 'C:\\x'\n\n[ a . \"b.c\" ]\nx.y = true\n\
              t = { p = \"q, }\", l = [\"1\", \"2\",], }\nl = [\n  \"x\", # why\n  { z = \"]\" }\n]\n[package]\nmore = 1979-05-27\n",
         )
         .unwrap();
         assert_eq!(text(&doc, "top"), "1");
         assert_eq!(text(&doc, "package name"), "a # b");
-        assert_eq!(text(&doc, "package word"), "src/main.kr");
+        assert_eq!(text(&doc, "package word"), "src/main.snru");
         assert_eq!(text(&doc, "package esc"), "\"\\\té😀");
         assert_eq!(text(&doc, "package raw"), "C:\\x");
         assert_eq!(text(&doc, "package more"), "1979-05-27");

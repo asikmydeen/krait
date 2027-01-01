@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""`krait check --watch` must say exactly what `krait check` says, for every
+"""`saanru check --watch` must say exactly what `saanru check` says, for every
 policy and after every kind of change: to the file, to a module it imports, to a
-module that was missing, and to krait.toml."""
+module that was missing, and to saanru.toml."""
 import json
 import os
 from pathlib import Path
@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-KRAIT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/krait")
+SAANRU = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/saanru")
 POLICIES = [
     [],
     ["--no-traps"],
@@ -36,53 +36,53 @@ def write(path, text):
 
 def install_manifest():
     # The directory and manifest are one publication, as a package install would make them.
-    stage = ".krait/packages/prepared"
-    write(stage + "/krait.toml", '[package]\nname="dep"\nversion="1.2.3"\n')
-    os.replace(stage, ".krait/packages/dep-1.2.3")
+    stage = ".saanru/packages/prepared"
+    write(stage + "/saanru.toml", '[package]\nname="dep"\nversion="1.2.3"\n')
+    os.replace(stage, ".saanru/packages/dep-1.2.3")
 
 
 def once(flags):
-    r = subprocess.run([KRAIT, "check", "main.kr", "--json", *flags], capture_output=True, text=True)
-    return r.returncode, r.stdout, [l for l in r.stderr.splitlines() if not l.startswith("[krait watch]")]
+    r = subprocess.run([SAANRU, "check", "main.snru", "--json", *flags], capture_output=True, text=True)
+    return r.returncode, r.stdout, [l for l in r.stderr.splitlines() if not l.startswith("[saanru watch]")]
 
 
 STEPS = [
-    ("an import breaks a policy", lambda: write("part.kr", TRAP)),
-    ("an import has an effect", lambda: write("part.kr", PRINT)),
-    ("an import has an error", lambda: write("part.kr", WRONG)),
-    ("a cached caller no longer matches an imported signature", lambda: write("part.kr", "fn half(a: bool) -> i64 { 1 }\nfn top() -> i64 { 9 }\n")),
-    ("an import is deleted", lambda: os.remove("part.kr")),
-    ("a missing import appears elsewhere", lambda: write("part/mod.kr", TRAP)),
-    ("a nearer file replaces it", lambda: write("part.kr", GOOD)),
-    ("the file changes", lambda: write("main.kr", MAIN + "fn more(b: i64) -> i64 { 1 / b }\n")),
-    ("a source contains invalid UTF-8", lambda: Path("main.kr").write_bytes(b"\xff")),
-    ("the file has a syntax error", lambda: write("main.kr", "fn main( {")),
-    ("the file is deleted", lambda: os.remove("main.kr")),
-    ("the file imports a package", lambda: write("main.kr", "mod dep;\nfn main() { dep::go(); }\n")),
-    ("krait.toml names the package", lambda: write("krait.toml", '[package]\nname = "a"\n[dependencies]\ndep = "lib/dep"\n')),
-    ("the package changes", lambda: write("lib/dep/src/lib.kr", "fn go() { println(1); }\n")),
-    ("a generated crate module is missing", lambda: write("main.kr", "use rust::shop::buy;\nfn main() { buy(); }\n")),
+    ("an import breaks a policy", lambda: write("part.snru", TRAP)),
+    ("an import has an effect", lambda: write("part.snru", PRINT)),
+    ("an import has an error", lambda: write("part.snru", WRONG)),
+    ("a cached caller no longer matches an imported signature", lambda: write("part.snru", "fn half(a: bool) -> i64 { 1 }\nfn top() -> i64 { 9 }\n")),
+    ("an import is deleted", lambda: os.remove("part.snru")),
+    ("a missing import appears elsewhere", lambda: write("part/mod.snru", TRAP)),
+    ("a nearer file replaces it", lambda: write("part.snru", GOOD)),
+    ("the file changes", lambda: write("main.snru", MAIN + "fn more(b: i64) -> i64 { 1 / b }\n")),
+    ("a source contains invalid UTF-8", lambda: Path("main.snru").write_bytes(b"\xff")),
+    ("the file has a syntax error", lambda: write("main.snru", "fn main( {")),
+    ("the file is deleted", lambda: os.remove("main.snru")),
+    ("the file imports a package", lambda: write("main.snru", "mod dep;\nfn main() { dep::go(); }\n")),
+    ("saanru.toml names the package", lambda: write("saanru.toml", '[package]\nname = "a"\n[dependencies]\ndep = "lib/dep"\n')),
+    ("the package changes", lambda: write("lib/dep/src/lib.snru", "fn go() { println(1); }\n")),
+    ("a generated crate module is missing", lambda: write("main.snru", "use rust::shop::buy;\nfn main() { buy(); }\n")),
     ("Cargo lists the missing crate", lambda: write("interop/rust/Cargo.toml", '[dependencies]\nshop = "1"\n')),
-    ("the generated module appears", lambda: write(".krait/rust/shop/mod.kr", "fn buy() {}\n")),
-    ("the project adds a registry dependency", lambda: write("krait.toml", '[package]\nname="a"\n[dependencies]\ndep="1.2.3"\n')),
-    ("the package lock appears", lambda: write("packages.lock", 'version=1\n[[package]]\nname="dep"\nversion="1.2.3"\nregistry="local"\nsha256="' + "a" * 64 + '"\n')),
-    ("the package seal appears", lambda: write(".krait/packages/dep-1.2.3.sha256", "a" * 64)),
+    ("the generated module appears", lambda: write(".saanru/rust/shop/mod.snru", "fn buy() {}\n")),
+    ("the project adds a registry dependency", lambda: write("saanru.toml", '[package]\nname="a"\n[dependencies]\ndep="1.2.3"\n')),
+    ("the package lock appears", lambda: write("packages.lock", 'version=2\n[[package]]\nname="dep"\nversion="1.2.3"\nregistry="local"\nsha256="' + "a" * 64 + '"\n')),
+    ("the package seal appears", lambda: write(".saanru/packages/dep-1.2.3.sha256", "a" * 64)),
     ("the installed manifest appears", install_manifest),
 ]
 
 
 def prepare_aliases():
-    module = Path("point_one.kr")
+    module = Path("point_one.snru")
     module.write_text("struct Point { x: i64 }\nfn make() -> Point { Point { x: 1 } }\n")
-    Path("point_two.kr").write_bytes(module.read_bytes())
-    for name in ("first.kr", "twin.kr"):
+    Path("point_two.snru").write_bytes(module.read_bytes())
+    for name in ("first.snru", "twin.snru"):
         Path(name).symlink_to(module)
-    write("main.kr", "mod first; mod twin;\nfn main() { let p: twin::Point = first::make(); }\n")
+    write("main.snru", "mod first; mod twin;\nfn main() { let p: twin::Point = first::make(); }\n")
 
 
 def split_alias():
-    Path("twin.new").symlink_to("point_two.kr")
-    os.replace("twin.new", "twin.kr")
+    Path("twin.new").symlink_to("point_two.snru")
+    os.replace("twin.new", "twin.snru")
 
 
 def package_alias():
@@ -92,18 +92,18 @@ def package_alias():
         for name, value in [("real", "1"), ("other", "true")]:
             src = root / name / "src"
             src.mkdir(parents=True)
-            (src / "lib.kr").write_text(f"fn value() -> i64 {{ {value} }}\n")
+            (src / "lib.snru").write_text(f"fn value() -> i64 {{ {value} }}\n")
         (root / "alias").symlink_to("real", target_is_directory=True)
-        (root / "krait.toml").write_text('[dependencies]\na="./real"\nb="./alias"\n')
-        (root / "main.kr").write_text("mod b;\nfn main() { b::value(); }\n")
-        args = [KRAIT, "check", "main.kr", "--json"]
+        (root / "saanru.toml").write_text('[dependencies]\na="./real"\nb="./alias"\n')
+        (root / "main.snru").write_text("mod b;\nfn main() { b::value(); }\n")
+        args = [SAANRU, "check", "main.snru", "--json"]
         initial = subprocess.run(args, cwd=root, capture_output=True, text=True)
         assert initial.returncode == 0, initial
         with (root / "log").open("w") as log, (root / "out").open("w") as out:
             p = subprocess.Popen([*args, "--watch", "--max-checks", "2"], cwd=root, stdout=out, stderr=log)
             try:
                 end = time.monotonic() + 5
-                while "[krait watch] checked" not in (root / "log").read_text():
+                while "[saanru watch] checked" not in (root / "log").read_text():
                     if time.monotonic() >= end:
                         raise AssertionError("no initial result for package aliases")
                     time.sleep(0.005)
@@ -133,13 +133,13 @@ if os.name == "posix":
 MODEL = "mod worker;\nstruct Tagged<T = i64> { value: T }\nfn choose() -> i64 { 1 }\n"
 WORKER = "fn value(v: Tagged) -> i64 { v.value }\nfn selected() -> i64 { choose() }\n"
 STEPS.extend([
-    ("a caller inherits a default and an enclosing name", lambda: write("main.kr", "mod model;\nfn choose() -> bool { true }\nfn main() {}\n")),
-    ("an enclosing module changes only a generic default", lambda: write("model/mod.kr", MODEL.replace("= i64", "= bool"))),
-    ("the default is restored", lambda: write("model/mod.kr", MODEL)),
-    ("an unchanged nested caller now resolves a name in the root", lambda: write("model/mod.kr", MODEL.split("fn choose")[0])),
-    ("a nearer declaration returns", lambda: write("model/mod.kr", MODEL)),
-    ("the old file-id order reports the worker's error", lambda: write("model/worker.kr", WORKER.replace("v.value", "true"))),
-    ("a new module shifts the id of an unchanged erroneous worker", lambda: write("main.kr", "mod model; mod padding;\nfn main() {}\n")),
+    ("a caller inherits a default and an enclosing name", lambda: write("main.snru", "mod model;\nfn choose() -> bool { true }\nfn main() {}\n")),
+    ("an enclosing module changes only a generic default", lambda: write("model/mod.snru", MODEL.replace("= i64", "= bool"))),
+    ("the default is restored", lambda: write("model/mod.snru", MODEL)),
+    ("an unchanged nested caller now resolves a name in the root", lambda: write("model/mod.snru", MODEL.split("fn choose")[0])),
+    ("a nearer declaration returns", lambda: write("model/mod.snru", MODEL)),
+    ("the old file-id order reports the worker's error", lambda: write("model/worker.snru", WORKER.replace("v.value", "true"))),
+    ("a new module shifts the id of an unchanged erroneous worker", lambda: write("main.snru", "mod model; mod padding;\nfn main() {}\n")),
 ])
 
 
@@ -147,17 +147,17 @@ def content_edits():
     """Touches alone must not use up --max-checks. An edit can keep the old size and mtime."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        part = root / "part.kr"
-        main = root / "main.kr"
+        part = root / "part.snru"
+        main = root / "main.snru"
         main.write_text("mod part;\nfn main() { part::value(); }\n")
         good = "fn value() -> i64 { 42 }\n"
         part.write_text(good)
         with (root / "log").open("w") as log, (root / "out").open("w") as out:
-            p = subprocess.Popen([KRAIT, "check", "main.kr", "--watch", "--json", "--timings", "--max-checks", "2"],
+            p = subprocess.Popen([SAANRU, "check", "main.snru", "--watch", "--json", "--timings", "--max-checks", "2"],
                                  cwd=root, stdout=out, stderr=log)
             try:
                 deadline = time.monotonic() + 10
-                while "[krait watch] checked" not in (root / "log").read_text():
+                while "[saanru watch] checked" not in (root / "log").read_text():
                     if time.monotonic() >= deadline:
                         raise AssertionError("no initial watch result")
                     time.sleep(0.005)
@@ -174,7 +174,7 @@ def content_edits():
                 os.utime(update, ns=(saved.st_atime_ns, saved.st_mtime_ns))
                 update.replace(part)
                 assert p.wait(5) == 1, "missed changed bytes having the same length and timestamp"
-                once = subprocess.run([KRAIT, "check", "main.kr", "--json"], cwd=root, capture_output=True, text=True)
+                once = subprocess.run([SAANRU, "check", "main.snru", "--json"], cwd=root, capture_output=True, text=True)
                 assert once.returncode == 1
                 actual = (root / "out").read_text().splitlines(keepends=True)
                 assert "".join(actual[1:]) == once.stdout, "same-stamp edit disagrees with a fresh check"
@@ -200,7 +200,7 @@ def compare_revisions(root, args, edits, env=None):
                 fresh = subprocess.run(args, cwd=root, capture_output=True, text=True, env=env)
                 assert fresh.returncode == status, fresh
                 end = time.monotonic() + 5
-                while (root / "log").read_text().count("[krait watch] checked") <= i:
+                while (root / "log").read_text().count("[saanru watch] checked") <= i:
                     if time.monotonic() >= end:
                         raise AssertionError(f"no check after edit {i}")
                     time.sleep(0.005)
@@ -218,39 +218,39 @@ def package_entry():
     """With no explicit file, each check resolves the package's current entry afresh."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        manifest = root / "krait.toml"
-        main = root / "old.kr"
-        new = root / "new.kr"
+        manifest = root / "saanru.toml"
+        main = root / "old.snru"
+        new = root / "new.snru"
         main.write_text("mod next;\nfn main() { next::ready(); }\n")
-        (root / "next.kr").write_text("fn ready() {}\nfn main() {}\n")
-        manifest.write_text('[package]\nentry="old.kr"\n')
+        (root / "next.snru").write_text("fn ready() {}\nfn main() {}\n")
+        manifest.write_text('[package]\nentry="old.snru"\n')
         def switch(entry):
             replacement = root / "manifest.new"
             replacement.write_text(f'[package]\nentry="{entry}"\n')
             replacement.replace(manifest)
-        edits = [(lambda: None, 0), (lambda: switch("next.kr"), 0), (lambda: switch("new.kr"), 1),
-                 (lambda: new.write_text("fn main() {}\n"), 0), (lambda: manifest.unlink(), 2), (lambda: switch("new.kr"), 0)]
-        args = [KRAIT, "check", "--json"]
+        edits = [(lambda: None, 0), (lambda: switch("next.snru"), 0), (lambda: switch("new.snru"), 1),
+                 (lambda: new.write_text("fn main() {}\n"), 0), (lambda: manifest.unlink(), 2), (lambda: switch("new.snru"), 0)]
+        args = [SAANRU, "check", "--json"]
         compare_revisions(root, args, edits)
 
 
 def nothing_to_watch():
     """A mistake in the command ends it, as it does without `--watch`."""
     with tempfile.TemporaryDirectory() as tmp:
-        for args, status, said in [(["nofile.kr"], 1, "cannot read nofile.kr"), ([], 2, "no krait.toml found")]:
-            r = subprocess.run([KRAIT, "check", *args, "--watch"], cwd=tmp, capture_output=True, text=True, timeout=10)
+        for args, status, said in [(["nofile.snru"], 1, "cannot read nofile.snru"), ([], 2, "no saanru.toml found")]:
+            r = subprocess.run([SAANRU, "check", *args, "--watch"], cwd=tmp, capture_output=True, text=True, timeout=10)
             assert r.returncode == status and said in r.stderr, r
-        Path(tmp, "krait.toml").write_text('[toolchain]\nversion = "9999.0.0"\n')
-        r = subprocess.run([KRAIT, "check", "--watch"], cwd=tmp, capture_output=True, text=True, timeout=10)
-        assert r.returncode == 1 and "requires Krait 9999.0.0" in r.stderr, r
+        Path(tmp, "saanru.toml").write_text('[toolchain]\nversion = "9999.0.0"\n')
+        r = subprocess.run([SAANRU, "check", "--watch"], cwd=tmp, capture_output=True, text=True, timeout=10)
+        assert r.returncode == 1 and "requires Saanru 9999.0.0" in r.stderr, r
 
 
 def solver_changes():
     """Every revision discovers the solver and retries the current queries."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        source = root / "main.kr"
-        text = (Path(__file__).resolve().parent / "pass" / "smt_contracts.kr").read_text()
+        source = root / "main.snru"
+        text = (Path(__file__).resolve().parent / "pass" / "smt_contracts.snru").read_text()
         source.write_text(text)
         def change(answer):
             solver = root / "bin" / "z3"
@@ -260,14 +260,14 @@ def solver_changes():
             update = root / "main.new"
             update.write_text(text + "// " + answer + "\n")
             update.replace(source)
-        env = dict(os.environ, PATH=str(root / "bin"), KRAIT_SMT="")
-        args = [KRAIT, "check", "main.kr", "--json", "--require-proved"]
+        env = dict(os.environ, PATH=str(root / "bin"), SAANRU_SMT="")
+        args = [SAANRU, "check", "main.snru", "--json", "--require-proved"]
         compare_revisions(root, args, [(lambda: None, 1), (lambda: change("unsat"), 0),
                                        (lambda: change("unknown"), 1)], env)
         # A name alone is a file as well, which can change.
         change("unsat")
         compare_revisions(root, args, [(lambda: None, 0), (lambda: change("unknown"), 1), (lambda: change("unsat"), 0)],
-                          dict(env, KRAIT_SMT="z3"))
+                          dict(env, SAANRU_SMT="z3"))
 
 
 def main():
@@ -282,16 +282,16 @@ def main():
     for flags in POLICIES:
         with tempfile.TemporaryDirectory() as tmp:
             os.chdir(tmp)
-            write("main.kr", MAIN)
-            write("part.kr", GOOD)
-            write("padding.kr", "fn pad() {}\n")
-            write("model/mod.kr", MODEL)
-            write("model/worker.kr", WORKER)
-            write("lib/dep/src/lib.kr", "fn go() {}\n")
+            write("main.snru", MAIN)
+            write("part.snru", GOOD)
+            write("padding.snru", "fn pad() {}\n")
+            write("model/mod.snru", MODEL)
+            write("model/worker.snru", WORKER)
+            write("lib/dep/src/lib.snru", "fn go() {}\n")
             log = open("log", "w+")
             out = open("out", "w+")
             p = subprocess.Popen(
-                [KRAIT, "check", "main.kr", "--json", "--watch", "--max-checks", str(len(STEPS) + 1), *flags], stdout=out, stderr=log
+                [SAANRU, "check", "main.snru", "--json", "--watch", "--max-checks", str(len(STEPS) + 1), *flags], stdout=out, stderr=log
             )
             said = 0
             last_codes = []
@@ -301,7 +301,7 @@ def main():
                 while True:
                     # Without the last piece: a line may be half written.
                     lines = open("log").read().split("\n")[:-1]
-                    done = [l for l in lines if l.startswith("[krait watch] checked")]
+                    done = [l for l in lines if l.startswith("[saanru watch] checked")]
                     if len(done) > i:
                         break
                     if time.time() > end:
@@ -327,7 +327,7 @@ def main():
             os.chdir("/")
     if not {(0, 0), (0, 1), (1, 1), (7, 0)} <= codes:
         sys.exit(f"FAIL: the steps no longer make a difference: {sorted(codes)}")
-    print(f"watch: {checks} checks said what `krait check` says")
+    print(f"watch: {checks} checks said what `saanru check` says")
 
 
 main()

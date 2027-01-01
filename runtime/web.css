@@ -1,5 +1,5 @@
 /* How the elements of `ui { }` start in a page. The numbers are those of `start_style` and `base_look` in
-   `std/ui/mod.kr`. No rule here counts more than one class, so what a program says wins.
+   `std/ui/mod.snru`. No rule here counts more than one class, so what a program says wins.
    Classes: `r` row, `g` grid, `n` one with columns of its own, `k` stack, `v` and `h` what scrolls down or aside, `l` list,
    `b` all its rows, `i` one of them, `t` what is above them, `j` the part of a row that is a header, `a` what has something `absolute` in it, `f` one with a `position`, `w` canvas, `d` a look of the system. Then `m` menu, `q` question, `e` error. */
 *, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; outline: 0 solid }

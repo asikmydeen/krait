@@ -44,23 +44,23 @@ def collect(args, work):
     llvm = os.environ.get("LLVM_PROFDATA") or shutil.which("llvm-profdata")
     if not cc or not llvm:
         raise ValueError("set CC to clang and LLVM_PROFDATA to its matching llvm-profdata")
-    env = {**os.environ, "CC": cc, "KRAIT_OFFLINE": "1"}
+    env = {**os.environ, "CC": cc, "SAANRU_OFFLINE": "1"}
     report = {"format": 1, "environment": args.environment, "platform": platform.platform(),
               "cpu": platform.processor(), "cores": os.cpu_count(), "size": args.size,
-              "rounds": args.rounds, "compiler": output([args.krait, "version"], text=True).strip(),
-              "compiler_sha256": hashlib.sha256(args.krait.read_bytes()).hexdigest(),
+              "rounds": args.rounds, "compiler": output([args.saanru, "version"], text=True).strip(),
+              "compiler_sha256": hashlib.sha256(args.saanru.read_bytes()).hexdigest(),
               "cc": output([cc, "--version"], text=True).splitlines()[0], "workloads": {}}
     for name, source, (training, measured) in [
-        ("orders", packages / "json_orders.kr", order_args),
-        ("sqlite", packages / "sqlite_rows.kr", row_args),
-        ("stations", real / "stations.kr", station_args),
+        ("orders", packages / "json_orders.snru", order_args),
+        ("sqlite", packages / "sqlite_rows.snru", row_args),
+        ("stations", real / "stations.snru", station_args),
     ]:
         directory = work / name
         directory.mkdir()
         # Reuse the same C filename for instrumentation and consumption, even when the system temp path contains spaces.
         generated = directory / "program.c"
         def build(kind, flags):
-            cmd = [args.krait, "build", source, "--emit-c", generated, "-o", kind]
+            cmd = [args.saanru, "build", source, "--emit-c", generated, "-o", kind]
             if flags:
                 cmd.extend(["--cc-flags", flags])
             p = subprocess.run(cmd, cwd=directory, env=env, capture_output=True, text=True, timeout=240)
@@ -94,16 +94,16 @@ def collect(args, work):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--krait", type=Path, required=True)
+    cli.add_argument("--saanru", type=Path, required=True)
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--environment", required=True, help="identify the machine and whether it is reserved")
     cli.add_argument("--rounds", type=int, default=15)
     cli.add_argument("--size", type=int, default=5000, help="base training rows; held-out workloads use three times this size")
     args = cli.parse_args()
-    args.krait = args.krait.resolve()
+    args.saanru = args.saanru.resolve()
     if args.rounds < 1 or args.size < 1:
         cli.error("rounds and size must be positive")
-    with tempfile.TemporaryDirectory(prefix="krait pgo ") as tmp:
+    with tempfile.TemporaryDirectory(prefix="saanru pgo ") as tmp:
         report = collect(args, Path(tmp))
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     for name, result in report["workloads"].items():

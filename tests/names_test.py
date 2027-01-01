@@ -2,7 +2,7 @@
 """What the compiler says instead of what was written: a wrong name gets the closest
 ones with their signatures, a name from another language what to write here, and a
 collection whose uses disagree both places. The signatures of the builtins and every
-piece of advice are compiled as well. names_test.py [KRAIT]"""
+piece of advice are compiled as well. names_test.py [SAANRU]"""
 import json
 import os
 import re
@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-KRAIT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/krait")
+SAANRU = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/saanru")
 SRC = Path(__file__).resolve().parent.parent / "src"
 failures = []
 checks = 0
@@ -26,9 +26,9 @@ def expect(what, want, got):
 
 def errors(text, what="message"):
     """The messages or hints of a program, by line."""
-    with open("case.kr", "w") as f:
+    with open("case.snru", "w") as f:
         f.write(text)
-    out = subprocess.run([KRAIT, "check", "--json", "case.kr"], capture_output=True, text=True, timeout=60).stdout
+    out = subprocess.run([SAANRU, "check", "--json", "case.snru"], capture_output=True, text=True, timeout=60).stdout
     found = {}
     for line in out.splitlines():
         e = json.loads(line)
@@ -484,7 +484,7 @@ SYNTAX = [
      "fn main() { let mut x = 0; loop { x = 5; break; } println(x); }"),
     ("fn main() { loop {\nbreak 5; } }", "a loop gives no value: assign it to a variable from before the loop",
      "fn main() { let mut x = 0; loop { x = 5; break; } println(x); }"),
-    ("fn main() { }\nmod shapes { fn f() { } }", "a module is a file of its own: `mod shapes;` loads `shapes.kr`", None),
+    ("fn main() { }\nmod shapes { fn f() { } }", "a module is a file of its own: `mod shapes;` loads `shapes.snru`", None),
     ("fn main() {\nfn f() { } }", "a function cannot be inside another: move it out, or write a closure", "fn main() { let f = || { println(1); }; f(); }"),
     ("fn main() {\nlet f = |x| x + 1; }", "write `|x: i64| -> i64 { x + 1 }`", "fn main() { let f = |x: i64| -> i64 { x + 1 }; println(f(1)); }"),
     ("fn main() {\nlet f = |x: i64| x + 1; }", "a closure has a block, and the type of its value: `|x: i64| -> i64 { x + 1 }`",
@@ -548,7 +548,7 @@ MESSAGES = {
     "drop_trait": [(2, "unknown trait `Drop`: no code of the program runs by itself when a value goes; write `extern type File { drop: fclose }` for a handle of C, or `std::task::finally(|| { ... }, || { x.drop(); })` around the work that uses it")],
     "extern_abi": [(1, "expected `fn`, `struct` or `type` after `extern`, found string literal; leave out the name of the ABI: `extern fn f(x: i64) -> i64;` is a function of C"), (1, "expected `{`, found `;`")],
     "extern_javascript": [(1, "expected `fn`, `struct` or `type` after `extern`, found identifier `javascript`; write `extern js fn`")],
-    "extern_type_by_value": [(2, "extern `use_it` parameter `h`: only numbers, `bool`, `CStr`, `Ptr`, functions and references to an `extern struct` or `extern type` can cross the C boundary, found `Handle`; take `&Handle`, since Krait keeps the value and frees it")],
+    "extern_type_by_value": [(2, "extern `use_it` parameter `h`: only numbers, `bool`, `CStr`, `Ptr`, functions and references to an `extern struct` or `extern type` can cross the C boundary, found `Handle`; take `&Handle`, since Saanru keeps the value and frees it")],
     "extern_type_clone": [(5, "`Handle` cannot be cloned: only C knows what is in it; lend it with `&`, or say in its `extern type` which C function adds an owner, `clone: NAME`")],
     "extern_type_compared": [(3, "cannot compare values of type `Handle`; only C knows what is in it")],
     "extern_type_field": [(3, "struct `Handle` has no field `id`")],
@@ -569,9 +569,9 @@ MESSAGES = {
     "javascript_new": [(2, "expected `;`, found identifier `js`; write `X.new(...)`, as in `js::Date.new(0)`")],
     "javascript_no_end": [(1, "this code of JavaScript has no `}` that closes it")],
     "javascript_parameter_name": [(1, "`new` means something else in JavaScript; give the parameter another name"), (1, "`class` means something else in JavaScript; give the parameter another name")],
-    "javascript_python_operator": [(2, "a `Js` has no counterpart in Python; give it a type of Krait in between, as in `let text: String = x;`")],
+    "javascript_python_operator": [(2, "a `Js` has no counterpart in Python; give it a type of Saanru in between, as in `let text: String = x;`")],
     "javascript_question": [(5, "an error of JavaScript is a `String`; bind it with a type first, `let r: Result<T, String> = ...;`, and convert the error with `std::result::map_err`, or return a `Result<_, String>`, found `Bad`")],
-    "javascript_thread": [(3, "cannot give `o` to a thread: a `Js` stays on the thread of `main`, the only one that can use JavaScript; give the thread a value of Krait")],
+    "javascript_thread": [(3, "cannot give `o` to a thread: a `Js` stays on the thread of `main`, the only one that can use JavaScript; give the thread a value of Saanru")],
     "javascript_triple": [(2, "expected expression, found `=`; write `==`, which is `===` for objects of JavaScript")],
     "named_argument": [(3, "only functions of Python and JavaScript have arguments with a name; write `2` without `b = `")],
     "named_argument_builtin": [(2, 'only functions of Python and JavaScript have arguments with a name; write `""` without `end = `')],
@@ -580,11 +580,11 @@ MESSAGES = {
     "named_argument_twice": [(2, "duplicate argument `a`")],
     "python_borrow": [(5, "Python may keep this, so it cannot use a borrow of a local")],
     "python_callback_types": [(2, "a `Shape` has no counterpart in Python, because it has variants with values; give it a struct, or one of the values")],
-    "python_def": [(1, "expected `fn`, found identifier `def`; write `fn`, as for a function of Krait: only what is between its braces is of the other language")],
+    "python_def": [(1, "expected `fn`, found identifier `def`; write `fn`, as for a function of Saanru: only what is between its braces is of the other language")],
     "python_dyn": [(4, "a `dyn Named` has no counterpart in Python")],
     "python_enum": [(3, "a `Shape` has no counterpart in Python, because it has variants with values; give it a struct, or one of the values"), (4, "a `Shape` has no counterpart in Python, because it has variants with values; give it a struct, or one of the values")],
     "python_field_of_number": [(3, "cannot access field `real` on `i64`")],
-    "python_from_js": [(3, "a `Py` has no counterpart in JavaScript; give it a type of Krait in between, as in `let text: String = x;`")],
+    "python_from_js": [(3, "a `Py` has no counterpart in JavaScript; give it a type of Saanru in between, as in `let text: String = x;`")],
     "python_import": [(1, "expected `fn`, `struct`, `mod` or `use`, found identifier `import`; write `use python::numpy as np;` for a module of Python, and `use node::fs;` or `use npm::lodash;` for one of JavaScript")],
     "python_is_none": [(3, "expected `{`, found identifier `is`; write `==`; `None` of Python is `()`")],
     "python_lend_array": [(4, "only the numbers in a `Vec` can be lent as `&mut` to another language, found `[i64; 2]`")],
@@ -601,7 +601,7 @@ MESSAGES = {
     "python_reference_result": [(1, "`f`: returning a reference (or a struct that holds one) is not supported yet")],
     "python_result_shape": [(5, "a `Ptr` has no counterpart in Python")],
     "python_slice": [(2, "expected `]`, found `:`; write `x[python::slice(1, 2)]` for an object of Python, and `x.slice(1, 2)` for a text or a `Vec`")],
-    "python_thread": [(3, "cannot give `o` to a thread: a `Py` stays on the thread that made it; give the thread a value of Krait, and let it `use` the module itself")],
+    "python_thread": [(3, "cannot give `o` to a thread: a `Py` stays on the thread that made it; give the thread a value of Saanru, and let it `use` the module itself")],
     "python_to_function": [(2, "a `fn(i64) -> i64` has no counterpart in Python; keep the object, and call that")],
     "python_to_str": [(2, "`let x`: expected `str`, found `String`; a `str` cannot own text, declare it as `String`"), (3, "a `str` has no counterpart in Python: it cannot own text; take a `String`")],
     "python_type_name": [(1, "unknown type `PyObject`; use `Py`")],
@@ -623,9 +623,9 @@ MESSAGES = {
     "use_names_unknown": [(2, "unresolved import `std::result::Resul`; did you mean `std::result::Result`?")],
     "use_quoted": [(1, 'this needs a name to use it by; write `use npm::"@scope/name" as NAME;`')],
     "use_unknown": [(1, "unresolved import `numpy`; write `mod numpy;` for a file of the program, `use python::numpy;` for Python, `use npm::numpy;` for JavaScript, or `use rust::numpy;` for Rust")],
-    "ui_icon": [(9, "there is no icon `trsh`; did you mean `trash`?"), (10, "there is no icon `no-such-thing`; name a folder with SVG files in `krait.toml`: `[ui]`, `icons = \"src/icons\"`"), (11, "there is no icon `../secret`; a name has letters, digits, `-`, `_` and `.` in it"), (12, "`icon` takes its name as a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `icon(if m.done { \"check\" } else { \"x\" })`"), (13, "`icon` needs its name; write `icon(...)`"), (14, "`icon` takes no block; nothing can be in it"), (15, "`icon` has no property `src`; it has `name`, `label`, `hidden`, `tip`, `on_key`, `on_drop`, `on_pointer`, `on_hover`, `on_focus`, `on_scroll`, `on_frame`, `class`, `style`, and those of CSS such as `width`"), (16, "`button` needs a `text` in it or a `label`, which is what a screen reader says; write `label = \"...\"`"), (17, "`button` needs a `text` in it or a `label`, which is what a screen reader says; write `label = \"...\"`"), (18, "`image` needs a `label`, which is what a screen reader says; write `label = \"...\"`, or `label = \"\"` for one that says nothing new"), (19, "`image` needs its src; write `image(...)`"), (20, "`object_fit`: `stretch` is not supported; there is `fill`, `contain`, `cover`, `none` and `scale-down`"), (21, "`object_position`: `middle` is no length or number")],
+    "ui_icon": [(9, "there is no icon `trsh`; did you mean `trash`?"), (10, "there is no icon `no-such-thing`; name a folder with SVG files in `saanru.toml`: `[ui]`, `icons = \"src/icons\"`"), (11, "there is no icon `../secret`; a name has letters, digits, `-`, `_` and `.` in it"), (12, "`icon` takes its name as a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `icon(if m.done { \"check\" } else { \"x\" })`"), (13, "`icon` needs its name; write `icon(...)`"), (14, "`icon` takes no block; nothing can be in it"), (15, "`icon` has no property `src`; it has `name`, `label`, `hidden`, `tip`, `on_key`, `on_drop`, `on_pointer`, `on_hover`, `on_focus`, `on_scroll`, `on_frame`, `class`, `style`, and those of CSS such as `width`"), (16, "`button` needs a `text` in it or a `label`, which is what a screen reader says; write `label = \"...\"`"), (17, "`button` needs a `text` in it or a `label`, which is what a screen reader says; write `label = \"...\"`"), (18, "`image` needs a `label`, which is what a screen reader says; write `label = \"...\"`, or `label = \"\"` for one that says nothing new"), (19, "`image` needs its src; write `image(...)`"), (20, "`object_fit`: `stretch` is not supported; there is `fill`, `contain`, `cover`, `none` and `scale-down`"), (21, "`object_position`: `middle` is no length or number")],
     "ui_image": [(9, "an `image` takes a path, which is a text, or a `std::ui::Picture`, not `i64`; it is one of those in the lines 9, 10")],
-    "ui_effects": [(31, "`view` shows the model and must not do more, but `file_append` uses files, which `Log::write` calls; do that in `update`"), (33, "`view` shows the model and must not do more, but `clock_ms` is different each time; do that in `update`"), (34, "`view` shows the model and must not do more, but `println` prints, which `deeper` calls; do that in `update`"), (37, "`view` shows the model and must not do more, but `rand_i64` is different each time, which `Dice::next` calls; do that in `update`"), (38, "`view` shows the model and must not do more, but `abs` is no function of Krait; do that in `update`"), (40, "`view` shows the model and must not do more, but `file_read` uses files; do that in `update`"), (41, "`view` shows the model and must not do more, but `print` prints; do that in `update`"), (49, "this closure shows the model and must not do more, but `print` prints; do that in `update`")],
+    "ui_effects": [(31, "`view` shows the model and must not do more, but `file_append` uses files, which `Log::write` calls; do that in `update`"), (33, "`view` shows the model and must not do more, but `clock_ms` is different each time; do that in `update`"), (34, "`view` shows the model and must not do more, but `println` prints, which `deeper` calls; do that in `update`"), (37, "`view` shows the model and must not do more, but `rand_i64` is different each time, which `Dice::next` calls; do that in `update`"), (38, "`view` shows the model and must not do more, but `abs` is no function of Saanru; do that in `update`"), (40, "`view` shows the model and must not do more, but `file_read` uses files; do that in `update`"), (41, "`view` shows the model and must not do more, but `print` prints; do that in `update`"), (49, "this closure shows the model and must not do more, but `print` prints; do that in `update`")],
     "ui_on_key": [(7, "`on_key` takes a function; write `on_key = |k: Key| -> Maybe<Msg> { ... }`, which gives `Maybe::No` for other keys")],
     "ui_on_key_type": [(7, "what `on_key` gives: expected `std::result::Maybe<Msg>`, found `Msg`")],
     "ui_list": [(7, "`list` needs the height of each row; write `row_height = 32`, in pixels"), (9, "`list` takes one `for` with its rows, and before that only the header above them; put other elements above or below the `list`"), (10, "`list` takes one `for` with its rows, and before that only the header above them; put other elements above or below the `list`"), (11, "`column` has no property `row_height`; it has `gap`, `padding`, `label`, `hidden`, `tip`, `on_key`, `on_drop`, `on_pointer`, `on_hover`, `on_focus`, `on_scroll`, `on_frame`, `class`, `style`, and those of CSS such as `width`"), (12, "`header` of a `list` takes a function that says which rows are headers, `header = |i: i64| -> bool { ... }`; one above all rows stands in the block, before the `for`"), (13, "`list` takes one `for` with its rows, and before that only the header above them; put other elements above or below the `list`")],
@@ -633,10 +633,10 @@ MESSAGES = {
     "ui_controls_types": [(13, "`tip`: expected `str`, found `i64`; use `int_to_str(...)`"), (14, "`selected`: expected `bool`, found `i64`"), (10, "a `slider` sends an `i64` or an `f64`, not `String`; it is one of those in the lines 10, 12"), (10, "the numbers of a `slider` and a `progress` are an `i64` or an `f64`, not `String`; it is one of those in the lines 10, 11")],
     "ui_hears": [(7, "`std::ui::is_dark()` can only be asked in a function or closure that gives a `Ui`; hand on to others what it says"), (11, "`on_pointer` takes a function; write `on_pointer = |p: Pointer| -> Maybe<Msg> { ... }`, which gives `Maybe::No` for what it does not take"), (12, "`column` has no property `on_poiner`; it has `gap`, `padding`, `label`, `hidden`, `tip`, `on_key`, `on_drop`, `on_pointer`, `on_hover`, `on_focus`, `on_scroll`, `on_frame`, `class`, `style`, and those of CSS such as `width`"), (13, "`item` has no property `on_hover`; the system shows it, and it has `text`, `icon`, `shortcut`, `checked`, `disabled`, `on_click`"), (14, "`column` has no property `show`; it has `gap`, `padding`, `label`, `hidden`, `tip`, `on_key`, `on_drop`, `on_pointer`, `on_hover`, `on_focus`, `on_scroll`, `on_frame`, `class`, `style`, and those of CSS such as `width`"), (18, "`std::ui::less_motion()` can only be asked in a function or closure that gives a `Ui`; hand on to others what it says")],
     "ui_hears_types": [(12, "`show`: expected `i64`, found `str`; use `str_parse_int(...)`"), (9, "what `on_pointer` gives: expected `std::result::Maybe<Msg>`, found `Msg`"), (10, "payload 1 of `Msg::At`: expected `f64`, found `std::ui::Scroll`"), (11, "the message of an event: expected `Msg`, found `{integer}`"), (13, "`show`: expected `str`, found `i64`; use `int_to_str(...)`")],
-    "ui_look": [(9, "`column` has no property `widht`; it has `gap`, `padding`, `label`, `hidden`, `tip`, `on_key`, `on_drop`, `on_pointer`, `on_hover`, `on_focus`, `on_scroll`, `on_frame`, `class`, `style`, and those of CSS such as `width`"), (10, "`width`: `3px` is no length or number"), (12, "`color` takes a color: `rgb(0x1e293b)`, `rgba(0x1e293b80)`, or a text such as `\"white\"`"), (13, "`color` takes a color: `rgb(0x1e293b)`, `rgba(0x1e293b80)`, or a text such as `\"white\"`"), (14, "`display` takes a text, such as `display = \"...\"`, or an `if` or `match` that gives texts"), (15, "`position`: `fixed` is not supported; there is `relative`, `absolute` and `sticky`"), (16, "`rem` takes a constant; compute the pixels instead, 16 for each `rem`"), (17, "`class` takes a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `class = if m.done { \"opacity-50\" } else { \"\" }`"), (18, "`class` takes a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `class = if m.done { \"opacity-50\" } else { \"\" }`"), (19, "`column` has no property `float`; it has `gap`, `padding`, `label`, `hidden`, `tip`, `on_key`, `on_drop`, `on_pointer`, `on_hover`, `on_focus`, `on_scroll`, `on_frame`, `class`, `style`, and those of CSS such as `width`"), (20, "`background`: `url(https://x.org/a.png)` is no file of the program; write the path of a picture, which goes into it"), (21, "`padding`: it takes one to four values"), (23, "no CSS has a class `p-4`; name the file that has it in `krait.toml`: `[ui]`, `styles = [\"src/app.css\"]`"), (24, "`transform`: `matrix()` takes six numbers"), (25, "`animation`: no CSS has `@keyframes spin`"), (26, "`filter`: a number needs a unit here, such as `px`")],
+    "ui_look": [(9, "`column` has no property `widht`; it has `gap`, `padding`, `label`, `hidden`, `tip`, `on_key`, `on_drop`, `on_pointer`, `on_hover`, `on_focus`, `on_scroll`, `on_frame`, `class`, `style`, and those of CSS such as `width`"), (10, "`width`: `3px` is no length or number"), (12, "`color` takes a color: `rgb(0x1e293b)`, `rgba(0x1e293b80)`, or a text such as `\"white\"`"), (13, "`color` takes a color: `rgb(0x1e293b)`, `rgba(0x1e293b80)`, or a text such as `\"white\"`"), (14, "`display` takes a text, such as `display = \"...\"`, or an `if` or `match` that gives texts"), (15, "`position`: `fixed` is not supported; there is `relative`, `absolute` and `sticky`"), (16, "`rem` takes a constant; compute the pixels instead, 16 for each `rem`"), (17, "`class` takes a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `class = if m.done { \"opacity-50\" } else { \"\" }`"), (18, "`class` takes a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `class = if m.done { \"opacity-50\" } else { \"\" }`"), (19, "`column` has no property `float`; it has `gap`, `padding`, `label`, `hidden`, `tip`, `on_key`, `on_drop`, `on_pointer`, `on_hover`, `on_focus`, `on_scroll`, `on_frame`, `class`, `style`, and those of CSS such as `width`"), (20, "`background`: `url(https://x.org/a.png)` is no file of the program; write the path of a picture, which goes into it"), (21, "`padding`: it takes one to four values"), (23, "no CSS has a class `p-4`; name the file that has it in `saanru.toml`: `[ui]`, `styles = [\"src/app.css\"]`"), (24, "`transform`: `matrix()` takes six numbers"), (25, "`animation`: no CSS has `@keyframes spin`"), (26, "`filter`: a number needs a unit here, such as `px`")],
     "ui_look_types": [(7, "`opacity`: expected `f64`, found `i64`; convert with `as f64`"), (8, "`width`: expected `i64`, found `f64`; convert with `as i64`"), (9, "`style`: expected `std::ui::Style`, found `i64`"), (10, "`padding_left`: expected `i64`, found `str`; use `str_parse_int(...)`"), (11, "`background`: expected `i64`, found `f64`; convert with `as i64`")],
     "ui_loop": [(6, "unexpected `while` in `ui { }`; it has elements, `if`, `match`, `for` and `let`")],
-    "ui_misuse": [(11, "a `Ui` cannot be kept; it is only the result or a parameter of a function"), (16, "`later` gives a `Ui`, so it cannot be `async`; load what it shows in a task, and keep that in the model"), (18, "`half` has to end with a `ui { }`, or another `Ui`, on every path"), (23, "`plain` gives a `Ui`, which can only stand between elements, or be the result of a function"), (25, "`color` takes a color: `rgb(0x1e293b)`, `rgba(0x1e293b80)`, or a text such as `\"white\"`"), (25, "no CSS has a class `p-4`; name the file that has it in `krait.toml`: `[ui]`, `styles = [\"src/app.css\"]`"), (25, "`text` takes 1 argument(s) without a name; its properties are written `name = value`"), (26, "`text` needs its text; write `text(...)`"), (27, "`text` takes no block; nothing can be in it"), (28, "`input` needs a `label`, which is what a screen reader says; write `label = \"...\"`"), (29, "`checkbox` needs a `label`, which is what a screen reader says; write `label = \"...\"`"), (30, "`button` needs a `text` in it or a `label`, which is what a screen reader says; write `label = \"...\"`"), (31, "`button` needs a `text` in it or a `label`, which is what a screen reader says; write `label = \"...\"`"), (32, "`number` is no element, and no function that returns a `Ui`; there are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `window`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item`, `separator`, `canvas`, `slider`, `progress`, `tabs`, `tab`, `tray`"), (33, "`missing` is no element, and no function that returns a `Ui`; there are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `window`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item`, `separator`, `canvas`, `slider`, `progress`, `tabs`, `tab`, `tray`"), (34, "`m` is no `Ui`; an element that shows it is `text(m)`"), (35, "a text is no element; write `text(\"...\")`"), (36, "this is no `Ui`; an element, a component or `ui { }` has to stand here"), (37, "`card` needs its argument `title`"), (38, "`card` takes 3 argument(s)"), (38, "a text is no element; write `text(\"...\")`"), (39, "`card` has no parameter `heading`; it has `title`, `note`, `inside`"), (40, "`plain` takes no block; it has no parameter of the type `Ui`"), (41, "duplicate argument `title` of `plain`"), (42, "a `ui { }` cannot stand in another one; its elements can, without the `ui { }` around them"), (44, "`m` is already declared outside of this `for`, which needs it; give this one another name"), (50, "`ui { }` can only be the result of a function or closure that returns a `Ui<M>`; write that type behind `->`"), (51, "`text` is an element, which stands in a `ui { }`; write `ui { text(...) }`")],
+    "ui_misuse": [(11, "a `Ui` cannot be kept; it is only the result or a parameter of a function"), (16, "`later` gives a `Ui`, so it cannot be `async`; load what it shows in a task, and keep that in the model"), (18, "`half` has to end with a `ui { }`, or another `Ui`, on every path"), (23, "`plain` gives a `Ui`, which can only stand between elements, or be the result of a function"), (25, "`color` takes a color: `rgb(0x1e293b)`, `rgba(0x1e293b80)`, or a text such as `\"white\"`"), (25, "no CSS has a class `p-4`; name the file that has it in `saanru.toml`: `[ui]`, `styles = [\"src/app.css\"]`"), (25, "`text` takes 1 argument(s) without a name; its properties are written `name = value`"), (26, "`text` needs its text; write `text(...)`"), (27, "`text` takes no block; nothing can be in it"), (28, "`input` needs a `label`, which is what a screen reader says; write `label = \"...\"`"), (29, "`checkbox` needs a `label`, which is what a screen reader says; write `label = \"...\"`"), (30, "`button` needs a `text` in it or a `label`, which is what a screen reader says; write `label = \"...\"`"), (31, "`button` needs a `text` in it or a `label`, which is what a screen reader says; write `label = \"...\"`"), (32, "`number` is no element, and no function that returns a `Ui`; there are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `window`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item`, `separator`, `canvas`, `slider`, `progress`, `tabs`, `tab`, `tray`"), (33, "`missing` is no element, and no function that returns a `Ui`; there are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `window`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item`, `separator`, `canvas`, `slider`, `progress`, `tabs`, `tab`, `tray`"), (34, "`m` is no `Ui`; an element that shows it is `text(m)`"), (35, "a text is no element; write `text(\"...\")`"), (36, "this is no `Ui`; an element, a component or `ui { }` has to stand here"), (37, "`card` needs its argument `title`"), (38, "`card` takes 3 argument(s)"), (38, "a text is no element; write `text(\"...\")`"), (39, "`card` has no parameter `heading`; it has `title`, `note`, `inside`"), (40, "`plain` takes no block; it has no parameter of the type `Ui`"), (41, "duplicate argument `title` of `plain`"), (42, "a `ui { }` cannot stand in another one; its elements can, without the `ui { }` around them"), (44, "`m` is already declared outside of this `for`, which needs it; give this one another name"), (50, "`ui { }` can only be the result of a function or closure that returns a `Ui<M>`; write that type behind `->`"), (51, "`text` is an element, which stands in a `ui { }`; write `ui { text(...) }`")],
     "ui_canvas": [(4, "`bleu` is no color that is supported"), (6, "`color` takes a text in the program, or an `if` or `match` that gives texts: the compiler has to see them all; for a color that is computed there are `rgb`, `rgba` and `hsl`"), (11, "`canvas` needs what it draws; write `canvas(width = 300, height = 80, draw = |c: &mut Canvas| { ... })`"), (12, "`canvas` has no size of its own; write `width = 300, height = 80`, or give it a `class` that says it"), (13, "`draw` takes a function; write `draw = |c: &mut Canvas| { ... }`, or the name of one that takes a `&mut Canvas`"), (14, "`canvas` needs what it draws; write `canvas(width = 300, height = 80, draw = |c: &mut Canvas| { ... })`"), (14, "`canvas` takes no block; nothing can be in it"), (16, "a color is written `rgb(0xff0000)`, or as in CSS: `\"#ff0000\"`"), (17, "`light-dark(red, blue)` is no color that is supported"), (18, "`currentColor` is no color by itself; write one such as `#3b82f6`"), (19, "`var(--none)` is no color by itself; write one such as `#3b82f6`"), (21, "`text` has no property `draw`; it has `text`, `label`, `hidden`, `tip`, `on_key`, `on_drop`, `on_pointer`, `on_hover`, `on_focus`, `on_scroll`, `on_frame`, `class`, `style`, and those of CSS such as `width`")],
     "ui_canvas_types": [(9, "`draw`: expected `fn(&mut std::ui::Canvas) -> ()`, found `fn(i64) -> ()`"), (11, "`std::ui::Canvas::rect` expects 5 argument(s), found 4; it is `rect(x: f64, y: f64, width: f64, height: f64, color: &std::ui::Color)`"), (12, "argument 3 of `std::ui::Canvas::rect`: expected `f64`, found `str`; use `str_parse_float(...)`"), (13, "argument 1 of `std::ui::Canvas::fill`: expected `std::ui::Color`, found `i64`"), (14, "type `std::ui::Canvas` has no method `square`")],
     "ui_component_types": [(15, "argument 2 of `how`: expected `i64`, found `str`; use `str_parse_int(...)`"), (20, "argument 1 of `row`: expected `&Task`, found `non-reference`; write `&t`"), (21, "argument 2 of `row`: expected `i64`, found `str`; use `str_parse_int(...)`"), (22, "argument 1 of `card<Msg>`: expected `&Task`, found `non-reference`; write `&t`"), (23, "argument 1 of `small`: expected `&Part`, found `non-reference`; write `&p`")],
@@ -652,7 +652,7 @@ def messages():
     """Each of these programs gets just these messages."""
     folder = SRC.parent / "tests/fail"
     for name, wants in MESSAGES.items():
-        found = errors((folder / f"{name}.kr").read_text())
+        found = errors((folder / f"{name}.snru").read_text())
         expect(name, sorted(wants), sorted((line, text) for line, texts in found.items() for text in texts))
 
 
@@ -673,7 +673,7 @@ MESSAGES.update({
 
 
 PYTHON, NODE = "the interpreter has no Python", "the interpreter has no JavaScript"
-# Paths with a name of another language in them: a module `python.kr` or none, the program,
+# Paths with a name of another language in them: a module `python.snru` or none, the program,
 # and what the interpreter prints, or why it stops.
 PATHS = [
     ("", "fn main() { println(python::abs(-1)); }", PYTHON),
@@ -708,15 +708,15 @@ PATHS = [
 def paths():
     """What a path with `python`, `js`, `node` or `npm` in it leads to."""
     for module, text, want in PATHS:
-        Path("python.kr").write_text(module)
-        Path("case.kr").write_text(text + "\n")
-        run = subprocess.run([KRAIT, "run", "--interp", "case.kr"], capture_output=True, text=True, timeout=60)
+        Path("python.snru").write_text(module)
+        Path("case.snru").write_text(text + "\n")
+        run = subprocess.run([SAANRU, "run", "--interp", "case.snru"], capture_output=True, text=True, timeout=60)
         why = re.search(r"the interpreter has no \w+", run.stderr)
         expect(text, want, why.group() if why else (run.stdout + run.stderr).strip())
-    Path("python.kr").unlink()
-    Path("python.kr").write_text("fn abs(x: i64) -> i64 { x }")
+    Path("python.snru").unlink()
+    Path("python.snru").write_text("fn abs(x: i64) -> i64 { x }")
     expect("a name that the module lacks", ["unresolved path `python::sqrt`"], errors("mod python;\nfn main() { println(python::sqrt(4)); }\n").get(2))
-    Path("python.kr").unlink()
+    Path("python.snru").unlink()
     for text, want in [
         ("use python;", "unresolved import `python`; name what you want from it, as in `use python::NAME;`"),
         ("fn f(x: python::Foo) { }", "unresolved path `python::Foo`; every object of Python has the type `Py`"),
@@ -728,7 +728,7 @@ def paths():
 
 def repairs():
     """The suggested change still works with other calls and fields alongside it."""
-    Path("catalog.kr").write_text("fn ascii_count(value: i64) -> i64 { value }\n")
+    Path("catalog.snru").write_text("fn ascii_count(value: i64) -> i64 { value }\n")
     miss = "println(catalog::ascii_cout(4));"
     for other in ("", "println(catalog::ascii_count(1)); "):
         use = "mod catalog;\nfn main() { " + other + miss + " }\n"
@@ -736,7 +736,7 @@ def repairs():
                {2: ["unresolved path `catalog::ascii_cout`; did you mean `catalog::ascii_count(value: i64) -> i64`?"]},
                errors(use))
         expect("qualified repair", {}, errors(use.replace("ascii_cout", "ascii_count")))
-    Path("catalog.kr").unlink()
+    Path("catalog.snru").unlink()
     source = ("struct Config { prefix: String, command: String }\n"
               "fn config(text: str) -> Config {\n"
               '    Config { prefix: str_from("x"), command: text }\n'

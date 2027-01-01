@@ -1,0 +1,10 @@
+[package]
+name = "vt"
+version = "0.2.0"
+description = "VT terminal screen and bounded scrollback backed by libvterm"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/saanru"
+
+[link]
+sources = ["interop/vt.c"]
+libs = ["vterm"]

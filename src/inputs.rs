@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn records_notice_changes() {
-        let dir = std::env::temp_dir().join(format!("krait-inputs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("saanru-inputs-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("X.sdk/A.framework")).unwrap();
         let file = |name: &str| dir.join(name);
         for name in ["a.h", "X.sdk/SDKSettings.json", "X.sdk/A.framework/A.h"] { std::fs::write(file(name), "one").unwrap(); }

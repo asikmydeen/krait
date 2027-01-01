@@ -5,10 +5,10 @@ use super::*;
 use crate::check::port::{for_c, PORT_END};
 
 /// What C includes, and is part of every program with a port, so that the two agree.
-pub const HEADER: &str = include_str!("../runtime/include/krait_port.h");
+pub const HEADER: &str = include_str!("../runtime/include/saanru_port.h");
 pub const RUNTIME: &str = include_str!("../runtime/port.c");
 /// What says that a program has them.
-pub const PORTS: &str = "#define KRAIT_PORTS 1\n";
+pub const PORTS: &str = "#define SAANRU_PORTS 1\n";
 
 /// Whether the program can have a port.
 pub fn has_ports(program: &Program) -> bool {
@@ -32,7 +32,7 @@ impl<'a> CGen<'a> {
                 Some(drop) => self.port_drop(&of, &drop),
                 None => "NULL".to_string(),
             };
-            return Ok(format!("krait_port_new({room}, sizeof({}), {kind}, {drop})", self.reg.ctype(&of)));
+            return Ok(format!("saanru_port_new({room}, sizeof({}), {kind}, {drop})", self.reg.ctype(&of)));
         }
         let end = match &args[0].kind {
             ExprKind::Borrow(place, _) => self.lvalue(place)?,
@@ -64,7 +64,7 @@ impl<'a> CGen<'a> {
     }
 
     fn port_drop(&mut self, of: &Type, drop: &str) -> String {
-        let name = format!("krait_port_drop_{}", mangle(&of.to_string()));
+        let name = format!("saanru_port_drop_{}", mangle(&of.to_string()));
         if self.emitted_drop.insert(name.clone()) {
             let ct = self.reg.ctype(of);
             let _ = writeln!(self.protos, "static void {name}(void* v);");
@@ -75,29 +75,29 @@ impl<'a> CGen<'a> {
 
     /// Moves a value into the queue, or gives it back if it does not fit.
     fn port_put_fn(&mut self, of: &Type) -> Result<String, String> {
-        let name = format!("krait_port_put_{}", mangle(&of.to_string()));
+        let name = format!("saanru_port_put_{}", mangle(&of.to_string()));
         if !self.emitted_buffer_helpers.insert(name.clone()) {
             return Ok(name);
         }
         let (own, entry) = self.parameter(of, "x")?;
         let alone = self.own_fn(of)?.map_or(String::new(), |own| format!("    {own}(&x);\n"));
         let drop = self.drop_of(of, "x")?.map_or(String::new(), |drop| format!("    if (!done) {{ {drop} }}\n"));
-        let code = format!("static bool {name}(void* end, {own}, bool waits) {{\n{entry}{alone}    bool done = krait_port_put(end, &x, waits);\n{drop}    return done;\n}}\n");
+        let code = format!("static bool {name}(void* end, {own}, bool waits) {{\n{entry}{alone}    bool done = saanru_port_put(end, &x, waits);\n{drop}    return done;\n}}\n");
         self.closures.push_str(&code);
         Ok(name)
     }
 
     fn port_take_fn(&mut self, none: &Expr, maybe: &Type) -> Result<String, String> {
         let of = self.port_value(none)?;
-        let name = format!("krait_port_take_{}", mangle(&of.to_string()));
+        let name = format!("saanru_port_take_{}", mangle(&of.to_string()));
         if !self.emitted_buffer_helpers.insert(name.clone()) {
             return Ok(name);
         }
         let Type::Named(n) = maybe else { return Err(format!("internal: a port gives `{maybe}`")) };
-        let (ct, mt, tag) = (self.reg.ctype(&of), self.reg.ctype(maybe), format!("krait_tag_{}_", mangle(n)));
+        let (ct, mt, tag) = (self.reg.ctype(&of), self.reg.ctype(maybe), format!("saanru_tag_{}_", mangle(n)));
         let value = if self.is_boxed(n, "Yes", 0) { format!("{}(x)", self.box_fn("new", &of)?) } else { "x".to_string() };
         let code = format!(
-            "static {mt} {name}(void* end, bool waits) {{\n    {ct} x;\n    if (!krait_port_get(end, &x, waits)) return ({mt}){{ .tag = {tag}No }};\n    return ({mt}){{ .tag = {tag}Yes, .u.Yes = {{ .f0 = {value} }} }};\n}}\n"
+            "static {mt} {name}(void* end, bool waits) {{\n    {ct} x;\n    if (!saanru_port_get(end, &x, waits)) return ({mt}){{ .tag = {tag}No }};\n    return ({mt}){{ .tag = {tag}Yes, .u.Yes = {{ .f0 = {value} }} }};\n}}\n"
         );
         self.closures.push_str(&code);
         Ok(name)
@@ -110,6 +110,6 @@ impl<'a> CGen<'a> {
             ExprKind::Borrow(value, false) => self.borrowed_expr(value, Some(of))?,
             _ => self.expr(a, Some(pt))?,
         };
-        Ok(Some(format!("krait_port_of(({value}).v_end.p)")))
+        Ok(Some(format!("saanru_port_of(({value}).v_end.p)")))
     }
 }

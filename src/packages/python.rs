@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn python(root: &Path) -> PathBuf {
-    root.join(if cfg!(windows) { ".krait/python/Scripts/python.exe" } else { ".krait/python/bin/python" })
+    root.join(if cfg!(windows) { ".saanru/python/Scripts/python.exe" } else { ".saanru/python/bin/python" })
 }
 
 fn run(command: &mut Command, what: &str) -> Result<(), String> {
@@ -90,7 +90,7 @@ pub fn has_python(root: &Path) -> bool {
 const PYTHON: &str = if cfg!(windows) { "python.exe" } else { "python3" };
 
 fn configured() -> Option<OsString> {
-    std::env::var_os("KRAIT_PYTHON").filter(|v| !v.is_empty())
+    std::env::var_os("SAANRU_PYTHON").filter(|v| !v.is_empty())
 }
 
 /// Makes the environment of the project what its requirements ask for, or what `text` does,
@@ -101,9 +101,9 @@ pub fn change(root: &Path, text: &str, gone: &[String]) -> Result<(), String> {
 
 fn pip(root: &Path, file: &Path, update: Option<&str>, gone: &[String], offline: bool) -> Result<(), String> {
     let exe = python(root);
-    if !exe.is_file() || !root.join(".krait/python/pyvenv.cfg").is_file() {
+    if !exe.is_file() || !root.join(".saanru/python/pyvenv.cfg").is_file() {
         let mut create = Command::new(configured().unwrap_or_else(|| PYTHON.into()));
-        create.args(["-I", "-m", "venv"]).arg(root.join(".krait/python"));
+        create.args(["-I", "-m", "venv"]).arg(root.join(".saanru/python"));
         run(&mut create, "Python venv (requires Python 3 with ensurepip)")?;
     } else {
         // If creating the venv was interrupted after writing pyvenv.cfg, pip may
@@ -157,10 +157,10 @@ fn interpreter(root: &Path) -> Result<PathBuf, String> {
         return Ok(own);
     }
     if root.join(super::PYPI).is_file() {
-        return Err("the Python packages of the project are not installed here; run `krait install pypi`".into());
+        return Err("the Python packages of the project are not installed here; run `saanru install pypi`".into());
     }
     let found = super::on_path(Path::new("python3")).or_else(|| super::on_path(Path::new("python")));
-    found.ok_or_else(|| "the program uses Python, and there is no `python3` on PATH; install Python 3.9 or newer, or set KRAIT_PYTHON to one".into())
+    found.ok_or_else(|| "the program uses Python, and there is no `python3` on PATH; install Python 3.9 or newer, or set SAANRU_PYTHON to one".into())
 }
 
 // What the runtime has to know to start the interpreter without running it: the library,
@@ -169,7 +169,7 @@ fn interpreter(root: &Path) -> Result<PathBuf, String> {
 const CONFIG: &str = r#"
 import os, sys, sysconfig
 if sys.implementation.name != 'cpython' or sys.version_info < (3, 9):
-    sys.exit('Krait needs CPython 3.9 or newer, and this is ' + sys.version.split()[0])
+    sys.exit('Saanru needs CPython 3.9 or newer, and this is ' + sys.version.split()[0])
 var = lambda key: sysconfig.get_config_var(key) or ''
 version = var('LDVERSION') or var('VERSION')
 names = [var('INSTSONAME'), var('LDLIBRARY'), 'libpython' + version + '.dylib', 'libpython' + version + '.so', 'libpython' + version + '.so.1.0']
@@ -203,7 +203,7 @@ pub fn defines(root: &Path, modules: &[PathBuf]) -> Result<String, String> {
     let modules = joined(modules.to_vec())?;
     let mut code = String::new();
     for (name, value) in [("LIBRARY", *library), ("HOME", home), ("EXE", exe), ("SITE", &sites), ("MODULES", &modules)] {
-        code.push_str(&format!("#define KRAIT_PY_{} {}\n", name, crate::codegen_c::c_string(value)));
+        code.push_str(&format!("#define SAANRU_PY_{} {}\n", name, crate::codegen_c::c_string(value)));
     }
     Ok(code)
 }

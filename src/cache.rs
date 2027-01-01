@@ -1,4 +1,4 @@
-//! `krait run` on native code: the program is built once with the C compiler,
+//! `saanru run` on native code: the program is built once with the C compiler,
 //! kept in a per-user cache, and replaces this process on every later run.
 //!
 //! An entry is a directory holding the executable and the exact C it came
@@ -39,20 +39,20 @@ pub struct Program {
     record: Option<PathBuf>,
 }
 
-/// Where everything that Krait keeps between runs is.
+/// Where everything that Saanru keeps between runs is.
 pub fn root() -> Option<PathBuf> {
     let var = |n: &str| std::env::var_os(n).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(dir) = var("KRAIT_CACHE") {
+    if let Some(dir) = var("SAANRU_CACHE") {
         return Some(dir);
     }
     if let Some(dir) = var("XDG_CACHE_HOME") {
-        return Some(dir.join("krait"));
+        return Some(dir.join("saanru"));
     }
     if cfg!(windows) {
-        return var("LOCALAPPDATA").map(|dir| dir.join("krait").join("cache"));
+        return var("LOCALAPPDATA").map(|dir| dir.join("saanru").join("cache"));
     }
     let home = var("HOME")?;
-    Some(if cfg!(target_os = "macos") { home.join("Library/Caches/krait") } else { home.join(".cache/krait") })
+    Some(if cfg!(target_os = "macos") { home.join("Library/Caches/saanru") } else { home.join(".cache/saanru") })
 }
 
 pub fn private_dir(path: &Path) -> std::io::Result<()> {
@@ -79,7 +79,7 @@ pub fn unique() -> String {
 }
 
 pub fn denied(root: &Path, e: &std::io::Error) -> String {
-    format!("cannot write the cache in {}: {} (KRAIT_CACHE sets another place)", root.display(), e)
+    format!("cannot write the cache in {}: {} (SAANRU_CACHE sets another place)", root.display(), e)
 }
 
 /// The time of this file says when its entry was last used, give or take `about`.
@@ -123,7 +123,7 @@ pub fn parts_recipe(asked: Asked) -> String {
 /// what the user should hear about.
 pub fn executable(b: &Build) -> Result<Program, String> {
     let cc = crate::cc::compiler()?;
-    let root = root().ok_or("no cache directory: set HOME or KRAIT_CACHE")?;
+    let root = root().ok_or("no cache directory: set HOME or SAANRU_CACHE")?;
     let (linux, apple) = (cfg!(target_os = "linux"), cfg!(target_os = "macos"));
 
     let toolchain = crate::cc::fingerprint(&cc);
@@ -152,7 +152,7 @@ pub fn executable(b: &Build) -> Result<Program, String> {
     if !plain {
         stamp.push_str(&format!(" {:?} {:?}", b.cc_flags, b.linked));
     }
-    let source = format!("/* krait {} */\n{}", stamp.replace("*/", "* /"), b.c);
+    let source = format!("/* saanru {} */\n{}", stamp.replace("*/", "* /"), b.c);
     let mut h = DefaultHasher::new();
     source.hash(&mut h);
     let entry = root.join(format!("{:016x}", h.finish()));
@@ -244,7 +244,7 @@ pub fn executable(b: &Build) -> Result<Program, String> {
     let mut made = build(asked != Asked::Off);
     if let (Err(why), true, false) = (&made, was_in_parts.get(), asked == Asked::All) {
         // Whatever the reason is: as one file it is what it always was.
-        if std::env::var_os("KRAIT_DEBUG").is_some() { eprintln!("the C in parts: {why}"); }
+        if std::env::var_os("SAANRU_DEBUG").is_some() { eprintln!("the C in parts: {why}"); }
         made = build(false);
     }
     if let Err(why) = made {
@@ -266,7 +266,7 @@ pub fn executable(b: &Build) -> Result<Program, String> {
 
 /// Drops the least recently used entries and leftovers of builds: `marker` is the file whose time counts, and an entry
 /// that was used less than `rest` ago stays. Only names this module and `objects.rs` make are touched, in case
-/// KRAIT_CACHE points somewhere shared.
+/// SAANRU_CACHE points somewhere shared.
 pub fn prune(root: &Path, keep: usize, marker: &str, rest: Duration) {
     let Ok(dir) = std::fs::read_dir(root) else { return };
     let mut entries = Vec::new();
@@ -301,7 +301,7 @@ pub fn exec(program: &Program, args: &[OsString], keeps_results: bool) -> std::i
         cmd.arg0(name).args(rest);
     }
     if let Some(with) = program.record.as_ref().filter(|_| keeps_results).and_then(|r| inputs::digest(r)) {
-        cmd.env("KRAIT_TEST_LINKED", with);
+        cmd.env("SAANRU_TEST_LINKED", with);
     }
     cmd.exec()
 }
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn programs_in_use_stay_in_the_cache() {
-        let root = std::env::temp_dir().join(format!("krait-prune-{}", unique()));
+        let root = std::env::temp_dir().join(format!("saanru-prune-{}", unique()));
         let ago = |file: &Path, seconds: u64| std::fs::File::options().write(true).open(file).unwrap().set_modified(SystemTime::now() - Duration::from_secs(seconds)).unwrap();
         for (i, seconds) in [9000, 8000, 7000, 30].into_iter().enumerate() {
             let entry = root.join(format!("{i:016x}"));

@@ -3,7 +3,7 @@
 
 Writes random functions with literals inside of tuples, arrays, branches and
 arguments, next to values that have a type. This script works out on its own, from
-the rules in docs/SPEC.md, whether `krait check` has to accept a function and what
+the rules in docs/SPEC.md, whether `saanru check` has to accept a function and what
 it prints. So a mistake that both backends make is found too. What holds:
 
 - `check` refuses a function when a literal does not fit the type of its place or
@@ -13,7 +13,7 @@ it prints. So a mistake that both backends make is found too. What holds:
   predicted, stop where a `min` or `max` does not fit, and report the same error.
 - The interpreter, which keeps every check, never says "wrong proof".
 
-usage: python3 tests/literal_fuzz.py [--runs N] [--seed S] [--bin KRAIT]
+usage: python3 tests/literal_fuzz.py [--runs N] [--seed S] [--bin SAANRU]
 """
 import argparse
 import os
@@ -27,7 +27,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-BIN = Path(__file__).resolve().parent.parent / "target/release/krait"
+BIN = Path(__file__).resolve().parent.parent / "target/release/saanru"
 
 # A type is the name of a scalar, ("tuple", types) or ("array", type, length).
 # LITERAL is the type of an integer literal that nothing has decided yet.
@@ -783,7 +783,7 @@ def program(functions):
 class Tester:
     def __init__(self, binary, directory):
         self.binary, self.directory = binary, directory
-        self.env = {**os.environ, "KRAIT_CACHE": os.path.join(directory, "cache")}
+        self.env = {**os.environ, "SAANRU_CACHE": os.path.join(directory, "cache")}
 
     def run(self, *command):
         try:
@@ -794,7 +794,7 @@ class Tester:
 
     def check(self, f):
         """Whether `check` accepts `f`, and None or what is wrong with that."""
-        path = os.path.join(self.directory, f"check{f.i}.kr")
+        path = os.path.join(self.directory, f"check{f.i}.snru")
         Path(path).write_text(program([f]))
         status, _, err = self.run(self.binary, "check", path)
         os.remove(path)
@@ -811,7 +811,7 @@ class Tester:
 
     def compare(self, functions, name):
         """None, or how the program of `functions` differs from what it has to do."""
-        path, native = os.path.join(self.directory, name + ".kr"), os.path.join(self.directory, name)
+        path, native = os.path.join(self.directory, name + ".snru"), os.path.join(self.directory, name)
         Path(path).write_text(program(functions))
         status, _, err = self.run(self.binary, "build", path, "-o", native, "--opt-level", "0")
         if status:
@@ -852,7 +852,7 @@ def main():
     args = ap.parse_args()
     functions = [Function(args.seed, i) for i in range(args.runs)]
     wrong = []
-    with tempfile.TemporaryDirectory(prefix="krait-literal-") as tmp, ThreadPoolExecutor(os.cpu_count()) as pool:
+    with tempfile.TemporaryDirectory(prefix="saanru-literal-") as tmp, ThreadPoolExecutor(os.cpu_count()) as pool:
         tester = Tester(os.path.abspath(args.bin), tmp)
         accepted = []
         for f, (fine, why) in zip(functions, pool.map(tester.check, functions)):

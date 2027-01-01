@@ -27,10 +27,10 @@ with tempfile.TemporaryDirectory() as temp:
     argv = [str(args.window.resolve()), '/bin/sh', '-c', script, 'fixture', str(sizes)]
     steps = ['wait 600','size 640 400','wait 350','click 50 383','type orchid','key 1',
              'wait 1200','read',f'shot {shot}','quit']
-    env = dict(os.environ, KRAIT_UI_PLAY=';'.join(steps))
+    env = dict(os.environ, SAANRU_UI_PLAY=';'.join(steps))
     if sys.platform == 'linux' and not env.get('DISPLAY'):
         argv = ['dbus-run-session', '--', 'xvfb-run', '-a', *argv]
-        env['KRAIT_UI_SYSTEM'] = 'x11'
+        env['SAANRU_UI_SYSTEM'] = 'x11'
     editor = prefix / 'edit.txt'
     editor.write_text('cat\ndog\n')
     vim_steps = ['wait 650', 'click 30 20', 'key 7', 'key 9', 'type i', 'type XYZ',
@@ -39,10 +39,10 @@ with tempfile.TemporaryDirectory() as temp:
     vim_argv = [*argv[:argv.index(str(args.window.resolve())) + 1], *vim]
     with contextlib.ExitStack() as stack:
         if sys.platform == 'darwin':
-            lock = stack.enter_context(open('/tmp/krait-window.lock', 'a'))
+            lock = stack.enter_context(open('/tmp/saanru-window.lock', 'a'))
             fcntl.flock(lock, fcntl.LOCK_EX)
         result = subprocess.run(argv, capture_output=True, env=env, timeout=45)
-        vim_result = subprocess.run(vim_argv, capture_output=True, env=dict(env, KRAIT_UI_PLAY=';'.join(vim_steps)), timeout=45)
+        vim_result = subprocess.run(vim_argv, capture_output=True, env=dict(env, SAANRU_UI_PLAY=';'.join(vim_steps)), timeout=45)
     assert vim_result.returncode == 0 and editor.read_text() == 'cat\ndXYZog\n', (vim_result,editor.read_text())
     assert result.returncode == 0, result
     output = result.stdout.decode(errors='replace')

@@ -11,7 +11,7 @@ pointer and the focus move. Some elements are in windows of their own, which com
 user closes and makes larger. The window compares all places and looks with those in a new window after
 each event, and both backends have to give the same ones at the end. An event that leaves the model as it was must change no element.
 
-usage: python3 tests/ui_fuzz.py [--runs N] [--seed S] [--keep DIR] [--krait FILE]
+usage: python3 tests/ui_fuzz.py [--runs N] [--seed S] [--keep DIR] [--saanru FILE]
 """
 
 import argparse
@@ -689,15 +689,15 @@ def differs(output, expected, still):
 
 def one(seed, args, tmp):
     source, expected, still = program(seed, args.steps)
-    path = os.path.join(tmp, "ui%d.kr" % seed)
+    path = os.path.join(tmp, "ui%d.snru" % seed)
     with open(path, "w") as f:
         f.write(source)
-    status, interp = run([args.krait, "run", "--interp", path])
+    status, interp = run([args.saanru, "run", "--interp", path])
     problem = differs(interp, expected, still)
     if problem or status:
         return path, "interpreter (%d): %s" % (status, problem or interp[-2000:])
     exe = path[:-3]
-    status, out = run([args.krait, "build", path, "-o", exe, "--cc-flags", "-O1 -fsanitize=address,undefined"])
+    status, out = run([args.saanru, "build", path, "-o", exe, "--cc-flags", "-O1 -fsanitize=address,undefined"])
     if status:
         return path, "build: " + out[:3000]
     status, native = run([exe])
@@ -714,12 +714,12 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--steps", type=int, default=30)
     p.add_argument("--keep")
-    p.add_argument("--krait", default=os.path.join(ROOT, "target", "release", "krait"))
+    p.add_argument("--saanru", default=os.path.join(ROOT, "target", "release", "saanru"))
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         if args.keep:
             os.makedirs(args.keep, exist_ok=True)
-        for name, text in (("krait.toml", '[package]\nname = "f"\n\n[ui]\nstyles = ["f.css"]\n'), ("f.css", CSS)):
+        for name, text in (("saanru.toml", '[package]\nname = "f"\n\n[ui]\nstyles = ["f.css"]\n'), ("f.css", CSS)):
             with open(os.path.join(args.keep or tmp, name), "w") as f:
                 f.write(text)
         with ThreadPoolExecutor(os.cpu_count() or 4) as pool:

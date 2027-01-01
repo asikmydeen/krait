@@ -1,5 +1,5 @@
 /* How `slider`, `progress`, `tab` and the words of a `tip` start in a page. `web.rs` puts this behind `web.css` for a program that has one of them. The numbers are those of `start_look` and
-   `places` in `std/ui/gauge.kr`, of `base_look` in `std/ui/mod.kr`, and of `paint_tip` in `std/ui/window.kr`. What a program can say counts two classes at most, so what it says wins.
+   `places` in `std/ui/gauge.snru`, of `base_look` in `std/ui/mod.snru`, and of `paint_tip` in `std/ui/window.snru`. What a program can say counts two classes at most, so what it says wins.
    Classes: `z` what has parts, with `zp` for a progress, `zv` for one that goes up and `zb` for one that is busy. Its parts are `z1` the track, `z2` the fill and `z3` the thumb, and `z0` is the `<input>` that the
    user moves. `t` is a tab with a look of the system, and `y` a tip. How large a part is, the CSS of a program says as `--kw` and `--kh`, `--fw` and `--fh`, `--tw` and `--th`. `--v` is how much of the way it is,
    and `--zt` how thick a track is that nobody says something about. */

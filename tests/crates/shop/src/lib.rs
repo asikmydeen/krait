@@ -227,14 +227,14 @@ pub fn checksum(data: &[u8]) -> [u8; 2] {
 pub fn half(n: u128) -> u128 {
     n / 2
 }
-/// Nothing in Krait lives as long as the program.
+/// Nothing in Saanru lives as long as the program.
 pub fn forever(text: &'static str) -> usize {
     text.len()
 }
 #[deprecated]
 pub fn old() {}
 
-/// What only rustc knows the answer to: whether the text of an error in Krait is a `Fault`.
+/// What only rustc knows the answer to: whether the text of an error in Saanru is a `Fault`.
 pub trait Fault {}
 impl Fault for i64 {}
 pub trait Visit {

@@ -1,6 +1,6 @@
 42
-python in `refuse`: ValueError: no (guest.kr:20)
-bounds in `item`: index 7 out of bounds for array of length 3 (guest.kr:52)
+python in `refuse`: ValueError: no (guest.snru:20)
+bounds in `item`: index 7 out of bounds for array of length 3 (guest.snru:52)
 2001 fine
 0.25
 wrong: 0

@@ -119,7 +119,7 @@ mod tests {
         if cfg!(windows) || crate::cc::compiler().is_err() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("krait-files-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("saanru-files-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // What a text in C would need signs for, and a file with nothing in it.
         let all = [vec![0, 34, 92, 10, 255, 63, 63, 47], Vec::new(), (0..=255).collect::<Vec<u8>>()];

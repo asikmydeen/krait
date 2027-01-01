@@ -1,4 +1,4 @@
-"""Exercise Krait and Blood wasm exports with official i32 assertions and pixel cases."""
+"""Exercise Saanru and Blood wasm exports with official i32 assertions and pixel cases."""
 import argparse
 from hashlib import sha256
 import json
@@ -21,7 +21,7 @@ NODE = """
 const fs = require("node:fs"), assert = require("node:assert/strict");
 const mod = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
 assert.deepEqual(WebAssembly.Module.imports(mod), []);
-const fn = new WebAssembly.Instance(mod).exports.krait_scalar;
+const fn = new WebAssembly.Instance(mod).exports.saanru_scalar;
 const rows = JSON.parse(fs.readFileSync(0, "utf8"));
 for (const [args, expected] of rows) {
     assert.equal(fn.length, args.length);
@@ -48,7 +48,7 @@ def inspect_module(tmp, path, rows, tools):
     lines = [f'(module binary "{compiled}")']
     for inputs, expected in rows:
         operands = " ".join(f"(i32.const {v})" for v in inputs)
-        lines.append(f'(assert_return (invoke "krait_scalar" {operands}) (i32.const {expected}))')
+        lines.append(f'(assert_return (invoke "saanru_scalar" {operands}) (i32.const {expected}))')
     wast.write_text("\n".join(lines) + "\n")
     command([tools.wasmtime, "wast", wast])
     command([tools.node, "-e", NODE, path], input=json.dumps(rows))
@@ -98,12 +98,12 @@ def wasm(args):
         "engines": {"wasmtime":command([args.wasmtime, "--version"]).strip(),
                     "wasm_tools":command([args.wasm_tools, "--version"]).strip(),
                     "node":command([args.node, "--version"]).strip()},
-        "versions": {"krait_main":command([args.main, "version"]).strip(), "krait_ports":command([args.ports, "version"]).strip(),
+        "versions": {"saanru_main":command([args.main, "version"]).strip(), "saanru_ports":command([args.ports, "version"]).strip(),
                      "blood":command([args.blood, "--version"]).strip()}, "results": {},
     }
     with TemporaryDirectory(prefix="wasm-quality-") as root:
         tmp = Path(root)
-        kr = tmp / "ops.kr"
+        kr = tmp / "ops.snru"
         main = subprocess.run([args.main, "compute", args.pixels, "--map", "green", "--emit-wasm", "-o", tmp / "main.wasm"], capture_output=True, text=True)
         report["main_emit_wasm"] = {"exit":main.returncode, "stderr_first_line":main.stderr.splitlines()[:1], "artifact":(tmp / "main.wasm").exists()}
         for name, vectors in tests.items():
@@ -111,8 +111,8 @@ def wasm(args):
             expr = OPS[name] if is_binary else UNARY[name]
             params = "x: u32, y: u32" if is_binary else "x: u32"
             kr.write_text(f"fn scalar({params}) -> u32 {{ {expr} }}\nfn main() {{}}\n")
-            (tmp / "package.blood").write_text('Package { name: "probe", entry: "probe.main", ffi: Ffi { symbols: ["krait_scalar"] } }\n')
-            (tmp / "main.blood").write_text(f'namespace probe\npub fn main() {{}}\n@export("krait_scalar") pub fn scalar({params}) -> u32 {{ {expr} }}\n')
+            (tmp / "package.blood").write_text('Package { name: "probe", entry: "probe.main", ffi: Ffi { symbols: ["saanru_scalar"] } }\n')
+            (tmp / "main.blood").write_text(f'namespace probe\npub fn main() {{}}\n@export("saanru_scalar") pub fn scalar({params}) -> u32 {{ {expr} }}\n')
             report["results"].setdefault("main_native", {})[name] = native_result(
                 tmp, args.main, kr if is_binary else args.pixels, name, "scalar" if is_binary else name, vectors)
             for label in ("ports", "blood"):

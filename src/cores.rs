@@ -10,9 +10,9 @@ const WORTH_A_THREAD: usize = 12;
 /// A function may be nested as deeply as the parser allows, on any of the threads.
 const STACK: usize = 64 << 20;
 
-/// How many threads there may be. `KRAIT_THREADS=1` keeps all on one.
+/// How many threads there may be. `SAANRU_THREADS=1` keeps all on one.
 pub(crate) fn most() -> usize {
-    let asked = std::env::var("KRAIT_THREADS").ok().and_then(|n| n.parse::<usize>().ok()).filter(|n| *n > 0);
+    let asked = std::env::var("SAANRU_THREADS").ok().and_then(|n| n.parse::<usize>().ok()).filter(|n| *n > 0);
     asked.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get())).min(64)
 }
 

@@ -1,0 +1,57 @@
+mod std;
+mod media;
+use media::{Command, Track};
+use std::result::{Maybe, Result};
+
+fn same(got: str, wanted: str) { assert(got == wanted, format("got {}, wanted {}", [str_from(got), str_from(wanted)])); }
+
+fn refused(id: str) -> bool {
+    match media::open(id, "Player") { Result::Ok(_) => false, Result::Err(e) => e.contains("cannot be the id of a program") }
+}
+
+fn test_commands() {
+    let mut seen = str_new();
+    for n in 1..7 {
+        str_push(&mut seen, match media::command(-n) {
+            Command::Play => "play ",
+            Command::Pause => "pause ",
+            Command::Toggle => "toggle ",
+            Command::Stop => "stop ",
+            Command::Next => "next ",
+            Command::Previous => "previous ",
+            Command::SeekTo(_) => "seek ",
+        });
+    }
+    same(seen, "play pause toggle stop next previous ");
+    match media::command(12500000) { Command::SeekTo(x) => assert(x == 12.5, "seconds"), _ => assert(false, "a seek") }
+    match media::command(0) { Command::SeekTo(x) => assert(x == 0.0, "the beginning"), _ => assert(false, "a seek to 0") }
+}
+
+fn test_track() {
+    let t = Track::new("So What").with_artist("Miles Davis").with_album("Kind of Blue").with_length(562.5).with_cover(str_from("x"));
+    same(format("{}, {}, {}, {}, {}", [t.title.clone(), t.artist.clone(), t.album.clone(), float_to_str(t.length, 1), t.cover.clone()]), "So What, Miles Davis, Kind of Blue, 562.5, x");
+    let alone = Track::new("Radio");
+    assert(alone.artist == "" && alone.album == "" && alone.length == 0.0 && alone.cover == "", "only a title");
+}
+
+fn test_ids() {
+    // None of them gets as far as the system.
+    for id in ["", "a b", "com..player", ".com", "com.", "com.1player", "com/player", "com.pläyer"] { assert(refused(id), format("refuses `{}`", [str_from(id)])); }
+    assert(refused("a".repeat(201)), "a very long one");
+    for id in ["player", "com.example.player", "com.example.My-Player_2"] { assert(media::is_id(id), id); }
+}
+
+fn test_nothing() {
+    let s = media::nothing();
+    s.take_all();
+    s.take(media::Key::Next, false);
+    assert(s.now_playing(&Track::new("x")).is_ok(), "shows nothing");
+    match s.now_playing(&Track::new("x").with_cover(str_from("GIF89a"))) {
+        Result::Err(e) => same(e, "the cover is neither a JPEG nor a PNG"),
+        Result::Ok(_) => assert(false, "a cover that is none"),
+    }
+    s.playing(1.0, 1.0);
+    s.paused(2.0);
+    s.clear();
+    match s.next() { Maybe::No => {} Maybe::Yes(_) => assert(false, "there is no command") }
+}

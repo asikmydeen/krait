@@ -495,7 +495,7 @@ impl Reader<'_> {
         let has_block = end == Some('{');
         match name {
             "charset" => Ok(()),
-            "import" => Err((spot.line, "`@import` is not supported; name both files in `krait.toml`".to_string())),
+            "import" => Err((spot.line, "`@import` is not supported; name both files in `saanru.toml`".to_string())),
             "layer" => {
                 let names: Vec<Vec<String>> = split(&head, ',').iter().map(|n| {
                     n.iter().filter_map(|t| if let Token::Ident(n) = t { Some(n.clone()) } else { None }).collect()
@@ -777,7 +777,7 @@ fn selectors(head: &[Token], around: &Around, spot: Spot) -> Vec<Selector> {
     out
 }
 
-/// `::slider-track` and so on, as "CSS Form Control Styling" has them, in the order of `std/ui/gauge.kr`.
+/// `::slider-track` and so on, as "CSS Form Control Styling" has them, in the order of `std/ui/gauge.snru`.
 pub const PARTS: [&str; 3] = ["slider-track", "slider-fill", "slider-thumb"];
 
 /// One selector. `:is` makes several.
@@ -1051,7 +1051,7 @@ fn supports(head: &[Token]) -> bool {
                 supports(inside)
             } else {
                 // Prefixes of one browser are what this is not.
-                !matches!(inside.first(), Some(Token::Ident(n)) if n.starts_with('-') && !n.starts_with("--") && !n.starts_with("-krait-"))
+                !matches!(inside.first(), Some(Token::Ident(n)) if n.starts_with('-') && !n.starts_with("--") && !n.starts_with("-saanru-"))
             };
             let rest = trim(t.get(end + 1..).unwrap_or(&[]));
             match rest.first() {

@@ -14,7 +14,7 @@ sys.path.insert(0, str(root / 'tools'))
 from check_compute import check, evaluate, InvalidCertificate
 
 compiler = Path(sys.argv[1]).resolve()
-source = (root / 'examples/compute/tree.kr').read_text()
+source = (root / 'examples/compute/tree.snru').read_text()
 rng = random.Random(19)
 samples = [0, 1, 7, 8, 15, 16, 1234, 65535, 65536, 65537, 2**31, 2**32-1]
 samples += [rng.getrandbits(32) for _ in range(256)]
@@ -32,13 +32,13 @@ def classify(n):
 
 def run(*cmd, data=b'', workers=4, fail=False):
     p = subprocess.run(cmd, input=data, capture_output=True, timeout=60,
-                       env=dict(os.environ, KRAIT_THREADS=str(workers)))
+                       env=dict(os.environ, SAANRU_THREADS=str(workers)))
     assert p.returncode == (1 if fail else 0), (cmd, p.stderr)
     return p.stdout
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / 'tree.kr'
+    path = Path(tmp) / 'tree.snru'
     exe = Path(tmp) / 'tree'
     c = path.with_suffix('.c')
     compute = [compiler, 'compute', path, '--map', 'classify']
@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert list(map(int,run(compiler,'run',path,'--interp').split())) == list(map(tree,samples[:7]))
     path.write_text(program(samples[:12]))
     run(compiler, 'build', path, '--parallel', '--emit-c', c, '-o', exe)
-    assert 'kr_task_krait_f_tree' in c.read_text()
+    assert 'saanru_cpu_task_saanru_f_tree' in c.read_text()
     for workers in [1, 2, 8]:
         assert list(map(int,run(exe,workers=workers).split())) == list(map(tree,samples[:12]))
     for old, new in [('n / 2', 'n / 1'), ('n / 3', 'n'), ('result <= n', 'result < n'),

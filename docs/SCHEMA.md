@@ -1,6 +1,6 @@
 # Application JSON schemas
 
-`krait schema generate` turns a versioned schema into source code for Krait,
+`saanru schema generate` turns a versioned schema into source code for Saanru,
 Python, Node.js or Rust. The same quotation request and response can move
 between languages as JSON. The example defines `QuoteRequest` and
 `QuoteResponse`. [Quotation schema](../examples/schema/quote.toml)
@@ -17,26 +17,26 @@ units = "i32"
 currency = "Currency"
 ```
 
-With a copy of the schema in an existing Krait project, generate the files in their destination directories.
+With a copy of the schema in an existing Saanru project, generate the files in their destination directories.
 
 ```sh
-krait install json@0.2.2
-krait schema generate quote.toml --out src/models.kr
-krait schema generate quote.toml --out models.py
-krait schema generate quote.toml --out models.mjs
-krait schema generate quote.toml --out models.rs
+saanru install json@0.2.2
+saanru schema generate quote.toml --out src/models.snru
+saanru schema generate quote.toml --out models.py
+saanru schema generate quote.toml --out models.mjs
+saanru schema generate quote.toml --out models.rs
 ```
 
-Generation writes one file. The destination directory must exist. Krait checks
-generated Krait code against the destination project's installed `json`
+Generation writes one file. The destination directory must exist. Saanru checks
+generated Saanru code against the destination project's installed `json`
 package before replacing the output. Python uses its standard `json` library
 and frozen dataclasses. Node.js uses ECMAScript modules and the built-in
 `JSON` object. Add `serde_json = "1"` to the Rust consumer's dependencies.
 
 Use `decode_QuoteRequest` to go from JSON text to a record and
-`encode_QuoteResponse` to return a response as JSON. Krait and Rust decoders
+`encode_QuoteResponse` to return a response as JSON. Saanru and Rust decoders
 return a `Result`, Python raises `ValueError`, and Node throws an exception.
-Krait and Rust encoders borrow a typed record. A Python service can return a quotation as follows.
+Saanru and Rust encoders borrow a typed record. A Python service can return a quotation as follows.
 
 ```python
 from models import QuoteResponse, decode_QuoteRequest, encode_QuoteResponse
@@ -64,7 +64,7 @@ variants begin with an uppercase ASCII letter, field names with a lowercase
 one. Generated source identifiers must be valid in all target languages.
 
 ```sh
-krait schema check previous.toml quote.toml
+saanru schema check previous.toml quote.toml
 ```
 
 The check permits new standalone records and enums. It reports removal of a

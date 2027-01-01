@@ -1,0 +1,6 @@
+[package]
+name = "git-status"
+version = "0.1.0"
+entry = "src/main.snru"
+[dependencies]
+git = "../../registry-saanru/git/0.2.0"

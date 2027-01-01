@@ -419,7 +419,7 @@ static void ds_read_buttons(const char* s) {
 static void ds_set_look(void) {
     kw_is_dark = ds_set.scheme ? ds_set.scheme == 1 : ds_set.has_dark_theme;
     /* A play is the same on every machine: there only `calm` says so. */
-    if (!getenv("KRAIT_UI_PLAY")) kw_less_motion = ds_set.is_calm || ds_set.has_calm_theme;
+    if (!getenv("SAANRU_UI_PLAY")) kw_less_motion = ds_set.is_calm || ds_set.has_calm_theme;
 }
 /* One setting. Returns whether it is one that counts. */
 static bool ds_read_setting(const char* group, const char* key, void* v) {
@@ -1359,7 +1359,7 @@ static void ds_ask_key(int64_t code, const char* text) {
     if (code == 1 || (!code && !strcmp(text, " "))) { ds_answer_ask(a->is_yes); return; }
     if ((code == 3 || code == 8 || code == 9) && a->parts[3][0]) { a->is_yes = !a->is_yes; ds_draw_soon(PN_ASK); }
 }
-/* A key that went down: `code` as `KeyCode` in std/ui.kr has it, or 0 and the sign that it writes. */
+/* A key that went down: `code` as `KeyCode` in std/ui.snru has it, or 0 and the sign that it writes. */
 static void ds_key(int64_t code, int64_t mods, const char* text) {
     pthread_mutex_lock(&kw_lock);
     bool is_typing = kw_on->can_do & 8;
@@ -1370,7 +1370,7 @@ static void ds_key(int64_t code, int64_t mods, const char* text) {
     else if (ds_own()->asked) ds_ask_key(code, text);
     else {
         is_taken = false;
-        /* Those with Control or Alt and those that are no sign find their item in std/ui/menu.kr. A sign alone is a text there. */
+        /* Those with Control or Alt and those that are no sign find their item in std/ui/menu.snru. A sign alone is a text there. */
         int64_t key = !code && text[0] && !text[1] ? 1000 + (text[0] >= 'A' && text[0] <= 'Z' ? text[0] + 32 : text[0]) : 0;
         for (size_t i = 0; !is_typing && key && !(mods & ~(int64_t)1) && i < ds_bar.count && !is_taken; i++) {
             const ds_entry* e = &ds_bar.all[i];
@@ -1700,7 +1700,7 @@ static int ds_ask_portal(void* of) {
     static int number;
     ds_ask* a = of;
     char token[64], path[256], sender[128], patterns[4096] = "", filters[4400], parent[128] = "";
-    snprintf(token, sizeof token, "krait%d_%d", (int)getpid(), ++number);
+    snprintf(token, sizeof token, "saanru%d_%d", (int)getpid(), ++number);
     snprintf(sender, sizeof sender, "%s", ds_g.g_dbus_connection_get_unique_name(ds_bus) + 1);
     for (char* s = sender; *s; s++) if (*s == '.') *s = '_';
     snprintf(path, sizeof path, PORTAL_PATH "/request/%s/%s", sender, token);
@@ -2180,7 +2180,7 @@ static void ds_play(void* of) {
     ds_play_after(wait);
 }
 static void ds_start_play(void) {
-    char* s = strdup(getenv("KRAIT_UI_PLAY"));
+    char* s = strdup(getenv("SAANRU_UI_PLAY"));
     size_t room = 0;
     if (!s) abort();
     while (s) {
@@ -2367,7 +2367,7 @@ int kw_main(int (*run)(void), size_t stack) {
         pthread_join(t, &code);
         return (int)(intptr_t)code;
     }
-    ds_is_play = getenv("KRAIT_UI_PLAY") != NULL;
+    ds_is_play = getenv("SAANRU_UI_PLAY") != NULL;
     kw_on->w = ds_first_w;
     kw_on->h = ds_first_h;
     if (!ds_choose_system()) {

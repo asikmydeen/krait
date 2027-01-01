@@ -16,7 +16,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 TASKS = ("tsv-widest", "status-streak")
-ARMS = ("krait", "krait-typed", "blood", "rust")
+ARMS = ("saanru", "saanru-typed", "blood", "rust")
 GRADE = runpy.run_path(str(HERE / "tsv-widest" / "grade.py"))
 SEED = 9274103
 FENCE = re.compile(r"(?m)^[ \t]*```([^\r\n]*)\r?$")
@@ -43,8 +43,8 @@ def fenced_parse(raw):
     return json.loads(raw[fences[0].end():fences[1].start()])
 
 
-def agent(krait, src, env, *args):
-    result = subprocess.run([krait, "agent", *args], cwd=src, env=env, capture_output=True, timeout=60)
+def agent(saanru, src, env, *args):
+    result = subprocess.run([saanru, "agent", *args], cwd=src, env=env, capture_output=True, timeout=60)
     if result.returncode:
         detail = (result.stdout or result.stderr).decode(errors="replace").strip().splitlines()
         raise ValueError("typed edit protocol refused: " + (detail[-1][:380] if detail else str(result.returncode)))
@@ -65,7 +65,7 @@ def slot_tokens(symbols):
     return slots
 
 
-def typed_edits(edits, record, src, files, krait, env):
+def typed_edits(edits, record, src, files, saanru, env):
     # Tokens include paths. Bind the original offered tokens to these exact starter bytes,
     # then get a local precondition for each approved body immediately before applying it.
     slots = slot_tokens(record.get("symbols"))
@@ -84,7 +84,7 @@ def typed_edits(edits, record, src, files, krait, env):
             raise ValueError("provided sources or revisions disagree with archived prompt")
     local = set()
     for name in files:
-        query = agent(krait, src, env, "symbols", name)
+        query = agent(saanru, src, env, "symbols", name)
         local.update((name, s["name"]) for s in query["symbols"])
     if slots.keys() != local:
         raise ValueError("archived symbols disagree with the untouched project")
@@ -100,8 +100,8 @@ def typed_edits(edits, record, src, files, krait, env):
         seen.add(key)
     for edit in edits:
         name, symbol = edit["file"], edit["symbol"]
-        current = agent(krait, src, env, "symbol", name, symbol)
-        agent(krait, src, env, "edit", name, symbol, "--revision", current["revision"], "--body", edit["body"], "--apply")
+        current = agent(saanru, src, env, "symbol", name, symbol)
+        agent(saanru, src, env, "edit", name, symbol, "--revision", current["revision"], "--body", edit["body"], "--apply")
 
 
 @lru_cache(maxsize=None)
@@ -112,7 +112,7 @@ def oracle_cases(task, seed):
 
 def score(edits, record, args, log):
     task, arm = record["task"], record["arm"]
-    language = "krait" if arm == "krait-typed" else arm
+    language = "saanru" if arm == "saanru-typed" else arm
     # Artifacts that the compiler or executable creates stay with this temporary build.
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
         work = Path(directory)
@@ -120,12 +120,12 @@ def score(edits, record, args, log):
         shutil.copytree(HERE / task / "starter" / language, src)
         originals = {p.name: digest(p.read_bytes()) for p in src.iterdir()}
         files = {name: hashed for name, hashed in originals.items() if name != "package.blood"}
-        env = dict(os.environ, KRAIT_CACHE=str(work / "cache"))
-        if arm == "krait-typed" or "source_sha256" in record:
+        env = dict(os.environ, SAANRU_CACHE=str(work / "cache"))
+        if arm == "saanru-typed" or "source_sha256" in record:
             if record.get("source_sha256") not in (files, originals):
                 raise ValueError("starting source digests differ from the archive")
-        if arm == "krait-typed":
-            typed_edits(edits, record, src, files, args.krait, env)
+        if arm == "saanru-typed":
+            typed_edits(edits, record, src, files, args.saanru, env)
         else:
             if not isinstance(edits, dict) or edits.keys() - files.keys() or not all(isinstance(v, str) for v in edits.values()):
                 raise ValueError("expected a JSON object mapping allowed source filenames to source text")
@@ -196,11 +196,11 @@ def main():
     parser.add_argument("responses", type=Path, help="archived JSONL attempts")
     parser.add_argument("--output", type=Path, required=True, help="new replay output directory")
     parser.add_argument("--seed", type=int, default=SEED)
-    for lang, default in (("krait", "krait"), ("blood", "blood"), ("rust", "rustc")):
+    for lang, default in (("saanru", "saanru"), ("blood", "blood"), ("rust", "rustc")):
         parser.add_argument("--" + lang, default=default, metavar="COMPILER")
     args = parser.parse_args()
     attempts = records(args.responses)
-    languages = {"krait" if item["arm"] == "krait-typed" else item["arm"] for item in attempts}
+    languages = {"saanru" if item["arm"] == "saanru-typed" else item["arm"] for item in attempts}
     versions = {}
     for lang in sorted(languages):
         binary = shutil.which(getattr(args, lang))

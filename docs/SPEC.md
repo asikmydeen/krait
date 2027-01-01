@@ -1,6 +1,6 @@
-# Krait language specification (v0.1)
+# Saanru language specification (v0.1)
 
-This describes what `krait` implements today. It is a living document: anything
+This describes what `saanru` implements today. It is a living document: anything
 not listed under "Semantics" is not part of the language yet.
 
 ## 1. Program structure
@@ -38,7 +38,7 @@ const NAME: Type = expr;
 They can be read anywhere, including from another module as
   `module::NAME`.
 
-```krait
+```saanru
 const MAX: i64 = 100;
 const DOUBLE_MAX: i64 = MAX * 2;
 
@@ -57,8 +57,8 @@ fn clamp(x: i64) -> i64
 
 A crate is the root file plus every file reachable through `mod`:
 
-- `mod name;` loads `name.kr` or `name/mod.kr` next to the current file.
-  Modules nest: a module declared inside `name.kr` is `name::child`.
+- `mod name;` loads `name.snru` or `name/mod.snru` next to the current file.
+  Modules nest: a module declared inside `name.snru` is `name::child`.
 - Items are namespaced: `math::square`, `math::Point`. Names are resolved
   relative to the current module, then its ancestors, then the crate root.
 - A file is loaded once. If several modules declare it, they all name the same
@@ -75,17 +75,17 @@ A crate is the root file plus every file reachable through `mod`:
 Module and item names are flattened to fully qualified names before checking,
 so two modules may define the same short name.
 
-A package is a directory with a `krait.toml`:
+A package is a directory with a `saanru.toml`:
 
 ```toml
 [package]
 name = "demo"
 version = "0.1.0"
-entry = "src/main.kr"
+entry = "src/main.snru"
 
 [dependencies]
-libx = "../libx"      # a folder; `mod libx;` loads libx/src/lib.kr
-router = "1.2"        # a version from the registry, which `krait install` gets
+libx = "../libx"      # a folder; `mod libx;` loads libx/src/lib.snru
+router = "1.2"        # a version from the registry, which `saanru install` gets
 
 [link]
 libs = "sqlite3 m"    # C libraries passed to the compiler as -lsqlite3 -lm
@@ -96,13 +96,13 @@ sources = ["interop/playback.m"]
 flags = ["-fobjc-arc"]
 ```
 
-`krait run`, `krait check` and `krait build` use `entry` when no file is given,
+`saanru run`, `saanru check` and `saanru build` use `entry` when no file is given,
 searching upward from the current directory (or the given file) for the
-manifest. `krait new <dir>` creates a package. `[dependencies]` maps a module
-name to a package: `mod libx;` then loads `libx/src/lib.kr` (or `src/main.kr`,
-`mod.kr`, `<name>.kr`) when it is not found next to the file or in the working
+manifest. `saanru new <dir>` creates a package. `[dependencies]` maps a module
+name to a package: `mod libx;` then loads `libx/src/lib.snru` (or `src/main.snru`,
+`mod.snru`, `<name>.snru`) when it is not found next to the file or in the working
 directory. `libx = { path = "../libx" }` is the same. Versions, git repositories,
-other names and the registry are in [PACKAGES.md](PACKAGES.md). `KRAIT_PATH` is a
+other names and the registry are in [PACKAGES.md](PACKAGES.md). `SAANRU_PATH` is a
 colon-separated list of module roots searched after that. If `mod std;` is found
 nowhere, the copy of the standard library built into the compiler is used. Unknown
 sections and keys are accepted and ignored, but not in `[link]`: there they are errors.
@@ -116,7 +116,7 @@ and not in the working directory. Its names resolve inside of it, never in the
 program that uses it. Each package is loaded once, whoever names it, so its types
 are the same everywhere.
 
-`krait install` leaves the packages of other languages to npm, pip or Cargo. They are used
+`saanru install` leaves the packages of other languages to npm, pip or Cargo. They are used
 as in [Python and JavaScript](#python-and-javascript) and [Rust](#rust).
 
 ## 3. Lexical elements
@@ -142,7 +142,7 @@ Functions may declare type parameters. Calls may give the type arguments or
 leave them to be inferred from the arguments and from the type the context
 expects (`let e: Maybe<str> = Maybe::No;`):
 
-```krait
+```saanru
 fn id<T>(x: T) -> T { return x; }
 fn first<A, B>(a: A, b: B) -> A { return a; }
 
@@ -158,7 +158,7 @@ specialized copy before checking, so a type error inside a body is reported
 for the instantiation that triggers it. Type argument counts are checked.
 Structs may be generic too, and are monomorphized the same way:
 
-```krait
+```saanru
 struct Pair<A, B> { first: A, second: B }
 
 fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
@@ -176,7 +176,7 @@ What an expression leaves open is decided by a later use in the same function,
 the first that needs one particular type: a method, an argument, an assignment, a
 comparison, a `return`.
 
-```krait
+```saanru
 mod std;
 use std::vec::Vec;
 use std::result::Maybe;
@@ -195,7 +195,7 @@ fn main() {
 The last type parameters of a struct or an enum can have defaults, for arguments that are
 left out where a type is written, and for those that no use decides:
 
-```krait
+```saanru
 struct Tagged<T, N = i64> { value: T, tag: N }
 
 fn next(t: &Tagged<bool>) -> i64 { t.tag + 1 }      // a `Tagged<bool, i64>`
@@ -222,7 +222,7 @@ is used like the value it points to (implicit dereference): reading gives the
 referent, and assigning to a `&mut` parameter writes through it, including
 nested places such as `a[i] = v`.
 
-```krait
+```saanru
 fn bump(n: &mut i64) { n = n + 1; }
 fn first(a: &[i64; 3]) -> i64 { return a[0]; }
 
@@ -283,7 +283,7 @@ Rules:
 
 ## 6. Enums and matching
 
-```krait
+```saanru
 enum Shape {
     Circle(f64),
     Rect(f64, f64),
@@ -328,7 +328,7 @@ fn area(s: Shape) -> f64 {
   value away, change a variable, contain `?`, or have statements in it. When the
   alternatives of an or-pattern bind names, the guard is asked for each one that fits.
   In the arm, and where the pattern takes every value also in the arms behind it, the
-  prover knows what the guard said (`tests/pass/match_facts.kr`).
+  prover knows what the guard said (`tests/pass/match_facts.snru`).
 - Literals and ranges work on integer, bool, `str` and `String` values, variants on enums,
   fields on structs, `()` on `()`, and names on values of every type. A `String` scrutinee matches `str` literals by text.
 - `==` and `!=` compare numbers, bools, `str` and `String` (String and str
@@ -358,7 +358,7 @@ fn area(s: Shape) -> f64 {
 
 ## 7. Methods
 
-```krait
+```saanru
 impl Counter {
     fn new() -> Counter { return Counter { value: 0 }; }
     fn get(&self) -> i64 { return self.value; }
@@ -397,7 +397,7 @@ fn main() {
   an error: see [Memory](#23-not-implemented-yet).
 ### Traits
 
-```krait
+```saanru
 trait Show {
     fn show(&self) -> String;
 }
@@ -418,7 +418,7 @@ provide each method with the declared number of arguments.
 `dyn Trait` is a value that holds any type implementing the trait, and calls
 its methods dynamically:
 
-```krait
+```saanru
 let a: dyn Show = Point { x: 1, y: 2 };
 println(a.show());              // dispatches to Point's impl
 
@@ -497,7 +497,7 @@ is recognised when an identifier is followed by `{` and starts uppercase.
 
 ## 9. Tuples
 
-```krait
+```saanru
 fn divmod(a: i64, b: i64) -> (i64, i64) {
     return (a / b, a % b);
 }
@@ -522,7 +522,7 @@ refers to its declaration in one node.
 
 ## 10. Closures
 
-```krait
+```saanru
 fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }
 
 fn main() {
@@ -558,7 +558,7 @@ fn main() {
 
 ### Tasks
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 
@@ -603,7 +603,7 @@ The interpreter and native code let tasks go on in the same order.
 
 ### Elements of a window
 
-```krait
+```saanru
 fn view(m: &Model) -> Ui<Msg> {
     ui {
         row(gap = 8) {
@@ -633,7 +633,7 @@ open one in a [test](STDLIB.md#stdui).
 - `for` goes through a `Vec`, an array or a range. In its block the name stands for the element itself, as `m.tasks[i]`
   does, so it is not moved. `key` says which row is which when their order changes; without it, that is the place.
 - `icon` takes the name of an icon: a text, or an `if` or `match` that gives such texts. It is a file `NAME.svg` in the folder that
-  [`krait.toml`](PACKAGES.md#what-kraittoml-can-say) names, or else one of those that [the compiler has](STDLIB.md#icons-and-images). A name that
+  [`saanru.toml`](PACKAGES.md#what-saanrutoml-can-say) names, or else one of those that [the compiler has](STDLIB.md#icons-and-images). A name that
   neither has is an error. Only the icons that a program uses are in it. An `item` and a `tray` take one as `icon`, where `""` is none.
 - What the user selects of the texts belongs to the window: `view` does not run for it, and no message says it. `user_select` says what can be selected, see
   [STDLIB](STDLIB.md#selecting-texts).
@@ -693,7 +693,7 @@ What is wrong with elements, or with what such a function does, is `E_UI`.
 
 #### Classes and properties of CSS
 
-```krait
+```saanru
 fn card<M>(title: str, look: std::ui::Style, inside: Ui<M>) -> Ui<M> {
     ui {
         column(class = "card", style = look, max_width = 320) {
@@ -705,7 +705,7 @@ fn card<M>(title: str, look: std::ui::Style, inside: Ui<M>) -> Ui<M> {
 ```
 
 - `class` takes a text with classes, or an `if` or `match` that gives such texts. The classes are in the CSS files that
-  [`krait.toml`](PACKAGES.md#what-kraittoml-can-say) names. The compiler reads them, and nothing of them is left when the program runs. [`krait ui css`](CLI.md#krait-ui-css---watch) has Tailwind write such a file.
+  [`saanru.toml`](PACKAGES.md#what-saanrutoml-can-say) names. The compiler reads them, and nothing of them is left when the program runs. [`saanru ui css`](CLI.md#saanru-ui-css---watch) has Tailwind write such a file.
 - `std::ui::style("p-4")` is a value of the type `std::ui::Style`, which a component can take. An element takes one as `style`.
 - Other properties have the names of CSS with `_` for `-`: `max_width`, `margin_left`, `box_shadow`. Their value is a text as in
   CSS, also in an `if`, or a number: an `i64` of pixels for lengths, an `f64` for `opacity`, `flex_grow` and `flex_shrink`, and
@@ -846,7 +846,7 @@ C compiler evaluates first.
 - `P` is any pattern of a `match` (§6).
   Bindings made by `P` are available in the block.
 
-```krait
+```saanru
 mod std;
 use std::result::Maybe;
 
@@ -872,13 +872,13 @@ fn main() {
 Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) is desugared by the parser
 into an ordinary assignment whose value is `lvalue <op> expr`; index
 expressions in the place are evaluated once into hidden bindings.
-`krait fmt`
+`saanru fmt`
 prints the expanded form.
 
 Recursion and `while` loops may say why they end, in a `decreases` clause after
 the other clauses:
 
-```krait
+```saanru
 fn ack(m: i64, n: i64) -> i64
     requires { m >= 0 && n >= 0 }
     ensures { result >= 0 }
@@ -910,15 +910,15 @@ a `decreases` with the same number of values. Methods cannot have one, and calls
 through function values are not covered. The arguments that the clause needs are
 evaluated before the others.
 
-An `assert` that is proved is no longer a place where `krait audit` says the
-program may stop, and what an `assert` says is known after it. `krait contracts`
+An `assert` that is proved is no longer a place where `saanru audit` says the
+program may stop, and what an `assert` says is known after it. `saanru contracts`
 lists asserts with their status. The message is evaluated only when the assert
 fails: `assert(i < n, format("no place {}", [int_to_str(i)]));` costs no more than
 the comparison.
 
 A `while` loop may carry `invariant { P }` clauses:
 
-```krait
+```saanru
 while i < n
     invariant { i >= 0 }
     invariant { total >= 0 }
@@ -933,7 +933,7 @@ when it cannot: `P` must hold on entry, and must hold again after the body
 (which assumes `P`). After the loop, `P` and the negated condition are assumed.
 This is what lets contracts about loop results be proved statically.
 
-```krait
+```saanru
 fn sum_to(n: i64) -> i64
     requires { n >= 0 }
     ensures { result >= 0 }
@@ -953,7 +953,7 @@ fn sum_to(n: i64) -> i64
 
 `for` loops iterate a range or an array:
 
-```krait
+```saanru
 for i in 0..n { ... }      // i = 0, 1, ..., n-1
 for i in 0..=n { ... }     // i = 0, 1, ..., n (inclusive)
 for x in array { ... }     // each element, in order (arrays and Vec); moves it
@@ -985,7 +985,7 @@ whose `&mut` parameter, could still have that view afterwards takes none: `E_BOR
 there could have it, that is an error only when the text can reach a closure, in what is called or in what that calls.
 A method that may change its receiver cannot be given a view of the receiver's own
 text: write `d.add(d.text.clone())`.
-Shared scalar views follow the single-origin rule in §5. Krait infers their
+Shared scalar views follow the single-origin rule in §5. Saanru infers their
 origin from the shared parameter.
 
 ## 14. Contracts
@@ -1000,7 +1000,7 @@ fn f(x: i64) -> i64
 - `requires` is checked on entry, `ensures` on exit with `result` bound to the
   return value. Both must be `bool`.
 - Contracts may appear in any order and multiple times.
-- `krait contracts file.kr` prints each contract as `proved` (discharged at
+- `saanru contracts file.snru` prints each contract as `proved` (discharged at
   compile time) or `runtime-checked`. Proved clauses name the rule: `proved:
   constant` for constant `true`, `proved: interval` when the interval analysis
   alone suffices, and `proved: linear` when the Fourier-Motzkin prover was
@@ -1021,12 +1021,12 @@ fn f(x: i64) -> i64
   zero (`x >= 0 && x != 0` becomes `x >= 1`). Non-strict assumptions never
   prove strict conclusions.
 - A proof counts only when a separate checker accepts it; the same checker decides
-  which array bounds and overflow checks are left out. `krait proofs file.kr` shows
+  which array bounds and overflow checks are left out. `saanru proofs file.snru` shows
   each obligation, its stable ID and what its proof rests on, and can write and
   re-check evidence (TRUST.md, "How a proof is checked").
 - Clauses about what data contains are proved by following the functions they use:
 
-  ```krait
+  ```saanru
   enum Tree { Leaf, Node(Tree, i64, Tree) }
 
   fn sorted(t: &Tree, lo: i64, hi: i64) -> bool {
@@ -1056,16 +1056,16 @@ fn f(x: i64) -> i64
 - "Proved" means that a clause is true whenever its evaluation comes to an end. It is
   still evaluated in checked builds, and may itself stop with an overflow, or use up
   the stack for very deep data.
-- `krait check --require-proved` (also `krait build --require-proved`) turns
+- `saanru check --require-proved` (also `saanru build --require-proved`) turns
   any `ensures` clause or call obligation that is only `runtime-checked` into
   a compile error with code `E_UNPROVED_CONTRACT`.
 - **Modular preconditions**: at each call to a function with `requires`, the
   compiler checks the precondition against the caller's abstract state. It
-  reports a `caller -> callee call` obligation in `krait contracts`: `proved`
+  reports a `caller -> callee call` obligation in `saanru contracts`: `proved`
   when the precondition is implied at the call site, `runtime-checked`
   otherwise. A precondition that is provably false at a call site is a compile
   error (`precondition of `f` cannot hold here`).
-- `krait run --no-check` skips runtime contract checks. Bounds and overflow stay
+- `saanru run --no-check` skips runtime contract checks. Bounds and overflow stay
   checked.
 - A violated contract is a runtime error and exits with status 2.
 
@@ -1132,9 +1132,9 @@ are `Copy`: every copy is the same object. They cannot be hashed, or matched wit
 operation. In `x[i] = v` the index comes before the value. Named arguments come last and are evaluated in the
 order they are written. `&&` and `||` short-circuit, and are `bool`, not one of the objects.
 
-**From Krait.** An argument, an operand or a value that is stored is converted by its type:
+**From Saanru.** An argument, an operand or a value that is stored is converted by its type:
 
-| Krait | Python | JavaScript |
+| Saanru | Python | JavaScript |
 |---|---|---|
 | integers | `int` | `number` from -2^53 to 2^53, else `bigint` |
 | `f32`, `f64` | `float` | `number` |
@@ -1156,8 +1156,8 @@ order they are written. `&&` and `||` short-circuit, and are `bool`, not one of 
 A `Py` cannot be given to JavaScript, nor a `Js` to Python. An enum whose variants have values, a `Buffer`, a
 `dyn` value and an `extern type` cannot be given to either (`E_CHECK`).
 
-**To Krait.** An object is converted where a type of Krait is expected: a `let` with a type, an argument, a
-field, a result, an operand of a Krait operator that needs it, or with `as T`. The same table applies from right
+**To Saanru.** An object is converted where a type of Saanru is expected: a `let` with a type, an argument, a
+field, a result, an operand of a Saanru operator that needs it, or with `as T`. The same table applies from right
 to left, and these are taken as well:
 
 - an `int` for a float, and a `bool` for an integer, in Python, and a `bigint` for either in JavaScript;
@@ -1173,16 +1173,16 @@ value: `expected u8, found 410 at .age`.
 
 **Errors.** `e?` after an operation gives `Result::Err(text)` to the caller when an exception was thrown
 anywhere in the chain `e`, and so does an `e` where a `Result<T, String>` is expected. The text is
-`TYPE: MESSAGE`. An error in an argument of Krait is not part of the chain. Without either it is a run-time
+`TYPE: MESSAGE`. An error in an argument of Saanru is not part of the chain. Without either it is a run-time
 error, `E_RUNTIME_PYTHON` or `E_RUNTIME_JAVASCRIPT`, at the operation. In the other direction, a function value
-that returns `Result::Err(e)` raises `RuntimeError`, or throws an `Error`. A run-time error of Krait
+that returns `Result::Err(e)` raises `RuntimeError`, or throws an `Error`. A run-time error of Saanru
 in such a function ends the program there. Inside of a `std::task::attempt` or a library it is an exception
 in the other language first, and then the same error again after the operation, also when it was caught
 there.
 
 **Functions.** The body of an `extern python fn` or `extern js fn` is text of that language up to its closing
 brace. The parameters have their names there. The call converts the arguments and the result by the declared
-types. `requires` and `ensures` are checked by Krait, and never proved from the body. With type
+types. `requires` and `ensures` are checked by Saanru, and never proved from the body. With type
 parameters, `extern python fn first<T>(all: Vec<T>) -> T`, each call converts by the types that it has. The
 result can be no reference (`E_UNSUPPORTED`). In an `impl`, `&self` is a parameter
 `self`. The blocks and functions of one file are one module of that language, in the order of the file.
@@ -1212,22 +1212,22 @@ externDecl := "extern" "rust" "{" rust "}"
 borrows    := "borrows" "{" (name ("," name)*)? "}"
 ```
 
-`rust::a::b` is the name `b` in the module that `krait install rust` has written for the crate `a`, in
-`.krait/rust/a/mod.kr`. Nothing declares these modules. `mod rust;` takes their place.
+`rust::a::b` is the name `b` in the module that `saanru install rust` has written for the crate `a`, in
+`.saanru/rust/a/mod.snru`. Nothing declares these modules. `mod rust;` takes their place.
 
 **Code.** The blocks and the bodies in one file are one module of Rust, at the lines they have in the file. The
 crates of the project are in scope, and the types of the program that its functions use, by their short
-names. `krait build` gives this to rustc, whose errors are `E_CODEGEN` at the place in the file; `krait check`
+names. `saanru build` gives this to rustc, whose errors are `E_CODEGEN` at the place in the file; `saanru check`
 does not look into it. In a body, `?` turns an error that can be displayed into the `String` of a
-`Result<T, String>`, and `println!` writes where Krait does.
+`Result<T, String>`, and `println!` writes where Saanru does.
 
 **Types.** A parameter or a result can be a number, `bool`, `String`, `()`, an array, a tuple of up to six,
 `Vec`, `Map`, `Set`, `Maybe`, `Result<T, String>`, a struct or enum of the program without type
 parameters, or a type of Rust, and any of these in one another. Rust has them as `String`, `()`, `[T; N]`, `(A, B)`,
-`Vec`, `HashMap`, `HashSet`, `Option`, `Result<T, krait::Error>`, and a struct or enum with the same name and parts. A
+`Vec`, `HashMap`, `HashSet`, `Option`, `Result<T, saanru::Error>`, and a struct or enum with the same name and parts. A
 parameter can also be:
 
-| Krait | Rust | |
+| Saanru | Rust | |
 |---|---|---|
 | `str` | `&str` | text that is no UTF-8 is a run-time error |
 | `&T` | `&T` | a list of numbers, a text and a type of Rust are not copied |
@@ -1246,8 +1246,8 @@ A function that has a `&mut T` alone and returns a `T` can return that one again
 
 **What a result refers to.** A type with a lifetime is written with `'static`, `= regex::Match<'static>`. What it is made of
 has to stay: a result with such a type keeps the parameters that were lent to its function, or only those in
-`borrows { }`. Krait keeps their owners until the result is dropped. A value of Rust that something else
-refers to cannot be lent as `&mut` or given away before that: this is a run-time error. What a function of Krait makes from a `&T` that Rust has lent to it cannot
+`borrows { }`. Saanru keeps their owners until the result is dropped. A value of Rust that something else
+refers to cannot be lent as `&mut` or given away before that: this is a run-time error. What a function of Saanru makes from a `&T` that Rust has lent to it cannot
 outlive that call, which is checked when it returns.
 
 **Structs and enums** that are declared with `extern rust struct` or `enum` have all the public parts of the one in Rust,
@@ -1262,9 +1262,9 @@ future is polled on the stack of its task. If a crate of the project uses tokio 
 of it. A future is dropped when its task has to stop.
 
 **Errors.** A panic is a run-time error with the kind `rust`, `E_RUNTIME_RUST`, at the declaration, with the place of the
-panic in its text. An `Err` from a function of Krait is that function's result in Rust.
+panic in its text. An `Err` from a function of Saanru is that function's result in Rust.
 
-**Contracts and effects.** `requires` and `ensures` are checked by Krait, and never proved from the body. The effect is
+**Contracts and effects.** `requires` and `ensures` are checked by Saanru, and never proved from the body. The effect is
 `extern`, with the path of the import. Such a call never counts as pure, and the interpreter stops at
 it with `E_RUNTIME_UNSUPPORTED`.
 
@@ -1274,13 +1274,13 @@ it with `E_RUNTIME_UNSUPPORTED`.
 externDecl := "extern" "type" Name "{" ("clone" ":" name ",")? "drop" ":" name "}"
 ```
 
-An `extern type` is a pointer that a C library made and that Krait frees, with the function after `drop`, when
+An `extern type` is a pointer that a C library made and that Saanru frees, with the function after `drop`, when
 its variable ends. It moves like a `String` and has no fields. With `clone`, a function that adds an owner,
 it can be copied. [FFI.md](FFI.md#handles) has the details.
 
 ## 16. Targets
 
-`krait build --target <triple>` selects the target architecture. Because the
+`saanru build --target <triple>` selects the target architecture. Because the
 backend emits C, targets are exactly those the C compiler supports:
 
 | Triple | Toolchain flags |
@@ -1300,7 +1300,7 @@ programs matched the host outputs. The emitted C defines `_POSIX_C_SOURCE
 
 ## 17. Testing
 
-`krait test [file.kr] [--json]` runs every zero-argument function whose name
+`saanru test [file.snru] [--json]` runs every zero-argument function whose name
 starts with `test_` (in the root module or any module). A test passes when it
 returns `true` or `()`, fails when it returns `false` or hits a runtime error
 (e.g. a failing `assert`). Tests run as native code, each in its own process, or
@@ -1315,27 +1315,27 @@ a filtered selection with no matches exits 1.
 
 ## 18. Language server
 
-`krait lsp` uses stdio and full-document sync. It publishes diagnostics and provides hover
+`saanru lsp` uses stdio and full-document sync. It publishes diagnostics and provides hover
 and definition for top-level declarations. `textDocument/documentSymbol` returns flat symbol
 locations for parsed declarations and methods in the open document. `textDocument/foldingRange`
 returns complete multiline brace blocks in that buffer. Both return an empty array for a
 closed document. Lines and UTF-16 character offsets start at zero. Lifecycle messages are
 `initialize`, `shutdown` and `exit`. `textDocument/prepareRename` and
-`textDocument/rename` identify Krait free functions and constants by their bindings in
+`textDocument/rename` identify Saanru free functions and constants by their bindings in
 the entry's module graph. Rename returns a checked workspace edit over the current
 buffers. Clients that advertise `workspaceEdit.documentChanges` receive document versions.
 
 ## 19. Watching
 
-`krait check --watch file.kr` runs the same check, with the same policies and
-output, whenever the file, a module it imports or `krait.toml` changes, and
+`saanru check --watch file.snru` runs the same check, with the same policies and
+output, whenever the file, a module it imports or `saanru.toml` changes, and
 reports each check's duration and the edit-to-diagnostic latency. It exits
 when `--max-checks N` checks have run (used by the test suite) or on
 interrupt.
 
 ## 20. Formatting
 
-`krait fmt file.kr` prints a canonically formatted program; `--write` rewrites
+`saanru fmt file.snru` prints a canonically formatted program; `--write` rewrites
 the file. Formatting is idempotent and never changes behaviour (both are
 property-tested). Comments are preserved by re-attaching them to the following
 node, so their exact placement may shift.
@@ -1344,12 +1344,12 @@ node, so their exact placement may shift.
 
 There are two, and they must agree:
 
-- **The interpreter** (`krait run --interp`) is the reference semantics.
-- **The C backend** (`krait run file.kr`, `krait build file.kr -o out`) emits portable C11 and
+- **The interpreter** (`saanru run --interp`) is the reference semantics.
+- **The C backend** (`saanru run file.snru`, `saanru build file.snru -o out`) emits portable C11 and
   compiles it with `$CC` (default `cc`, `-O2`). Arrays and structs map to C
   structs so value semantics come from C's struct assignment.
 
-`krait build` accepts `--opt-level <0-3|s>`, `--native`, `--lto`,
+`saanru build` accepts `--opt-level <0-3|s>`, `--native`, `--lto`,
 `--cc-flags "<flags>"` to tune the C compiler invocation, `--memoize` to cache
 pure, self-recursive functions, and `--parallel` to run independent loops on
 several threads (both described below). `--gpu` runs named functions on the
@@ -1357,8 +1357,8 @@ GPU ([GPU.md](GPU.md)).
 
 By default both check contracts and bounds at run time, and integer overflow is
 an error. Native code omits the array bounds checks and integer overflow checks
-that are proved unnecessary; the interpreter keeps them. `krait run --no-check`
-leaves out the contracts, in both backends, and nothing else. `krait build
+that are proved unnecessary; the interpreter keeps them. `saanru run --no-check`
+leaves out the contracts, in both backends, and nothing else. `saanru build
 --no-check` also leaves out overflow checks and the bounds checks of arrays:
 overflow wraps (the C compiler gets `-fwrapv`, so signed overflow stays defined)
 and an index outside an array is undefined behaviour. Division by zero and the
@@ -1366,7 +1366,7 @@ bounds of `Vec` and `Buffer` are still checked. `tests/run.sh` runs every test
 program through both backends and diffs the output.
 
 Memoization (`--memoize`): a function is memoized when it is pure (it never
-prints, directly or transitively - Krait has no other effects or global
+prints, directly or transitively - Saanru has no other effects or global
 mutable state), self-recursive, takes 1-4 integer or bool parameters, returns
 an integer or bool, and has no contracts. Results are cached in a
 direct-mapped table of 4096 entries per function with exact comparison of
@@ -1386,7 +1386,7 @@ alike), no other use of outer storage than reading it, and no shadowing of outer
 names. A loop runs serially when, as it starts, a second handle leads to storage
 that it writes. `bound` must not depend on anything
 the loop writes. Each thread accumulates reductions privately and the results
-are combined in the original order-independent operator; `KRAIT_THREADS`
+are combined in the original order-independent operator; `SAANRU_THREADS`
 overrides the thread count (default: online CPUs, capped at 64), and loops
 under 64 iterations run serially. Anything not provably independent runs
 serially. An error is the one that a single thread finds first. When a sum or product
@@ -1396,7 +1396,7 @@ elements from what they were, as in `a[i] = a[i] + 1`, runs serially, unless it 
 
 `--parallel` also runs recursion on several threads. No annotation is needed:
 
-```krait
+```saanru
 fn sum(t: &Tree) -> i64 {
     match t {
         Tree::Leaf(v) => v,
@@ -1413,7 +1413,7 @@ storage that existed before them, and change what they get as `&mut` if it is a
 variable of numbers, `bool`, structs, arrays or enums that nothing beside the
 call uses:
 
-```krait
+```saanru
 fn count(t: &Tree, c: &mut Count) {
     let mut l = Count { leaves: 0 };
     let mut r = Count { leaves: 0 };
@@ -1482,7 +1482,7 @@ waits for it, and does not let other [tasks](#tasks) of its own thread go on. `t
 for it as for a task: the others go on. So what blocks, such as a call of C that takes long, can be on a
 thread, while a window or a server goes on:
 
-```krait fragment
+```saanru fragment
 async fn load(path: String) -> i64 {
     let mut found = 0;
     {
@@ -1504,7 +1504,7 @@ when `spawn` is called and `join` returns at once; `t.await` gives the other tas
 observable result is the same. Programs whose output depends on thread
 interleaving, or on how much other tasks do until a thread ends, are not portable between the backends.
 
-Safe Krait has no data races. Variables follow the borrow rules: a `&mut` belongs
+Safe Saanru has no data races. Variables follow the borrow rules: a `&mut` belongs
 to one thread, and nobody writes what is lent with `&`. Copies of a `Buffer` or
 `Vec` share their elements otherwise, but never with another thread:
 
@@ -1643,7 +1643,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   for input. `Scope::race` ends with the first job that succeeds. There is no `select`
   over channels and ports, or over tasks that already run.
   The interpreter runs a spawned closure to its end where it is spawned.
-- **Python and JavaScript**: no type stubs, no subclasses in Krait of their classes, and
+- **Python and JavaScript**: no type stubs, no subclasses in Saanru of their classes, and
   no JavaScript in a library or on a second thread.
 - **Windows**: `std::ui::run` works on macOS and Linux only. What a function in a
   field of the model does in a `view` is not checked ([UI_DESIGN.md](UI_DESIGN.md)).
@@ -1651,7 +1651,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   only for tests; no signatures ([PACKAGES.md](PACKAGES.md)).
 - **Verification**: contracts are proved by interval analysis, a small
   linear-arithmetic prover, and an optional external SMT solver (used when
-  `KRAIT_SMT` names a solver or `z3` is on `PATH`). A separate checker confirms
+  `SAANRU_SMT` names a solver or `z3` is on `PATH`). A separate checker confirms
   the proofs of the first two; it has no mechanized soundness proof itself.
 - **Targets**: cross-compiling to Linux from macOS needs a Linux toolchain;
   running the non-native macOS architecture needs Rosetta.

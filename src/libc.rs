@@ -1,5 +1,5 @@
 //! Functions of the C library. Native code calls them through the headers of the
-//! system: a declaration in Krait cannot say that `size_t` is an `unsigned long`,
+//! system: a declaration in Saanru cannot say that `size_t` is an `unsigned long`,
 //! which made it conflict with the header, or that `open` takes a variable number
 //! of arguments, which some systems pass in another way.
 
@@ -181,11 +181,11 @@ pub fn correction(f: &FnDecl) -> Option<String> {
 pub fn wrapper(f: &FnDecl, symbol: &str, name: &str, ret: &str, params: &str, wasm: bool) -> Option<String> {
     let (header, types) = find(symbol)?;
     let sizes = types.bytes().zip(&f.params).filter(|(c, (_, t))| wasm && *c == b's' && bits(t) == Some((true, 64)));
-    let sizes: String = sizes.map(|(_, (n, _))| format!("krait_c_size((int64_t)v_{n}); ")).collect();
+    let sizes: String = sizes.map(|(_, (n, _))| format!("saanru_c_size((int64_t)v_{n}); ")).collect();
     let args: Vec<String> = f
         .params
         .iter()
-        .map(|(n, t)| if is_pointer(t) { format!("{}v_{}", if wasm { "KRAIT_ANY " } else { "(void*)" }, n) } else { format!("v_{}", n) })
+        .map(|(n, t)| if is_pointer(t) { format!("{}v_{}", if wasm { "SAANRU_ANY " } else { "(void*)" }, n) } else { format!("v_{}", n) })
         .collect();
     // A macro may take a pointer apart, and `(f)(x)` is never one. What only takes
     // numbers can be nothing but a macro, like `htons`.

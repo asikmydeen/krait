@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures the HTTP server of `std::http` against others on this machine.
 
-All give the same short answers: `krait` is server.kr, `hyper` a server in Rust on tokio
+All give the same short answers: `saanru` is server.snru, `hyper` a server in Rust on tokio
 (hyper.rs, which needs cargo and the network once), `node` and `bun` are the servers that
 come with those. What is not installed is left out. load.c asks. The servers take turns, and
 each number is the median of the rounds.
@@ -91,10 +91,10 @@ def build_servers(tmp, wanted):
     """Of each server that can run here: its command, and its version."""
     made = {}
     for name in wanted:
-        if name == "krait":
-            krait = ROOT / "target/release/krait"
-            run(krait, "build", HERE / "server.kr", "-o", tmp / "krait")
-            made[name] = [tmp / "krait"], run(krait, "version")
+        if name == "saanru":
+            saanru = ROOT / "target/release/saanru"
+            run(saanru, "build", HERE / "server.snru", "-o", tmp / "saanru")
+            made[name] = [tmp / "saanru"], run(saanru, "version")
         elif name == "hyper" and shutil.which("cargo"):
             crate = tmp / "hyper"
             (crate / "src").mkdir(parents=True)
@@ -201,7 +201,7 @@ def idle(command, count):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("cases", nargs="*", metavar="CASE")
-    p.add_argument("--servers", default="krait,hyper,node,bun")
+    p.add_argument("--servers", default="saanru,hyper,node,bun")
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--seconds", type=float, default=3)
     p.add_argument("--cores", type=int, default=os.cpu_count())

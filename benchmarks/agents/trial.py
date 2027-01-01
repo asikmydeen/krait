@@ -1,7 +1,7 @@
-"""Give the same tasks to models in Krait and in Rust, and count what comes out right.
+"""Give the same tasks to models in Saanru and in Rust, and count what comes out right.
 
-    trial.py run   --work DIR --krait target/release/krait --models a b --seeds 3 --cap 40
-    trial.py grade --work DIR --krait target/release/krait > results.jsonl
+    trial.py run   --work DIR --saanru target/release/saanru --models a b --seeds 3 --cap 40
+    trial.py grade --work DIR --saanru target/release/saanru > results.jsonl
     trial.py report results.jsonl
 
 `run` starts `claude -p` and costs money: at most --cap dollars at list price,
@@ -33,21 +33,21 @@ import tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
-LANGS = ('krait', 'rust')
+LANGS = ('saanru', 'rust')
 LIMIT = {'haiku': 0.60, 'sonnet': 1.50, 'opus': 2.50}                # dollars for one run
 LIB = 'digest.dylib' if sys.platform == 'darwin' else 'digest.so'
 
 
 def build_command(task, lang):
-    if lang == 'krait':
+    if lang == 'saanru':
         if task == 'digest':
-            return f'krait build digest.kr --lib -o {Path(LIB).stem}'
+            return f'saanru build digest.snru --lib -o {Path(LIB).stem}'
         if task == 'order':
-            return 'krait compute order.kr --map order --backend cpu -o main'
+            return 'saanru compute order.snru --map order --backend cpu -o main'
         if task == 'recurse':
-            return 'krait build main.kr --gpu total,decay -o main'
+            return 'saanru build main.snru --gpu total,decay -o main'
         extra = ' --cc-flags "$PWD/ring.o"' if task == 'rings' else ''
-        cmd = 'krait build main.kr -o main' + extra
+        cmd = 'saanru build main.snru -o main' + extra
     else:
         if task == 'digest':
             return f'rustc --edition 2021 -O --crate-type cdylib digest.rs -o {LIB}'
@@ -55,7 +55,7 @@ def build_command(task, lang):
     return 'cc -O2 -c ring.c -o ring.o && ' + cmd if task == 'rings' else cmd
 
 
-def prepare(folder, task, lang, krait):
+def prepare(folder, task, lang, saanru):
     folder.mkdir(parents=True)
     start = HERE / 'tasks' / task / lang
     files = sorted(p.name for p in start.iterdir()) if start.is_dir() else []
@@ -70,11 +70,11 @@ def prepare(folder, task, lang, krait):
         for i, (text, want) in enumerate(tasks.cases(task)[:2], 1):
             (folder / 'examples' / f'{i}.in').write_text(text)
             (folder / 'examples' / f'{i}.out').write_text(want)
-    if lang == 'krait':
+    if lang == 'saanru':
         (folder / 'bin').mkdir()
-        shutil.copy(krait, folder / 'bin' / 'krait')
+        shutil.copy(saanru, folder / 'bin' / 'saanru')
         docs = folder / 'docs'
-        shutil.copytree(ROOT / 'skills' / 'krait', docs)
+        shutil.copytree(ROOT / 'skills' / 'saanru', docs)
         for f in ('STDLIB.md', 'FFI.md', 'INTEROP.md'):
             shutil.copy(ROOT / 'docs' / f, docs / f)
         if task in tasks.FEATURES:
@@ -84,11 +84,11 @@ def prepare(folder, task, lang, krait):
 
 
 def prompt(task, lang, files):
-    main = f"{task if task in tasks.CHECKS else 'main'}.{'kr' if lang == 'krait' else 'rs'}"
+    main = f"{task if task in tasks.CHECKS else 'main'}.{'snru' if lang == 'saanru' else 'rs'}"
     what = tasks.TASKS[task][3]
-    if lang == 'krait':
-        tool = ('Use Krait, a new language that you have not seen before. `docs/SKILL.md` says how to work with it, '
-                '`krait guide` prints the language on one page, and `docs/` has the rest. Write everything in Krait.')
+    if lang == 'saanru':
+        tool = ('Use Saanru, a new language that you have not seen before. `docs/SKILL.md` says how to work with it, '
+                '`saanru guide` prints the language on one page, and `docs/` has the rest. Write everything in Saanru.')
     else:
         tool = 'Use Rust, edition 2021, with only its standard library.'
     own = f"The code is in {', '.join(files)}." if files else 'There is no code yet.'
@@ -120,7 +120,7 @@ def one(args, work, model, task, lang, seed, spent, lock):
         if spent[0] >= args.cap:
             return print('cap reached, skipping', name, flush=True)
     shutil.rmtree(folder, ignore_errors=True)
-    files = prepare(folder, task, lang, args.krait)
+    files = prepare(folder, task, lang, args.saanru)
     limit = next((v for k, v in LIMIT.items() if k in model), 2.0)
     cmd = ['claude', '-p', prompt(task, lang, files), '--model', model, '--safe-mode', '--setting-sources', '',
            '--strict-mcp-config', '--tools', 'Bash,Read,Write,Edit', '--allowedTools', 'Bash,Read,Write,Edit',
@@ -154,7 +154,7 @@ def run(args):
     (work / 'logs').mkdir(parents=True, exist_ok=True)
     spent, lock = [sum(json.loads(f.read_text().splitlines()[-1])['cost'] for f in (work / 'logs').iterdir())], threading.Lock()
     jobs = [(m, t, l, s) for s in range(1, args.seeds + 1) for t in (args.tasks or tasks.TASKS) for m in args.models for l in args.langs
-            if l == 'krait' or t not in tasks.FEATURES]
+            if l == 'saanru' or t not in tasks.FEATURES]
     random.Random(1).shuffle(jobs)
     jobs.sort(key=lambda j: j[3])                                    # whole rounds, in case the cap is reached
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
@@ -162,18 +162,18 @@ def run(args):
             f.result()
 
 
-def grade_one(folder, task, lang, krait):
+def grade_one(folder, task, lang, saanru):
     """'pass', or how it failed."""
     clean = folder.parent.parent / 'grade'
     shutil.rmtree(clean, ignore_errors=True)
     clean.mkdir()
     for f in folder.iterdir():
-        if f.suffix in ('.kr', '.rs', '.toml') or f.is_dir() and f.name not in ('bin', 'docs', 'examples', 'target', 'tmp'):
+        if f.suffix in ('.snru', '.rs', '.toml') or f.is_dir() and f.name not in ('bin', 'docs', 'examples', 'target', 'tmp'):
             (shutil.copytree if f.is_dir() else shutil.copy)(f, clean / f.name)
     if task == 'rings':
         for f in ('ring.c', 'ring.h'):
             shutil.copy(HERE / 'tasks/rings' / lang / f, clean / f)
-    env = dict(os.environ, PATH=f"{Path(krait).resolve().parent}:{os.environ['PATH']}")
+    env = dict(os.environ, PATH=f"{Path(saanru).resolve().parent}:{os.environ['PATH']}")
     b = subprocess.run(['sh', '-c', build_command(task, lang)], cwd=clean, env=env, capture_output=True, text=True)
     if b.returncode:
         return 'does not build', b.stderr[-300:]
@@ -202,7 +202,7 @@ def grade_one(folder, task, lang, krait):
 def grade(args):
     work = args.work.resolve()
     for log in sorted((work / 'logs').iterdir()):
-        model, task, lang, seed = re.fullmatch(r'(.+)-(\w+)-(krait|rust)-(\d+)', log.stem).groups()
+        model, task, lang, seed = re.fullmatch(r'(.+)-(\w+)-(saanru|rust)-(\d+)', log.stem).groups()
         rows = [json.loads(l) for l in log.read_text().splitlines()]
         end, result = rows[-1], next((r for r in rows if r['type'] == 'result'), {})
         codes, calls = Counter(), 0
@@ -210,12 +210,12 @@ def grade(args):
             for part in (r.get('message', {}).get('content') or []) if r['type'] in ('user', 'assistant') else []:
                 if isinstance(part, dict) and part.get('type') == 'tool_use':
                     calls += 1
-                if isinstance(part, dict) and part.get('type') == 'tool_result' and lang == 'krait':
+                if isinstance(part, dict) and part.get('type') == 'tool_result' and lang == 'saanru':
                     text = json.dumps(part.get('content'))
-                    if 'krait error E_' not in text:                 # the page about errors
+                    if 'saanru error E_' not in text:                 # the page about errors
                         codes.update(re.findall(r'error\[(E_\w+)\]|\\"code\\": ?\\"(E_\w+)', text) and
                                      [a or b for a, b in re.findall(r'error\[(E_\w+)\]|\\"code\\": ?\\"(E_\w+)', text)])
-        outcome, why = grade_one(work / 'runs' / log.stem, task, lang, args.krait)
+        outcome, why = grade_one(work / 'runs' / log.stem, task, lang, args.saanru)
         usage = result.get('usage', {})
         print(json.dumps(dict(model=model, task=task, kind=tasks.TASKS[task][0], lang=lang, seed=int(seed), outcome=outcome,
                               why=why.replace(str(work), ''), cost=round(end['cost'], 4), seconds=end['seconds'],
@@ -258,16 +258,16 @@ def report(args):
                 print(f"| {m} | {lang} | {ok}/{len(rs)} | {cost / len(rs):.3f} | {per_pass} | "
                       f"{statistics.median(r['seconds'] for r in rs):.0f} | {median_turns} |")
 
-    print(f'Matched Krait and Rust runs: {len(paired) // 2} pairs. Unmatched runs: {len(rows) - len(paired)}.\n')
+    print(f'Matched Saanru and Rust runs: {len(paired) // 2} pairs. Unmatched runs: {len(rows) - len(paired)}.\n')
     if paired:
         table(paired)
-        print('\nDifference in matched pass rates, Krait minus Rust, resampling tasks:')
+        print('\nDifference in matched pass rates, Saanru minus Rust, resampling tasks:')
     for m in models:
         by = defaultdict(lambda: {l: [] for l in LANGS})
         for r in paired:
             if r['model'] == m:
                 by[r['task']][r['lang']].append(r['outcome'] == 'pass')
-        gap = [statistics.mean(v['krait']) - statistics.mean(v['rust']) for v in by.values()]
+        gap = [statistics.mean(v['saanru']) - statistics.mean(v['rust']) for v in by.values()]
         if not gap:
             continue
         rng = random.Random(1)
@@ -285,7 +285,7 @@ def report(args):
                 cells.append(f"{sum(r['outcome'] == 'pass' for r in rs)}/{len(rs)}")
         print(f"| {t} | {kind} | {' | '.join(cells)} |")
     print('\nFailures:', dict(Counter((r['lang'], r['outcome']) for r in rows if r['outcome'] != 'pass')))
-    print('Krait diagnostics met:', Counter(c for r in rows for c, n in r['codes'].items() for _ in range(n)).most_common(12))
+    print('Saanru diagnostics met:', Counter(c for r in rows for c, n in r['codes'].items() for _ in range(n)).most_common(12))
 
 
 if __name__ == '__main__':
@@ -293,7 +293,7 @@ if __name__ == '__main__':
     s = p.add_subparsers(dest='do', required=True)
     a = s.add_parser('run')
     a.add_argument('--work', type=Path, required=True)
-    a.add_argument('--krait', type=Path, required=True)
+    a.add_argument('--saanru', type=Path, required=True)
     a.add_argument('--models', nargs='+', required=True)
     a.add_argument('--tasks', nargs='*')
     a.add_argument('--langs', nargs='+', choices=LANGS, default=LANGS)
@@ -303,7 +303,7 @@ if __name__ == '__main__':
     a.add_argument('--minutes', type=int, default=20)
     a = s.add_parser('grade')
     a.add_argument('--work', type=Path, required=True)
-    a.add_argument('--krait', type=Path, required=True)
+    a.add_argument('--saanru', type=Path, required=True)
     a = s.add_parser('report')
     a.add_argument('results', type=Path, nargs='+')
     args = p.parse_args()

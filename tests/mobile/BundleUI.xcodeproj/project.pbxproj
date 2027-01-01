@@ -16,7 +16,7 @@
         100000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (100000000000000000000012,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
         100000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (100000000000000000000013,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
         100000000000000000000012 = {isa = XCBuildConfiguration; name = Debug; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 27.0; SWIFT_VERSION = 5.0; }; };
-        100000000000000000000013 = {isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = org.kraitlang.tests.bundleui; GENERATE_INFOPLIST_FILE = YES; TARGETED_DEVICE_FAMILY = "1,2"; }; };
+        100000000000000000000013 = {isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = org.saanrulang.tests.bundleui; GENERATE_INFOPLIST_FILE = YES; TARGETED_DEVICE_FAMILY = "1,2"; }; };
     };
     rootObject = 100000000000000000000001;
 }

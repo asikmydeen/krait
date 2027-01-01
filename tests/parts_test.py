@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""The C of a large program in parts (`src/parts.rs`): `krait run` compiles them at once, and after an edit only some again.
+"""The C of a large program in parts (`src/parts.rs`): `saanru run` compiles them at once, and after an edit only some again.
 
 - After an edit only those parts are compiled that it changes, and the program is the new one.
 - Every variable is in one part: two of them that look like one would be a program that forgets what it knows.
-- With a C compiler that refuses a part, the program is compiled in one piece, as `krait build` does.
+- With a C compiler that refuses a part, the program is compiled in one piece, as `saanru build` does.
 
-usage: python3 -B tests/parts_test.py KRAIT [--all [NAME..]]
+usage: python3 -B tests/parts_test.py SAANRU [--all [NAME..]]
 With `--all` also every program of tests/pass, native, native_fail and runtime_fail, or those with a NAME in their path: in parts
 each prints what it prints in one piece. `tests/run.sh` does that for its programs itself. It takes minutes.
 """
@@ -24,11 +24,11 @@ ROOT = Path(__file__).resolve().parent.parent
 COMPILER = """#!/bin/sh
 for a in "$@"; do
     case "$a" in
-        */*.[co]) echo "$a" >>"$KRAIT_TEST_LOG" ;;
+        */*.[co]) echo "$a" >>"$SAANRU_TEST_LOG" ;;
     esac
-    [ "${a##*/}" != "$KRAIT_TEST_REFUSED" ] || { echo "refused: ${a##*/}" >&2; exit 1; }
+    [ "${a##*/}" != "$SAANRU_TEST_REFUSED" ] || { echo "refused: ${a##*/}" >&2; exit 1; }
 done
-exec "${KRAIT_TEST_CC:-cc}" "$@"
+exec "${SAANRU_TEST_CC:-cc}" "$@"
 """
 # With variables in which a program keeps something: of tasks, ports, files, windows and their letters, and the blocks of memory.
 WITH_STATE = ["task_port_threads", "task_scope", "file_parts", "ui_tasks", "ui_windows", "ui_port"]
@@ -44,7 +44,7 @@ MAIN = "mod std;\nmod side;\n\n" + long_function("here", "text one") + "\nfn mai
 SIDE = long_function("there", "text two")
 
 
-class Krait:
+class Saanru:
     def __init__(self, binary, temp):
         self.binary, self.temp = binary, temp
         self.compiler = temp / "compiler"
@@ -55,8 +55,8 @@ class Krait:
     def run(self, file, *args, parts="all", refused="", cwd=ROOT, cache="cache", log=None):
         log = log or self.log
         log.write_text("")
-        env = dict(os.environ, CC=str(self.compiler), KRAIT_CACHE=str(self.temp / cache), KRAIT_PARTS=parts, KRAIT_TEST_LOG=str(log), KRAIT_TEST_REFUSED=refused)
-        if "CC" in os.environ: env["KRAIT_TEST_CC"] = os.environ["CC"]
+        env = dict(os.environ, CC=str(self.compiler), SAANRU_CACHE=str(self.temp / cache), SAANRU_PARTS=parts, SAANRU_TEST_LOG=str(log), SAANRU_TEST_REFUSED=refused)
+        if "CC" in os.environ: env["SAANRU_TEST_CC"] = os.environ["CC"]
         p = subprocess.run([self.binary, "run", *args, str(file)], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
         # An object is moved to the cache once it is there, so those that still are where they were said to be have been linked.
         files = log.read_text().split("\n")[:-1]
@@ -69,15 +69,15 @@ def expect(what, want, got):
         sys.exit(f"{what}: expected {want!r}, got {got!r}")
 
 
-def edits(krait):
-    dir = krait.temp / "edits"
+def edits(saanru):
+    dir = saanru.temp / "edits"
     dir.mkdir()
 
     def after(what, main, side, want):
-        (dir / "main.kr").write_text(main)
-        (dir / "side.kr").write_text(side)
-        said, compiled, _ = krait.run("main.kr", cwd=dir)
-        reference = subprocess.run([krait.binary, "run", "--interp", "main.kr"], cwd=dir, capture_output=True)
+        (dir / "main.snru").write_text(main)
+        (dir / "side.snru").write_text(side)
+        said, compiled, _ = saanru.run("main.snru", cwd=dir)
+        reference = subprocess.run([saanru.binary, "run", "--interp", "main.snru"], cwd=dir, capture_output=True)
         expect(f"what it prints after {what}", reference.stdout + reference.stderr + b"status 0", said)
         if want is not None: expect(f"compiled after {what}", want, compiled)
         return compiled
@@ -118,35 +118,35 @@ def once(what, objects):
     return len(homes)
 
 
-def one_home(krait):
+def one_home(saanru):
     for name in WITH_STATE:
-        said, compiled, objects = krait.run(f"tests/pass/{name}.kr")
+        said, compiled, objects = saanru.run(f"tests/pass/{name}.snru")
         expect(f"what {name} prints", (ROOT / f"tests/pass/{name}.out").read_bytes() + b"status 0", said)
         if once(name, objects) == 0 or "start" not in compiled: sys.exit(f"{name}: this looks at nothing")
 
 
-def refused(krait):
-    file = "tests/pass/ui_tasks.kr"
+def refused(saanru):
+    file = "tests/pass/ui_tasks.snru"
     want = (ROOT / "tests/pass/ui_tasks.out").read_bytes()
-    said, compiled, _ = krait.run(file, parts="", refused="runtime.c", cache="refused")
+    said, compiled, _ = saanru.run(file, parts="", refused="runtime.c", cache="refused")
     expect("what it prints without one of its parts", want + b"status 0", said)
     if "runtime" not in compiled or compiled.count("program") != 2: sys.exit(f"not in parts and then in one piece: {compiled}")
-    said, _, _ = krait.run(file, parts="all", refused="runtime.c", cache="refused_all")
-    if b"refused: runtime.c" not in said: sys.exit(f"KRAIT_PARTS=all does not say that a part was refused: {said[-400:]}")
+    said, _, _ = saanru.run(file, parts="all", refused="runtime.c", cache="refused_all")
+    if b"refused: runtime.c" not in said: sys.exit(f"SAANRU_PARTS=all does not say that a part was refused: {said[-400:]}")
 
 
-def everything(krait, names):
-    files = [f for d in ("pass", "native", "native_fail", "runtime_fail") for f in sorted((ROOT / "tests" / d).glob("*.kr"))]
+def everything(saanru, names):
+    files = [f for d in ("pass", "native", "native_fail", "runtime_fail") for f in sorted((ROOT / "tests" / d).glob("*.snru"))]
     files = [f.relative_to(ROOT) for f in files if not names or any(n in str(f) for n in names)]
 
     def one(file):
         text = (ROOT / file).read_text()
         flags = " ".join(re.findall(r"^// cc-flags: *(.*)$", text, re.M) + [f"-l{l}" for l in re.findall(r"^// link: *(.*)$", text, re.M)])
         args = ["--cc-flags", flags] if flags else []
-        log = krait.temp / f"log-{file.parent.name}-{file.stem}"
+        log = saanru.temp / f"log-{file.parent.name}-{file.stem}"
         try:
-            whole, _, _ = krait.run(file, *args, parts="off", log=log)
-            said, _, objects = krait.run(file, *args, log=log)
+            whole, _, _ = saanru.run(file, *args, parts="off", log=log)
+            said, _, objects = saanru.run(file, *args, log=log)
             if said != whole: return f"{file}: in parts it prints {said[-600:]!r}, and in one piece {whole[-600:]!r}"
             once(file, objects)
         except (SystemExit, subprocess.SubprocessError) as e:
@@ -160,13 +160,13 @@ def everything(krait, names):
 
 if __name__ == "__main__":
     if len(sys.argv) < 2: sys.exit(__doc__)
-    temp = Path(tempfile.mkdtemp(prefix="krait-parts-"))
+    temp = Path(tempfile.mkdtemp(prefix="saanru-parts-"))
     try:
-        krait = Krait(Path(sys.argv[1]).resolve(), temp)
+        saanru = Saanru(Path(sys.argv[1]).resolve(), temp)
         if sys.argv[2:3] == ["--all"]:
-            sys.exit(everything(krait, sys.argv[3:]))
+            sys.exit(everything(saanru, sys.argv[3:]))
         for test in (edits, one_home, refused):
-            test(krait)
+            test(saanru)
         print("ok")
     finally:
         shutil.rmtree(temp, ignore_errors=True)

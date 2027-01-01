@@ -1,0 +1,480 @@
+// Tasks: work that takes turns on one thread. While one waits, for a timer, the network or
+// another task, the others go on.
+//
+//   let a = async { fetch("a") };     // runs until it first has to wait
+//   let b = async { fetch("b") };
+//   println(a.await, b.await);        // both took as long as the slower one
+//
+// Any function can wait, `async` only says what need not be waited for. A task that nobody
+// awaits goes on by itself, until it ends or `main` returns.
+
+use std::result::Maybe;
+use std::result::Result;
+use std::vec::Vec;
+
+extern type Handle { clone: saanru_task_share, drop: saanru_task_release }
+extern type Line { clone: saanru_task_line_share, drop: saanru_task_line_free }
+extern type PortEnd { clone: saanru_port_share, drop: saanru_port_release }
+
+extern fn saanru_task_join(task: &Handle, ms: i64) -> bool;
+extern fn saanru_task_join_for(task: &Handle, ms: i64) -> bool;
+extern fn saanru_task_cancel_input(task: &Handle);
+extern fn saanru_task_done(task: &Handle) -> bool;
+extern fn saanru_task_check(task: &Handle);
+extern fn saanru_task_pause();
+extern fn saanru_task_line_new() -> Line;
+extern fn saanru_task_line_wait(line: &Line);
+extern fn saanru_task_line_call(line: &Line, all: bool);
+extern fn saanru_port_len(end: &PortEnd) -> i64;
+extern fn saanru_port_is_shut(end: &PortEnd) -> bool;
+extern fn saanru_port_shut(end: &PortEnd);
+
+/// What `async { ... }` gives. `task.await` waits for the value.
+struct Task<T> {
+    handle: Handle,
+    value: Buffer<Maybe<T>>,    // one place, filled at the end
+}
+
+/// `async { ... }` calls this. A task that `lends` uses variables of others, so its handle
+/// does not go before it ends.
+fn start<T>(work: fn() -> T, lends: bool) -> Task<T> {
+    let place = Shared::new(Maybe::No<T>());
+    let filled = place.clone();
+    let handle = task_start(|| { filled.set(Maybe::Yes(work())); }, lends) as Handle;
+    Task<T> { handle: handle, value: place.cell }
+}
+
+impl<T> Task<T> {
+    /// Waits for the task, and gives its value.
+    fn await(self) -> T {
+        saanru_task_join(&self.handle, -1);
+        saanru_task_check(&self.handle);
+        match buffer_get(self.value, 0) {
+            Maybe::Yes(x) => x,
+            Maybe::No => no_entry(0),
+        }
+    }
+
+    /// The value, or `Maybe::No` when it takes longer than `ms`. The task goes on then.
+    fn await_for(&self, ms: i64) -> Maybe<T> {
+        saanru_task_join_for(&self.handle, ms);
+        buffer_get(self.value, 0)
+    }
+
+    fn is_done(&self) -> bool {
+        saanru_task_done(&self.handle)
+    }
+}
+
+/// Runs `work` as a task and waits for it. A run-time error in it, such as an index that is
+/// out of bounds, stops only this work, and `Result::Err` says what it was. Tasks that use its
+/// variables stop with it, each where it waits next, and what the work had in use is given
+/// back.
+fn attempt<T>(work: fn() -> T) -> Result<T, String> {
+    let place = Shared::new(Maybe::No<T>());
+    let filled = place.clone();
+    let error = task_attempt(|| { filled.set(Maybe::Yes(work())); });
+    match place.get() {
+        Maybe::Yes(x) => Result::Ok(x),
+        Maybe::No => Result::Err(error),
+    }
+}
+
+/// Runs `work` and then `cleanup`, and gives the value of `work`. After a run-time error that
+/// an `attempt` further out catches `cleanup` runs as well, and then the error goes on. One that
+/// ends the program runs nothing more.
+fn finally<T>(work: fn() -> T, cleanup: fn()) -> T {
+    let place = Shared::new(Maybe::No<T>());
+    let filled = place.clone();
+    task_finally(|| { filled.set(Maybe::Yes(work())); }, cleanup);
+    match place.get() {
+        Maybe::Yes(x) => x,
+        Maybe::No => no_entry(0),
+    }
+}
+
+/// Lets the other tasks go on first. Long computations call it now and then.
+fn pause() {
+    saanru_task_pause();
+}
+
+/// One value that tasks and closures share. A copy made with `clone` is the same value.
+struct Shared<T> {
+    cell: Buffer<T>,
+}
+
+impl<T> Shared<T> {
+    fn new(value: T) -> Shared<T> {
+        Shared<T> { cell: buffer_filled(1, value) }
+    }
+
+    fn clone(&self) -> Shared<T> {
+        Shared<T> { cell: self.cell }
+    }
+
+    fn get(&self) -> T {
+        buffer_get(self.cell, 0)
+    }
+
+    fn set(&self, value: T) {
+        buffer_set(self.cell, 0, value);
+    }
+}
+
+/// A queue between tasks, with room for some values. A copy made with `clone` is the same
+/// queue.
+struct Channel<T> {
+    items: Buffer<Maybe<T>>,
+    state: Buffer<i64>,         // the first item, how many there are, and 1 if it is closed
+    senders: Line,
+    receivers: Line,
+}
+
+impl<T> Channel<T> {
+    /// A queue for `room` values, at least one.
+    fn new(room: i64) -> Channel<T> {
+        Channel<T> {
+            items: buffer_filled(max(room, 1), Maybe::No<T>()),
+            state: buffer_filled(3, 0),
+            senders: saanru_task_line_new(),
+            receivers: saanru_task_line_new(),
+        }
+    }
+
+    fn clone(&self) -> Channel<T> {
+        Channel<T> { items: self.items, state: self.state, senders: self.senders, receivers: self.receivers }
+    }
+
+    fn len(&self) -> i64 {
+        buffer_get(self.state, 1)
+    }
+
+    fn is_closed(&self) -> bool {
+        buffer_get(self.state, 2) == 1
+    }
+
+    /// Puts a value at the end, and waits while the queue is full. False if it is closed.
+    fn send(&self, value: T) -> bool {
+        let room = buffer_len(self.items);
+        while self.len() == room && !self.is_closed() {
+            saanru_task_line_wait(&self.senders);
+        }
+        if self.is_closed() {
+            return false;
+        }
+        let at = (buffer_get(self.state, 0) + self.len()) % room;
+        buffer_set(self.items, at, Maybe::Yes(value));
+        buffer_set(self.state, 1, self.len() + 1);
+        saanru_task_line_call(&self.receivers, false);
+        true
+    }
+
+    /// Takes the first value, and waits while there is none. `Maybe::No` once the queue is
+    /// closed and empty.
+    fn receive(&self) -> Maybe<T> {
+        while self.len() == 0 {
+            if self.is_closed() {
+                return Maybe::No;
+            }
+            saanru_task_line_wait(&self.receivers);
+        }
+        let first = buffer_get(self.state, 0);
+        let value = buffer_get(self.items, first);
+        buffer_set(self.items, first, Maybe::No<T>());
+        buffer_set(self.state, 0, (first + 1) % buffer_len(self.items));
+        buffer_set(self.state, 1, self.len() - 1);
+        saanru_task_line_call(&self.senders, false);
+        value
+    }
+
+    /// Takes the first queued value immediately. An empty channel gives No,
+    /// whether closed or still open.
+    fn try_receive(&self) -> Maybe<T> {
+        if self.len() == 0 { Maybe::No } else { self.receive() }
+    }
+
+    /// Nothing more comes. What is in the queue can still be received.
+    fn close(&self) {
+        buffer_set(self.state, 2, 1);
+        saanru_task_line_call(&self.senders, true);
+        saanru_task_line_call(&self.receivers, true);
+    }
+}
+
+/// A queue between threads. One of them receives, and any that has a copy made with `clone` can
+/// send, also C: `saanru_port.h` says how. What is sent moves to the other thread, or is
+/// copied whole if something else holds a part of it.
+struct Port<T> { end: PortEnd }
+
+impl<T> Port<T> {
+    /// A queue for `room` values.
+    fn new(room: i64) -> Port<T>
+        requires { room > 0 && room <= 16777216 }
+    { Port<T> { end: port_new(room, Maybe::No<T>()) as PortEnd } }
+
+    fn clone(&self) -> Port<T> { Port<T> { end: self.end } }
+
+    /// Puts a value at the end. False if the queue is full or closed: this never waits.
+    fn send(&self, value: T) -> bool { port_send(&self.end, value, false) }
+
+    /// The same, but waits while the queue is full. False if it is closed, or in another thread
+    /// than that of the port when nobody else has it any more.
+    fn send_waiting(&self, value: T) -> bool { port_send(&self.end, value, true) }
+
+    /// Takes the first value, and waits while there is none. `Maybe::No` once the queue is closed
+    /// and empty, or in another thread than that of the port when nobody else has it any more.
+    fn receive(&self) -> Maybe<T> { port_take(&self.end, Maybe::No<T>(), true) }
+
+    /// Takes the first value if there is one now.
+    fn try_receive(&self) -> Maybe<T> { port_take(&self.end, Maybe::No<T>(), false) }
+
+    fn len(&self) -> i64 { saanru_port_len(&self.end) }
+
+    fn is_closed(&self) -> bool { saanru_port_is_shut(&self.end) }
+
+    /// Nothing more comes. What is in the queue can still be received.
+    fn close(&self) { saanru_port_shut(&self.end); }
+}
+
+/// Runs `work` on another thread, while the tasks of this one go on: for what computes long or
+/// calls C that blocks. What it uses moves to that thread, as with `spawn`, and so does its value
+/// back. A run-time error in it ends the program.
+fn on_thread<T>(work: fn() -> T) -> Task<T> {
+    let port: Port<T> = Port::new(1);
+    let to = port.clone();
+    let thread = spawn(|| { to.send(work()); });
+    async {
+        thread.await;
+        match port.try_receive() {
+            Maybe::Yes(x) => x,
+            Maybe::No => no_entry(0),
+        }
+    }
+}
+
+// Cooperative scopes dispatch a child only until its next poll result. All
+// owned state lives in the callbacks between turns, including while it sleeps.
+enum Poll { Done, Yield, Sleep(i64), Fail(String) }
+enum Exit { Succeeded, Failed, Cancelled }
+enum ScopeOutcome { Completed, Won(i64), Cancelled, TimedOut, Failed(i64, String) }
+
+struct CancelToken { requested: Shared<bool> }
+
+fn cancel_token() -> CancelToken { CancelToken { requested: Shared::new(false) } }
+
+impl CancelToken {
+    fn cancel(&self) { self.requested.set(true); }
+    fn is_cancelled(&self) -> bool { self.requested.get() }
+    fn clone(&self) -> CancelToken { CancelToken { requested: self.requested.clone() } }
+}
+
+struct ScopedJob {
+    poll: fn(i64) -> Poll,
+    cancel: fn(),
+    cleanup: fn(&Exit),
+}
+
+// The scope builder contains only jobs. A run owns its scheduling state;
+// copying the builder cannot share a partially drained ready queue.
+struct Scope {
+    jobs: Vec<ScopedJob>,
+    // -1 selects the monotonic clock. All virtual times are nonnegative.
+    start_ms: i64,
+}
+
+impl Scope {
+    fn real() -> Scope { Scope { jobs: Vec::new(), start_ms: -1 } }
+
+    fn virtual_time(start_ms: i64) -> Scope
+        requires { start_ms >= 0 }
+    { Scope { jobs: Vec::new(), start_ms: start_ms } }
+
+    fn add(&mut self, poll: fn(i64) -> Poll, cleanup: fn(&Exit)) -> i64 {
+        let id = self.jobs.len();
+        self.jobs.push(ScopedJob { poll: poll, cancel: || {}, cleanup: cleanup });
+        id
+    }
+
+    /// Start the existing async function on its first scope turn. A worker
+    /// checks its private token between waits and returns Ok or Err. On scope
+    /// exit, signal it and join it before running the user's finalizer.
+    fn add_task(&mut self, start: fn(CancelToken) -> Task<Result<(), String>>, wake: fn(), cleanup: fn(&Exit)) -> i64
+        requires { self.start_ms < 0 }
+    {
+        let signal = cancel_token();
+        let send = signal.clone();
+        let live = Shared::new(Maybe::No<Task<Result<(), String>>>());
+        let pending = live.clone();
+        let poll = |now: i64| -> Poll {
+            if let Maybe::No = live.get() {
+                live.set(Maybe::Yes(start(send.clone())));
+            }
+            match live.get() {
+                Maybe::Yes(task) => {
+                    if !task.is_done() { return Poll::Sleep(1); }
+                    live.set(Maybe::No);
+                    let failed = {
+                        let handle = &task.handle;
+                        task_attempt(|| { saanru_task_check(handle); })
+                    };
+                    if failed.len() != 0 { return Poll::Fail(failed); }
+                    match task.await { Result::Ok(_) => Poll::Done, Result::Err(error) => Poll::Fail(error) }
+                }
+                Maybe::No => Poll::Fail(str_from("scoped async task did not start")),
+            }
+        };
+        let interrupted = pending.clone();
+        let cancel = || {
+            signal.cancel();
+            if let Maybe::Yes(task) = interrupted.get() { saanru_task_cancel_input(&task.handle); }
+            wake();
+        };
+        let finish = |why: &Exit| {
+            if let Maybe::Yes(task) = pending.get() {
+                pending.set(Maybe::No);
+                // Awaiting a cancelled sibling may also report a trapped task.
+                // It cannot displace the scope's first failure or skip cleanup.
+                let handle = &task.handle;
+                saanru_task_join(handle, -1);
+            }
+            cleanup(why);
+        };
+        let id = self.jobs.len();
+        self.jobs.push(ScopedJob { poll: poll, cancel: cancel, cleanup: finish });
+        id
+    }
+
+    /// Wait for every registered child. A failed child stops the remaining polls.
+    fn run(self, token: &CancelToken) -> ScopeOutcome {
+        self.drive(token, false, -1)
+    }
+
+    /// Stop at the first successful child and finalize all remaining children.
+    fn race(self, token: &CancelToken) -> ScopeOutcome {
+        self.drive(token, true, -1)
+    }
+
+    /// The deadline wins ties with ready children. Each callback runs to its
+    /// next poll result before the clock can be observed again.
+    fn run_for(self, token: &CancelToken, limit_ms: i64) -> ScopeOutcome
+        requires { limit_ms >= 0 }
+    {
+        self.drive(token, false, limit_ms)
+    }
+
+    fn drive(self, token: &CancelToken, race: bool, limit: i64) -> ScopeOutcome {
+        let n = self.jobs.len();
+        let start = if self.start_ms < 0 { monotonic_ms() } else { self.start_ms };
+        // A terminal job has ready=-1. Scanning in enqueue order breaks deadline ties.
+        let times = buffer_filled(n, start);
+        let order = buffer_filled(n, 0);
+        for i in 0..n { buffer_set(order, i, i); }
+        let jobs = &self.jobs;
+        let ready = &times;
+        let real = self.start_ms < 0;
+        finally(|| -> ScopeOutcome {
+            let mut now = start;
+            let mut outcome = ScopeOutcome::Completed;
+            loop {
+                if token.is_cancelled() { outcome = ScopeOutcome::Cancelled; break; }
+                let mut chosen = -1;
+                let mut position = -1;
+                for p in 0..n {
+                    let i = buffer_get(order, p);
+                    let due = buffer_get(ready, i);
+                    if due >= 0 && (chosen < 0 || due < buffer_get(ready, chosen)) {
+                        chosen = i;
+                        position = p;
+                    }
+                }
+                if chosen < 0 { break; }
+                let mut due = buffer_get(ready, chosen);
+                if limit >= 0 && due - start >= limit { due = start + limit; }
+                if !real {
+                    now = due;
+                } else {
+                    now = monotonic_ms();
+                    if due > now {
+                        // A token can be signalled by another native task while this scope waits.
+                        sleep_ms(min(due - now, 10));
+                        continue;
+                    }
+                }
+                if limit >= 0 && now - start >= limit { outcome = ScopeOutcome::TimedOut; break; }
+                let job = jobs[chosen];
+                let result = poll_scoped(&job, now);
+                match result {
+                    Poll::Done => {
+                        buffer_set(ready, chosen, -1);
+                        let error = finish_scoped(&job, Exit::Succeeded);
+                        if error.len() > 0 { token.cancel(); outcome = ScopeOutcome::Failed(chosen, error); break; }
+                        if race { outcome = ScopeOutcome::Won(chosen); break; }
+                    }
+                    Poll::Fail(why) => {
+                        buffer_set(ready, chosen, -1);
+                        token.cancel();
+                        finish_scoped(&job, Exit::Failed);
+                        outcome = ScopeOutcome::Failed(chosen, why);
+                        break;
+                    }
+                    Poll::Yield => {}
+                    Poll::Sleep(delay) => {
+                        if delay < 0 || delay > 9223372036854775807 - now {
+                            buffer_set(ready, chosen, -1);
+                            token.cancel();
+                            finish_scoped(&job, Exit::Failed);
+                            outcome = ScopeOutcome::Failed(chosen, str_from("scoped task timer is out of range"));
+                            break;
+                        }
+                        now += delay;
+                    }
+                }
+                if buffer_get(ready, chosen) >= 0 {
+                    buffer_set(ready, chosen, now);
+                    while position < n - 1 {
+                        buffer_set(order, position, buffer_get(order, position + 1));
+                        position += 1;
+                    }
+                    buffer_set(order, position, chosen);
+                }
+                if real { pause(); }
+            }
+            outcome
+        }, || {
+            // This runs as well when an error elsewhere stops the task of the scope.
+            // Wake every suspended sibling before joining the first. A blocked
+            // worker may depend on another sibling observing cancellation.
+            for i in 0..n {
+                if buffer_get(ready, i) >= 0 {
+                    token.cancel();
+                    let job = jobs[i];
+                    signal_scoped(&job);
+                }
+            }
+            for i in 0..n {
+                if buffer_get(ready, i) >= 0 {
+                    let job = jobs[i];
+                    finish_scoped(&job, Exit::Cancelled);
+                }
+            }
+        })
+    }
+}
+
+fn signal_scoped(job: &ScopedJob) {
+    task_attempt(|| { (job.cancel)(); });
+}
+
+fn poll_scoped(job: &ScopedJob, now: i64) -> Poll {
+    let mut polled = Poll::Done;
+    let error = {
+        let slot = &mut polled;
+        task_attempt(|| { slot = (job.poll)(now); })
+    };
+    if error.len() > 0 { Poll::Fail(error) } else { polled }
+}
+
+fn finish_scoped(job: &ScopedJob, exit: Exit) -> String {
+    let reason = &exit;
+    task_attempt(|| { (job.cleanup)(reason); })
+}

@@ -1,7 +1,7 @@
 import sys
 from array import array
 from unittest import TestCase
-from krait_compute import Compute
+from saanru_compute import Compute
 
 check = TestCase()
 lib = Compute(sys.argv[1])

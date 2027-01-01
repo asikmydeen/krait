@@ -1,0 +1,6 @@
+[package]
+name = "drop"
+entry = "main.snru"
+
+[ui]
+styles = ["app.css"]

@@ -1,5 +1,5 @@
 //! `packages.lock`: which version of each package a project uses, where it came from and
-//! what its files hash to. (`krait.lock` is another file, of `krait lock`.)
+//! what its files hash to. (`saanru.lock` is another file, of `saanru lock`.)
 
 use super::version::Version;
 use crate::manifest::{string, GitRef};
@@ -7,7 +7,7 @@ use crate::toml::{self, quote, Table, Value};
 use std::path::Path;
 
 pub const FILE: &str = "packages.lock";
-const FORMAT: &str = "1";
+const FORMAT: &str = "2";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Locked {
@@ -33,7 +33,7 @@ impl Locked {
         Version::parse(&self.version).ok()
     }
 
-    /// The name of its folder in `.krait/packages`.
+    /// The name of its folder in `.saanru/packages`.
     pub fn folder(&self) -> String {
         format!("{}-{}", self.name, self.version)
     }
@@ -48,14 +48,14 @@ pub fn read(project: &Path) -> Result<Option<Vec<Locked>>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("cannot read {}: {}", path.display(), e)),
     };
-    parse(&text).map(Some).map_err(|why| format!("cannot read {}: {}; delete it and run `krait install`", path.display(), why))
+    parse(&text).map(Some).map_err(|why| format!("cannot read {}: {}; delete it and run `saanru install`", path.display(), why))
 }
 
 fn parse(text: &str) -> Result<Vec<Locked>, String> {
     let doc = toml::parse(text).map_err(|e| format!("line {}: {}", e.line, e.msg))?;
     match doc.root.get("version").and_then(|e| e.value.text()) {
         Some(FORMAT) => {}
-        Some(other) => return Err(format!("it has the format {}, and this Krait writes {}", other, FORMAT)),
+        Some(other) => return Err(format!("it has the format {}, and this Saanru writes {}", other, FORMAT)),
         None => return Err("it does not say its `version`".to_string()),
     }
     let mut all = Vec::new();
@@ -95,7 +95,7 @@ fn package(table: &Table) -> Result<Locked, String> {
 }
 
 pub fn write(packages: &[Locked]) -> String {
-    let mut out = format!("# `krait install` writes this file. Commit it, and do not edit it.\nversion = {}\n", FORMAT);
+    let mut out = format!("# `saanru install` writes this file. Commit it, and do not edit it.\nversion = {}\n", FORMAT);
     for p in packages {
         let mut line = |key: &str, value: &str| out.push_str(&format!("{} = {}\n", key, quote(value)));
         line("\n[[package]]\nname", &p.name);
@@ -136,8 +136,8 @@ mod tests {
         let text = write(&all);
         assert_eq!(parse(&text).as_ref(), Ok(&all));
         for (from, to, why) in [
-            ("version = 1\n", "version = 2\n", "format 2"),
-            ("version = 1\n", "", "does not say its `version`"),
+            ("version = 2\n", "version = 1\n", "it has the format 1, and this Saanru writes 2"),
+            ("version = 2\n", "", "does not say its `version`"),
             ("name = \"a\"", "name = \"../a\"", "`../a` cannot be the name"),
             ("version = \"1.0.0\"\nregistry", "version = \"../1\"\nregistry", "`../1` is not a version"),
             ("name = \"b\"", "name = \"a\"", "`a` twice"),

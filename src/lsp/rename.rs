@@ -191,7 +191,7 @@ pub(super) fn request(params: &Json, docs: &HashMap<String, String>, workspace: 
     let (main, project) = match crate::manifest::find(&path) {
         Some(manifest) => {
             let m = crate::manifest::load(&manifest).map_err(|e| e.to_string())?;
-            let mut main = vec![m.entry_path(), m.dir.join("src/lib.kr")];
+            let mut main = vec![m.entry_path(), m.dir.join("src/lib.snru")];
             main.retain(|p| p.is_file() || texts.contains_key(&canonical(p)));
             main.dedup_by_key(|p| canonical(p));
             (main, m.dir)
@@ -243,7 +243,7 @@ pub(super) fn request(params: &Json, docs: &HashMap<String, String>, workspace: 
     let new = params.get("newName").and_then(Json::as_str).ok_or("expected a new name")?;
     if !crate::registry::is_module_name(new) || matches!(new, "main" | "self" | "result" | "super" | "crate")
         || crate::check::is_builtin(new) || crate::mono::is_builtin_generic(new) {
-        return Err("choose a Krait identifier that is available for a declaration".into());
+        return Err("choose a Saanru identifier that is available for a declaration".into());
     }
     for (snapshot, msg, is_main) in failed {
         if is_main { return Err(msg); }

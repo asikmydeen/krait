@@ -1,4 +1,4 @@
-# Design: user interfaces in Krait, steps 1 and 2
+# Design: user interfaces in Saanru, steps 1 and 2
 
 Status: a design from December 2026. All parts of the [order of work](#order-of-work) but 2.2 are in the compiler, and a first
 [window on macOS](#the-window-on-macos):
@@ -6,7 +6,7 @@ Status: a design from December 2026. All parts of the [order of work](#order-of-
 [benchmarks/ui](../benchmarks/ui) are what the design was measured with.
 
 A program describes its window with `ui { }`, in the same file and language as the rest. The compiler
-turns that into ordinary Krait code. There is no web view, no JavaScript and no engine for CSS in the
+turns that into ordinary Saanru code. There is no web view, no JavaScript and no engine for CSS in the
 finished program.
 
 | Step | What | Here |
@@ -16,7 +16,7 @@ finished program.
 | 3 | macOS: Metal, text, keyboard and input methods, accessibility | [what works](#the-window-on-macos), and what is missing |
 | 4 | Animation, glass and 3D, icons and images, dropdowns, Tailwind but for the classes [below](#tailwind) | [yes](#the-window-on-macos) |
 | 5 | Linux: Vulkan, Wayland and X11, AT-SPI | [what works](#the-window-on-linux), and what is missing |
-| 6 | Menus, dialogs and several windows | yes; `krait bundle`, no |
+| 6 | Menus, dialogs and several windows | yes; `saanru bundle`, no |
 
 After step 2 a program can be tested completely: a test opens it without a screen, clicks, types, and
 looks at the elements and their places. Step 3 puts it on the screen.
@@ -34,7 +34,7 @@ a click changes 4 properties of one row. A row has 11 elements.
 | rebuild: a new tree of values, compared with the old one | 17 | 185 | 555 |
 
 Medians of three runs on an Apple M5 Pro with macOS 27.3:
-`krait build benchmarks/ui/strategies.kr -o /tmp/s && /tmp/s`. Layout and drawing are not in there, all
+`saanru build benchmarks/ui/strategies.snru -o /tmp/s && /tmp/s`. Layout and drawing are not in there, all
 data was in the caches, and the properties are cheap to compute.
 
 - **Comparing is fast enough.** It takes 1 % of a frame at 120 Hz for 33,000 elements. Being exact
@@ -49,7 +49,7 @@ This replaces the plan to skip single properties.
 
 ## A program
 
-```krait
+```saanru
 mod std;
 use std::ui::Ui;
 use std::vec::Vec;
@@ -119,10 +119,10 @@ for      := "for" name "in" (place | range) ("key" expression)? block
 
 - `ui` and `key` are special only in these places. `ui {` is a syntax error today, except in the
   header of an `if`, `while`, `for` or `match`, where `ui` stays a variable.
-- Properties are `name = value`, which is how Krait already writes named arguments. Those without a name
+- Properties are `name = value`, which is how Saanru already writes named arguments. Those without a name
   come first.
 - Blocks of `if`, `match`, `for` and elements hold nodes. Elements have no `;` between them.
-- `ui { }` is the value of a function or closure that returns a `Ui<M>`, or of a `return` in one. Krait code can
+- `ui { }` is the value of a function or closure that returns a `Ui<M>`, or of a `return` in one. Saanru code can
   stand before it.
 - An expression as a node has the type `Ui<M>`: a parameter, or a call of a component.
 - `for` needs a `Vec`, an array or a range. In its block, `t` is another way to write `m.tasks[i]`: it is
@@ -135,7 +135,7 @@ for      := "for" name "in" (place | range) ("key" expression)? block
 
 A component is a function that returns a `Ui<M>`. Its last parameter of that type takes the block.
 
-```krait
+```saanru
 fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
     ui {
         column(class = "rounded-xl p-4 gap-2") {
@@ -203,8 +203,8 @@ them does not compile (`E_UI`). Screen readers say this name, and tests find ele
 An event goes to the innermost element that takes it, and to no other. An event of an element that is
 gone in the meantime is dropped.
 
-**What every element can hear of** is in `std/ui/pointer.kr`: the window, a page and a test only say what happened, and this file who hears of it, so all three tell a program the same
-(`tests/ui/window/pointer.kr`). An element says once, when it is made, which of these it wants. As long as none wants any, nothing is looked at, and a pointer that moves runs no `view`. Afterwards what each was told is compared with what is
+**What every element can hear of** is in `std/ui/pointer.snru`: the window, a page and a test only say what happened, and this file who hears of it, so all three tell a program the same
+(`tests/ui/window/pointer.snru`). An element says once, when it is made, which of these it wants. As long as none wants any, nothing is looked at, and a pointer that moves runs no `view`. Afterwards what each was told is compared with what is
 now, so nobody misses that something came or went, whatever the reason was. Frames are asked of the system only while an element with `on_frame` can be seen, so a window without one draws nothing by itself.
 
 `input` shows `value`. When `update` stores something else than what was typed, the input shows that. The same goes for a `slider`, but only once `on_input` has told the program: with `on_change` alone the thumb goes with
@@ -229,7 +229,7 @@ rebuilds the tree after the last check.
 `fn(&Model) -> Ui<Msg>` becomes `fn(&mut Frame<Msg>, i64, &Model)`, so functions stay values. A parameter
 of type `Ui<M>` becomes a `fn(&mut Frame<M>, i64)`, which is only lent for the call and may use what is around it.
 
-```krait
+```saanru
 fn row(t: &Task) -> Ui<Msg> {
     ui { row { checkbox(label = t.title, checked = t.done, on_change = Msg::Toggle(t.id)) text(t.title) } }
 }
@@ -237,7 +237,7 @@ fn row(t: &Task) -> Ui<Msg> {
 
 becomes, with names that are easier to read:
 
-```krait
+```saanru
 fn row(f: &mut Frame<Msg>, slot: i64, t: &Task) {
     let b = f.enter(slot, SITE_12, 3, 0);             // 3 nodes, no places that change
     let n = f.base[b];
@@ -255,7 +255,7 @@ fn row(f: &mut Frame<Msg>, slot: i64, t: &Task) {
 - **Constant properties are set once.** Only what mentions a variable is compared.
 - **Messages are not stored.** When a button is clicked, `view` runs once more and is asked for the
   message of that node. So a message can hold a text without a copy for each row in advance.
-- [benchmarks/ui/frame.kr](../benchmarks/ui/frame.kr) is a program in this form: components with children,
+- [benchmarks/ui/frame.snru](../benchmarks/ui/frame.snru) is a program in this form: components with children,
   `if`, rows with keys and events. The checker accepts it, and both backends print the same. One run over 33,000
   nodes takes 72 µs, and a click with its message, its `update` and the next run 146 µs.
 
@@ -309,7 +309,7 @@ same key, the first gets the old block and the other a new one. `std::ui::test` 
 
 What is expensive to compute from the model has a function of its own:
 
-```krait
+```saanru
 struct Derived { shown: Vec<i64>, open: i64 }
 
 fn derive(m: &Model) -> Derived {
@@ -342,7 +342,7 @@ all functions that get a `&mut` of the model or a part of it.
   means that every field is computed each time.
 - `derive` obeys the rules for `view`: no effects.
 
-`krait ui f.kr` prints what it found, as `krait contracts` does for contracts:
+`saanru ui f.snru` prints what it found, as `saanru contracts` does for contracts:
 
 ```
 Msg::Draft    changes draft
@@ -354,21 +354,21 @@ derived `open`   reads tasks             skipped for Draft
 
 ### Checking the updates
 
-With `KRAIT_UI_CHECK=1`, and always in tests, each update is checked: a second window is made from
+With `SAANRU_UI_CHECK=1`, and always in tests, each update is checked: a second window is made from
 nothing for the same model, and all nodes, properties and places have to be equal. Derived values are computed
-again as well. A difference stops the program with an error that starts with `wrong ui:`. It is a bug in Krait,
+again as well. A difference stops the program with an error that starts with `wrong ui:`. It is a bug in Saanru,
 like `wrong proof:`.
 
 ## Layout
 
-Layout is written in Krait, in `std/ui/layout.kr`. So the interpreter and native code agree without a
+Layout is written in Saanru, in `std/ui/layout.snru`. So the interpreter and native code agree without a
 second implementation, and the compiler checks its indexes.
 
 **Numbers are `i64` in 1/64 of a pixel.** WebKit and Chrome use 1/64 as well. Whole numbers give the
 same places on every machine. A window 1,000,000 pixels high is far from an overflow, and lists do not end at
 33 million pixels as in WebKit.
 
-Measured with [benchmarks/ui/layout.kr](../benchmarks/ui/layout.kr), a table whose rows have 11 boxes each, in
+Measured with [benchmarks/ui/layout.snru](../benchmarks/ui/layout.snru), a table whose rows have 11 boxes each, in
 microseconds, on an Apple M5 Pro:
 
 | Boxes | all of it, new | another width | one text is wider |
@@ -381,7 +381,7 @@ A first program with rows, columns, gaps and `grow` only took an eighth of that.
 alignment are the rest. All three are within the [limits](#benchmarks), which are for drawing as well. Part 2.3 looks at it again.
 
 **It is compared with a browser.** `tests/ui/css_compare.py` makes random trees with random properties, and Chrome and
-`std/ui/layout.kr` lay them out with the same font. Every edge has to be within 4/64 of a pixel, and one more for each box before it in
+`std/ui/layout.snru` lay them out with the same font. Every edge has to be within 4/64 of a pixel, and one more for each box before it in
 the same row. Of 30,000 trees 29,979 are the same (Chrome 159, seeds 1, 100000 and 200000).
 
 What still differs, or is not compared:
@@ -409,10 +409,10 @@ The rules are those of CSS for what is supported, so that a Tailwind class does 
 - **`scroll`**: its content has no limit in the direction of scrolling, so it does not shrink either.
 - **`list`**: rows of one height, or of what a function says, of which only those exist that the window and what scrolls around it show. They come and go eight at a
   time, so `view` runs once for eight rows of scrolling. Which are there depends only on what is seen, not on what was seen before.
-  With a height callback `std/ui/rows.kr` keeps where each 256th row begins, so a row or its place is found in a few steps. The functions are asked for all
+  With a height callback `std/ui/rows.snru` keeps where each 256th row begins, so a row or its place is found in a few steps. The functions are asked for all
   rows after each message, since only that shows what changed, but not after scrolling.
   With `row_index` the model records individual edits. One signed height marks each row, and the Fenwick tree stores cumulative height and header counts for blocks of 32. Pixel and header lookup each take a logarithmic search and a scan of at most one block.
-  A header whose part is seen is there as one more row, and `std/ui/stuck.kr` moves it to where it stays.
+  A header whose part is seen is there as one more row, and `std/ui/stuck.snru` moves it to where it stays.
 - `width` includes padding and border (`border-box`). An element is a `column` unless it says something else.
 - Margins never collapse, and there is no block or inline layout, `float` or table.
 - **Rounding**: percent and shares are rounded down to 1/64. What is left over goes to the first tracks or children, one unit each.
@@ -446,7 +446,7 @@ There are two ways, and both are gone when the program runs.
 **Properties**, with the names of CSS and `_` for `-`: `row(gap = 8, background = rgb(0x1e293b))`. Numbers are pixels.
 `percent(50)` and `rem(1.5)` are lengths too. Values can be computed.
 
-**Classes**, `class = "flex gap-3"`, from CSS files that `krait.toml` names:
+**Classes**, `class = "flex gap-3"`, from CSS files that `saanru.toml` names:
 
 ```toml
 [ui]
@@ -491,17 +491,17 @@ A row is three: what layout needs, what texts inherit, and what is only drawn. S
 | Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |
 | Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative`, `absolute` and `sticky`, `inset`, `z-index` (among the elements in one), `overflow` | `float`, `inline-*`, `table`, `fixed` |
 | Text | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration-line`, `text-overflow`, `white-space` (`normal`, `nowrap`, `pre-wrap`), `line-clamp` | `columns`, `writing-mode` |
-| Drawing | `background-color`, `background-image` and `background` with any number of `linear-gradient`, `radial-gradient` and `conic-gradient`, also `repeating-`, and of `url()` with a file, `background-size`, `background-position`, `background-repeat`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `mix-blend-mode`, `isolation`, `background-blend-mode`, `object-fit`, `object-position`, `clip-path` with `inset()`, `circle()`, `ellipse()` and `polygon()`, `pointer-events` (`auto`, `none`), `user-select` (`auto`, `text`, `all`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | `background-origin`, `background-clip`, `background-attachment`, `url()` with an address or in a filter, `clip-path` with `path()`, `shape()`, `url()` or another box than that with the border, `mask` |
+| Drawing | `background-color`, `background-image` and `background` with any number of `linear-gradient`, `radial-gradient` and `conic-gradient`, also `repeating-`, and of `url()` with a file, `background-size`, `background-position`, `background-repeat`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `mix-blend-mode`, `isolation`, `background-blend-mode`, `object-fit`, `object-position`, `clip-path` with `inset()`, `circle()`, `ellipse()` and `polygon()`, `pointer-events` (`auto`, `none`), `user-select` (`auto`, `text`, `all`, `none`); `filter` and `backdrop-filter` with all their functions; `-saanru-refraction` | `background-origin`, `background-clip`, `background-attachment`, `url()` with an address or in a filter, `clip-path` with `path()`, `shape()`, `url()` or another box than that with the border, `mask` |
 | Transforms | `translate`, `rotate`, `scale`, `transform`, `transform-origin`, `transform-style`, `perspective`, `perspective-origin`, `backface-visibility` | |
 | Time | `transition` and `animation` with all their parts, `@keyframes`, `cubic-bezier()`, `steps()`, `linear()` | in `@keyframes`: what is for layout, a text but its `color`, custom properties; `@keyframes` in an `@media`; `animation-composition`, timelines |
 
 **`position: sticky`** stays in sight of the nearest element around it that scrolls or cuts off, at the distance that `top`, `bottom`, `left` and `right` say, and within the
-element that it is in. As browsers do it, the distance counts from within the padding of what scrolls. An element is above others then, as if it were `relative`. Layout knows nothing of it: `std/ui/stuck.kr`
+element that it is in. As browsers do it, the distance counts from within the padding of what scrolls. An element is above others then, as if it were `relative`. Layout knows nothing of it: `std/ui/stuck.snru`
 moves the boxes afterwards, so a step of scrolling lays out nothing. 3,000 of 3,000 random trees with scrolled boxes in scrolled boxes are as in Chrome (`css_compare.py --sticky`).
 
 **`url()`** in a background names a PNG, JPEG, GIF or WebP that goes into the program, or next to its page. In a file of CSS the path is from the folder that this file is in, and in a property such as
-`background_image = "url(img/a.png)"` from the folder with `krait.toml`. The compiler reads how large it is (`src/ui/picture.rs`), so nothing moves when it is there. A picture or gradient is one shape
-in the window however often it is there: `std/ui/tiles.kr` says where the first one is and how far the next, and the shaders do the rest.
+`background_image = "url(img/a.png)"` from the folder with `saanru.toml`. The compiler reads how large it is (`src/ui/picture.rs`), so nothing moves when it is there. A picture or gradient is one shape
+in the window however often it is there: `std/ui/tiles.snru` says where the first one is and how far the next, and the shaders do the rest.
 
 **`clip-path`** cuts off an element with all that is in it, its shadow, and what is seen through it as glass. What is cut off is not there for the pointer either, in a window, a page and a test.
 In a window such an element is a layer: its shape is drawn into a picture of its own, by which the layer is multiplied after its filters. So it is flat, as one with a `filter` is. Two
@@ -510,7 +510,7 @@ shapes of one kind with as many lengths go over into each other step by step, an
 **What is not supported is an error where a program uses the class**, `E_UI_STYLE`, with the class, the property and the place in the CSS.
 Nothing is left out silently. Rules that no element uses are not looked at.
 
-`-krait-refraction: 24px` is the only property of our own: how far the edge of an element with a `backdrop-filter` bends what is behind it.
+`-saanru-refraction: 24px` is the only property of our own: how far the edge of an element with a `backdrop-filter` bends what is behind it.
 In `ui { }` it is `refraction = 24`.
 
 A name in `transition-property` that nothing here has, or that never changes step by step (`fill`, `--tw-gradient-from`, `font-size`), is
@@ -526,7 +526,7 @@ wait for step 3.
 
 ### Between two looks
 
-`std/ui/motion.kr` says what is between two looks or two places, and where an animation is at a time. `std/ui/matrix.kr` says where the points
+`std/ui/motion.snru` says what is between two looks or two places, and where an animation is at a time. `std/ui/matrix.snru` says where the points
 of a box are after its transforms. Both only compute: they know no clock and no window.
 
 The rules are those of CSS, with these differences:
@@ -544,7 +544,7 @@ The rules are those of CSS, with these differences:
 ### Compared with a browser
 
 `tests/ui/class_compare.py` makes random elements with random classes out of 1,925 that Tailwind 4.3.5 wrote, some in a window that is
-dark, some with a button that the pointer is on, that is pressed, has the focus or is disabled. Krait and Chrome then have to agree about places, colors,
+dark, some with a button that the pointer is on, that is pressed, has the focus or is disabled. Saanru and Chrome then have to agree about places, colors,
 borders, corners, shadows, outlines, opacity, filters, transitions, animations and all of the text but its glyphs. Transforms and `perspective` have to
 come to the same matrix, also those that `@keyframes` make after 0.3 of their time. In 3,000 trees they did (Chrome 159).
 With `--moves` it is random pairs of lists of moves, and what is between them: 2,992 of 3,000 are the same. In four of the others both ways from one turn to the other are as long,
@@ -574,11 +574,11 @@ Tailwind stays a tool for whoever writes the program. It needs Node.js, the comp
 tailwind = "src/app.css"      # with `@import "tailwindcss";`
 ```
 
-`krait ui css` runs the project's `@tailwindcss/cli`. It finds the classes in `.kr` files as they are, and writes
-`src/app.tailwind.css`, which comes before the files in `styles`. That file is committed, so `krait check`, `build` and `run` need no Node.js and no network.
+`saanru ui css` runs the project's `@tailwindcss/cli`. It finds the classes in `.snru` files as they are, and writes
+`src/app.tailwind.css`, which comes before the files in `styles`. That file is committed, so `saanru check`, `build` and `run` need no Node.js and no network.
 A class that is in the program and not in the file is an error that names this command.
 
-Rules of the layer `base` with selectors for HTML elements are left out: the elements of Krait have their own start. All custom
+Rules of the layer `base` with selectors for HTML elements are left out: the elements of Saanru have their own start. All custom
 properties of `theme` count.
 
 These common classes do not work in steps 1 and 2: `space-x-*` and `space-y-*` (use `gap-*`), `group-*` and `peer-*`, `first:`, `last:`,
@@ -587,7 +587,7 @@ write `translate-x-[10px] translate-y-[20px]`.
 
 ## The window on macOS
 
-`std::ui::run` is `std/ui/window.kr`: it turns events into messages, and draws. The part that needs the system is
+`std::ui::run` is `std/ui/window.snru`: it turns events into messages, and draws. The part that needs the system is
 `runtime/window.m`: AppKit for the window and its events, Core Text for texts, Metal for drawing. The compiler builds it once and
 keeps it in its cache. Nothing of a browser is in there.
 
@@ -606,16 +606,16 @@ keeps it in its cache. Nothing of a browser is in there.
   With `background-blend-mode` each gradient is such a layer. What an element with a `backdrop-filter` shows of what is behind it is not mixed with that, only the rest of the element is.
 - **3D**: with `transform-style: preserve-3d` the elements in an element are planes in one space, together with those of elements in there that say the same. They are drawn from the
   farthest to the nearest. Where two go through each other, one of them is cut along that line and drawn in two parts (`runtime/window/planes.c`, a BSP tree). Which planes come first in
-  the tree is chosen so that nothing is cut that needs no cut. The pointer finds what is nearest where it is, so it agrees. `std/ui/space.kr` has the matrices, for drawing, for the
+  the tree is chosen so that nothing is cut that needs no cut. The pointer finds what is nearest where it is, so it agrees. `std/ui/space.snru` has the matrices, for drawing, for the
   pointer and for screen readers.
-- **What is on its way** (`std/ui/moving.kr`) has a look of its own, made anew for each frame that the screen shows, without a run of `view`. A size that changes is laid out
+- **What is on its way** (`std/ui/moving.snru`) has a look of its own, made anew for each frame that the screen shows, without a run of `view`. A size that changes is laid out
   again each time. The display says when a frame is due, and is not asked once everything has arrived.
 - **A `dialog`** is laid out and drawn as if it were the last thing in the window, but stays where the view has it: it inherits from there, and keys go from it to
   what is around it. While one is open, the pointer, the Tab key and screen readers find nothing else.
 - **Glass behind the window** is a view of the system (`NSVisualEffectView`, or `NSGlassEffectView` from macOS 26 on) under ours, which is clear where nothing is drawn.
 - **Icons** are numbers in the program, which the compiler makes of SVG (`src/ui/svg.rs`): lines, curves, and what they are drawn with. Core Graphics draws each once for
   every size, and it is copied like a letter then. One of more than 512 pixels has a texture of its own.
-- **A `canvas`** is a list of numbers (`std/ui/canvas.kr`): each call, and what it got. They are compared while `draw` runs, so nobody makes a second list, and a drawing that is the same is not drawn again. `runtime/window/canvas.c` goes
+- **A `canvas`** is a list of numbers (`std/ui/canvas.snru`): each call, and what it got. They are compared while `draw` runs, so nobody makes a second list, and a drawing that is the same is not drawn again. `runtime/window/canvas.c` goes
   through them for each frame. Boxes, circles and lines, also turned ones, are shapes of the same draw call as all else, and their edges are as smooth as those of a browser. The system draws a path as it does an icon, once for as long as it stays the same, into a page of
   gray pixels, and so it does with boxes that are stretched unevenly. A turned text, a turned clip and a round clip in another one are layers. A canvas with 512 bars that all change with each frame takes 0.2 to 0.4 ms of CPU for a frame, and the
   system for the program as much again, with `update`, `view` and all that a window does (Apple M5 Pro, 480 frames at 120 Hz).
@@ -628,7 +628,7 @@ keeps it in its cache. Nothing of a browser is in there.
 - **Tasks go on** while the window waits, and get a turn after each frame. For the scheduler of `runtime/task.c` the window is one more
   thing that a task waits for: AppKit calls it from the other thread as an errand does. What a task found out is a message in the `Inbox`.
 - **VoiceOver, Voice Control and Switch Control** find the texts, buttons, inputs, checkboxes, scrolls and lists, with their names and states, and
-  can press, focus, scroll to and write what they find. `std/ui/reader.kr` says what is there, and the system gets that after each frame, but only
+  can press, focus, scroll to and write what they find. `std/ui/reader.snru` says what is there, and the system gets that after each frame, but only
   while such a program runs, or for a minute after another one has asked. An element keeps its identity as long as it is there, also when
   rows move. A `list` has at least 8 more rows on each side then, and gets new ones when one of these is scrolled to. Each row says its number and how many there are.
 - **Texts for a screen reader**: what is selected in a `text`, `input` or `textarea` can be read and set, with the end where the caret is. Where a letter is, which letter is at a point and where the lines
@@ -636,28 +636,28 @@ keeps it in its cache. Nothing of a browser is in there.
 - **Orca on Linux** gets the same through AT-SPI (`runtime/window/atspi.c`), with the buttons of the title bar where the window draws them. The libraries for it are loaded and the bus is joined only when the desktop says that
   there is a reader. Wayland shows a key only to the window, so the window asks the reader first about each key, while one listens: `Insert+t` says the time and types nothing. A reader that hangs
   delays each key by up to a second, and none is lost.
-- **Texts that are typed** are in `std/ui/edit.kr`: the caret, what is selected, and what can be undone, which is a change for each word. A `textarea` is measured
+- **Texts that are typed** are in `std/ui/edit.snru`: the caret, what is selected, and what can be undone, which is a change for each word. A `textarea` is measured
   paragraph by paragraph, so after a letter only one of them is measured again. Backspace and Delete remove a logical grapheme, and Control with F and B on a Mac go by those too.
   Left and Right go from place to place as one sees them, also over the end of a line, which in Hebrew goes on to the left. Where the direction changes two places can be at the same point, so `runtime/window/caret.c` does not go by points: it has a list of all
   places of the paragraph, each once, in the order of AppKit. `tests/ui/window/input.c` compares whole ways with an `NSTextView`. Home and End, and on a Mac Command with the arrows, go to the ends of the line on the screen: the first two as it is read, as in AppKit and GTK, and the arrows to the left and the right. Control with A and E go to those of the paragraph. That list, and on the Mac the byte offsets and caret positions, are kept for the text of the last key. Nothing blinks or redraws while the window has no focus.
 - **Menus** are those of the system, so keys, search by letters and VoiceOver work in them as everywhere. `menu`, `item` and `separator` are nodes of the `Frame` as other elements
-  are, but without a box (`std/ui/menu.kr`). The menu bar is made anew when something in it changed, a context menu and a dropdown when they open. A choice is a click
+  are, but without a box (`std/ui/menu.snru`). The menu bar is made anew when something in it changed, a context menu and a dropdown when they open. A choice is a click
   on the item, for which the view is asked as for a button. Lines at the start or the end of a menu, or next to each other, are left out, so an `if` around a group needs no more. A `select` is laid out as a
   text of all its items, one below the other, of which one line counts: so its width is that of the widest.
-- **What is selected of texts** is in `std/ui/select.kr`: two ends, each a text by its number and a byte in it. For comparing them each `text` has a place: its number in the order of the
+- **What is selected of texts** is in `std/ui/select.snru`: two ends, each a text by its number and a byte in it. For comparing them each `text` has a place: its number in the order of the
   program, where a `list` counts as one, then the row and the number in there. So an end can be in a row that is not there now. Who is where is found out only while something is selected, once after each run of
   the view, and drawing then looks up one number for each `text`. To copy rows that are out of sight, the view runs for a second `Frame` that nobody sees, which has 64 rows at a time: 1,000,000 rows take 0.7 s
   (Apple M5 Pro). The system knows where the letters are: `kw_byte_under` and `kw_select_text` get what `kw_text` gets, so all three break, align and cut the lines in the same way.
 - **Why a `text` can be selected** without saying so: whoever writes `ui { }` knows CSS, where `user-select: auto` means that. AppKit, GTK and Windows have labels that cannot be selected, and other views for content, but
   `ui { }` has only one `text`. When someone wants to copy an error message and cannot, that is worse than when a title can be selected. Names of controls are the exception, since dragging there is an accident.
 - **The menu of a text** has the items of the system under those of the program, since an input in a row with a `menu` would else lose one of the two. In place of a node they have numbers below -1.
-- **Keys of Linux**: `krait_win_kind` says once whose keys there are. The system reports Control as the bit of Command and Super as that of Control, so `cmd+s` needs nothing more. In a text `from_linux` in `std/ui/edit.kr`
-  turns a key into the one that does the same on a Mac, so there is one editor. With `KRAIT_UI_KEYS=linux` a play on a Mac has these keys.
-- **Shortcuts** go to the menu bar of the system first, and to `std/ui/menu.kr` if that has none. What a text needs that is being typed in goes there before both.
-- **Sliders** are in `std/ui/gauge.kr`: which number is at a place or comes with a key, what the user has moved and nobody was told yet, and where the parts are. A window, a page and a test ask it, so all three send the same.
+- **Keys of Linux**: `saanru_win_kind` says once whose keys there are. The system reports Control as the bit of Command and Super as that of Control, so `cmd+s` needs nothing more. In a text `from_linux` in `std/ui/edit.snru`
+  turns a key into the one that does the same on a Mac, so there is one editor. With `SAANRU_UI_KEYS=linux` a play on a Mac has these keys.
+- **Shortcuts** go to the menu bar of the system first, and to `std/ui/menu.snru` if that has none. What a text needs that is being typed in goes there before both.
+- **Sliders** are in `std/ui/gauge.snru`: which number is at a place or comes with a key, what the user has moved and nobody was told yet, and where the parts are. A window, a page and a test ask it, so all three send the same.
   The parts are no nodes. Their looks are found with that of the element and drawn with it, and `::slider-thumb` is a look of its own in the table, whose number that of the class has. Neither AppKit nor GTK draws anything.
-- **`tabs`** (`std/ui/tabs.kr`) are a row and buttons with other roles. The arrows choose at once, as in the settings of a Mac: what is behind a `tab` is there already, since it is a branch of the view.
-- **A `tip`** (`std/ui/tip.kr`) is drawn over everything else in the window, and is no window of the system: so it is the same everywhere, but never larger than the window. One task waits until it is due, so nothing is asked again and again.
+- **`tabs`** (`std/ui/tabs.snru`) are a row and buttons with other roles. The arrows choose at once, as in the settings of a Mac: what is behind a `tab` is there already, since it is a branch of the view.
+- **A `tip`** (`std/ui/tip.snru`) is drawn over everything else in the window, and is no window of the system: so it is the same everywhere, but never larger than the window. One task waits until it is due, so nothing is asked again and again.
 - **A finger on Linux** either scrolls or is the pointer, and only the program knows which. So the window asks when it goes down (`EV_FINGER`), and keeps what the finger does until the answer is there. Moving it on a `slider` along that moves
   it, and across that it scrolls. Each question has a number, since a finger can be up and down again before the answer.
 - **Scrolling**: a wheel or two fingers scroll the innermost element that can still go that way, for each direction by itself. A bar can be dragged,
@@ -665,8 +665,8 @@ keeps it in its cache. Nothing of a browser is in there.
 - **A frame on a Mac** is shown by the main thread, together with the size of the window that it is for. Of several drawables that are presented in one transaction Core Animation
   shows the first and drops the rest, and all that waits for the main thread runs in one. So only the newest frame waits, and each gets a transaction of its own (`mt_show_waiting`). When Metal has no drawable, the window
   is drawn again.
-- `KRAIT_UI_TIMES=1` says at the end how long frames took, from the event or the message of a task on, and for the longest one what the time was spent on. `KRAIT_UI_PLAY` plays events, see `tests/ui/window/`.
-- Set `KRAIT_UI_WORK=1` for one stderr line per completed native event. A hit visit counts a call to the 2D or 3D coordinate walker, including nodes it rejects. A text count records a new platform text-cache entry and its input length. An idle task turn has event number 0. Build with `--cc-flags -DKRAIT_UI_ALLOCATIONS` to count the UI thread's requested bytes and allocation calls for Krait-owned values, including pooled blocks and resize requests. GPU resources, driver buffers and foreign libraries have separate allocators. Run `python3 benchmarks/ui/window_work.py target/release/krait` for the transformed-plane picking replay.
+- `SAANRU_UI_TIMES=1` says at the end how long frames took, from the event or the message of a task on, and for the longest one what the time was spent on. `SAANRU_UI_PLAY` plays events, see `tests/ui/window/`.
+- Set `SAANRU_UI_WORK=1` for one stderr line per completed native event. A hit visit counts a call to the 2D or 3D coordinate walker, including nodes it rejects. A text count records a new platform text-cache entry and its input length. An idle task turn has event number 0. Build with `--cc-flags -DSAANRU_UI_ALLOCATIONS` to count the UI thread's requested bytes and allocation calls for Saanru-owned values, including pooled blocks and resize requests. GPU resources, driver buffers and foreign libraries have separate allocators. Run `python3 benchmarks/ui/window_work.py target/release/saanru` for the transformed-plane picking replay.
 
   `hang 100` keeps the main thread busy for so many milliseconds, and `seen 40 60` says which color the screen shows there, both on a Mac.
   On a Mac the window is on the screen meanwhile, but takes neither the focus nor, unless the play has `read at`, the real mouse, which goes to what is below it.
@@ -701,24 +701,24 @@ its texts it is 0.10%, and none in the page. Of texts in the fonts of a program 
 `tests/ui/film_compare.py` makes random GIF, APNG and WebP files, and compares each cut with what the decoder of Chrome gives: 3,600 of 3,600 are the same, with their times and how often they run.
 
 One window with frosted glass, a card in perspective, faded groups, all kinds of filters, radial gradients, turned and skewed boxes looks as in Chrome 159: 0.07% of
-the pixels differ by more than 8 of 255, all at edges that are not straight. `-krait-refraction` has nothing to be compared with.
+the pixels differ by more than 8 of 255, all at edges that are not straight. `-saanru-refraction` has nothing to be compared with.
 
 ## The window on Linux
 
 The same programs, pictures and tests as on macOS. `runtime/window/shared.h` says who does what: `events.c`, `draw.c`,
 `planes.c` and `film.c` are the same on both systems, `vulkan.c` draws, `pango.c` has the letters, icons and pictures,
-`desktop.c` and `input.c` what all desktops have in common, and `wayland.c` and `x11.c` the window itself. `krait build` compiles them
+`desktop.c` and `input.c` what all desktops have in common, and `wayland.c` and `x11.c` the window itself. `saanru build` compiles them
 once with the C compiler that is there. No headers of a library are needed, since each library is opened when the window opens; if
 one is missing, the program ends with status 2 and says what installs it. [INSTALL](INSTALL.md#windows-of-a-program-on-linux)
 has the list.
 
-- **Which desktop**: Wayland if there is one, else X11. `KRAIT_UI_SYSTEM=wayland` or `x11` says which.
+- **Which desktop**: Wayland if there is one, else X11. `SAANRU_UI_SYSTEM=wayland` or `x11` says which.
 - **Title bar**: that of the desktop where it gives one, else, as on GNOME, one of our own with the buttons where the desktop has them.
 - **Menus** are drawn by the window, in the look of GNOME, with the menu bar under the title. Files are asked for by the portal
   of the desktop (`xdg-desktop-portal`), else by `zenity` or `kdialog`.
-- **Letters**: the font that the desktop is set to. `KRAIT_UI_FONT` and `KRAIT_UI_MONO` name others.
-- **Drawing** needs Vulkan 1.0. `KRAIT_VULKAN_DEVICE` is a part of the name of the device to use. Against Metal, 0.0005 % of the
-  pixels of `tests/ui/window/graphics.kr` differ by more than 2 of 255.
+- **Letters**: the font that the desktop is set to. `SAANRU_UI_FONT` and `SAANRU_UI_MONO` name others.
+- **Drawing** needs Vulkan 1.0. `SAANRU_VULKAN_DEVICE` is a part of the name of the device to use. Against Metal, 0.0005 % of the
+  pixels of `tests/ui/window/graphics.snru` differ by more than 2 of 255.
 
 It was made and tested on Ubuntu 24.04 on ARM without a graphics card: Vulkan ran on the CPU, under sway, labwc, mutter, weston,
 openbox and xfwm4 without a screen. So these are not tested: real graphics cards and how fast they are, a whole GNOME or KDE,
@@ -729,13 +729,13 @@ screen readers. The keys of Orca itself were only tried on sway.
 
 ## In a page
 
-`krait build --target web` makes a page of a program with `ui { }`. `std/ui/web.kr` takes the place of `window.kr`: the names of its functions are
+`saanru build --target web` makes a page of a program with `ui { }`. `std/ui/web.snru` takes the place of `window.snru`: the names of its functions are
 the same, so `std::ui::run` needs to know nothing. Layout, drawing and the editing of texts are left to the browser, and not in the program.
 
 - **An element is an element of HTML** that means the same: `button`, `input`, `textarea`, `select` with `option`, `dialog`, `img`, `svg`, `p` for a text, and
   `div` for the others. So the browser does focus, selection, input methods, screen readers and printing.
 - **Only what is new goes over.** `Frame` notes for each node what is new about it (`NEW_TEXT` and so on), and in which elements others are than before.
-  `show` in `web.kr` writes that as numbers into one buffer, which `step` in `runtime/web_ui.js` reads in one call. A text is where it is in memory and how long.
+  `show` in `web.snru` writes that as numbers into one buffer, which `step` in `runtime/web_ui.js` reads in one call. A text is where it is in memory and how long.
   Nothing is compared but the order of the children of an element that has others, of which only those move that have to.
 - **An event is about one row.** The view runs to say what an event means, as in a window. Rows that it is not about are left out then (`Frame::skips`).
 - **Styles are classes.** `src/ui/page.rs` writes each look as one class, with the declarations in the order in which they count, and without layers. A `var()` is
@@ -756,7 +756,7 @@ What is different from a window:
 - Several `window`s, a menu bar and `open_folder` are errors of the compiler. `glass`, the size and the title bar of `Options` say nothing.
 - An `<input>`, a `select` and the look of what is selected are those of the browser. A `select` shows no icons, and items in a `menu` in it are indented.
   On a text that is typed in, the context menu is that of the browser.
-- `-krait-refraction` does nothing.
+- `-saanru-refraction` does nothing.
 - A finger that goes across a `slider` to scroll puts the slider where it came down first, as in every page. In a window that moves nothing.
 - `open_file` gives a path of a copy in memory. What the program writes to the path of `save_file` goes to where the user wants it when it is closed.
 
@@ -780,7 +780,7 @@ model, and a program for each window, which would make several models. With an e
 - **One `Frame` has the elements of all windows.** A window is a node whose box is the root of a layout of its own. What belongs to one window, such as the focus, is a `Pane`, and that of the
   window that is meant now is out in the fields of the `Frame` (`choose`), so all code about one window is the same as before. With only the main window nothing is looked up.
 - **After a run of the view** each node that is new or different is laid out with the size of its own window, and only windows with such a node are drawn. Styles and looks are shared, unless a length is a part of the
-  window: then they are known by that size too. `std/ui/window.kr` has the same split, a `Pane` for each window and one `App`.
+  window: then they are known by that size too. `std/ui/window.snru` has the same split, a `Pane` for each window and one `App`.
 - **One queue has the events of all windows**, each with the number of its window. A ring keeps typing, composition and key events in order while taking one event costs a fixed amount of work. Only adjacent pointer moves or scrolls for the same window can be combined. No two windows of a program ever have the same number, so an event of one that is gone finds nothing. When a window goes, its
   events are dropped, but a question about a place in a text gets its answer, since another thread waits for that, and so does a question to the user: the answer is no.
 - **No window waits for the screen of another.** With one window the program waits until the screen can take the next frame. With several it asks for each (`kw_is_free` in `runtime/window/events.c`), draws those
@@ -799,7 +799,7 @@ Not there: a window that belongs to another one, as a palette does, saying where
 
 ## Tests
 
-```krait
+```saanru
 fn test_adds_a_task() {
     let m = Model { tasks: Vec::new(), draft: str_from(""), next: 1 };
     let mut w = std::ui::test::open(m, update, view);
@@ -812,7 +812,7 @@ fn test_adds_a_task() {
 ```
 
 `show` prints one line for each element: its kind, name, text, states and place. It is the same in both backends and on every
-system. With layout, `open` gets the size of the window too. `krait test` needs no window. `std::ui::run` in the interpreter stops with `E_RUNTIME_UNSUPPORTED`, and `krait build` refuses it on other systems than macOS.
+system. With layout, `open` gets the size of the window too. `saanru test` needs no window. `std::ui::run` in the interpreter stops with `E_RUNTIME_UNSUPPORTED`, and `saanru build` refuses it on other systems than macOS.
 
 ## Changes in the compiler
 
@@ -826,7 +826,7 @@ system. With layout, `open` gets the size of the window too. `krait test` needs 
 | `src/effects.rs` (new) | `compute_impure` from `codegen_c.rs`, used by both |
 | `src/manifest.rs` | `[ui]` |
 | `src/fmt.rs`, `lsp.rs` | to print and to look into `ui { }` |
-| `src/flags.rs`, `main.rs` | `krait ui`, `krait ui css`, the codes `E_UI` and `E_UI_STYLE` |
+| `src/flags.rs`, `main.rs` | `saanru ui`, `saanru ui css`, the codes `E_UI` and `E_UI_STYLE` |
 | `src/lock.rs` | the CSS files are inputs of a build |
 | `std/ui/` | done: `Frame`, `test`, `layout`, `style` |
 
@@ -837,21 +837,21 @@ never gets there. If one of them needs more for `ui { }`, the rewriting is wrong
 
 ### Editing one row in a million
 
-`krait run benchmarks/ui/row_index.kr` checks the same edit through two list views. Row 5 grows from 60 to 90 pixels. The callback view calls its height and header functions 1,000,000 times each. The indexed view calls neither and writes 15 prefix entries. Both report 49,999,977 pixels in total and row 6 at pixel 300.
+`saanru run benchmarks/ui/row_index.snru` checks the same edit through two list views. Row 5 grows from 60 to 90 pixels. The callback view calls its height and header functions 1,000,000 times each. The indexed view calls neither and writes 15 prefix entries. Both report 49,999,977 pixels in total and row 6 at pixel 300.
 
 The native window test has a separate million-row fixture. F4 increases row 5 by 40 pixels. On a shared 18-core Apple M5 Pro with macOS 27.3, 110 F4 edits produced 112 measured frames per build. From event to drawn, the indexed list took **0.21 ms median / 0.90 ms p99**, and the callback list took **3.70 ms / 92.21 ms**. Each executable ran once, indexed first, while the host also ran compiler tests and a simulator. The sampled one-minute load average reached 281. For a local run, build each fixture and play the same keys.
 
 ```sh
-krait build tests/ui/window/rows.kr -o /tmp/rows
-krait build tests/ui/window/indexed_rows.kr -o /tmp/indexed-rows
+saanru build tests/ui/window/rows.snru -o /tmp/rows
+saanru build tests/ui/window/indexed_rows.snru -o /tmp/indexed-rows
 events=$(awk 'BEGIN { printf "light;settle;"; for (i=0;i<110;i++) printf "key 104;settle;"; printf "quit" }')
-KRAIT_UI_PLAY="$events" KRAIT_UI_TIMES=1 /tmp/indexed-rows
-KRAIT_UI_PLAY="$events" KRAIT_UI_TIMES=1 /tmp/rows
+SAANRU_UI_PLAY="$events" SAANRU_UI_TIMES=1 /tmp/indexed-rows
+SAANRU_UI_PLAY="$events" SAANRU_UI_TIMES=1 /tmp/rows
 ```
 
 ### Window work
 
-`benchmarks/ui/bench.kr` is one program: a sidebar, a search field, and a table with 12 elements in each row. It has 1,100, 10,900
+`benchmarks/ui/bench.snru` is one program: a sidebar, a search field, and a table with 12 elements in each row. It has 1,100, 10,900
 and 36,020 elements, all of them real, and once 1,000,000 rows in a `list`. Each case is counted and timed.
 
 | Case | Counted | Limit | Measured |
@@ -868,7 +868,7 @@ and 36,020 elements, all of them real, and once 1,000,000 rows in a `list`. Each
 | a `list` of 1,000,000 rows instead of an empty page, and back | 457 changes | 1 ms | 0.06 ms |
 | it is scrolled by 100 rows, one after the other | 26 runs | 10 ms | 0.29 ms |
 
-A new window with 36,020 elements takes 15 ms. To measure: `krait build benchmarks/ui/bench.kr -o /tmp/b && /tmp/b time`.
+A new window with 36,020 elements takes 15 ms. To measure: `saanru build benchmarks/ui/bench.snru -o /tmp/b && /tmp/b time`.
 
 - **The counts are tests.** They are the same on every machine, so `tests/run.sh` checks them. They catch what
   matters: work for everything after a change of one thing.
@@ -885,26 +885,26 @@ built, because each skip is something that can be wrong. **It takes 0.10 ms, so 
 
 | Test | What it finds |
 |---|---|
-| `tests/pass/ui_*.kr`, in both backends and after `fmt` | the language, events, rows, errors |
+| `tests/pass/ui_*.snru`, in both backends and after `fmt` | the language, events, rows, errors |
 | `tests/ui_fuzz.py`: random views, models and events. The script works out each window by itself | wrong updates and events, also those that a new window has too |
 | the same with `derive`, copies of `Vec`s that share elements, and tasks | derived values that were wrongly skipped |
-| `KRAIT_WILD_GUESSES`, which then leaves out writes on purpose | that the two tests above would notice |
-| `tests/ui/css_compare.py`: random trees, with the test font, laid out by Krait and by a browser | layout: each edge within 1/64 of a pixel for each level of nesting |
+| `SAANRU_WILD_GUESSES`, which then leaves out writes on purpose | that the two tests above would notice |
+| `tests/ui/css_compare.py`: random trees, with the test font, laid out by Saanru and by a browser | layout: each edge within 1/64 of a pixel for each level of nesting |
 | `tests/ui/picture_compare.py`, `film_compare.py`: what a window shows and what a browser shows | gradients, backgrounds, shapes, blend modes, 3D and pictures that move |
-| `tests/fail/ui_*.kr` | each error in this design, with a message in words of the program |
+| `tests/fail/ui_*.snru` | each error in this design, with a message in words of the program |
 | `tests/sanitize_check.sh`, `tests/leak_check.sh`, `tests/fault_test.py` on a program with a window | nodes and blocks that are used after they are gone, or never go |
 
 ## Order of work
 
 | | Part | Done when |
 |---|---|---|
-| 1.1 | `ui { }`, `Frame`, all elements but `grid`, `stack`, `scroll` and `list`, components, `test` | done: the program above without its classes is `tests/pass/ui_tasks.kr` |
+| 1.1 | `ui { }`, `Frame`, all elements but `grid`, `stack`, `scroll` and `list`, components, `test` | done: the program above without its classes is `tests/pass/ui_tasks.snru` |
 | 1.2 | `view` without effects, `on_key`, two rows with one key, random whole programs | done: `tests/ui_fuzz.py`, `tests/fail/ui_*` |
 | 1.3 | Layout | done: `css_compare.py` finds fewer than 1 in 1,000 trees that differ from Chrome, see [Layout](#layout) |
 | 1.4 | Properties, CSS, tables of styles | done: `class_compare.py`, random classes of Tailwind in random states, finds fewer than 1 in 200 trees that differ from Chrome |
-| 1.5 | `krait ui css`, editor, docs | done: `class_compare.py --page`, a page of 62 elements, looks as in Chrome in 80 of 80 windows: 8 widths, light and dark, 5 states |
+| 1.5 | `saanru ui css`, editor, docs | done: `class_compare.py --page`, a page of 62 elements, looks as in Chrome in 80 of 80 windows: 8 widths, light and dark, 5 states |
 | 2.1 | The benchmark and its counts, with comparing everywhere | done: comparing is enough, see [Benchmarks](#benchmarks) |
-| 2.2 | `derive`, `krait ui`, the random tests; after step 3, since `run_derived` needs the loop of a window | wrong masks made on purpose are found |
+| 2.2 | `derive`, `saanru ui`, the random tests; after step 3, since `run_derived` needs the loop of a window | wrong masks made on purpose are found |
 | 2.3 | `list`, blocks used again, memory | done: all limits in the table hold, but not that for memory |
 
 1.1 is complete from the parser to a test in both backends. Everything after it adds to that. One run of its `view`
@@ -915,18 +915,18 @@ over 33,002 nodes, 3,000 rows as in the table at the top, takes 105 µs on the s
 - Menus, dragging, text with several styles, right-to-left text.
 - State that belongs to a component, such as whether a menu is open. Until step 4 it is in the model.
 - Themes that a user chooses while the program runs, other than light and dark.
-- Windows, since `krait build` does not work there.
+- Windows, since `saanru build` does not work there.
 
 ## Decisions and their reasons
 
 | Decision | Instead of | Because |
 |---|---|---|
-| `ui { }` in `.kr` files | a language of its own, as Slint has | types, contracts, tests and the editor are there already |
+| `ui { }` in `.snru` files | a language of its own, as Slint has | types, contracts, tests and the editor are there already |
 | Rewritten before types are known | code in both backends | both run the same code; the kernel does not change |
 | Compare every property | signals, or exact masks for each one | 85 µs for 33,000 elements, and nothing to get wrong |
 | Skip derived values only | a memo written by hand | they can cost more than all the rest, and the compiler can say when |
-| Messages when asked for | a closure for each element | Krait does not let a borrow stay in a closure that is stored, and rows need no memory for it |
+| Messages when asked for | a closure for each element | Saanru does not let a borrow stay in a closure that is stored, and rows need no memory for it |
 | `name = value` | `name: value` | named arguments are written like this already |
-| Layout in Krait with whole numbers | Yoga, Taffy or Clay | the interpreter needs it too, and places are the same everywhere |
+| Layout in Saanru with whole numbers | Yoga, Taffy or Clay | the interpreter needs it too, and places are the same everywhere |
 | Rules of CSS for layout | rules of our own | people and agents know them, and a browser can check them |
 | Unsupported CSS is an error | leaving it out | a page that looks wrong without a message costs hours |

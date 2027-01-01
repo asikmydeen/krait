@@ -1,4 +1,4 @@
-"""Run process-level Krait and Blood feature probes against isolated local projects."""
+"""Run process-level Saanru and Blood feature probes against isolated local projects."""
 import argparse
 import json
 import os
@@ -102,12 +102,12 @@ test "scheduling" { provide { std.tasks.Tasks.Deterministic } {
     return report
 
 
-def krait_probe(tmp, binary, checkout, is_port):
+def saanru_probe(tmp, binary, checkout, is_port):
     p = tmp / ("ports" if is_port else "main")
     p.mkdir()
-    env = {**os.environ, "KRAIT_CACHE":str(p/"cache")}
-    entry = p / "suite.kr"
-    body = p / "numbers.kr"
+    env = {**os.environ, "SAANRU_CACHE":str(p/"cache")}
+    entry = p / "suite.snru"
+    body = p / "numbers.snru"
     before = "fn plus_one(x: i64) -> i64 { x + 1 }\n"
     body.write_text(before)
     entry.write_text('mod numbers;\nfn main() {}\n'
@@ -139,7 +139,7 @@ def krait_probe(tmp, binary, checkout, is_port):
         elif "unknown flag" not in out + err: raise AssertionError((key,out,err))
         report[key] = {"accepted":is_port}
     for name in ("model_i64","testing_i64"):
-        fixture = p / (name+".kr")
+        fixture = p / (name+".snru")
         fixture.write_bytes((checkout/"tests/pass"/fixture.name).read_bytes())
         target = (checkout/"tests/pass"/(name+".out")).read_text()
         for engine, flags in [("native",[]),("interp",["--interp"])]:
@@ -157,5 +157,5 @@ if __name__ == "__main__":
     a = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="feature-claims-") as t:
         d = Path(t)
-        print(json.dumps({"main":krait_probe(d,a.main,a.port_checkout,False), "ports":krait_probe(d,a.ports,a.port_checkout,True),
+        print(json.dumps({"main":saanru_probe(d,a.main,a.port_checkout,False), "ports":saanru_probe(d,a.ports,a.port_checkout,True),
                           "blood":blood_probe(d,a.blood)},indent=2))

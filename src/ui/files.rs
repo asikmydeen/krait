@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn a_file_has_one_number_and_a_name_of_its_own() {
-        let dir = std::env::temp_dir().join(format!("krait-named-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("saanru-named-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("b")).unwrap();
         for (name, text) in [("In ter.ttf", "one"), ("b/In ter.ttf", "two")] {
             std::fs::write(dir.join(name), text).unwrap();

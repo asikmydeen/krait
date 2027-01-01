@@ -21,15 +21,15 @@ REFERENCE = runpy.run_path(str(FIXTURE / "measure.py"))
 VARIANTS = ("base", "copy", "test")
 CC = ["/usr/bin/cc", "-std=c11", "-Wno-parentheses-equality", "-Wno-format-security",
       "-Wno-deprecated-declarations", "-O2"]
-FLUSH = "        if (((int64_t)(((int64_t)(((krait_str){ (v_lines).ptr, (v_lines).len })).len)) >= (int64_t)(INT64_C(65536)))) {"
+FLUSH = "        if (((int64_t)(((int64_t)(((saanru_str){ (v_lines).ptr, (v_lines).len })).len)) >= (int64_t)(INT64_C(65536)))) {"
 
 
 def instrument(code, buffered):
     signatures = {
-        "krait_string_room(char* ptr, int64_t len, int64_t n) {": "room",
-        "krait_string_moved(char* ptr, int64_t len, int64_t cap) {": "grown",
-        "krait_string_add(krait_string* s, const char* p, int64_t n) {": "appended",
-        "static inline void krait_put(krait_str s) {": "puts_count",
+        "saanru_string_room(char* ptr, int64_t len, int64_t n) {": "room",
+        "saanru_string_moved(char* ptr, int64_t len, int64_t cap) {": "grown",
+        "saanru_string_add(saanru_string* s, const char* p, int64_t n) {": "appended",
+        "static inline void saanru_put(saanru_str s) {": "puts_count",
     }
     row = "const char* prefix, const char* suffix) {"
     if row in code:
@@ -38,10 +38,10 @@ def instrument(code, buffered):
     replacements = {signature: signature + " ++" + name + ";" for signature, name in signatures.items()}
     if buffered:
         replacements[FLUSH] = (FLUSH + "\n        ++flushed; "
-                               "if (krait_string_own(v_lines.ptr) < v_lines.len) abort(); "
-                               "capacity = krait_string_own(v_lines.ptr);")
+                               "if (saanru_string_own(v_lines.ptr) < v_lines.len) abort(); "
+                               "capacity = saanru_string_own(v_lines.ptr);")
     report = 'fprintf(stderr, "' + " ".join(name + "=%llu" for name in names) + '\\n", ' + ", ".join(names) + ");"
-    replacements["return krait_start();"] = f"int status = krait_start(); {report} return status;"
+    replacements["return saanru_start();"] = f"int status = saanru_start(); {report} return status;"
     for original, replacement in replacements.items():
         if code.count(original) != 1:
             raise ValueError(f"expected one generated C match for {original!r}")
@@ -51,7 +51,7 @@ def instrument(code, buffered):
 
 def prepare(args, work, env):
     def build(source, generated, binary):
-        subprocess.run([args.krait, "build", source, "--opt-level", "2", "--emit-c", generated,
+        subprocess.run([args.saanru, "build", source, "--opt-level", "2", "--emit-c", generated,
                         "-o", binary], check=True, env={**env, "CC": CC[0]})
 
     def compile_c(source, binary):
@@ -65,16 +65,16 @@ def prepare(args, work, env):
     for name in VARIANTS:
         folder = work / name
         folder.mkdir()
-        programs[name] = folder / "krait-cow"
+        programs[name] = folder / "saanru-cow"
     base_c, test_c = work / "base/base.c", work / "test/test.c"
-    source = FIXTURE / "experiments" / "baseline" / "main.kr"
+    source = FIXTURE / "experiments" / "baseline" / "main.snru"
     build(source, base_c, programs["base"])
     shutil.copy2(programs["base"], programs["copy"])
     if args.strategy != "direct":
         patch(base_c, test_c)
         compile_c(test_c, programs["test"])
     else:
-        test_source = work / "test/direct.kr"
+        test_source = work / "test/direct.snru"
         patch(source, test_source)
         build(test_source, test_c, programs["test"])
     for name, generated in (("base", base_c), ("test", test_c)):
@@ -191,7 +191,7 @@ def timing(args, programs, work, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("strategy", choices=("reuse", "direct", "row"))
-    parser.add_argument("--krait", type=Path, required=True)
+    parser.add_argument("--saanru", type=Path, required=True)
     parser.add_argument("--oracle", type=Path, required=True)
     parser.add_argument("--result", type=Path, required=True)
     parser.add_argument("--verify-only", action="store_true")
@@ -200,15 +200,15 @@ def main():
     args = parser.parse_args()
     if platform.system() != "Darwin" or args.rounds < 6 or args.rounds % 6:
         parser.error("use macOS and a positive multiple of six rounds")
-    args.krait, args.oracle = args.krait.resolve(), args.oracle.resolve()
+    args.saanru, args.oracle = args.saanru.resolve(), args.oracle.resolve()
     env = {**os.environ, "LC_ALL": "C.UTF-8", "COWPATH": str(args.oracle / "cows")}
-    with tempfile.TemporaryDirectory(prefix="krait-cowsay-output-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="saanru-cowsay-output-") as tmp:
         work = Path(tmp)
         programs = prepare(args, work, env)
         result = verify(args, programs, work, env)
         result.update({"strategy": args.strategy, "machine": platform.platform(), "seed": args.seed,
                        "cc": subprocess.check_output([CC[0], "--version"], text=True).splitlines()[0],
-                       "compiler_sha256": REFERENCE["digest"](args.krait.read_bytes())})
+                       "compiler_sha256": REFERENCE["digest"](args.saanru.read_bytes())})
         if not args.verify_only:
             result.update(timing(args, programs, work, env))
         with args.result.open("x") as outfile:

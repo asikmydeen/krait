@@ -1,4 +1,4 @@
-"""Generate the immutable HTML entity and Unicode lookup tables for text.kr."""
+"""Generate the immutable HTML entity and Unicode lookup tables for text.snru."""
 from html.entities import html5
 from pathlib import Path
 import unicodedata as ud
@@ -46,4 +46,4 @@ def generate():
 
 
 if __name__ == '__main__':
-    Path(__file__).with_name('data.kr').write_text(generate(), encoding='ascii')
+    Path(__file__).with_name('data.snru').write_text(generate(), encoding='ascii')

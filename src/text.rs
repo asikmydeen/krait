@@ -1,7 +1,7 @@
 //! What stands behind a `:` in `f"{x:>8.2}"` and in the template of `format`: how wide the text of
 //! a value is at least, where in that room it stands, and how much of it there is.
 //!
-//! `[[fill]<^>][0][width][.most]`. `krait_layout` in the C runtime reads the same.
+//! `[[fill]<^>][0][width][.most]`. `saanru_layout` in the C runtime reads the same.
 
 /// The widest room, and the most characters or decimals.
 pub const MOST: usize = 1000;

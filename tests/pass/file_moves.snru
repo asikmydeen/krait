@@ -1,0 +1,58 @@
+// Files and folders as wholes: `std::fs` beyond the builtins.
+mod std;
+use std::result::Result;
+
+fn say(what: str, r: Result<(), String>) {
+    match r {
+        Result::Ok(_) => println(what, "ok"),
+        Result::Err(why) => println(what, why),
+    }
+}
+
+fn main() {
+    let at = "/tmp/saanru_file_moves_test";
+    exec_status("rm -rf /tmp/saanru_file_moves_test");
+    let deep = std::path::join(at, "one/two//three/");
+    say("create_dirs", std::fs::create_dirs(deep));
+    say("again", std::fs::create_dirs(deep));
+    println(is_dir(std::path::join(at, "one/two/three")));
+
+    let a = std::path::join(at, "a.txt");
+    let b = std::path::join(at, "b.txt");
+    say("replace", std::fs::replace(a, "first"));
+    say("replace", std::fs::replace(a, "second\0\n"));
+    println(file_size(a));
+    say("replace_private", std::fs::replace_private(b, ""));
+    println(file_size(b));
+    say("copy", std::fs::copy(a, b));
+    say("to itself", std::fs::copy(a, a));
+    println(file_read(b) == file_read(a), file_size(b));
+    say("rename", std::fs::rename(b, std::path::join(at, "one/c.txt")));
+    println(is_file(b), file_size(std::path::join(at, "one/c.txt")));
+
+    println(std::fs::read(a).unwrap().len());
+    let age = clock_ms() - std::fs::modified(a);
+    println(age > -2000 && age < 600000, std::fs::modified(b), std::fs::modified(at) > 0);
+
+    // A file that goes on being read is the one that it was.
+    file_write(a, "one\ntwo\n");
+    let line = file_read(a, 0, 1);
+    say("replace", std::fs::replace(a, "ONE\nTWO\n"));
+    print(line, file_read(a, line.len(), 1), file_read(a));
+
+    // What goes wrong says so, and nothing is left of it.
+    say("create_dirs", std::fs::create_dirs(std::path::join(a, "x")));
+    say("create_dirs", std::fs::create_dirs(""));
+    say("replace", std::fs::replace(std::path::join(at, "none/x"), "x"));
+    say("replace", std::fs::replace(at, "x"));
+    say("replace", std::fs::replace("/dev/null", "x"));
+    say("replace", std::fs::replace("a\0b", "x"));
+    say("copy", std::fs::copy(b, a));
+    say("copy", std::fs::copy(at, b));
+    say("copy", std::fs::copy(a, at));
+    say("rename", std::fs::rename(b, a));
+    match std::fs::read(b) { Result::Ok(text) => println(text), Result::Err(why) => println(why) }
+    match std::fs::read(at) { Result::Ok(text) => println(text), Result::Err(why) => println(why) }
+    println(file_read(a) == "ONE\nTWO\n", exec("ls -A /tmp/saanru_file_moves_test"));
+    exec_status("rm -rf /tmp/saanru_file_moves_test");
+}

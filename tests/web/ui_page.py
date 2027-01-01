@@ -44,7 +44,7 @@ class Chrome:
         browser = browser or next((b for b in BROWSERS if os.path.exists(b) or shutil.which(b)), None)
         if not browser:
             sys.exit("no Chrome and no Chromium found; name one with --browser")
-        self.folder = tempfile.mkdtemp(prefix="krait-chrome-")
+        self.folder = tempfile.mkdtemp(prefix="saanru-chrome-")
         to_read, self.write_end = os.pipe()
         self.read_end, to_write = os.pipe()
 

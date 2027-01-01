@@ -260,5 +260,5 @@ type in `main`: cannot parse `x€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€
 type in `main`: cannot parse `xyz€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€` as an integer
 3 97 0 98  3 false 2
 type in `main`: cannot parse `a` as an integer contract in `main`: assertion failed: a
-true cannot read /tmp/krait_missing: No such file or directory (os error 2)
-unsupported in `main`: cannot read /tmp/krait_missing: No such file or directory (os error 2)
+true cannot read /tmp/empty_missing: No such file or directory (os error 2)
+unsupported in `main`: cannot read /tmp/empty_missing: No such file or directory (os error 2)

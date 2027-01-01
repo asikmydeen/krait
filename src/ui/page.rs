@@ -402,7 +402,7 @@ fn pairs(name: &str, tokens: &[Token], package: usize) -> Vec<(String, String)> 
         ("padding-right" | "padding-inline-end", _) => vec![one(name, &value), one(BEHIND, &value)],
         ("padding-inline", _) => { let v = words(trim(tokens)); vec![one(name, &value), one(BEHIND, &written(v.get(1).unwrap_or(&v[0]), package))] }
         // No browser bends what is behind something.
-        ("refraction" | "-krait-refraction", _) => Vec::new(),
+        ("refraction" | "-saanru-refraction", _) => Vec::new(),
         _ => vec![(name.to_string(), value)],
     }
 }

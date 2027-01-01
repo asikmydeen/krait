@@ -1,4 +1,4 @@
-/* Calls functions of the program back, for extern_callback.kr and tests/native_fail/callback_*.kr. */
+/* Calls functions of the program back, for extern_callback.snru and tests/native_fail/callback_*.snru. */
 #include <pthread.h>
 #include <stdint.h>
 

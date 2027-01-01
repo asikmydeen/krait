@@ -23,7 +23,7 @@ static id<MTLComputePipelineState> pipeline(id<MTLLibrary> library, NSString *na
 }
 
 // Called by one thread at a time.
-int kg_metal(const char *source, void *const *memory, const size_t *bytes, const void *sizes, size_t size, uint32_t lanes, char *error, size_t room) {
+int saanru_gpu_metal(const char *source, void *const *memory, const size_t *bytes, const void *sizes, size_t size, uint32_t lanes, char *error, size_t room) {
     @autoreleasepool {
         NSError *cause = nil;
         if (!run) {
@@ -42,8 +42,8 @@ int kg_metal(const char *source, void *const *memory, const size_t *bytes, const
 #endif
             id<MTLLibrary> library = [device newLibraryWithSource:@(source) options:options error:&cause];
             if (!library) return fail(error, room, "the program does not compile", cause);
-            next = pipeline(library, @"kg_next_epoch", &cause);
-            run = next ? pipeline(library, @"kg_run_lanes", &cause) : nil;
+            next = pipeline(library, @"saanru_gpu_next_epoch", &cause);
+            run = next ? pipeline(library, @"saanru_gpu_run_lanes", &cause) : nil;
             if (!run) return fail(error, room, "no pipeline", cause);
         }
         for (int i = 0; i < Memories; ++i) {

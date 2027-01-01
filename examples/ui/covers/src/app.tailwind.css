@@ -539,8 +539,8 @@
     --tw-ease: var(--ease-out);
     transition-timing-function: var(--ease-out);
   }
-  .\[-krait-refraction\:22px\] {
-    -krait-refraction: 22px;
+  .\[-saanru-refraction\:22px\] {
+    -saanru-refraction: 22px;
   }
   .backface-hidden {
     backface-visibility: hidden;

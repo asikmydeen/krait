@@ -1,0 +1,116 @@
+//! Lexical colours for Saanru source, including unfinished text as it is being edited.
+mod std;
+use std::vec::Vec;
+
+enum Kind { Plain, Word, Number, Quoted, Comment }
+struct Span { start: i64, end: i64, kind: Kind }
+
+fn letter(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 }
+fn digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+fn keyword(word: str) -> bool {
+    match word {
+        "fn" | "let" | "mut" | "return" | "if" | "else" | "while" | "struct" | "const" | "for" | "in" | "enum" | "match" | "impl" | "trait" | "extern" | "mod" | "use" | "as" | "requires" | "ensures" | "true" | "false" | "break" | "continue" | "loop" | "invariant" | "decreases" | "ui" | "async" => true,
+        _ => false,
+    }
+}
+
+fn quoted(text: str, at: i64, quote: u8) -> i64 {
+    let mut i = at + 1;
+    while i < text.len() {
+        let b = str_byte(text, i);
+        i += 1;
+        if b == quote { break; }
+        if b == 92 && i < text.len() { i += 1; }
+    }
+    i
+}
+
+fn number(text: str, start: i64) -> i64 {
+    let mut i = start;
+    if i + 1 < text.len() && str_byte(text, i) == 48 {
+        let base = str_byte(text, i + 1);
+        if base == 120 || base == 98 || base == 111 {
+            i += 2;
+            while i < text.len() {
+                let b = str_byte(text, i);
+                if !digit(b) && !(base == 120 && (b >= 65 && b <= 70 || b >= 97 && b <= 102)) && b != 95 { break; }
+                i += 1;
+            }
+            return i;
+        }
+    }
+    while i < text.len() && (digit(str_byte(text, i)) || str_byte(text, i) == 95) { i += 1; }
+    if i + 1 < text.len() && str_byte(text, i) == 46 && digit(str_byte(text, i + 1)) {
+        i += 1;
+        while i < text.len() && (digit(str_byte(text, i)) || str_byte(text, i) == 95) { i += 1; }
+    }
+    if i < text.len() && (str_byte(text, i) == 101 || str_byte(text, i) == 69) {
+        let mut j = i + 1;
+        if j < text.len() && (str_byte(text, j) == 43 || str_byte(text, j) == 45) { j += 1; }
+        if j < text.len() && digit(str_byte(text, j)) {
+            i = j + 1;
+            while i < text.len() && (digit(str_byte(text, i)) || str_byte(text, i) == 95) { i += 1; }
+        }
+    }
+    i
+}
+
+/// Covers every source byte exactly once. Consumers choose a colour for each kind.
+fn saanru(text: str) -> Vec<Span> {
+    let mut spans: Vec<Span> = Vec::new();
+    let mut i = 0;
+    let mut plain = 0;
+    while i < text.len() {
+        let start = i;
+        let b = str_byte(text, i);
+        let next = if i + 1 < text.len() { str_byte(text, i + 1) } else { 0 as u8 };
+        let mut kind = Kind::Plain;
+        if b == 47 && next == 47 {
+            i += 2;
+            while i < text.len() && str_byte(text, i) != 10 { i += 1; }
+            kind = Kind::Comment;
+        } else if b == 34 || b == 102 && next == 34 || b == 98 && next == 39 {
+            let at = if b == 34 { i } else { i + 1 };
+            i = quoted(text, at, str_byte(text, at));
+            kind = Kind::Quoted;
+        } else if digit(b) {
+            i = number(text, i);
+            kind = Kind::Number;
+        } else if letter(b) {
+            i += 1;
+            while i < text.len() && (letter(str_byte(text, i)) || digit(str_byte(text, i))) { i += 1; }
+            if keyword(str_slice(text, start, i)) { kind = Kind::Word; }
+        } else {
+            i += 1;
+        }
+        if kind != Kind::Plain {
+            if plain < start { spans.push(Span { start: plain, end: start, kind: Kind::Plain }); }
+            spans.push(Span { start: start, end: i, kind: kind });
+            plain = i;
+        }
+    }
+    if plain < i { spans.push(Span { start: plain, end: i, kind: Kind::Plain }); }
+    spans
+}
+
+fn test_saanru() {
+    let source = "fn main() { // π\n  let s = \"ß\"; 0..2 + 3.4e-2 }";
+    let spans = saanru(source);
+    let mut end = 0;
+    let mut counts = [0; 4];
+    for span in spans {
+        assert(span.start == end && span.end > end, "every input byte has one style");
+        match span.kind {
+            Kind::Word => { counts[0] += 1; }
+            Kind::Comment => { counts[1] += 1; }
+            Kind::Number => { counts[2] += 1; }
+            Kind::Quoted => { counts[3] += 1; }
+            _ => {}
+        }
+        end = span.end;
+    }
+    assert(end == source.len() && counts[0] == 2 && counts[1] == 1 && counts[2] == 3 && counts[3] == 1, "colours follow lexical boundaries");
+    let unfinished = saanru("\"unfinished\\");
+    assert(unfinished.len() == 1 && unfinished[0].kind == Kind::Quoted, "open quote while typing");
+}

@@ -4,7 +4,7 @@
 starts the program a second time. On macOS it opens files with the program as the Finder does, which nobody sees, since the program is played. That
 is all that needs a bundle there and asks the user nothing. `told/events.txt` has what needs no desktop.
 
-usage: python3 -B tests/ui/window/told.py [KRAIT] [--only x11|wayland]
+usage: python3 -B tests/ui/window/told.py [SAANRU] [--only x11|wayland]
 On Linux it needs Xvfb, openbox, xdotool, xprop, sway, dbus-run-session and gi of Python, and says which of them is missing.
 """
 import argparse
@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE))
 import dragged
 from dragged import Desk, expect
 
-ID = "com.example.krait-told"
+ID = "com.example.saanru-told"
 NOTES, WATCHER, ICON, MENU = "org.freedesktop.Notifications", "org.kde.StatusNotifierWatcher", "org.kde.StatusNotifierItem", "com.canonical.dbusmenu"
 XML = f"""<node><interface name='{NOTES}'>
 <method name='Notify'><arg direction='in' type='s'/><arg direction='in' type='u'/><arg direction='in' type='s'/><arg direction='in' type='s'/><arg direction='in' type='s'/><arg direction='in' type='as'/>
@@ -266,7 +266,7 @@ def opened(tmp):
             time.sleep(0.05)
         expect("what it hears", list(want), said.read_text().splitlines() if said.exists() else None)
     try:
-        subprocess.run(["open", "--env", "KRAIT_UI_PLAY=wait 600000", "--stdout", said, "-a", app, song], check=True)
+        subprocess.run(["open", "--env", "SAANRU_UI_PLAY=wait 600000", "--stdout", said, "-a", app, song], check=True)
         until("id " + ID, line(song))
         subprocess.run(["open", "-a", app], check=True)
         until("id " + ID, line(song), "notify: : ", "started again")
@@ -280,15 +280,15 @@ def opened(tmp):
 
 def main():
     ask = argparse.ArgumentParser()
-    ask.add_argument("krait", nargs="?", default=str(ROOT / "target/release/krait"))
+    ask.add_argument("saanru", nargs="?", default=str(ROOT / "target/release/saanru"))
     ask.add_argument("--only", choices=["x11", "wayland"])
     args = ask.parse_args()
-    krait = os.path.abspath(args.krait)
+    saanru = os.path.abspath(args.saanru)
     if sys.platform == "darwin":
         with tempfile.TemporaryDirectory() as folder:
             tmp = Path(folder).resolve()
             shutil.copytree(HERE / "told", tmp / "told")
-            made = subprocess.run([krait, "bundle", "main.kr"], cwd=tmp / "told", capture_output=True, text=True)
+            made = subprocess.run([saanru, "bundle", "main.snru"], cwd=tmp / "told", capture_output=True, text=True)
             if made.returncode:
                 sys.exit(made.stderr)
             opened(tmp)
@@ -309,15 +309,15 @@ def main():
         with tempfile.NamedTemporaryFile("w", suffix=".conf") as config:
             config.write("""<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>""")
             config.flush()
-            return subprocess.run(["dbus-run-session", "--config-file", config.name, "--", sys.executable, "-B", __file__, krait, *(["--only", args.only] if args.only else [])], env=env).returncode
+            return subprocess.run(["dbus-run-session", "--config-file", config.name, "--", sys.executable, "-B", __file__, saanru, *(["--only", args.only] if args.only else [])], env=env).returncode
     done, bus = 0, Bus()
     bus.own(NOTES)
     bus.own(WATCHER)
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder).resolve()
         shutil.copytree(HERE / "told", tmp / "told")
-        for command in (["bundle", "main.kr"], ["build", "main.kr", "-o", "plain"]):
-            made = subprocess.run([krait, *command], cwd=tmp / "told", capture_output=True, text=True)
+        for command in (["bundle", "main.snru"], ["build", "main.snru", "-o", "plain"]):
+            made = subprocess.run([saanru, *command], cwd=tmp / "told", capture_output=True, text=True)
             if made.returncode:
                 sys.exit(made.stderr)
         bundled = str(next((tmp / "told/dist").glob("*/bin/told")))

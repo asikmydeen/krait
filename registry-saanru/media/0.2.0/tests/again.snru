@@ -1,0 +1,26 @@
+//! Opens a session many times, for `tests/mpris.py`: no thread and no file may be left.
+mod std;
+mod media;
+use std::result::Result;
+
+fn count(folder: str) -> i64 { match std::fs::read_dir(folder) { Result::Ok(all) => all.len(), Result::Err(_) => -1 } }
+
+fn once(cover: String) -> Result<(), String> {
+    let s = media::open("org.example.again", "Again")?;
+    s.take_all();
+    for i in 0..3 {
+        s.now_playing(&media::Track::new("Title").with_artist("Artist").with_length(100.0).with_cover(cover.clone()))?;
+        s.playing(i as f64, 1.0);
+    }
+    if media::open("org.example.other", "Other").is_ok() { return Result::Err(str_from("two at once")); }
+    Result::Ok(())
+}
+
+fn main() -> Result<(), String> {
+    let cover = std::fs::read(arg(1))?;
+    once(cover.clone())?;
+    let before = (count("/proc/self/task"), count("/proc/self/fd"));
+    for i in 0..arg(2).to_int() { once(cover.clone())?; }
+    println(count("/proc/self/task") - before.0, count("/proc/self/fd") - before.1);
+    Result::Ok(())
+}

@@ -21,10 +21,10 @@
 #include "x11.c"
 #include "carry.c"
 
-/* Wayland, or else X11. For a test `KRAIT_UI_SYSTEM` says which of them, and one that is played runs without a screen where
+/* Wayland, or else X11. For a test `SAANRU_UI_SYSTEM` says which of them, and one that is played runs without a screen where
    there is none. */
 static bool ds_choose_system(void) {
-    const char* wish = getenv("KRAIT_UI_SYSTEM");
+    const char* wish = getenv("SAANRU_UI_SYSTEM");
     bool has_way = (getenv("WAYLAND_DISPLAY") || getenv("WAYLAND_SOCKET")) && !(wish && !strcmp(wish, "x11"));
     bool has_x = getenv("DISPLAY") && !(wish && !strcmp(wish, "wayland"));
     if (ds_is_play && !has_way && !has_x) return true;

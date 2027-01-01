@@ -1,4 +1,4 @@
-//! Lexer for Krait.
+//! Lexer for Saanru.
 
 use crate::ast::{Lang, Span};
 
@@ -541,7 +541,7 @@ pub fn lex_with_comments(src: &str, mut comment: impl FnMut(usize, &[char])) -> 
             if let (Some(Token { tok: Tok::Extern, .. }), Tok::Ident(word)) = (out.last(), &tok) {
                 raw = Lang::of_word(word).map(|lang| (lang, 0));
             } else if matches!(tok, Tok::Struct | Tok::Enum) {
-                // `extern rust struct P = geo::Point { ... }` has fields of Krait.
+                // `extern rust struct P = geo::Point { ... }` has fields of Saanru.
                 raw = None;
             }
             out.push(Token { tok, span: start });

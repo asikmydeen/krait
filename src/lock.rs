@@ -9,10 +9,10 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "krait lock [file.kr | directory] [--verify] [--json] [--out FILE]
+const USAGE: &str = "saanru lock [file.snru | directory] [--verify] [--json] [--out FILE]
   [--target TARGET] [--link LIB] [--cc-flags FLAGS] [--native FILE]
   [--adapter KIND=FILE] [--tool NAME=FILE]";
-const PREFIX: &str = "{\n  \"schema\":\"krait.lock.v1\",\n";
+const PREFIX: &str = "{\n  \"schema\":\"saanru.lock.v1\",\n";
 
 pub fn run(args: &[String]) -> ExitCode {
     if args.iter().any(|s| matches!(s.as_str(), "-h" | "--help")) {
@@ -108,14 +108,14 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
         };
         base = canonical(&m.dir)?;
         identity = format!(
-            r#"{{"name":{},"version":{},"path":"krait.toml","sha256":"{}"}}"#,
+            r#"{{"name":{},"version":{},"path":"saanru.toml","sha256":"{}"}}"#,
             q(m.name.as_deref().unwrap_or("unnamed")),
             q(m.version.as_deref().unwrap_or("0.0.0")),
             sha256(text.as_bytes())
         );
     } else {
         if start.is_dir() {
-            return Err("no krait.toml found, supply a .kr entry".into());
+            return Err("no saanru.toml found, supply a .snru entry".into());
         }
         base = canonical(&start)?
             .parent()
@@ -123,7 +123,7 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
             .to_owned();
         root = start;
     }
-    let path = output.unwrap_or_else(|| base.join("krait.lock"));
+    let path = output.unwrap_or_else(|| base.join("saanru.lock"));
     let graph = crate::registry::graph::of(&root).map_err(|p| match p.line {
         0 => p.msg,
         line => format!("{}:{line}: {}", p.file.display(), p.msg),
@@ -187,7 +187,7 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
     }
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     let cc = env::var("CC").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "cc".into());
-    let compiler = tool("krait", &exe)?;
+    let compiler = tool("saanru", &exe)?;
     let driver = tool(&cc, &crate::cc::compiler()?)?;
     let mut extras = BTreeSet::new();
     for &(manager, name) in crate::packages::INPUTS {
@@ -301,7 +301,7 @@ fn write_lock(path: &Path, body: &str) -> Result<(), String> {
     {
         return Err(format!("refusing to replace non-lock {}", path.display()));
     }
-    let tmp = path.with_file_name(format!(".krait.lock.{}.tmp", std::process::id()));
+    let tmp = path.with_file_name(format!(".saanru.lock.{}.tmp", std::process::id()));
     let mut file = fs::File::create_new(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     file.write_all(body.as_bytes())
         .and_then(|_| fs::rename(&tmp, path))

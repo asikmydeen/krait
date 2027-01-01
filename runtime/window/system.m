@@ -109,12 +109,12 @@ static void kw_play_files(KWView* view, NSString* step) {
 - (void)userNotificationCenter:(UNUserNotificationCenter*)c didReceiveNotificationResponse:(UNNotificationResponse*)r withCompletionHandler:(void (^)(void))then { kw_reopened(); then(); }
 @end
 
-/* Before there is an `NSApp`. What the program was started with is up to `std/ui/app.kr`, as on Linux. */
+/* Before there is an `NSApp`. What the program was started with is up to `std/ui/app.snru`, as on Linux. */
 static void sys_begin(void) { [NSUserDefaults.standardUserDefaults registerDefaults:@{ @"NSTreatUnknownArgumentsAsOpen" : @"NO" }]; }
 
 void kw_quit(void) { kw_later(^{ [NSApp terminate:nil]; }); }
 void kw_to_front(void) {
-    if (getenv("KRAIT_UI_PLAY")) { printf("to front\n"); return; }
+    if (getenv("SAANRU_UI_PLAY")) { printf("to front\n"); return; }
     kw_later(^{
         NSWindow* w = kw_owns[0]->window;
         [NSApp unhide:nil];
@@ -126,7 +126,7 @@ void kw_to_front(void) {
 
 /* The system knows whom a notification is from only by a bundle, and stops a program without one. It asks the user the first time. */
 bool kw_notify(const char* title, int64_t n, const char* text, int64_t m) {
-    if (getenv("KRAIT_UI_PLAY")) { printf("notify: %.*s: %.*s\n", (int)n, title, (int)m, text); return true; }
+    if (getenv("SAANRU_UI_PLAY")) { printf("notify: %.*s: %.*s\n", (int)n, title, (int)m, text); return true; }
     @autoreleasepool {
         if (!NSBundle.mainBundle.bundleIdentifier || ![NSBundle.mainBundle.bundlePath.pathExtension isEqualToString:@"app"]) return false;
         /* Loaded with the first one: few programs need it. */
@@ -151,7 +151,7 @@ bool kw_notify(const char* title, int64_t n, const char* text, int64_t m) {
 }
 
 bool kw_badge(int64_t n) {
-    if (getenv("KRAIT_UI_PLAY")) { printf("badge: %lld\n", n); return true; }
+    if (getenv("SAANRU_UI_PLAY")) { printf("badge: %lld\n", n); return true; }
     kw_later(^{ NSApp.dockTile.badgeLabel = n ? [NSString stringWithFormat:@"%lld", n] : nil; });
     return true;
 }
@@ -181,7 +181,7 @@ void kw_tray(int64_t node, int64_t ident, const char* name, int64_t n, int64_t i
         own->icon = icon;
         own->checked = is_pressed;
         own->title = kw_string(name, n);
-        bool is_play = getenv("KRAIT_UI_PLAY");
+        bool is_play = getenv("SAANRU_UI_PLAY");
         kw_later(^{
             kw_status_own = own;
             kw_status_entries = all;

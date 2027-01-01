@@ -13,8 +13,8 @@
 
    All of it is compiled as one file. Nothing in here is of one system. Lengths that a program gives
    are in 1/64 of a point, and those of shapes are pixels. */
-#ifndef KRAIT_WINDOW_SHARED
-#define KRAIT_WINDOW_SHARED
+#ifndef SAANRU_WINDOW_SHARED
+#define SAANRU_WINDOW_SHARED
 #include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -74,7 +74,7 @@ typedef struct {
     int64_t asked_size;                         /* the system adds 1 when the size or the scale is new */
     int64_t shown_size;                         /* which of these is drawn: `gpu_end` says so, and tells `kw_drawn` */
     int64_t frames_drawn;                       /* how many frames there were, or new things that are not drawn while it is hidden */
-    int64_t can_do;                             /* what the Edit menu can offer: see `can` in window.kr */
+    int64_t can_do;                             /* what the Edit menu can offer: see `can` in window.snru */
     bool is_held, is_wanted;                    /* see `kw_hold`; and it has to be drawn once it is free */
     bool is_late;                               /* a picture that moves in it was not ready */
     double change_at;                           /* when a picture that can be seen in it is another one */
@@ -164,7 +164,7 @@ static bool kw_has_rare;
    sheets of letters, and `photo` is for the shapes SH_PHOTO and SH_TILES. */
 static void gpu_shapes(size_t first, size_t count, const kw_v4* view, gpu_texture* gray, gpu_texture* colors, gpu_texture* photo);
 /* One rectangle: a layer, a pane of glass, or a pass over a whole texture without blending. `cuts` are the lines that cut a layer or a
-   pane, as `kw_cut_of` in draw.c has them, until one with a `w` of 0. `shade` is NULL, the shadow of a pass, or what of a pane can be seen, where `last` has then how much of it is for a pixel in `z` and `w`. In a layer `more.z` is its `mix-blend-mode`, by the numbers of `blend_name` in std/ui/style.kr. Where
+   pane, as `kw_cut_of` in draw.c has them, until one with a `w` of 0. `shade` is NULL, the shadow of a pass, or what of a pane can be seen, where `last` has then how much of it is for a pixel in `z` and `w`. In a layer `more.z` is its `mix-blend-mode`, by the numbers of `blend_name` in std/ui/style.snru. Where
    `gpu_sees_behind` says no, `shade` is then a copy of what is there, and `last` says where: its first pixel, and the part of it for a pixel. */
 enum { PUT_LAYER, PUT_GLASS, PUT_PASS };
 static void gpu_put(int how, const kw_put* s, gpu_texture* from, gpu_texture* shade);

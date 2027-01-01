@@ -1,4 +1,4 @@
-"""Run the Krait repository's existing foreign-call microbenchmarks."""
+"""Run the Saanru repository's existing foreign-call microbenchmarks."""
 import argparse
 import json
 import os
@@ -23,29 +23,29 @@ def capture(args, *, timeout=600, **kwargs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
-    parser.add_argument("--krait", type=Path, required=True)
+    parser.add_argument("--saanru", type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=3)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("rounds must be positive")
-    repo, k = args.repo.resolve(), args.krait.resolve()
+    repo, k = args.repo.resolve(), args.saanru.resolve()
     languages = ("python", "javascript", "rust")
-    env = dict(os.environ, KRAIT_PYTHON=os.environ.get("KRAIT_PYTHON") or sys.executable,
-               KRAIT_NODE=os.environ.get("KRAIT_NODE") or shutil.which("node"))
+    env = dict(os.environ, SAANRU_PYTHON=os.environ.get("SAANRU_PYTHON") or sys.executable,
+               SAANRU_NODE=os.environ.get("SAANRU_NODE") or shutil.which("node"))
     rows = {lang: {} for lang in languages}
     elapsed = {lang: [] for lang in languages}
-    version = {"system": platform.platform(), "python": capture([env["KRAIT_PYTHON"], "--version"]),
-               "node": capture([env["KRAIT_NODE"], "--version"]), "rust": capture(["rustc", "--version"]),
+    version = {"system": platform.platform(), "python": capture([env["SAANRU_PYTHON"], "--version"]),
+               "node": capture([env["SAANRU_NODE"], "--version"]), "rust": capture(["rustc", "--version"]),
                "cc": capture([env.get("CC", "cc"), "--version"]).splitlines()[0],
-               "krait": capture([k, "version"]), "commit": capture(["git", "rev-parse", "HEAD"], cwd=repo)}
+               "saanru": capture([k, "version"]), "commit": capture(["git", "rev-parse", "HEAD"], cwd=repo)}
     if sys.platform == "darwin":
         version["cpu"] = capture(["sysctl", "-n", "machdep.cpu.brand_string"])
     with tempfile.TemporaryDirectory() as work:
         tmp = Path(work)
         exe = {lang: tmp / (lang + "-fixture") for lang in languages}
-        env["KRAIT_CACHE"] = str(tmp / "cache")
+        env["SAANRU_CACHE"] = str(tmp / "cache")
         for lang in languages:
-            capture([k, "build", repo / "benchmarks/foreign" / (lang + ".kr"), "-o", exe[lang]], cwd=tmp, env=env)
+            capture([k, "build", repo / "benchmarks/foreign" / (lang + ".snru"), "-o", exe[lang]], cwd=tmp, env=env)
         for i in range(args.rounds):
             for shift in range(len(languages)):
                 lang = languages[(i + shift) % len(languages)]

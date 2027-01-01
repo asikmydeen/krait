@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Filters a CSV file of any size with the Krait library in a few megabytes.
+"""Filters a CSV file of any size with the Saanru library in a few megabytes.
 
-    krait build csvfilter.kr --lib -o build/csvfilter
+    saanru build csvfilter.snru --lib -o build/csvfilter
     python3 filter.py build/csvfilter.py people.csv --column city --equals Oslo
 """
 import argparse
@@ -59,7 +59,7 @@ def filter_stream(lib, source, sink, column, test, value, *, delimiter=",", head
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("library", help="the csvfilter.py that `krait build --lib` wrote")
+    ap.add_argument("library", help="the csvfilter.py that `saanru build --lib` wrote")
     ap.add_argument("file")
     ap.add_argument("--column", required=True, help="a name in the header")
     ap.add_argument("--delimiter", default=",")

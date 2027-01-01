@@ -166,7 +166,7 @@ int64_t kw_noted(int64_t i) { return kw_noted_is[i & 3]; }
 /* In microseconds, for what moves. */
 int64_t kw_now_is(void) { return (int64_t)(kw_clock() * 1e6); }
 
-/* ---- With KRAIT_UI_TIMES=1: how long frames took, said at the end. */
+/* ---- With SAANRU_UI_TIMES=1: how long frames took, said at the end. */
 enum { MOST_TIMES = 100000 };
 static double kw_since, *kw_cpu, *kw_gpu;       /* the times of the GPU with the lock */
 static size_t kw_frames, kw_gpu_frames;
@@ -208,8 +208,8 @@ static void kw_shaped(size_t bytes) {
 }
 
 static void kw_time_frames(void) {
-    kw_event_work = getenv("KRAIT_UI_WORK") != NULL;
-    if (!kw_event_work && !getenv("KRAIT_UI_TIMES")) return;
+    kw_event_work = getenv("SAANRU_UI_WORK") != NULL;
+    if (!kw_event_work && !getenv("SAANRU_UI_TIMES")) return;
     kw_cpu = calloc(MOST_TIMES, sizeof *kw_cpu);
     kw_gpu = calloc(MOST_TIMES, sizeof *kw_gpu);
     if (!kw_cpu || !kw_gpu) abort();

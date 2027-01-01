@@ -2,7 +2,7 @@
 """Compares `std::vec::Vec` with a Python list.
 
 The two backends agreeing does not show that either is right, so this predicts
-the output of random programs without running Krait: every value printed, and
+the output of random programs without running Saanru: every value printed, and
 the place and message of the error that ends some of them.
 
 The methods that take a function or compare elements are for every type of element, and
@@ -15,7 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-BIN = Path(__file__).resolve().parent.parent / "target/release/krait"
+BIN = Path(__file__).resolve().parent.parent / "target/release/saanru"
 LIMITS = {
     "i8": (-(2**7), 2**7 - 1), "i16": (-(2**15), 2**15 - 1), "i32": (-(2**31), 2**31 - 1), "i64": (-(2**63), 2**63 - 1),
     "u8": (0, 2**8 - 1), "u16": (0, 2**16 - 1), "u32": (0, 2**32 - 1),
@@ -66,7 +66,7 @@ class Case:
         return "i64" if own and self.type == "i64" else f"&{self.type}"
 
     def key(self, x):
-        """A number for an element, in Krait and in Python."""
+        """A number for an element, in Saanru and in Python."""
         if self.type == "String":
             return f"len({x})", len
         if self.type == "Pair":
@@ -226,7 +226,7 @@ def main():
     args = ap.parse_args()
     failed = trapped = 0
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "case.kr"
+        path = Path(tmp) / "case.snru"
         for seed in range(args.seed, args.seed + args.runs):
             case = Case(random.Random(seed), args.callbacks)
             path.write_text(case.program())

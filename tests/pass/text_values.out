@@ -17,7 +17,7 @@ make three
 one   3 three
 found 3 and found 2
 none
-|krait   |    12|    0.50| |a longer name|1234567|  100.00|
+|plain   |    12|    0.50| |a longer name|1234567|  100.00|
 39 <-42> <ann> <Point { x: 3, w: 1.500000, name: p }>
 008-009 009 010
 1 5 5

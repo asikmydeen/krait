@@ -1,17 +1,17 @@
 #!/bin/sh
-# Krait installer for Linux and macOS.
+# Saanru installer for Linux and macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh
 #
-# Downloads the prebuilt `krait` compiler for this platform from GitHub
-# Releases into $HOME/.local/bin (override with --dir or KRAIT_INSTALL_DIR),
+# Downloads the prebuilt `saanru` compiler for this platform from GitHub
+# Releases into $HOME/.local/bin (override with --dir or SAANRU_INSTALL_DIR),
 # adds that directory to PATH in your shell profile, and verifies the
 # download's SHA-256.
 # If no prebuilt binary is available (or --from-source is given) it builds
 # the compiler with cargo instead.
 #
 # Options:
-#   --dir <path>        install directory (default: $KRAIT_INSTALL_DIR, or ~/.local/bin; /usr/local/bin when run as root)
+#   --dir <path>        install directory (default: $SAANRU_INSTALL_DIR, or ~/.local/bin; /usr/local/bin when run as root)
 #   --version <x.y.z>   release version to install (default: latest)
 #   --from-source       build with cargo instead of downloading a binary
 #   --source-dir <dir>  build from this checkout (implies --from-source)
@@ -21,23 +21,23 @@
 #   -h, --help           show this help
 set -eu
 
-REPO="${KRAIT_REPO:-asikmydeen/krait}"
-REPO_URL="${KRAIT_REPO_URL:-https://github.com/$REPO}"
-INSTALL_DIR="${KRAIT_INSTALL_DIR:-}"
-VERSION="${KRAIT_VERSION:-}"
-BASE_URL="${KRAIT_BASE_URL:-}"
+REPO="${SAANRU_REPO:-asikmydeen/saanru}"
+REPO_URL="${SAANRU_REPO_URL:-https://github.com/$REPO}"
+INSTALL_DIR="${SAANRU_INSTALL_DIR:-}"
+VERSION="${SAANRU_VERSION:-}"
+BASE_URL="${SAANRU_BASE_URL:-}"
 TARGET=""
 FROM_SOURCE=0
 MODIFY_PATH=1
-SOURCE_DIR="${KRAIT_SOURCE_DIR:-}"
+SOURCE_DIR="${SAANRU_SOURCE_DIR:-}"
 
 usage() {
     cat <<'EOF'
-Krait installer for Linux and macOS
+Saanru installer for Linux and macOS
 
 usage: install.sh [options]
 
-  --dir <path>        install directory (default: $KRAIT_INSTALL_DIR, or
+  --dir <path>        install directory (default: $SAANRU_INSTALL_DIR, or
                         ~/.local/bin; /usr/local/bin when run as root)
   --version <x.y.z>   release version to install (default: latest)
   --from-source       build with cargo instead of downloading a binary
@@ -49,14 +49,14 @@ usage: install.sh [options]
   -h, --help           show this help
 
 Examples:
-  curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh
-  curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --dir /usr/local/bin
+  curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh -s -- --dir /usr/local/bin
   ./install.sh --from-source --dir ~/.local/bin
 EOF
 }
 
 die() {
-    echo "krait install: error: $*" >&2
+    echo "saanru install: error: $*" >&2
     exit 1
 }
 
@@ -190,10 +190,10 @@ case "$TARGET" in
         ;;
 esac
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/krait-install.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/saanru-install.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 
-ARCHIVE="krait-$PLATFORM.tar.gz"
+ARCHIVE="saanru-$PLATFORM.tar.gz"
 
 download() {
     # download <url> <dest>: exit status 0 on success.
@@ -221,17 +221,17 @@ verify_checksum() {
     sums="$2"
     name="$3"
     if [ ! -s "$sums" ]; then
-        echo "krait install: warning: SHA256SUMS not available; skipping checksum verification" >&2
+        echo "saanru install: warning: SHA256SUMS not available; skipping checksum verification" >&2
         return 0
     fi
     expected="$(awk -v n="$name" '{ f = $2; sub(/^\*/, "", f); if (f == n) { print tolower($1); exit } }' "$sums")"
     if [ -z "$expected" ]; then
-        echo "krait install: warning: $name not listed in SHA256SUMS; skipping checksum verification" >&2
+        echo "saanru install: warning: $name not listed in SHA256SUMS; skipping checksum verification" >&2
         return 0
     fi
     actual="$(sha256_of "$file")"
     if [ -z "$actual" ]; then
-        echo "krait install: warning: no sha256 tool found (shasum/sha256sum); skipping checksum verification" >&2
+        echo "saanru install: warning: no sha256 tool found (shasum/sha256sum); skipping checksum verification" >&2
         return 0
     fi
     if [ "$expected" != "$actual" ]; then
@@ -242,13 +242,13 @@ verify_checksum() {
 
 install_binary() {
     src="$1"
-    [ -f "$src" ] || die "no krait binary was produced"
+    [ -f "$src" ] || die "no saanru binary was produced"
     mkdir -p "$INSTALL_DIR" || die "cannot create install directory $INSTALL_DIR"
-    tmp="$INSTALL_DIR/.krait-install.$$"
+    tmp="$INSTALL_DIR/.saanru-install.$$"
     cp "$src" "$tmp" || die "cannot write to $INSTALL_DIR"
     chmod 755 "$tmp"
-    mv -f "$tmp" "$INSTALL_DIR/krait" || die "cannot install into $INSTALL_DIR"
-    echo "==> Installed $("$INSTALL_DIR/krait" version) to $INSTALL_DIR/krait"
+    mv -f "$tmp" "$INSTALL_DIR/saanru" || die "cannot install into $INSTALL_DIR"
+    echo "==> Installed $("$INSTALL_DIR/saanru" version) to $INSTALL_DIR/saanru"
     ensure_on_path
 }
 
@@ -298,13 +298,13 @@ ensure_on_path() {
     fi
     if [ -f "$rc" ] && grep -Fq "$line" "$rc" 2>/dev/null; then
         echo "==> $INSTALL_DIR is already added to PATH in $rc"
-        echo "    Open a new terminal to use krait."
+        echo "    Open a new terminal to use saanru."
         return 0
     fi
     if mkdir -p "$(dirname "$rc")" 2>/dev/null &&
-        printf '\n# Added by the Krait installer\n%s\n' "$line" >>"$rc" 2>/dev/null; then
+        printf '\n# Added by the Saanru installer\n%s\n' "$line" >>"$rc" 2>/dev/null; then
         echo "==> Added $INSTALL_DIR to PATH in $rc"
-        echo "    Open a new terminal (or run: . \"$rc\") to use krait."
+        echo "    Open a new terminal (or run: . \"$rc\") to use saanru."
     else
         path_hint "$line"
     fi
@@ -317,7 +317,7 @@ build_from_source() {
     src="$SOURCE_DIR"
     if [ -z "$src" ]; then
         if ! command -v git >/dev/null 2>&1; then
-            die "git not found; install git or pass --source-dir <path to a krait checkout>"
+            die "git not found; install git or pass --source-dir <path to a saanru checkout>"
         fi
         src="$WORK/src"
         echo "==> Cloning $REPO_URL"
@@ -329,11 +329,11 @@ build_from_source() {
                 die "cannot clone $REPO_URL"
         fi
     fi
-    [ -f "$src/Cargo.toml" ] || die "$src is not a Krait source checkout (no Cargo.toml)"
-    echo "==> Building krait from source with cargo (this can take a minute)"
+    [ -f "$src/Cargo.toml" ] || die "$src is not a Saanru source checkout (no Cargo.toml)"
+    echo "==> Building saanru from source with cargo (this can take a minute)"
     cargo build --release --manifest-path "$src/Cargo.toml" >&2 ||
         die "cargo build failed"
-    install_binary "$src/target/release/krait"
+    install_binary "$src/target/release/saanru"
 }
 
 if [ "$FROM_SOURCE" -eq 0 ]; then
@@ -355,7 +355,7 @@ if [ "$FROM_SOURCE" -eq 0 ]; then
         verify_checksum "$WORK/$ARCHIVE" "$WORK/SHA256SUMS" "$ARCHIVE"
         mkdir -p "$WORK/extract"
         tar -xzf "$WORK/$ARCHIVE" -C "$WORK/extract" || die "cannot extract $ARCHIVE"
-        built="$(find "$WORK/extract" -type f -name krait 2>/dev/null | head -n 1)"
+        built="$(find "$WORK/extract" -type f -name saanru 2>/dev/null | head -n 1)"
         install_binary "$built"
         exit 0
     fi

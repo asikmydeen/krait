@@ -78,7 +78,7 @@ for some -> javascript in `main`: Error: in the middle
 chain -> TypeError: o.first[0].second is not a function
 before
 last -> TypeError: Cannot read properties of undefined (reading 'more')
-package -> Error: Cannot find module 'no_such_package'; `krait install npm no_such_package` adds it
+package -> Error: Cannot find module 'no_such_package'; `saanru install npm no_such_package` adds it
 name -> ReferenceError: no_such_name is not defined
 module -> Error [ERR_UNKNOWN_BUILTIN_MODULE]: No such built-in module: node:no_such_module
 operator -> TypeError: Cannot mix BigInt and other types, use explicit conversions

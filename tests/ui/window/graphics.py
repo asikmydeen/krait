@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The films for `graphics.kr`, and whether its pictures look right.
+"""The films for `graphics.snru`, and whether its pictures look right.
 
 usage: python3 graphics.py make FOLDER | python3 graphics.py check SHOT1.png SHOT2.png SHOT3.png SHOT4.png
 """

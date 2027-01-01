@@ -1,0 +1,18 @@
+// When an invoice is due, and how late it was paid.
+mod std;
+mod dates;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let due = dates::parse("2026-01-31")?.add_months(1);
+    println(due.to_text(), due.format("%A, %d %B %Y"));
+
+    let paid = dates::parse_as("5.3.2026 16:20", "%d.%m.%Y %H:%M")?;
+    println(paid.to_text(), "is", paid.date.days() - due.days(), "days late");
+
+    let call = dates::parse_time("2026-03-05T09:00:00-08:00")?;
+    println(call.to_text(), call.add_ms(90 * dates::MINUTE).format("%H:%M"), call.unix_ms());
+
+    dates::parse("2026-02-30")?;
+    Result::Ok(())
+}

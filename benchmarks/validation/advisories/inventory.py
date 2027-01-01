@@ -42,7 +42,7 @@ for obj in tomllib.loads(read('app/interop/rust/Cargo.lock'))['package']:
     add('cargo',obj['name'],obj['version'],'app/interop/rust/Cargo.lock')
 # Identify the target venv's installed wheel metadata locally. Keep a positive list of
 # third-party public package names so an unrelated or private distribution is never mistaken for one.
-py = args.dispatch/'app/.krait/python/bin/python'
+py = args.dispatch/'app/.saanru/python/bin/python'
 installed = json.loads(subprocess.check_output([py,'-c','import importlib.metadata as m,json;print(json.dumps({d.metadata["Name"]:d.version for d in m.distributions()}))']))
 public = {'annotated-types','packaging','pip','pydantic','pydantic-core','setuptools','typing-inspection','typing-extensions'}
 installed = {re.sub(r'[-_.]+','-',n).lower():v for n,v in installed.items()}
@@ -65,7 +65,7 @@ def check_pins(file):
 check_pins('app/interop/python/requirements.txt')
 compiler_lock = (args.compiler/'Cargo.lock').read_bytes()
 compiler_packages = tomllib.loads(compiler_lock.decode())['package']
-assert len(compiler_packages) == 1 and compiler_packages[0]['name'] == 'krait' and 'dependencies' not in compiler_packages[0]
+assert len(compiler_packages) == 1 and compiler_packages[0]['name'] == 'saanru' and 'dependencies' not in compiler_packages[0]
 deps_json = [{'ecosystem':ec, 'name':name,'version':v,'sources':sorted(srcs)} for (ec,name,v),srcs in sorted(deps.items())]
 args.out.mkdir(parents=True,exist_ok=True)
 components = []

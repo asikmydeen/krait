@@ -1,4 +1,4 @@
-"""Run version-pinned UTF-8 and Node-API fixtures through a native Krait program."""
+"""Run version-pinned UTF-8 and Node-API fixtures through a native Saanru program."""
 import argparse
 import hashlib
 import json
@@ -63,24 +63,24 @@ def unicode_rows(work):
     return rows
 
 
-def run_normalization(work, krait, env):
+def run_normalization(work, saanru, env):
     rows = unicode_rows(work)
-    command([krait, "new", "normalization"], work, env)
+    command([saanru, "new", "normalization"], work, env)
     project = work / "normalization"
-    command([krait, "install", "rust", "unicode-normalization@=0.1.26"], project, env)
+    command([saanru, "install", "rust", "unicode-normalization@=0.1.26"], project, env)
     # Replay the measured Rust adapter dependency graph, including tinyvec.
     shutil.copyfile(HERE / "Cargo.lock", project / "interop/rust/Cargo.lock")
-    shutil.copyfile(HERE / "normalization.kr", project / "src/main.kr")
+    shutil.copyfile(HERE / "normalization.snru", project / "src/main.snru")
     exe = work / "normalize"
-    command([krait, "build", "-o", exe], project, env)
+    command([saanru, "build", "-o", exe], project, env)
     checks = rows * 5 * 4
     check_output([exe, work / "inputs.tsv"], f"{rows} {checks} 0", project, env)
     return {"rows": rows, "comparisons_per_ecosystem": checks, "ecosystems": 3,
             "comparisons": 3 * checks, "mismatches": 0}
 
 
-def run_node(work, krait, env):
-    node = Path(env["KRAIT_NODE"])
+def run_node(work, saanru, env):
+    node = Path(env["SAANRU_NODE"])
     headers = node.parent.parent / "include/node"
     if not (headers / "node_api.h").is_file():
         raise ValueError(f"matching Node development headers required in {headers}")
@@ -93,33 +93,33 @@ def run_node(work, krait, env):
              "-I", headers, work / "upstream/test_typedarray/test_typedarray.c", "-o", pkg / "fixture.node"],
             work, env)
     (pkg / "package.json").write_text(json.dumps({"name": "nodefixture", "version": "1.0.0", "main": "fixture.node"}))
-    command([krait, "new", "nodecaller"], work, env)
+    command([saanru, "new", "nodecaller"], work, env)
     project = work / "nodecaller"
-    command([krait, "install", "npm", "../fixture"], project, env)
-    shutil.copyfile(HERE / "node_typedarray.kr", project / "src/main.kr")
+    command([saanru, "install", "npm", "../fixture"], project, env)
+    shutil.copyfile(HERE / "node_typedarray.snru", project / "src/main.snru")
     exe = work / "node-probe"
-    command([krait, "build", "-o", exe], project, env)
+    command([saanru, "build", "-o", exe], project, env)
     check_output([exe], "3 Node-API fixture operations passed", project, env)
     return {"operations": 3, "mismatches": 0}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--krait", type=Path, required=True)
+    parser.add_argument("--saanru", type=Path, required=True)
     args = parser.parse_args()
-    krait = args.krait.resolve()
-    node = Path(os.environ.get("KRAIT_NODE") or shutil.which("node") or "node").resolve()
-    python = os.environ.get("KRAIT_PYTHON") or sys.executable
-    env = {**os.environ, "KRAIT_NODE": str(node), "KRAIT_PYTHON": python}
-    with tempfile.TemporaryDirectory(prefix="krait-ecosystem-checks-") as tmp:
+    saanru = args.saanru.resolve()
+    node = Path(os.environ.get("SAANRU_NODE") or shutil.which("node") or "node").resolve()
+    python = os.environ.get("SAANRU_PYTHON") or sys.executable
+    env = {**os.environ, "SAANRU_NODE": str(node), "SAANRU_PYTHON": python}
+    with tempfile.TemporaryDirectory(prefix="saanru-ecosystem-checks-") as tmp:
         work = Path(tmp)
-        env["KRAIT_CACHE"] = str(work / "cache")
-        config = {"krait": command([krait, "version"], work, env),
+        env["SAANRU_CACHE"] = str(work / "cache")
+        config = {"saanru": command([saanru, "version"], work, env),
                   "python": command([python, "-c", "import sys,unicodedata; print(sys.version.split()[0], unicodedata.unidata_version)"], work, env),
                   "node": command([node, "-p", "JSON.stringify({node:process.versions.node,napi:process.versions.napi,icu:process.versions.icu})"], work, env),
                   "rust": command(["rustc", "--version"], work, env)}
-        data = {"toolchain": config, "unicode": run_normalization(work, krait, env),
-                "node_api": run_node(work, krait, env)}
+        data = {"toolchain": config, "unicode": run_normalization(work, saanru, env),
+                "node_api": run_node(work, saanru, env)}
         print(json.dumps(data, indent=2))
 
 

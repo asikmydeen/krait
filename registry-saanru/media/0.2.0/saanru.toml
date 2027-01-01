@@ -1,0 +1,15 @@
+[package]
+name = "media"
+version = "0.2.0"
+description = "What is playing, shown by the system, and the media keys: Now Playing on macOS, MPRIS on Linux"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/saanru"
+
+[link.macos]
+frameworks = ["Foundation", "AppKit", "MediaPlayer"]
+sources = ["interop/macos.m"]
+flags = ["-fobjc-arc"]
+
+[link.linux]
+libs = "dl"
+sources = ["interop/linux.c"]

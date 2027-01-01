@@ -1,52 +1,52 @@
-# Krait compute
+# Saanru compute
 
-Compile a checked, independent operation over native-endian u32 values into a standalone executable or a host library. The ordinary Krait build and run commands keep their existing behavior. This backend is experimental and opt-in. Use a 64-bit macOS or Linux host with a C11 compiler and pthreads.
+Compile a checked, independent operation over native-endian u32 values into a standalone executable or a host library. The ordinary Saanru build and run commands keep their existing behavior. This backend is experimental and opt-in. Use a 64-bit macOS or Linux host with a C11 compiler and pthreads.
 
 ## Try it
 
-From the repository root, build the release compiler. The [example](../examples/compute/pixels.kr) contains ordinary Krait functions. No new language syntax is required.
+From the repository root, build the release compiler. The [example](../examples/compute/pixels.snru) contains ordinary Saanru functions. No new language syntax is required.
 
 ```sh
 cargo build --release --locked
-k=target/release/krait
-f=examples/compute/pixels.kr
+k=target/release/saanru
+f=examples/compute/pixels.snru
 "$k" compute "$f" --map intensity --eval 305419896
 "$k" compute "$f" --map intensity --explain | python3 tools/check_compute.py --expect 305419896=7396
-"$k" compute "$f" --map intensity --backend metal -o /tmp/krait-intensity
+"$k" compute "$f" --map intensity --backend metal -o /tmp/saanru-intensity
 python3 -c 'import sys,struct; sys.stdout.buffer.write(struct.pack("=I", 305419896))' |
-  /tmp/krait-intensity | python3 -c 'import sys,struct; print(struct.unpack("=I", sys.stdin.buffer.read())[0])'
+  /tmp/saanru-intensity | python3 -c 'import sys,struct; print(struct.unpack("=I", sys.stdin.buffer.read())[0])'
 ```
 
-Use `--backend cpu` to run the same example without Metal. Each computation above returns 7396. Output from an executable is binary. Send diagnostics to stderr with KRAIT_COMPUTE_REPORT=1 and KRAIT_METAL_DIAGNOSTICS=1.
+Use `--backend cpu` to run the same example without Metal. Each computation above returns 7396. Output from an executable is binary. Send diagnostics to stderr with SAANRU_COMPUTE_REPORT=1 and SAANRU_METAL_DIAGNOSTICS=1.
 
 ## WebAssembly scalar modules
 
 `--emit-wasm` compiles the same checked map or zip through freestanding C to an import-free
 `wasm32-unknown-unknown` module. It requires Clang with wasm32 support and LLVM's `wasm-ld`.
-Set `KRAIT_WASM_CC` or `KRAIT_WASM_LD` to select the tools. Each variable names one executable.
+Set `SAANRU_WASM_CC` or `SAANRU_WASM_LD` to select the tools. Each variable names one executable.
 A WASI SDK, sysroot and C runtime are unnecessary. With the standalone toolchain on macOS,
 `brew install llvm lld` provides both tools. When using Rust's bundled `wasm-ld`, set
-`KRAIT_WASM_LD` to its executable and make the LLVM shared library in the Rust sysroot's
+`SAANRU_WASM_LD` to its executable and make the LLVM shared library in the Rust sysroot's
 `lib` directory available to the linker.
 
 ```sh
-target/release/krait compute examples/compute/pixels.kr --map intensity --emit-wasm -o intensity.wasm
-node -e 'const fs = require("node:fs"); const module = new WebAssembly.Module(fs.readFileSync("intensity.wasm")); const { krait_scalar } = new WebAssembly.Instance(module).exports; console.log(krait_scalar(0x12345678) >>> 0)'
+target/release/saanru compute examples/compute/pixels.snru --map intensity --emit-wasm -o intensity.wasm
+node -e 'const fs = require("node:fs"); const module = new WebAssembly.Module(fs.readFileSync("intensity.wasm")); const { saanru_scalar } = new WebAssembly.Instance(module).exports; console.log(saanru_scalar(0x12345678) >>> 0)'
 ```
 
 This prints `7396`. In a browser, `WebAssembly.instantiateStreaming(fetch("intensity.wasm"))`
 returns the same export when the server sends the `application/wasm` media type. A unary map exports
-`krait_scalar(i32) -> i32`. With `--op zip` the signature is `krait_scalar(i32, i32) -> i32`.
+`saanru_scalar(i32) -> i32`. With `--op zip` the signature is `saanru_scalar(i32, i32) -> i32`.
 Both use the unsigned bit pattern, so JavaScript reads results as `fn(...args) >>> 0`. Supply
 integral arguments within the u32 range. Fusion, local scalarized storage, and eligible split
-recursion follow the usual compute rules. The host can invoke the scalar export once per lane. Native host dispatch flags, reductions, WASI programs and general Krait
+recursion follow the usual compute rules. The host can invoke the scalar export once per lane. Native host dispatch flags, reductions, WASI programs and general Saanru
 `main` functions are outside this interface.
 
 ### Batch maps with WebAssembly memory
 
 Add `--wasm-buffer` to a scalar export command for an in-place batch over instance memory.
-The host owns the bytes at and above `krait_buffer_base() -> i32`, an aligned byte offset after
-the module's data and stack. The instance exports `memory` and `krait_batch(count: i32) -> i32`.
+The host owns the bytes at and above `saanru_buffer_base() -> i32`, an aligned byte offset after
+the module's data and stack. The instance exports `memory` and `saanru_batch(count: i32) -> i32`.
 Interpret the base and count as unsigned 32-bit integers. Words are little-endian u32s.
 A unary map consumes `count` input words. A zip consumes pairs `x0,y0,x1,y1,...`.
 Both write `count` result words starting at the base. A call returns 1 on success, including
@@ -59,14 +59,14 @@ For a module built with `--map intensity --emit-wasm --wasm-buffer`, a JavaScrip
 process an array of pixels in a single call.
 
 ```js
-const {memory, krait_buffer_base, krait_batch} = instance.exports;
+const {memory, saanru_buffer_base, saanru_batch} = instance.exports;
 const pixels = [0x12345678, 0x0000ff00];
-const base = krait_buffer_base() >>> 0;
+const base = saanru_buffer_base() >>> 0;
 const extra = base + pixels.length * 4 - memory.buffer.byteLength;
 if (extra > 0) memory.grow(Math.ceil(extra / 65536));
 const view = new DataView(memory.buffer, base);
 pixels.forEach((x, i) => view.setUint32(i * 4, x, true));
-if (!krait_batch(pixels.length)) throw Error("batch exceeds instance memory");
+if (!saanru_batch(pixels.length)) throw Error("batch exceeds instance memory");
 const result = pixels.map((_, i) => view.getUint32(i * 4, true)); // [7396, 65025]
 ```
 
@@ -81,16 +81,16 @@ const result = pixels.map((_, i) => view.getUint32(i * 4, true)); // [7396, 6502
 
 Use --eval with --right for zip. Only the first function in a zip chain accepts two parameters. Subsequent functions consume the prior scalar result. --eval, --emit-metal and --explain describe the scalar map, including its fusion, before any reduction. The host library interface is documented in [compute hosts](COMPUTE_HOSTS.md).
 
-The compiler checks the entire source first, then lowers the selected functions into single-assignment operations in src/compute/core.rs. Every argument and return type must be u32. Use explicitly typed immutable u32 bindings and a final return. Nonnegative literals, addition, subtraction, multiplication, division, remainder, shifts, bitwise AND, OR and XOR, `min` and `max` are supported. Each operation must have a valid interval for every input to the fused computation. For example, x + 1 fails for unrestricted u32 but (x & 255) + 1 passes. Shift counts must be below 32. Supported calls and [branches](#branches-min-and-max) are lowered into the scalar core. [An example](../examples/compute/local.kr) combines a captured scalar closure with a local u32 buffer and vector. Literal slots and bounded storage (up to 256 elements) let the compiler replace local writes with scalar assignments. General mutation, foreign effects and function contracts are rejected at this boundary. Contracts are never silently omitted. The regular compiler still supports them.
+The compiler checks the entire source first, then lowers the selected functions into single-assignment operations in src/compute/core.rs. Every argument and return type must be u32. Use explicitly typed immutable u32 bindings and a final return. Nonnegative literals, addition, subtraction, multiplication, division, remainder, shifts, bitwise AND, OR and XOR, `min` and `max` are supported. Each operation must have a valid interval for every input to the fused computation. For example, x + 1 fails for unrestricted u32 but (x & 255) + 1 passes. Shift counts must be below 32. Supported calls and [branches](#branches-min-and-max) are lowered into the scalar core. [An example](../examples/compute/local.snru) combines a captured scalar closure with a local u32 buffer and vector. Literal slots and bounded storage (up to 256 elements) let the compiler replace local writes with scalar assignments. General mutation, foreign effects and function contracts are rejected at this boundary. Contracts are never silently omitted. The regular compiler still supports them.
 
 The map core can read only its input lane. Each invocation owns one output lane. The public library rejects overlapping input and output. The serial single-input map executable owns its storage and reuses each lane after reading it. This establishes independence for this subset without a whole-program alias analysis. [Independent replay](COMPUTE_EVIDENCE.md) checks the reported scalar bounds. It does not certify translation to machine code. No sum can exceed (2^32 − 1)^2, which fits u64.
 
 ### Branches, min and max
 
-A map can choose between values. [Another example](../examples/compute/order.kr) sorts the four
+A map can choose between values. [Another example](../examples/compute/order.snru) sorts the four
 bytes of a number.
 
-```krait
+```saanru
 fn soften(x: u32) -> u32 {
     let low: u32 = min(x & 255, 200);
     let high: u32 = max((x >> 8) & 255, 16);
@@ -121,7 +121,7 @@ A refusal gives the line, the reason, and after `; ` the fix:
 compute: f: line 2: `+` may leave `u32`, with operands in 0..=4294967295 and 1..=1; bound the operands, such as `x & 255` or `min(x, N)`
 ```
 
-Refused in a map, although `krait run` accepts them: a `let` without a type, assignments to
+Refused in a map, although `saanru run` accepts them: a `let` without a type, assignments to
 variables, loops, `match`, `if` without `else`, an early `return` without `else`, and every type
 other than u32.
 
@@ -133,7 +133,7 @@ on the way back down. One command buffer retains the intermediate results.
 Only the final answer is copied back after success. Each level allocates
 eight bytes per block plus eight bytes per element for scan. The host paths,
 including mixed placement and CUDA, reduce in blocks of 16,384 mapped values.
-Set `KRAIT_COMPUTE_REPORT=1` to check the selected map and `cpu_reduction` fields.
+Set `SAANRU_COMPUTE_REPORT=1` to check the selected map and `cpu_reduction` fields.
 
 ## Execution and limits
 
@@ -153,9 +153,9 @@ The CLI buffers the whole input up to its element cap and publishes output only 
 ## Calibrate using the actual workload
 
 ```sh
-python3 -B tools/tune_compute.py target/release/krait examples/compute/pixels.kr \
+python3 -B tools/tune_compute.py target/release/saanru examples/compute/pixels.snru \
   --map intensity --workers 18 --metal
-python3 -B benchmarks/compute/compare.py target/release/krait \
+python3 -B benchmarks/compute/compare.py target/release/saanru \
   --backends serial cpu metal mixed --workers 18
 ```
 
@@ -173,12 +173,12 @@ The heavy map ran about 1.47 times as fast on Metal as on the worker pool in thi
 ## Validation
 
 ```sh
-sh tests/compute/suite.sh target/release/krait
-sh tests/compute/suite.sh target/release/krait --metal
+sh tests/compute/suite.sh target/release/saanru
+sh tests/compute/suite.sh target/release/saanru --metal
 ```
 
 The suite includes 80 random maps with a fixed seed. For other ones, run
-`python3 -B tests/compute/fuzz.py target/release/krait --runs 1000 --seed 7`.
+`python3 -B tests/compute/fuzz.py target/release/saanru --runs 1000 --seed 7`.
 
 Use --cuda only on a host with nvcc and an accessible CUDA device. The CPU suite includes project laws, revision-bound edits, repair, offline locks, interval replay, CPU scheduling, interpreter comparison and host bindings. Device requests fail if unavailable. Hosted CPU CI uses the first command. Device checks must run on a physical host with the corresponding hardware.
 
@@ -202,20 +202,20 @@ python3 benchmarks/compute/report.py benchmarks/compute/repeat-*.json
 ## CUDA verification
 
 On Linux arm64 with CUDA 12.8.93 and no NVIDIA driver, run
-`python3 tests/compute/cuda_no_device.py target/release/krait`.
+`python3 tests/compute/cuda_no_device.py target/release/saanru`.
 All four operations compiled as executables and shared libraries. Empty executable inputs succeeded.
 Nonempty calls reported a CUDA driver error, emitted no executable output and left the library output sentinel unchanged.
 The compiler warned that its default GPU target predates SM 75 and future releases may drop that target.
 
 On an NVIDIA host with a working driver and toolkit, run
-`python3 tests/compute/check.py target/release/krait --cuda`
+`python3 tests/compute/check.py target/release/saanru --cuda`
 to compare nonempty results with independent reference values. Sum and scan use the GPU for mapping and the host for reduction.
 
 
 ## Recursive CPU scheduling
 
 ```sh
-target/release/krait compute examples/compute/pixels.kr --map tone --backend cpu --fork-join --workers 8 --grain 16384 -o /tmp/krait-tone
+target/release/saanru compute examples/compute/pixels.snru --map tone --backend cpu --fork-join --workers 8 --grain 16384 -o /tmp/saanru-tone
 ```
 
 With CPU or auto placement, `--fork-join` splits CPU ranges in half until
@@ -223,5 +223,5 @@ each map or zip leaf fits the requested grain. Host reductions split on
 whole blocks and join before the offset pass. Auto placement still honors
 its thresholds. This mode cannot be combined with `--adaptive`. See the
 [CPU scheduler measurements](CPU_POOL.md#scheduler-comparison) before
-choosing a grain. Ordinary recursive Krait functions are built with
-`krait build --parallel` for the CPU and [`--gpu`](GPU.md) for the GPU.
+choosing a grain. Ordinary recursive Saanru functions are built with
+`saanru build --parallel` for the CPU and [`--gpu`](GPU.md) for the GPU.

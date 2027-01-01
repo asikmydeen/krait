@@ -1,5 +1,5 @@
 //! How large the pictures are that CSS names with `url()`. The compiler reads that, so a page, a test and the first frame of
-//! a window know it at once. `size_of` in `std/ui/pictures.kr` does the same for an `image` when a program runs.
+//! a window know it at once. `size_of` in `std/ui/pictures.snru` does the same for an `image` when a program runs.
 
 use std::path::Path;
 

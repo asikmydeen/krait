@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Changes at random what goes into a program with `[link]`: a source file, headers in several
-folders, static libraries that hide each other, flags. `krait run` has to print what the files say
+folders, static libraries that hide each other, flags. `saanru run` has to print what the files say
 now, and the next run must not need the C compiler. Files also change with the length and the time
-that they had. link_fuzz.py [KRAIT] [--runs N] [--seed S]"""
+that they had. link_fuzz.py [SAANRU] [--runs N] [--seed S]"""
 import argparse
 import os
 import random
@@ -18,8 +18,8 @@ MAIN = "extern fn sum() -> i32;\nextern fn extra() -> i32;\nfn main() { println(
 class Program:
     """The files, and the number that each of them gives to the program."""
 
-    def __init__(self, at, r, krait):
-        self.at, self.r, self.krait = at, r, krait
+    def __init__(self, at, r, saanru):
+        self.at, self.r, self.saanru = at, r, saanru
         self.cc = os.environ.get("CC") or "cc"
         self.app = at / "an app"
         for folder in ("interop/one", "interop/two", "libs/one", "libs/two"):
@@ -28,10 +28,10 @@ class Program:
         counting = at / "cc"
         counting.write_text(f'#!/bin/sh\necho call >> "{self.calls}"\nexec {self.cc} "$@"\n')
         counting.chmod(0o755)
-        self.env = {**os.environ, "CC": str(counting), "KRAIT_CACHE": str(at / "cache")}
+        self.env = {**os.environ, "CC": str(counting), "SAANRU_CACHE": str(at / "cache")}
         # The first of three headers and of two libraries counts. None: it is not there.
         self.now = {"source": 1, "near": None, "one": None, "two": 3, "flag": 4, "lib one": None, "lib two": 5, "extra": 6, "define": 7}
-        (self.app / "main.kr").write_text(MAIN)
+        (self.app / "main.snru").write_text(MAIN)
         for name in self.now:
             self.write(name)
 
@@ -60,7 +60,7 @@ class Program:
         elif header:
             self.put(header, f"#define PART {n}\n")
         elif name == "flag":
-            self.put("krait.toml", '[package]\nname = "app"\nentry = "main.kr"\n[link]\nlibs = "part"\nsources = ["interop/sum.c"]\n'
+            self.put("saanru.toml", '[package]\nname = "app"\nentry = "main.snru"\n[link]\nlibs = "part"\nsources = ["interop/sum.c"]\n'
                      f'flags = ["-DFLAG={n}", "-Iinterop/one", "-Iinterop/two", "-Llibs/one", "-Llibs/two"]\n')
         elif name.startswith("lib"):
             file = self.app / "libs" / name.split()[1] / "libpart.a"
@@ -91,19 +91,19 @@ class Program:
         """What it prints, and how often the C compiler was called."""
         self.calls.write_text("")
         flags = f"-DDEFINE={self.now['define']} extra.c"
-        r = subprocess.run([self.krait, "run", "--cc-flags", flags], cwd=self.app, env=self.env, capture_output=True, text=True, timeout=120)
+        r = subprocess.run([self.saanru, "run", "--cc-flags", flags], cwd=self.app, env=self.env, capture_output=True, text=True, timeout=120)
         return r.stdout + r.stderr, len(self.calls.read_text().split())
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("krait", nargs="?", default=str(ROOT / "target/release/krait"))
+    p.add_argument("saanru", nargs="?", default=str(ROOT / "target/release/saanru"))
     p.add_argument("--runs", type=int, default=100)
     p.add_argument("--seed", type=int, default=1)
     args = p.parse_args()
     built = 0
     with tempfile.TemporaryDirectory() as tmp:
-        program = Program(Path(tmp).resolve(), random.Random(args.seed), os.path.abspath(args.krait))
+        program = Program(Path(tmp).resolve(), random.Random(args.seed), os.path.abspath(args.saanru))
         for step in range(args.runs):
             changed = program.change() if step else []
             for again in (False, True):

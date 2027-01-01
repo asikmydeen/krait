@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests the programs of benchmarks/real against references in Python.
 
-- http.kr: no input stops it with an error, which is proved, and it reads random and
+- http.snru: no input stops it with an error, which is proved, and it reads random and
   broken requests as a second reader does that is written here.
 - gunzip: unpacks what zlib packs in every way it can. Broken files give a message.
 - stations: the same as a few lines of Python, with any number of threads.
@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "benchmarks/real"))
 import bench  # noqa: E402
 
-KRAIT = str(bench.KRAIT)
+SAANRU = str(bench.SAANRU)
 problems = []
 
 
@@ -42,7 +42,7 @@ def check(what, got, want):
         print(f"FAIL {what}: {str(got)[:300]}, wanted {str(want)[:300]}")
 
 
-# ---------------------------------------------------------------- http.kr
+# ---------------------------------------------------------------- http.snru
 
 HARNESS = """mod std;
 mod http;
@@ -156,12 +156,12 @@ def requests(r, n):
 
 
 def test_http(r, tmp):
-    proof = subprocess.run([KRAIT, "check", str(ROOT / "benchmarks/real/http.kr"), "--lib", "--no-traps", "--require-proved", "--allow-effects", "none"], capture_output=True, text=True)
-    check("http.kr is proved to stop for no input", (proof.returncode, "places that may stop with an error: 0" in proof.stdout + proof.stderr), (0, True))
-    (Path(tmp) / "harness.kr").write_text(HARNESS)
-    (Path(tmp) / "http.kr").write_text((ROOT / "benchmarks/real/http.kr").read_text())
+    proof = subprocess.run([SAANRU, "check", str(ROOT / "benchmarks/real/http.snru"), "--lib", "--no-traps", "--require-proved", "--allow-effects", "none"], capture_output=True, text=True)
+    check("http.snru is proved to stop for no input", (proof.returncode, "places that may stop with an error: 0" in proof.stdout + proof.stderr), (0, True))
+    (Path(tmp) / "harness.snru").write_text(HARNESS)
+    (Path(tmp) / "http.snru").write_text((ROOT / "benchmarks/real/http.snru").read_text())
     exe = str(Path(tmp) / "harness")
-    subprocess.run([KRAIT, "build", str(Path(tmp) / "harness.kr"), "-o", exe], check=True, capture_output=True)
+    subprocess.run([SAANRU, "build", str(Path(tmp) / "harness.snru"), "-o", exe], check=True, capture_output=True)
     cases = list(requests(r, 20000))
     file = Path(tmp) / "requests"
     with file.open("wb") as f:
@@ -184,7 +184,7 @@ def test_http(r, tmp):
 
 
 def versions(name, tmp):
-    return bench.build(name, tmp, ["krait", "c", "rust"])[0]
+    return bench.build(name, tmp, ["saanru", "c", "rust"])[0]
 
 
 def run(command, path, *more):
@@ -260,7 +260,7 @@ def packed(r):
 def test_gunzip(r, tmp):
     commands = versions("gunzip", tmp)
     evidence = Path(tmp) / "proofs.json"
-    subprocess.run([KRAIT, "proofs", str(ROOT / "benchmarks/real/gunzip.kr"), "-o", str(evidence)], check=True, capture_output=True)
+    subprocess.run([SAANRU, "proofs", str(ROOT / "benchmarks/real/gunzip.snru"), "-o", str(evidence)], check=True, capture_output=True)
     functions = json.loads(evidence.read_text())["functions"]
     claims = next(f["obligations"] for f in functions if f["function"] == "copy_match")
     check("gunzip: match loop is proved", {o["status"] for o in claims}, {"proved"})
@@ -276,7 +276,7 @@ def test_gunzip(r, tmp):
     # The first match produces three logical bytes. Its thirteen spare bytes
     # cannot make the second match's distance of twenty valid.
     path.write_bytes(match_member(bytes(range(16)), (16, 3), (20, 3)))
-    result = run(commands["krait"], path)
+    result = run(commands["saanru"], path)
     check("gunzip: distance beyond history", result, (1, b"", "error: bad or missing data\n"))
     broken += 1
     noticed += result[0] == 1
@@ -291,7 +291,7 @@ def test_gunzip(r, tmp):
     # All of these are a program's own message, never an error of the language or a signal.
     for data in cases + [b"\x1f\x8b\x08\0\0\0\0\0\0\0" + r.randbytes(60) for _ in range(80)]:
         path.write_bytes(data)
-        code, out, said = run(commands["krait"], path)
+        code, out, said = run(commands["saanru"], path)
         broken += 1
         noticed += code == 1
         if code == 1:
@@ -325,7 +325,7 @@ def test_stations(r, tmp):
             check(f"stations ({name}, {threads} threads), long", run(command, path, threads), (0, want, ""))
     for text, place, why in ("a;1.0\nb\n", "read_lines", "out of bounds"), ("a;1.0\nb;2.0", "scan", "a line has no end"), ("".join(f"{i};1.0\n" for i in range(33000)), "find", "too many names"):
         path.write_text(text)
-        code, _, said = run(commands["krait"], path)
+        code, _, said = run(commands["saanru"], path)
         check(f"stations: a broken file, {text[:20]!r}", (code, place in said, why in said), (2, True, True))
     return f"{len(texts) + 4} files, {'/'.join(commands)}"
 
@@ -362,7 +362,7 @@ def children(pid):
 
 def test_server(r, tmp):
     exe = str(Path(tmp) / "server")
-    made = subprocess.run([KRAIT, "build", str(ROOT / "benchmarks/real/server.kr"), "--link", "sqlite3", "-o", exe], capture_output=True, text=True)
+    made = subprocess.run([SAANRU, "build", str(ROOT / "benchmarks/real/server.snru"), "--link", "sqlite3", "-o", exe], capture_output=True, text=True)
     if made.returncode:
         check("server: builds", made.stderr, "")
         return "not built"
@@ -462,7 +462,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
     for part in args.parts or ["http", "gunzip", "stations", "server"]:
-        with tempfile.TemporaryDirectory(prefix="krait-real-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="saanru-real-") as tmp:
             said = {"http": test_http, "gunzip": test_gunzip, "stations": test_stations, "server": test_server}[part](random.Random(args.seed), tmp)
         print(f"{part}: {said}")
     print("real programs:", f"{len(problems)} problems" if problems else "ok")

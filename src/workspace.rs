@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "krait workspace list|grants [--json]\nkrait workspace check|test|install [member options]";
+const USAGE: &str = "saanru workspace list|grants [--json]\nsaanru workspace check|test|install [member options]";
 
 struct Member { name: String, dir: PathBuf, entry: PathBuf, library: bool }
 
@@ -14,7 +14,7 @@ struct Member { name: String, dir: PathBuf, entry: PathBuf, library: bool }
 fn selected_toolchain() -> Result<PathBuf, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     for dir in cwd.ancestors() {
-        let path = dir.join("krait.toml");
+        let path = dir.join(manifest::MANIFEST_FILE);
         let source = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -23,12 +23,12 @@ fn selected_toolchain() -> Result<PathBuf, String> {
         let doc = crate::toml::parse(&source).map_err(manifest::Error::from).map_err(|e| format!("{}: {e}", path.display()))?;
         let Some((pin, _)) = manifest::toolchain(&doc).map_err(|e| format!("{}: {e}", path.display()))? else { continue };
         if pin == env!("CARGO_PKG_VERSION") { break; }
-        let root = std::env::var_os("KRAIT_TOOLCHAINS").map(PathBuf::from).filter(|p| p.is_absolute())
-            .ok_or_else(|| format!("this project requires Krait {pin}; set KRAIT_TOOLCHAINS to the absolute directory containing the installed compilers"))?;
-        let exe = root.join(&pin).join("bin").join(format!("krait{}", std::env::consts::EXE_SUFFIX));
+        let root = std::env::var_os("SAANRU_TOOLCHAINS").map(PathBuf::from).filter(|p| p.is_absolute())
+            .ok_or_else(|| format!("this project requires Saanru {pin}; set SAANRU_TOOLCHAINS to the absolute directory containing the installed compilers"))?;
+        let exe = root.join(&pin).join("bin").join(format!("saanru{}", std::env::consts::EXE_SUFFIX));
         let version = Command::new(&exe).arg("version").output().map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
-        if !version.status.success() || std::str::from_utf8(&version.stdout).unwrap_or("").trim_end() != format!("krait {pin}") {
-            return Err(format!("{} must report Krait {pin}", exe.display()));
+        if !version.status.success() || std::str::from_utf8(&version.stdout).unwrap_or("").trim_end() != format!("saanru {pin}") {
+            return Err(format!("{} must report Saanru {pin}", exe.display()));
         }
         return Ok(exe);
     }
@@ -36,7 +36,7 @@ fn selected_toolchain() -> Result<PathBuf, String> {
 }
 
 pub fn toolchain(args: &[OsString]) -> ExitCode {
-    const USAGE: &str = "krait toolchain exec <command> [arguments]";
+    const USAGE: &str = "saanru toolchain exec <command> [arguments]";
     if matches!(args, [s] if s == "--help" || s == "-h") { println!("{USAGE}"); return ExitCode::SUCCESS; }
     let Some((mode, argv)) = args.split_first() else { return crate::refuse(false, USAGE) };
     if mode != "exec" || argv.is_empty() { return crate::refuse(false, USAGE); }
@@ -58,26 +58,26 @@ pub fn toolchain(args: &[OsString]) -> ExitCode {
 fn members() -> Result<Vec<Member>, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     for dir in cwd.ancestors() {
-        let path = dir.join("krait.toml");
+        let path = dir.join(manifest::MANIFEST_FILE);
         if !path.is_file() { continue; }
         let root = manifest::load_own(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let Some(paths) = root.members else { continue };
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for member in paths {
-            let path = dir.join(&member).join("krait.toml");
+            let path = dir.join(&member).join(manifest::MANIFEST_FILE);
             let file = path.canonicalize().map_err(|e| format!("cannot open {}: {e}", path.display()))?;
             if !seen.insert(file.clone()) { return Err(format!("duplicate workspace member `{}`", member.display())); }
             let pkg = manifest::load_own(&file).map_err(|e| format!("{}: {e}", path.display()))?;
             let name = pkg.name.clone().unwrap_or_else(|| member.display().to_string());
             let mut entry = pkg.entry_path();
-            let lib = pkg.dir.join("src/lib.kr");
+            let lib = pkg.dir.join("src/lib.snru");
             if !pkg.explicit_entry && !entry.exists() && lib.is_file() { entry = lib.clone(); }
             out.push(Member { name, dir: pkg.dir, library: entry == lib, entry });
         }
         return Ok(out);
     }
-    Err("no workspace found; add `[workspace]` with a `members` list in krait.toml".into())
+    Err("no workspace found; add `[workspace]` with a `members` list in saanru.toml".into())
 }
 
 /// The variables with folders in them. Those that are relative start where the command was given,
@@ -85,9 +85,9 @@ fn members() -> Result<Vec<Member>, String> {
 fn folders() -> std::io::Result<Vec<(&'static str, OsString)>> {
     let cwd = std::env::current_dir()?;
     let set = |name: &'static str| std::env::var(name).ok().filter(|v| !v.is_empty()).map(|v| (name, v));
-    let cache = set("KRAIT_CACHE").map(|(n, v)| (n, cwd.join(v).into_os_string()));
-    let registry = set("KRAIT_REGISTRY").filter(|(_, v)| !crate::registry::is_url(v)).map(|(n, v)| (n, cwd.join(v).into_os_string()));
-    let modules = set("KRAIT_PATH").map(|(n, v)| (n, v.split(':').map(|d| cwd.join(d).into_os_string()).collect::<Vec<_>>().join(":".as_ref())));
+    let cache = set("SAANRU_CACHE").map(|(n, v)| (n, cwd.join(v).into_os_string()));
+    let registry = set("SAANRU_REGISTRY").filter(|(_, v)| !crate::registry::is_url(v)).map(|(n, v)| (n, cwd.join(v).into_os_string()));
+    let modules = set("SAANRU_PATH").map(|(n, v)| (n, v.split(':').map(|d| cwd.join(d).into_os_string()).collect::<Vec<_>>().join(":".as_ref())));
     Ok([cache, registry, modules].into_iter().flatten().collect())
 }
 
@@ -165,7 +165,7 @@ pub fn run(args: &[String]) -> ExitCode {
         match start(library.then_some("--lib")).status() {
             Ok(s) if s.success() => {}
             Ok(s) => code = code.max(s.code().unwrap_or(1).clamp(1, 255) as u8),
-            Err(e) => { eprintln!("error: cannot start Krait in {}: {e}", member.dir.display()); code = code.max(1); }
+            Err(e) => { eprintln!("error: cannot start Saanru in {}: {e}", member.dir.display()); code = code.max(1); }
         }
     }
     match filter {

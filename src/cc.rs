@@ -20,11 +20,11 @@ pub fn stack_guard(linux: bool) -> &'static [&'static str] {
     if linux { &["-fstack-protector"] } else { &[] }
 }
 
-/// What a program that catches run-time errors has in its C: `KRAIT_OWNER(drop)` at a variable
+/// What a program that catches run-time errors has in its C: `SAANRU_OWNER(drop)` at a variable
 /// has `drop` called when an error leaves the function.
-pub const UNWINDS: &str = "#define KRAIT_UNWINDS 1\n#define KRAIT_OWNER(drop) __attribute__((cleanup(drop)))\n";
+pub const UNWINDS: &str = "#define SAANRU_UNWINDS 1\n#define SAANRU_OWNER(drop) __attribute__((cleanup(drop)))\n";
 /// The same in others, whose errors end the program.
-pub const ENDS: &str = "#define KRAIT_OWNER(drop)\n";
+pub const ENDS: &str = "#define SAANRU_OWNER(drop)\n";
 
 /// C compilers only make the tables that this takes when they are asked to. Nothing else in the
 /// program gets slower because of them.
@@ -60,7 +60,7 @@ pub fn addon_flags(apple: bool) -> &'static [&'static str] {
 /// `addon` in it.
 pub fn launcher(cc: &Path, c: &Path, addon: &Path, out: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new(cc);
-    cmd.args(["-std=c11", "-O1", "-w", "-o"]).arg(out).arg(format!("-DKRAIT_LAUNCHER={}", crate::codegen_c::c_string(&addon.display().to_string()))).arg(c);
+    cmd.args(["-std=c11", "-O1", "-w", "-o"]).arg(out).arg(format!("-DSAANRU_LAUNCHER={}", crate::codegen_c::c_string(&addon.display().to_string()))).arg(c);
     cmd
 }
 
@@ -89,7 +89,7 @@ fn how_to_install() -> &'static str {
         return "install one with `xcode-select --install`";
     }
     if cfg!(windows) {
-        return "native programs need Unix, so install Krait in WSL for them";
+        return "native programs need Unix, so install Saanru in WSL for them";
     }
     let managers = [
         ("apt-get", "install one with `apt install build-essential`"),
@@ -132,17 +132,17 @@ pub fn compiler() -> Result<PathBuf, String> {
 }
 
 /// Inputs shared by native executable and passing-test caches. Compiler wrappers with
-/// private inputs can set KRAIT_CC_ID to their build identity, or "off" to skip reuse.
+/// private inputs can set SAANRU_CC_ID to their build identity, or "off" to skip reuse.
 pub fn fingerprint(cc: &Path) -> Option<String> {
-    if std::env::var_os("KRAIT_CC_ID").as_deref() == Some(OsStr::new("off")) { return None; }
+    if std::env::var_os("SAANRU_CC_ID").as_deref() == Some(OsStr::new("off")) { return None; }
     let mut stamp = file_identity(cc)?;
     stamp.push_str(&format!(" {:?} {:?}", std::env::current_dir().ok()?, variables(&[])));
     Some(crate::lock::sha256(stamp.as_bytes()))
 }
 
-/// The same for files of Krait itself, which every folder and every shell can share.
+/// The same for files of Saanru itself, which every folder and every shell can share.
 pub fn fingerprint_anywhere(cc: &Path) -> Option<String> {
-    let stamp = format!("{} {:?}", file_identity(cc)?, variables(&["CC", "PATH", "KRAIT_CC_ID"]));
+    let stamp = format!("{} {:?}", file_identity(cc)?, variables(&["CC", "PATH", "SAANRU_CC_ID"]));
     Some(crate::lock::sha256(stamp.as_bytes()))
 }
 
@@ -150,7 +150,7 @@ pub fn fingerprint_anywhere(cc: &Path) -> Option<String> {
 fn variables(but: &[&str]) -> Vec<(OsString, OsString)> {
     let names = ["CC", "PATH", "CFLAGS", "CPPFLAGS", "CXXFLAGS", "LDFLAGS", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH",
         "COMPILER_PATH", "GCC_EXEC_PREFIX", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET",
-        "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "KRAIT_CC_ID"];
+        "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "SAANRU_CC_ID"];
     let mut vars: Vec<_> = std::env::vars_os().filter(|(n, _)| n.to_str().is_some_and(|n|
         !but.contains(&n) && (names.contains(&n) || n.starts_with("NIX_")))).collect();
     vars.sort();

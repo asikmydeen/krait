@@ -1,5 +1,5 @@
-//! `krait ui css`: Tailwind, as npm installed it for the project, writes the classes that are in
-//! the `.kr` files into a CSS file next to its source. The compiler only reads that file, so
+//! `saanru ui css`: Tailwind, as npm installed it for the project, writes the classes that are in
+//! the `.snru` files into a CSS file next to its source. The compiler only reads that file, so
 //! whoever builds the program needs neither Tailwind nor Node.js.
 
 use super::node;
@@ -28,7 +28,7 @@ fn installed(dir: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
 /// Writes the CSS. With `watch` it does so after every change, until the user stops it.
 pub fn run(watch: bool) -> Result<String, String> {
     let here = std::env::current_dir().map_err(|e| format!("cannot find the current folder: {}", e))?;
-    let path = manifest::find(&here.join("krait.toml")).ok_or("there is no `krait.toml` here; `krait new <dir>` makes a package")?;
+    let path = manifest::find(&here.join("saanru.toml")).ok_or("there is no `saanru.toml` here; `saanru new <dir>` makes a package")?;
     let package = manifest::load(&path).map_err(|e| e.to_string())?;
     let Some(source) = &package.tailwind else {
         return Err(format!("{} names no CSS for Tailwind; add `[ui]`, `tailwind = \"src/app.css\"`", path.display()));
@@ -37,7 +37,7 @@ pub fn run(watch: bool) -> Result<String, String> {
         return Err(format!("there is no {}; write `@import \"tailwindcss\";` into it", source));
     }
     let Some((cli, packages)) = installed(&package.dir) else {
-        return Err("Tailwind is not installed for this project; run `krait install npm tailwindcss` and `krait install npm @tailwindcss/cli`".to_string());
+        return Err("Tailwind is not installed for this project; run `saanru install npm tailwindcss` and `saanru install npm @tailwindcss/cli`".to_string());
     };
     if !node::is_there() {
         return Err("there is no `node` on the PATH, and Tailwind needs it; install Node.js 20.12 or newer".to_string());

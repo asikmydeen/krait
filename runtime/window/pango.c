@@ -132,7 +132,7 @@ typedef struct { int count, room; void** fonts; } pg_font_set;
 static struct { PG_FONTCONFIG(PG_FIELD) } fc;
 static void (*pg_set_variations)(void* description, const char* variations);
 
-static void pg_name_of(const fn_face* f, char* name) { sprintf(name, "krait-font-%d", (int)(f - fn_faces)); }
+static void pg_name_of(const fn_face* f, char* name) { sprintf(name, "saanru-font-%d", (int)(f - fn_faces)); }
 static void pg_add_fonts(void) {
     if (!fn_face_count) return;
     void* lib = pg_library("libfontconfig.so.1", "Fontconfig", "libfontconfig1");
@@ -144,7 +144,7 @@ static void pg_add_fonts(void) {
     enum { APPLICATION = 1, REGULAR = 80, ROMAN = 0 };
     for (size_t i = 0; i < fn_face_count; i++) {
         /* It wants a path. This is one of a file that is only in memory, and goes with the program. */
-        int file = memfd_create("krait-font", MFD_CLOEXEC);
+        int file = memfd_create("saanru-font", MFD_CLOEXEC);
         char path[64], name[32];
         size_t done = 0;
         ssize_t n = 0;
@@ -164,7 +164,7 @@ static void pg_add_fonts(void) {
             bool is_it = !varies || (!fc.FcPatternGetBool(p, "variable", 0, &one) && one);
             static const char* const said[] = { "family", "familylang", "weight", "slant" };
             for (int j = 0; j < 4; j++) fc.FcPatternDel(p, said[j]);
-            fc.FcPatternAddString(p, "family", (const unsigned char*)(is_it ? name : "krait-font-none"));
+            fc.FcPatternAddString(p, "family", (const unsigned char*)(is_it ? name : "saanru-font-none"));
             fc.FcPatternAddInteger(p, "weight", REGULAR);
             fc.FcPatternAddInteger(p, "slant", ROMAN);
         }
@@ -1389,7 +1389,7 @@ static void pg_sized(void* loader, int w, int h, void* of) {
     if (l->side && l->side < longer) pg.gdk_pixbuf_loader_set_size(loader, (int)pg_part(w, l->side, longer), (int)pg_part(h, l->side, longer));
 }
 
-/* The same for other formats. Only photos are turned, which is also what `std/ui/pictures.kr` says. */
+/* The same for other formats. Only photos are turned, which is also what `std/ui/pictures.snru` says. */
 static int pg_way_of(void* loader, void* pixbuf) {
     const char* way = pixbuf ? pg.gdk_pixbuf_get_option(pixbuf, "orientation") : NULL;
     void* format = pg.gdk_pixbuf_loader_get_format(loader);
@@ -1616,9 +1616,9 @@ static void pg_open(void) {
     /* To ask for settings that are not installed would end the program. */
     void* schema = source ? pg.g_settings_schema_source_lookup(source, "org.gnome.desktop.interface", 1) : NULL;
     void* settings = schema ? pg.g_settings_new_full(schema, NULL, NULL) : NULL;
-    pg_families[0] = pg_family("KRAIT_UI_FONT", "font-name", settings, schema, "sans-serif");
+    pg_families[0] = pg_family("SAANRU_UI_FONT", "font-name", settings, schema, "sans-serif");
     pg_families[1] = strdup("serif");
-    pg_families[2] = pg_family("KRAIT_UI_MONO", "monospace-font-name", settings, schema, "monospace");
+    pg_families[2] = pg_family("SAANRU_UI_MONO", "monospace-font-name", settings, schema, "monospace");
     if (!pg_families[1]) abort();
     if (settings) pg.g_object_unref(settings);
     if (schema) pg.g_settings_schema_unref(schema);

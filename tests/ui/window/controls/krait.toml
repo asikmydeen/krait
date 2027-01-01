@@ -1,6 +1,0 @@
-[package]
-name = "controls"
-entry = "main.kr"
-
-[ui]
-styles = ["app.css"]

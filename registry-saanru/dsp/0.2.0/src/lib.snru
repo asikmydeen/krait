@@ -1,0 +1,198 @@
+//! Spectra of sound: how loud each frequency is in some samples.
+//!
+//!     let spectrum = dsp::Spectrum::new(2048);
+//!     let loud = spectrum.of(&samples);                              // 1025 values, up to half the rate
+//!     let bars = dsp::bands(&loud, 44100, 32, 40.0, 16000.0);        // 32 bars for a visualizer
+//!
+//! `Fft` is the transform itself. All of it is plain Saanru, and works in `saanru run --interp` too.
+mod std;
+use std::vec::Vec;
+
+const PI: f64 = 3.141592653589793;
+
+/// A fast Fourier transform of `size` values, which has to be a power of two. Its tables are
+/// computed once, so keep it for the next samples.
+struct Fft { size: i64, cos: Vec<f64>, sin: Vec<f64>, from: Vec<i64> }
+
+/// Whether `n` is 1, 2, 4, 8 and so on.
+fn is_power_of_two(n: i64) -> bool { n > 0 && (n & (n - 1)) == 0 }
+
+/// `n` numbers, all of them `x`.
+fn filled(n: i64, x: f64) -> Vec<f64>
+    requires { n >= 0 }
+{
+    let mut out: Vec<f64> = std::vec::new(n, x);
+    for i in 0..n { out.push(x); }
+    out
+}
+
+impl Fft {
+    fn new(size: i64) -> Fft {
+        assert(is_power_of_two(size), format("a transform needs a power of two, such as 1024, not {} values", [int_to_str(size)]));
+        let half = size / 2;
+        let mut c: Vec<f64> = std::vec::new(half, 0.0);
+        let mut s: Vec<f64> = std::vec::new(half, 0.0);
+        for i in 0..half {
+            let angle = 2.0 * PI * (i as f64) / (size as f64);
+            c.push(cos(angle));
+            s.push(sin(angle));
+        }
+        // Where each value comes from: the bits of its place in reverse.
+        let mut from: Vec<i64> = std::vec::new(size, 0);
+        for i in 0..size {
+            let mut (rest, reversed, bit) = (i, 0, 1);
+            while bit < size {
+                reversed = reversed * 2 + rest % 2;
+                rest /= 2;
+                bit *= 2;
+            }
+            from.push(reversed);
+        }
+        Fft { size: size, cos: c, sin: s, from: from }
+    }
+
+    /// Transforms the complex numbers `re[i] + im[i] i` in place: afterwards place `k` has
+    /// the sum of all `x[n] * e^(-2 pi i k n / size)`.
+    fn forward(&self, re: &mut Vec<f64>, im: &mut Vec<f64>) { self.transform(&mut re, &mut im, 1.0); }
+
+    /// Undoes `forward`.
+    fn inverse(&self, re: &mut Vec<f64>, im: &mut Vec<f64>) {
+        self.transform(&mut re, &mut im, 0.0 - 1.0);
+        let scale = 1.0 / (self.size as f64);
+        for i in 0..self.size {
+            re[i] *= scale;
+            im[i] *= scale;
+        }
+    }
+
+    fn transform(&self, re: &mut Vec<f64>, im: &mut Vec<f64>, sign: f64) {
+        let n = self.size;
+        assert(re.len() == n && im.len() == n, format("this transform is for {} values, not for {} and {}", [int_to_str(n), int_to_str(re.len()), int_to_str(im.len())]));
+        for i in 0..n {
+            let j = self.from[i];
+            if i < j {
+                let (a, b) = (re[i], im[i]);
+                re[i] = re[j];
+                im[i] = im[j];
+                re[j] = a;
+                im[j] = b;
+            }
+        }
+        // Joins pairs of transforms of `half` values each, until there is one of all.
+        let mut half = 1;
+        while half < n {
+            let step = n / (half * 2);
+            let mut start = 0;
+            while start < n {
+                for k in 0..half {
+                    let (c, s) = (self.cos[k * step], self.sin[k * step] * sign);
+                    let (a, b) = (start + k, start + k + half);
+                    let x = re[b] * c + im[b] * s;
+                    let y = im[b] * c - re[b] * s;
+                    re[b] = re[a] - x;
+                    im[b] = im[a] - y;
+                    re[a] += x;
+                    im[a] += y;
+                }
+                start += half * 2;
+            }
+            half *= 2;
+        }
+    }
+}
+
+/// The window of Hann: it begins and ends at zero, so that a piece cut out of a sound has no
+/// clicks at its ends, which would show in all frequencies.
+fn hann(size: i64) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    for i in 0..size { out.push(0.5 - 0.5 * cos(2.0 * PI * (i as f64) / (size as f64))); }
+    out
+}
+
+/// How loud each frequency is in `size` samples.
+struct Spectrum { fft: Fft, window: Vec<f64> }
+
+impl Spectrum {
+    fn new(size: i64) -> Spectrum { Spectrum { fft: Fft::new(size), window: hann(size) } }
+
+    /// For each frequency the height of its wave: a sine from -1 to 1 gives 1. Value `i` is for
+    /// `i * rate / size` Hertz, and there are `size / 2 + 1`. The last `size` samples count; with
+    /// fewer, there is silence before them.
+    fn of(&self, samples: &Vec<f64>) -> Vec<f64> {
+        let n = self.fft.size;
+        let mut re = filled(n, 0.0);
+        let mut im = filled(n, 0.0);
+        let skipped = samples.len() - n;
+        for i in 0..n {
+            let from = i + skipped;
+            if from >= 0 && from < samples.len() { re[i] = samples[from] * self.window[i]; }
+        }
+        self.fft.forward(&mut re, &mut im);
+        let mut out: Vec<f64> = Vec::new();
+        for i in 0..n / 2 + 1 {
+            // Half of a wave is at the frequency below zero, and the window takes half of the rest.
+            // At zero and at the highest frequency there is no other half.
+            let whole = if i == 0 || i * 2 == n { 2.0 } else { 4.0 };
+            out.push(sqrt(re[i] * re[i] + im[i] * im[i]) * whole / (n as f64));
+        }
+        out
+    }
+}
+
+/// The loudest value of each of `count` bands, from `low` to `high` Hertz. Each band is as many
+/// times higher than the one before it, as an ear hears it. `spectrum` is that of `Spectrum::of`,
+/// and `rate` the samples in a second. A band with no frequency of its own has the value between
+/// those around it.
+fn bands(spectrum: &Vec<f64>, rate: i64, count: i64, low: f64, high: f64) -> Vec<f64> {
+    assert(low > 0.0 && low < high, "the bands need a lowest frequency above 0 and a higher one");
+    let last = spectrum.len() - 1;
+    let mut out: Vec<f64> = Vec::new();
+    if last < 1 { return out; }
+    // How many values of the spectrum a Hertz is.
+    let each = (last as f64) * 2.0 / (rate as f64);
+    for i in 0..count {
+        let begin = low * pow(high / low, (i as f64) / (count as f64)) * each;
+        let end = low * pow(high / low, ((i + 1) as f64) / (count as f64)) * each;
+        let mut at = floor(begin) as i64 + 1;
+        let mut most = between(&spectrum, begin);
+        while (at as f64) < end && at <= last {
+            if spectrum[at] > most { most = spectrum[at]; }
+            at += 1;
+        }
+        out.push(most);
+    }
+    out
+}
+
+/// The value at `at`, which may be between two of them. Behind the last one there is silence.
+fn between(values: &Vec<f64>, at: f64) -> f64 {
+    let i = floor(at) as i64;
+    if i < 0 || i + 1 >= values.len() { return 0.0; }
+    let part = at - (i as f64);
+    values[i] * (1.0 - part) + values[i + 1] * part
+}
+
+/// The natural logarithm of `x`, which is above zero: exact to about 15 digits.
+fn ln(x: f64) -> f64 {
+    assert(x > 0.0, "only a number above zero has a logarithm");
+    // x = m * 2^e with m near 1, and ln m = 2 (t + t^3/3 + t^5/5 ..) with t = (m - 1) / (m + 1).
+    let mut (m, e) = (x, 0);
+    while m > 1.5 && e < 2000 { m *= 0.5; e += 1; }
+    while m < 0.75 && e > 0 - 2000 { m *= 2.0; e -= 1; }
+    let t = (m - 1.0) / (m + 1.0);
+    let square = t * t;
+    let mut (power, sum) = (t, 0.0);
+    for k in 0..12 {
+        sum += power / ((2 * k + 1) as f64);
+        power *= square;
+    }
+    2.0 * sum + (e as f64) * 0.6931471805599453
+}
+
+/// `x` as decibels: 0 for 1, about 6 less for half of it, and never less than `least`, such as
+/// -60.0. It is how loud a value seems, and so what the height of a bar can go by.
+fn decibels(x: f64, least: f64) -> f64 {
+    if x <= 0.0 { return least; }
+    let db = 20.0 / 2.302585092994046 * ln(x);
+    if db < least { least } else { db }
+}

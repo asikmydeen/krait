@@ -16,15 +16,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="krait-window-work-") as directory:
+    with tempfile.TemporaryDirectory(prefix="saanru-window-work-") as directory:
         work = Path(directory)
         binary = work / "graphics"
-        subprocess.run([args.compiler.resolve(), "build", WINDOW / "graphics.kr", "-o", binary,
-                        "--cc-flags", "-DKRAIT_UI_ALLOCATIONS"], check=True)
+        subprocess.run([args.compiler.resolve(), "build", WINDOW / "graphics.snru", "-o", binary,
+                        "--cc-flags", "-DSAANRU_UI_ALLOCATIONS"], check=True)
         # The original replay also takes screenshots for the raster oracle. This run checks picking.
         trace = ";".join(s for s in (WINDOW / "graphics.txt").read_text().splitlines()
                          if s and not s.startswith("shot "))
-        env = dict(os.environ, KRAIT_UI_WORK="1", KRAIT_UI_PLAY=trace, KRAIT_UI_KEYS="linux")
+        env = dict(os.environ, SAANRU_UI_WORK="1", SAANRU_UI_PLAY=trace, SAANRU_UI_KEYS="linux")
         pictures = work / "pictures"
         pictures.mkdir()
         subprocess.run([sys.executable, WINDOW / "graphics.py", "make", pictures], check=True)

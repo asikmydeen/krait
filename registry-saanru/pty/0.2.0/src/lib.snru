@@ -1,0 +1,39 @@
+//! A direct child process connected to a Unix pseudoterminal.
+mod std;
+use std::result::Result;
+use std::vec::Vec;
+extern type Command { drop: kp_free_command }
+extern type Handle { drop: kp_drop }
+extern fn kp_command() -> Command;
+extern fn kp_arg(c: &Command, s: CStr, n: i64) -> bool;
+extern fn kp_start(c: &Command, rows: i64, cols: i64, why: Ptr) -> Handle;
+extern fn kp_read(c: &Handle, bytes: Ptr, capacity: i64) -> i64;
+extern fn kp_write(c: &Handle, s: CStr, n: i64) -> i64;
+extern fn kp_resize(c: &Handle, rows: i64, cols: i64) -> bool;
+extern fn kp_status(c: &Handle) -> i64;
+extern fn kp_eof(c: &Handle) -> bool;
+
+struct Child { handle: Handle }
+impl Child {
+    fn start(argv: &Vec<String>, rows: i64, cols: i64) -> Result<Child, String> {
+        let cmd = kp_command();
+        for arg in argv {
+            if !kp_arg(&cmd, cstr_from(arg), arg.len()) { return Result::Err(str_from("invalid process argument or out of memory")); }
+        }
+        let why = buffer_filled(256, 0 as u8);
+        let handle = kp_start(&cmd, rows, cols, buffer_ptr(why));
+        if ptr_is_null(handle as Ptr) { return Result::Err(str_from(ptr_read_str(buffer_ptr(why)))); }
+        Result::Ok(Child { handle: handle })
+    }
+    fn read(&self) -> Result<String, String> {
+        let data = buffer_filled(8192, 0 as u8);
+        let n = kp_read(&self.handle, buffer_ptr(data), buffer_len(data));
+        if n < 0 { return Result::Err(str_from("pty read failed")); }
+        Result::Ok(str_from_bytes(data, n))
+    }
+    /// Nonblocking. Queue the unwritten suffix and retry after a short write.
+    fn write(&self, bytes: str) -> i64 { kp_write(&self.handle, cstr_from(bytes), bytes.len()) }
+    fn resize(&self, rows: i64, cols: i64) -> bool { kp_resize(&self.handle, rows, cols) }
+    fn status(&self) -> i64 { kp_status(&self.handle) }
+    fn eof(&self) -> bool { kp_eof(&self.handle) }
+}

@@ -1,5 +1,5 @@
-//! Modules of Krait for the crates of a project. `.krait/rust/regex/mod.kr` has the types of
-//! `regex` and an `extern rust fn` for each function whose parameters and result Krait has a
+//! Modules of Saanru for the crates of a project. `.saanru/rust/regex/mod.snru` has the types of
+//! `regex` and an `extern rust fn` for each function whose parameters and result Saanru has a
 //! type for. They are written from what rustdoc says about a crate, as JSON.
 //!
 //! Nothing here has to be right for the program to be sound: rustc checks each function that a
@@ -34,9 +34,9 @@ pub type Wanted = (usize, String);
 /// A type that a module has, for other modules.
 #[derive(Clone, Debug)]
 struct Known {
-    /// Its name in Krait: `rust::regex::Regex`.
-    krait: String,
-    /// Whether Krait has what is in it, so that it is copied and not shared.
+    /// Its name in Saanru: `rust::regex::Regex`.
+    saanru: String,
+    /// Whether Saanru has what is in it, so that it is copied and not shared.
     plain: bool,
     clones: bool,
 }
@@ -58,7 +58,7 @@ enum Ty {
     Tuple(Vec<Ty>),
     /// Any type with these traits, and the name of the type parameter that it is.
     Bounds(Vec<Bound>, String),
-    /// What Krait has nothing for.
+    /// What Saanru has nothing for.
     Other(String),
 }
 
@@ -81,10 +81,10 @@ struct Env {
     lives: HashMap<String, String>,
 }
 
-/// How a value crosses: its type in Krait, and how Rust makes the one from the other, where
+/// How a value crosses: its type in Saanru, and how Rust makes the one from the other, where
 /// `$` is the value.
 struct Way {
-    krait: String,
+    saanru: String,
     code: String,
     /// `Give` in `glue.rs` does the same for the value itself.
     native: bool,
@@ -92,8 +92,8 @@ struct Way {
 
 type Fits<T> = Result<T, String>;
 
-fn way(krait: impl Into<String>, code: impl Into<String>, native: bool) -> Fits<Way> {
-    Ok(Way { krait: krait.into(), code: code.into(), native })
+fn way(saanru: impl Into<String>, code: impl Into<String>, native: bool) -> Fits<Way> {
+    Ok(Way { saanru: saanru.into(), code: code.into(), native })
 }
 
 impl Way {
@@ -104,7 +104,7 @@ impl Way {
 
 const TEXT: &str = "String";
 /// What an error is in `glue.rs`.
-const ERROR: &str = "krait::Error";
+const ERROR: &str = "saanru::Error";
 const VEC: &str = "std::vec::Vec";
 const MAYBE: &str = "std::result::Maybe";
 const RESULT: &str = "std::result::Result";
@@ -199,7 +199,7 @@ fn renumber(j: &mut Json, f: &dyn Fn(usize) -> usize) {
     }
 }
 
-/// A name that Krait can have, since some are words of its own.
+/// A name that Saanru can have, since some are words of its own.
 fn named(name: &str) -> String {
     let name = name.trim_start_matches("r#");
     let free = matches!(crate::lexer::lex(name).as_deref(), Ok([first, ..]) if matches!(&first.tok, crate::lexer::Tok::Ident(n) if n == name));
@@ -747,7 +747,7 @@ struct Gen<'a> {
     here: Vec<String>,
     /// Structs and enums that are being looked at, since one can contain itself.
     looking: Vec<usize>,
-    /// Type parameters that the function in Krait has as well: any type of Krait can be there,
+    /// Type parameters that the function in Saanru has as well: any type of Saanru can be there,
     /// and rustc says whether it is one that the crate takes.
     open: Vec<String>,
     /// Those that have to be, because the result has them.
@@ -764,7 +764,7 @@ struct Gen<'a> {
 /// The files of the modules for all crates, as the path to each and its text, and the crates
 /// that would have to be described for more.
 ///
-/// What is in `refused` does not build, by its name in Krait.
+/// What is in `refused` does not build, by its name in Saanru.
 pub fn modules(docs: &Docs, refused: &HashSet<String>) -> (Vec<(Vec<String>, String)>, BTreeSet<Wanted>) {
     let mut g = Gen {
         docs,
@@ -820,12 +820,12 @@ pub fn modules(docs: &Docs, refused: &HashSet<String>) -> (Vec<(Vec<String>, Str
     }
     let mut files = Vec::new();
     for (path, m) in g.modules {
-        let mut text = format!("//! `{}` for Krait, written by `krait install rust`. It is written again when the crate\n//! changes, so put functions of your own into another file.\n\nmod std;\n", path.join("::"));
+        let mut text = format!("//! `{}` for Saanru, written by `saanru install rust`. It is written again when the crate\n//! changes, so put functions of your own into another file.\n\nmod std;\n", path.join("::"));
         m.uses.values().for_each(|full| text.push_str(&format!("use {full};\n")));
         text.push('\n');
         text.push_str(&m.text);
         if !m.missing.is_empty() {
-            text.push_str("\n// Without a counterpart in Krait. Write an `extern rust fn` around what you need.\n");
+            text.push_str("\n// Without a counterpart in Saanru. Write an `extern rust fn` around what you need.\n");
             let mut why: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
             m.missing.iter().for_each(|(name, reason)| why.entry(reason).or_default().push(name));
             why.iter().for_each(|(reason, names)| text.push_str(&format!("//   {}: {reason}\n", names.join(", "))));
@@ -835,19 +835,19 @@ pub fn modules(docs: &Docs, refused: &HashSet<String>) -> (Vec<(Vec<String>, Str
     (files, g.wanted)
 }
 
-/// `text` as `krait fmt` has it.
+/// `text` as `saanru fmt` has it.
 pub fn formatted(text: String) -> String {
     let parsed = crate::lexer::lex(&text).ok().and_then(|t| crate::parser::Parser::new(t).parse_program().ok());
     parsed.map(|p| crate::fmt::format_program(&p, &text)).unwrap_or(text)
 }
 
 impl<'a> Gen<'a> {
-    /// `krait` with short names, which the module that is being written gets a `use` for.
-    fn short(&mut self, krait: &str) -> String {
+    /// `saanru` with short names, which the module that is being written gets a `use` for.
+    fn short(&mut self, saanru: &str) -> String {
         let here = format!("rust::{}", self.here.join("::"));
         let module = self.modules.entry(self.here.clone()).or_default();
         let mut out = String::new();
-        let mut rest = krait;
+        let mut rest = saanru;
         while !rest.is_empty() {
             let end = rest.find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | ':'))).unwrap_or(rest.len());
             let (word, after) = rest.split_at(end.max(1).min(rest.len()));
@@ -871,7 +871,7 @@ impl<'a> Gen<'a> {
         self.modules.entry(self.here.clone()).or_default().text.push_str(text);
     }
 
-    /// The type of Krait for one of a crate.
+    /// The type of Saanru for one of a crate.
     fn own(&mut self, t: &Ty) -> Fits<Known> {
         let Ty::Own(id, args, _) = t else { return Err(self.docs.shown(t)) };
         let key = (*id, args.clone());
@@ -911,15 +911,15 @@ impl<'a> Gen<'a> {
                 name.push('_');
             }
         }
-        let krait = format!("rust::{}::{name}", module.join("::"));
-        if self.refused.contains(&krait) {
+        let saanru = format!("rust::{}::{name}", module.join("::"));
+        if self.refused.contains(&saanru) {
             return None;
         }
         let plain = lives.is_empty() && self.parts(t, item).is_some();
-        Some(Known { krait, plain, clones: docs.has(t, "clone::Clone", None).is_some() })
+        Some(Known { saanru, plain, clones: docs.has(t, "clone::Clone", None).is_some() })
     }
 
-    /// The fields of a struct or the variants of an enum, if Krait has a type for all of them.
+    /// The fields of a struct or the variants of an enum, if Saanru has a type for all of them.
     /// Those of a tuple struct are `_0` and so on.
     fn parts(&mut self, t: &Ty, item: &Json) -> Option<Vec<(String, Vec<String>)>> {
         let (docs, env) = (self.docs, self.docs.parameters(t));
@@ -963,7 +963,7 @@ impl<'a> Gen<'a> {
         found
     }
 
-    /// The type of Krait for a field whose value `Take` and `Give` turn into the other.
+    /// The type of Saanru for a field whose value `Take` and `Give` turn into the other.
     fn field(&mut self, t: &Ty) -> Option<String> {
         Some(match t {
             Ty::Prim(n) if is_number(n) => n.clone(),
@@ -982,7 +982,7 @@ impl<'a> Gen<'a> {
                 ("collections::HashSet" | "collections::BTreeSet", [k, ..]) => format!("std::set::Set<{}>", self.key(k)?),
                 _ => return None,
             },
-            Ty::Own(..) => self.own(t).ok().filter(|k| k.plain)?.krait,
+            Ty::Own(..) => self.own(t).ok().filter(|k| k.plain)?.saanru,
             _ => return None,
         })
     }
@@ -998,7 +998,7 @@ impl<'a> Gen<'a> {
         let docs = self.docs;
         let item = docs.items[id];
         let Some(rust) = docs.written(t) else { return };
-        let mut path = known.krait.split("::").skip(1).map(str::to_string).collect::<Vec<_>>();
+        let mut path = known.saanru.split("::").skip(1).map(str::to_string).collect::<Vec<_>>();
         let name = path.pop().unwrap_or_default();
         self.here = path;
         let mut out = documentation(item, "");
@@ -1018,7 +1018,7 @@ impl<'a> Gen<'a> {
         }
         self.write(&out);
 
-        let mut methods = Methods { of: known.krait.clone(), refused: self.refused, ..Methods::default() };
+        let mut methods = Methods { of: known.saanru.clone(), refused: self.refused, ..Methods::default() };
         // Of a struct that is not copied, the fields that everybody can see.
         if let (None, "struct", Some(("plain", fields))) = (&parts, inner(item).0, inner(item).1.get("kind").map(kind)) {
             let env = docs.parameters(t);
@@ -1051,13 +1051,13 @@ impl<'a> Gen<'a> {
         let word = if name == field { field.to_string() } else { format!("r#{field}") };
         let shared = Ty::Ref("'_".to_string(), false, Box::new(t.clone()));
         if let Ok(way) = self.given(&shared) {
-            let krait = self.short(&way.krait);
-            methods.add(&name, format!("{}    extern rust fn {name}(&self) -> {krait} {{ {} }}\n", documentation(f, "    "), way.on(&format!("(&self.{word})"))));
+            let saanru = self.short(&way.saanru);
+            methods.add(&name, format!("{}    extern rust fn {name}(&self) -> {saanru} {{ {} }}\n", documentation(f, "    "), way.on(&format!("(&self.{word})"))));
         }
         // What is lent for the call cannot stay there.
         if let Ok(way) = if is_owned(&t) { self.taken(&t) } else { Err(String::new()) } {
-            let krait = self.short(&way.krait);
-            methods.add(&format!("set_{field}"), format!("    extern rust fn set_{field}(&mut self, value: {krait}) {{ self.{word} = {}; }}\n", way.on("value")));
+            let saanru = self.short(&way.saanru);
+            methods.add(&format!("set_{field}"), format!("    extern rust fn set_{field}(&mut self, value: {saanru}) {{ self.{word} = {}; }}\n", way.on("value")));
         }
     }
 
@@ -1073,8 +1073,8 @@ impl<'a> Gen<'a> {
                 ("assoc_const", body) => {
                     let Some(ty) = body.get("type").map(|j| self.docs.ty(j, env)) else { continue };
                     if let Ok(way) = self.given(&ty) {
-                        let krait = self.short(&way.krait);
-                        methods.add(name, format!("{}    extern rust fn {name}() -> {krait} {{ {} }}\n", documentation(item, "    "), way.on(&path)));
+                        let saanru = self.short(&way.saanru);
+                        methods.add(name, format!("{}    extern rust fn {name}() -> {saanru} {{ {} }}\n", documentation(item, "    "), way.on(&path)));
                     }
                 }
                 _ => {}
@@ -1100,20 +1100,20 @@ impl<'a> Gen<'a> {
         let args = docs.arguments(tr, env).0;
         let mut add = |name: &str, text: String| methods.add(name, format!("    {text}\n"));
         if let Some(name) = docs.std(id) {
-            let own = known.krait.rsplit("::").next().unwrap_or_default();
+            let own = known.saanru.rsplit("::").next().unwrap_or_default();
             match name.as_str() {
                 "fmt::Display" => add("to_string", "extern rust fn to_string(&self) -> String = std::string::ToString::to_string;".into()),
                 "clone::Clone" if !known.plain => add("clone", format!("extern rust fn clone(&self) -> {own} {{ Clone::clone(self) }}")),
                 "default::Default" => add("default", format!("extern rust fn default() -> {own} = <{rust} as Default>::default;")),
-                "str::FromStr" if !docs.items.is_empty() => add("from_str", format!("extern rust fn from_str(text: str) -> {} {{ text.parse::<{rust}>().map_err(|e| krait_said!(e)) }}", self.short(&format!("{RESULT}<{}, String>", known.krait)))),
+                "str::FromStr" if !docs.items.is_empty() => add("from_str", format!("extern rust fn from_str(text: str) -> {} {{ text.parse::<{rust}>().map_err(|e| saanru_said!(e)) }}", self.short(&format!("{RESULT}<{}, String>", known.saanru)))),
                 "cmp::PartialEq" if !known.plain && args.first().is_none_or(|a| a == t) => add("eq", format!("extern rust fn eq(&self, other: &{own}) -> bool {{ PartialEq::eq(self, other) }}")),
                 "cmp::PartialOrd" if !known.plain && args.first().is_none_or(|a| a == t) && docs.has(t, "cmp::Ord", None).is_some() => add("cmp", format!("extern rust fn cmp(&self, other: &{own}) -> i64 {{ Ord::cmp(self, other) as i64 }}")),
                 "convert::From" => {
                     let Some(from) = args.first().filter(|a| *a != t && !matches!(a, Ty::Param(_))) else { return };
                     let Ok(way) = self.taken(from) else { return };
                     let short = joined(&docs.shown(from)).to_lowercase();
-                    let krait = self.short(&way.krait);
-                    methods.add(&format!("from_{short}"), format!("    extern rust fn from_{short}(value: {krait}) -> {own} {{ <{rust}>::from({}) }}\n", way.on("value")));
+                    let saanru = self.short(&way.saanru);
+                    methods.add(&format!("from_{short}"), format!("    extern rust fn from_{short}(value: {saanru}) -> {own} {{ <{rust}>::from({}) }}\n", way.on("value")));
                 }
                 "ops::Add" | "ops::Sub" | "ops::Mul" | "ops::Div" | "ops::Rem" if !known.plain && args.first().is_none_or(|a| a == t) => {
                     let method = name[5..].to_lowercase();
@@ -1130,13 +1130,13 @@ impl<'a> Gen<'a> {
                     let next = Ty::Std("option::Option".to_string(), vec![item.clone()]);
                     let refers = if lives_in(&item).is_empty() { "" } else { "borrows {} " };
                     if let Ok(way) = self.result(&next, "next") {
-                        let krait = self.short(&way.krait);
-                        methods.add("next", format!("    extern rust fn next(&mut self) -> {krait} {refers}{{ {} }}\n", way.on("Iterator::next(self)")));
+                        let saanru = self.short(&way.saanru);
+                        methods.add("next", format!("    extern rust fn next(&mut self) -> {saanru} {refers}{{ {} }}\n", way.on("Iterator::next(self)")));
                     }
                     let all = Ty::Bounds(vec![Bound { name: name.clone(), id: usize::MAX, args: Vec::new(), items: vec![("Item".to_string(), item)], call: None }], String::new());
                     if let Ok(way) = self.result(&all, "collect") {
-                        let krait = self.short(&way.krait);
-                        methods.add("collect", format!("    extern rust fn collect(self) -> {krait} {{ {} }}\n", way.on("self")));
+                        let saanru = self.short(&way.saanru);
+                        methods.add("collect", format!("    extern rust fn collect(self) -> {saanru} {{ {} }}\n", way.on("self")));
                     }
                 }
                 // `for x in it` has to have what it goes through.
@@ -1144,14 +1144,14 @@ impl<'a> Gen<'a> {
                     let Some(item) = docs.item_of(body, "Item", env) else { return };
                     let all = Ty::Bounds(vec![Bound { name: "iter::Iterator".to_string(), id: usize::MAX, args: Vec::new(), items: vec![("Item".to_string(), item)], call: None }], String::new());
                     if let Ok(way) = self.result(&all, "into_iter") {
-                        let krait = self.short(&way.krait);
-                        methods.add("into_iter", format!("    extern rust fn into_iter(self) -> {krait} {{ {} }}\n", way.on("IntoIterator::into_iter(self)")));
+                        let saanru = self.short(&way.saanru);
+                        methods.add("into_iter", format!("    extern rust fn into_iter(self) -> {saanru} {{ {} }}\n", way.on("IntoIterator::into_iter(self)")));
                     }
                 }
                 "future::Future" | "future::IntoFuture" => {
                     let Some(item) = docs.item_of(body, "Output", env) else { return };
                     if let Ok(way) = self.result(&item, "wait") {
-                        let ret = if way.krait == "()" { String::new() } else { format!("-> {} ", self.short(&way.krait)) };
+                        let ret = if way.saanru == "()" { String::new() } else { format!("-> {} ", self.short(&way.saanru)) };
                         methods.add("wait", format!("    extern rust fn wait(self) {ret}{{ {} }}\n", way.on("self.await")));
                     }
                 }
@@ -1219,16 +1219,16 @@ impl<'a> Gen<'a> {
         let docs = documentation(item, "");
         match (&t, literal) {
             (Ty::Prim(n), Some(v)) => {
-                let krait = if is_wide(n) { "i64" } else { n };
-                let v = if krait.starts_with('f') && !v.contains(['.', 'e']) { format!("{v}.0") } else { v };
-                if krait == "bool" || krait.starts_with('f') || v.parse::<i128>().is_ok_and(|v| i64::try_from(v).is_ok()) {
-                    self.write(&format!("{docs}const {name}: {krait} = {v};\n\n"));
+                let saanru = if is_wide(n) { "i64" } else { n };
+                let v = if saanru.starts_with('f') && !v.contains(['.', 'e']) { format!("{v}.0") } else { v };
+                if saanru == "bool" || saanru.starts_with('f') || v.parse::<i128>().is_ok_and(|v| i64::try_from(v).is_ok()) {
+                    self.write(&format!("{docs}const {name}: {saanru} = {v};\n\n"));
                 }
             }
             _ => {
                 if let Ok(way) = self.given(&t) {
-                    let krait = self.short(&way.krait);
-                    self.write(&format!("{docs}extern rust fn {name}() -> {krait} {{ {} }}\n\n", way.on(&path.join("::"))));
+                    let saanru = self.short(&way.saanru);
+                    self.write(&format!("{docs}extern rust fn {name}() -> {saanru} {{ {} }}\n\n", way.on(&path.join("::"))));
                 }
             }
         }
@@ -1268,12 +1268,12 @@ impl<'a> Gen<'a> {
             Some((p.get("type")?.clone(), list(p, "bounds").to_vec()))
         };
         let raw = |env: &Env| f.get("sig").and_then(|s| s.get("output")).filter(|o| **o != Json::Null).map_or(Ty::Tuple(Vec::new()), |o| docs.ty(o, env));
-        // The function in Krait waits.
+        // The function in Saanru waits.
         let waits = is(header, "is_async") || docs.awaited(&raw(env)).is_some();
         let raw = |env: &Env| { let t = raw(env); docs.awaited(&t).unwrap_or(t) };
         let returned = raw(env);
         (self.open, self.kept) = (Vec::new(), Vec::new());
-        // Where bytes are written that the function in Krait returns.
+        // Where bytes are written that the function in Saanru returns.
         let mut writes = false;
         let all_bounds = docs.generics(item).iter().filter_map(|p| p.get("kind")?.get("type").map(|t| list(t, "bounds"))).chain(wheres.iter().filter_map(|w| w.get("bound_predicate").map(|p| list(p, "bounds"))));
         let inputs = f.get("sig").map_or(&[][..], |s| list(s, "inputs")).iter().filter_map(|i| if let Json::Arr(pair) = i { pair.get(1).map(|j| docs.ty(j, env)) } else { None });
@@ -1311,7 +1311,7 @@ impl<'a> Gen<'a> {
                 "io::Write" => Some(bytes.clone()),
                 _ => None,
             });
-            // What only ever goes wrong is the text that it is in Krait.
+            // What only ever goes wrong is the text that it is in Saanru.
             if whole.iter().any(|t| t.mentions(name)) && !whole.iter().any(|t| t.without_errors().mentions(name)) {
                 if !bounds.iter().all(|b| matches!(b.name.as_str(), "convert::From" | crate::lexer::STATIC)) {
                     return Err(format!("nothing says what the error `{name}` is"));
@@ -1368,11 +1368,11 @@ impl<'a> Gen<'a> {
             if (buffer || writer) && !writes && !self.refers(&output) {
                 writes = true;
                 direct = false;
-                values.push(if buffer { "krait_out.get_mut()" } else { "&mut krait_out" }.to_string());
+                values.push(if buffer { "saanru_out.get_mut()" } else { "&mut saanru_out" }.to_string());
                 continue;
             }
             let way = self.taken(&t).map_err(|t| format!("`{t}` as `{own}`"))?;
-            if way.krait == "str" || way.krait.starts_with('&') {
+            if way.saanru == "str" || way.saanru.starts_with('&') {
                 let life = if let Ty::Ref(life, ..) = &t { life.clone() } else { String::new() };
                 lent.push((own.clone(), life));
             }
@@ -1383,11 +1383,11 @@ impl<'a> Gen<'a> {
                 _ => {}
             }
             direct &= way.code == "$";
-            params.push(format!("{own}: {}", self.short(&way.krait)));
+            params.push(format!("{own}: {}", self.short(&way.saanru)));
             values.push(way.on(&own));
         }
         let back = match owner {
-            Some((_, known)) if same => way(known.krait.clone(), "$", true)?,
+            Some((_, known)) if same => way(known.saanru.clone(), "$", true)?,
             _ => self.result(&output, name).map_err(|t| format!("it returns `{t}`"))?,
         };
         // What the result refers to, unless that is everything it can.
@@ -1416,9 +1416,9 @@ impl<'a> Gen<'a> {
                 self.opened(name);
             }
         }
-        let (krait, code) = if writes { written(&back) } else { (back.krait.clone(), back.code.clone()) };
-        let ret = if krait == "()" { String::new() } else { format!(" -> {}", self.short(&krait)) };
-        // Those of the function in Krait, in the order that Rust has them.
+        let (saanru, code) = if writes { written(&back) } else { (back.saanru.clone(), back.code.clone()) };
+        let ret = if saanru == "()" { String::new() } else { format!(" -> {}", self.short(&saanru)) };
+        // Those of the function in Saanru, in the order that Rust has them.
         let all: Vec<&Json> = docs.generics(item).iter().filter(|p| p.get("kind").is_some_and(|k| kind(k).0 == "type" && !is(kind(k).1, "is_synthetic"))).collect();
         let is_open = |p: &&&Json| self.open.iter().any(|n| n == text(p, "name"));
         let own: Vec<&str> = all.iter().filter(is_open).map(|p| text(p, "name")).chain(self.open.iter().filter(|n| n.starts_with("Any")).map(String::as_str)).collect();
@@ -1451,10 +1451,10 @@ impl<'a> Gen<'a> {
         if !self.open.contains(&name) {
             self.open.push(name.clone());
         }
-        Way { krait: name, code: "$".to_string(), native: true }
+        Way { saanru: name, code: "$".to_string(), native: true }
     }
 
-    /// Whether a value of type `t` still refers to something once it is in Krait.
+    /// Whether a value of type `t` still refers to something once it is in Saanru.
     fn refers(&self, t: &Ty) -> bool {
         match t {
             Ty::Own(_, ts, lives) => !lives.is_empty() || ts.iter().any(|t| self.refers(t)),
@@ -1465,7 +1465,7 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// How a parameter of type `t` gets there. `$` is what `glue.rs` has for the type in Krait.
+    /// How a parameter of type `t` gets there. `$` is what `glue.rs` has for the type in Saanru.
     fn taken(&mut self, t: &Ty) -> Fits<Way> {
         let none = || Err(self.docs.shown(t));
         match t {
@@ -1473,15 +1473,15 @@ impl<'a> Gen<'a> {
             Ty::Ref(_, mutable, of) => match (&**of, mutable) {
                 (Ty::Prim(n), false) if n == "str" => way("str", "$", true),
                 (Ty::Prim(n), false) if is_number(n) => way(n.clone(), "&$", false),
-                (Ty::Prim(n), false) if is_wide(n) => way("i64", format!("&krait::fit::<{n}>($)"), false),
+                (Ty::Prim(n), false) if is_wide(n) => way("i64", format!("&saanru::fit::<{n}>($)"), false),
                 (Ty::Slice(t), mutable) => match (&**t, mutable) {
                     (Ty::Prim(n), _) if is_number(n) => way(format!("&{}{VEC}<{n}>", if *mutable { "mut " } else { "" }), "$", true),
                     (Ty::Std(n, _), _) if n == "string::String" => way(format!("&{}{VEC}<String>", if *mutable { "mut " } else { "" }), "$", !*mutable),
                     (Ty::Ref(_, false, s), false) if matches!(&**s, Ty::Prim(n) if n == "str") => way(format!("&{VEC}<String>"), "&$.iter().map(|x| x.as_str()).collect::<Vec<_>>()", false),
-                    (Ty::Prim(n), false) if is_wide(n) => way(format!("&{VEC}<i64>"), format!("&$.iter().map(|x| krait::fit::<{n}>(*x)).collect::<Vec<_>>()[..]"), false),
+                    (Ty::Prim(n), false) if is_wide(n) => way(format!("&{VEC}<i64>"), format!("&$.iter().map(|x| saanru::fit::<{n}>(*x)).collect::<Vec<_>>()[..]"), false),
                     (t, false) => {
                         let x = self.part(t)?;
-                        let list = format!("{VEC}<{}>", x.krait);
+                        let list = format!("{VEC}<{}>", x.saanru);
                         match self.shared(t) {
                             // `&[&T]` is what `glue.rs` has for those.
                             Some(true) if matches!(t, Ty::Own(..)) => way(format!("&{list}"), "&$.iter().map(|x| (*x).clone()).collect::<Vec<_>>()[..]", false),
@@ -1492,8 +1492,8 @@ impl<'a> Gen<'a> {
                     _ => none(),
                 },
                 (Ty::Array(t, n), mutable) => match &**t {
-                    Ty::Prim(p) if is_number(p) && *mutable => way(format!("&mut {VEC}<{p}>"), "krait::exact($)", false),
-                    Ty::Prim(p) if is_number(p) => way(format!("&{VEC}<{p}>"), if is_length(n) { format!("&{}", sized(n)) } else { "krait::exactly($)".to_string() }, false),
+                    Ty::Prim(p) if is_number(p) && *mutable => way(format!("&mut {VEC}<{p}>"), "saanru::exact($)", false),
+                    Ty::Prim(p) if is_number(p) => way(format!("&{VEC}<{p}>"), if is_length(n) { format!("&{}", sized(n)) } else { "saanru::exactly($)".to_string() }, false),
                     _ => none(),
                 },
                 (Ty::Std(n, _), true) if n == "string::String" => way("&mut String", "$", true),
@@ -1502,28 +1502,28 @@ impl<'a> Gen<'a> {
                 (Ty::Own(..), mutable) => {
                     let known = self.own(of)?;
                     let m = if *mutable { "mut " } else { "" };
-                    way(format!("&{m}{}", known.krait), "$", true)
+                    way(format!("&{m}{}", known.saanru), "$", true)
                 }
                 (Ty::Std(..), false) => {
                     let x = self.taken(of)?;
-                    way(x.krait, format!("&{}", x.code), false)
+                    way(x.saanru, format!("&{}", x.code), false)
                 }
                 (Ty::Bounds(bounds, name), mutable) => {
                     let kept = self.kept.contains(name);
                     match if kept { none() } else { self.any(of, bounds) } {
                         // The type parameter is what the reference leads to.
-                        Ok(x) if *mutable && x.krait == "str" && bounds.iter().any(|b| b.name.starts_with("io::")) => way("str", format!("&mut {}", x.code), false),
-                        Ok(x) if !*mutable => way(x.krait.clone(), if x.krait == "str" && x.code == "$" { "$".to_string() } else { format!("&{}", x.code) }, false),
+                        Ok(x) if *mutable && x.saanru == "str" && bounds.iter().any(|b| b.name.starts_with("io::")) => way("str", format!("&mut {}", x.code), false),
+                        Ok(x) if !*mutable => way(x.saanru.clone(), if x.saanru == "str" && x.code == "$" { "$".to_string() } else { format!("&{}", x.code) }, false),
                         _ if kept || self.can_open(bounds) => {
                             let x = self.opened(name);
-                            way(format!("&{}{}", if *mutable { "mut " } else { "" }, x.krait), "$", true)
+                            way(format!("&{}{}", if *mutable { "mut " } else { "" }, x.saanru), "$", true)
                         }
                         Ok(_) | Err(_) => none(),
                     }
                 }
                 (Ty::Param(name), mutable) if self.kept.contains(name) => {
                     let x = self.opened(name);
-                    way(format!("&{}{}", if *mutable { "mut " } else { "" }, x.krait), "$", true)
+                    way(format!("&{}{}", if *mutable { "mut " } else { "" }, x.saanru), "$", true)
                 }
                 _ => none(),
             },
@@ -1539,8 +1539,8 @@ impl<'a> Gen<'a> {
             Ty::Std(n, _) if n == BYTES => way(format!("&{VEC}<u8>"), "$.to_vec().into()", false),
             Ty::Std(n, ts) if matches!((n.as_str(), ts.first()), ("borrow::Cow" | "boxed::Box" | "rc::Rc" | "sync::Arc", Some(Ty::Prim(n))) if n == "str") => way("str", format!("std::{n}::<str>::from($.to_string())"), false),
             Ty::Std(n, _) if matches!(n.as_str(), "path::PathBuf" | "ffi::OsString") => way("str", format!("std::{n}::from($)"), false),
-            Ty::Std(n, _) if is_address(n) => way("str", format!("krait::parsed::<std::{n}>($)"), false),
-            Ty::Prim(n) if n == "char" => way("str", "krait::letter($)", false),
+            Ty::Std(n, _) if is_address(n) => way("str", format!("saanru::parsed::<std::{n}>($)"), false),
+            Ty::Prim(n) if n == "char" => way("str", "saanru::letter($)", false),
             Ty::Array(of, n) => match &**of {
                 Ty::Prim(p) if is_number(p) => way(format!("&{VEC}<{p}>"), sized(n), false),
                 _ => none(),
@@ -1559,14 +1559,14 @@ impl<'a> Gen<'a> {
         let none = || Err(self.docs.shown(t));
         match t {
             Ty::Prim(n) if is_number(n) => way(n.clone(), "$", true),
-            Ty::Prim(n) if is_wide(n) => way("i64", format!("krait::fit::<{n}>($)"), false),
-            Ty::Prim(n) if n == "char" => way(TEXT, "krait::letter(&$)", false),
+            Ty::Prim(n) if is_wide(n) => way("i64", format!("saanru::fit::<{n}>($)"), false),
+            Ty::Prim(n) if n == "char" => way(TEXT, "saanru::letter(&$)", false),
             Ty::Tuple(ts) if (1..=6).contains(&ts.len()) => {
                 let ways = ts.iter().map(|t| self.part(t)).collect::<Fits<Vec<_>>>()?;
-                let krait = format!("({})", ways.iter().map(|w| w.krait.as_str()).collect::<Vec<_>>().join(", "));
+                let saanru = format!("({})", ways.iter().map(|w| w.saanru.as_str()).collect::<Vec<_>>().join(", "));
                 let names: Vec<String> = (0..ways.len()).map(|i| format!("t{i}")).collect();
                 let values: Vec<String> = ways.iter().zip(&names).map(|(w, n)| w.on(n)).collect();
-                if ways.iter().all(|w| w.code == "$") { way(krait, "$", true) } else { way(krait, format!("{{ let ({},) = $; ({},) }}", names.join(", "), values.join(", ")), false) }
+                if ways.iter().all(|w| w.code == "$") { way(saanru, "$", true) } else { way(saanru, format!("{{ let ({},) = $; ({},) }}", names.join(", "), values.join(", ")), false) }
             }
             Ty::Std(n, ts) => match (n.as_str(), ts.as_slice()) {
                 ("string::String", _) => way(TEXT, "$", true),
@@ -1575,40 +1575,40 @@ impl<'a> Gen<'a> {
                 ("borrow::Cow" | "boxed::Box" | "rc::Rc" | "sync::Arc", [Ty::Prim(s)]) if s == "str" => way(TEXT, format!("std::{n}::<str>::from($)"), false),
                 ("boxed::Box", [t]) => {
                     let x = self.part(t)?;
-                    way(x.krait, format!("Box::new({})", x.code), false)
+                    way(x.saanru, format!("Box::new({})", x.code), false)
                 }
-                ("time::Duration", _) => way("f64", "krait::seconds($)", false),
+                ("time::Duration", _) => way("f64", "saanru::seconds($)", false),
                 ("option::Option", [t]) => {
                     let x = self.part(t)?;
                     let code = if x.code == "$" { "$".to_string() } else { format!("$.map(|x| {})", x.on("x")) };
-                    way(format!("{MAYBE}<{}>", x.krait), code, x.native)
+                    way(format!("{MAYBE}<{}>", x.saanru), code, x.native)
                 }
                 ("vec::Vec", [t, ..]) => {
                     let x = self.part(t)?;
                     let code = if x.code == "$" { "$".to_string() } else { format!("$.into_iter().map(|x| {}).collect::<Vec<_>>()", x.on("x")) };
-                    way(format!("{VEC}<{}>", x.krait), code, x.native)
+                    way(format!("{VEC}<{}>", x.saanru), code, x.native)
                 }
                 ("collections::VecDeque" | "collections::BinaryHeap" | "collections::LinkedList", [t, ..]) => {
                     let x = self.part(t)?;
-                    way(format!("{VEC}<{}>", x.krait), format!("$.into_iter().map(|x| {}).collect()", x.on("x")), false)
+                    way(format!("{VEC}<{}>", x.saanru), format!("$.into_iter().map(|x| {}).collect()", x.on("x")), false)
                 }
                 ("collections::HashMap" | "collections::BTreeMap", [k, v, ..]) => {
                     let (a, b) = (self.part(k)?, self.part(v)?);
-                    way(format!("std::map::Map<{}, {}>", a.krait, b.krait), format!("$.into_iter().map(|(k, v)| ({}, {})).collect()", a.on("k"), b.on("v")), false)
+                    way(format!("std::map::Map<{}, {}>", a.saanru, b.saanru), format!("$.into_iter().map(|(k, v)| ({}, {})).collect()", a.on("k"), b.on("v")), false)
                 }
                 ("collections::HashSet" | "collections::BTreeSet", [t, ..]) => {
                     let x = self.part(t)?;
-                    way(format!("std::set::Set<{}>", x.krait), format!("$.into_iter().map(|x| {}).collect()", x.on("x")), false)
+                    way(format!("std::set::Set<{}>", x.saanru), format!("$.into_iter().map(|x| {}).collect()", x.on("x")), false)
                 }
                 ("ops::Range", [t]) => {
                     let x = self.part(t)?;
-                    way(format!("({0}, {0})", x.krait), format!("{{ let (a, b) = $; {}..{} }}", x.on("a"), x.on("b")), false)
+                    way(format!("({0}, {0})", x.saanru), format!("{{ let (a, b) = $; {}..{} }}", x.on("a"), x.on("b")), false)
                 }
                 ("io::Cursor", _) => way("str", "std::io::Cursor::new($.as_bytes().to_vec())", false),
-                (n, _) if is_address(n) => way(TEXT, format!("krait::parsed::<std::{n}>(&$)"), false),
+                (n, _) if is_address(n) => way(TEXT, format!("saanru::parsed::<std::{n}>(&$)"), false),
                 _ => none(),
             },
-            Ty::Own(..) => way(self.own(t)?.krait, "$", true),
+            Ty::Own(..) => way(self.own(t)?.saanru, "$", true),
             Ty::Bounds(_, name) | Ty::Param(name) if self.kept.contains(name) => Ok(self.opened(name)),
             Ty::Bounds(bounds, _) if bounds.iter().any(is_textual) => way(TEXT, "$", true),
             Ty::Bounds(bounds, name) => match bounds.iter().find(|b| b.name == "convert::Into").and_then(|b| b.args.first()) {
@@ -1637,12 +1637,12 @@ impl<'a> Gen<'a> {
                     let x = if ts[0] == Ty::Tuple(Vec::new()) { way("()", "$", true)? } else { self.part(&ts[0])? };
                     let ours = (ts[1] == Ty::Other(ERROR.to_string())).then(|| ERROR.to_string());
                     if ours.is_some() {
-                        return self.closure(args, way(format!("{RESULT}<{}, String>", x.krait), format!("match $ {{ Ok(x) => Ok({}), Err(e) => Err({ERROR}(e)) }}", x.on("x")), false)?);
+                        return self.closure(args, way(format!("{RESULT}<{}, String>", x.saanru), format!("match $ {{ Ok(x) => Ok({}), Err(e) => Err({ERROR}(e)) }}", x.on("x")), false)?);
                     }
                     let made = docs.has(&ts[1], "convert::From", Some(&std_type("string::String"))).and_then(|_| docs.written(&ts[1]));
                     // An error that cannot be made of a text goes past the crate, as a panic does.
-                    let bad = made.map_or("krait::escape(e)".to_string(), |t| format!("Err(<{t}>::from(e))"));
-                    way(format!("{RESULT}<{}, String>", x.krait), format!("match $ {{ Ok(x) => Ok({}), Err(e) => {bad} }}", x.on("x")), false)?
+                    let bad = made.map_or("saanru::escape(e)".to_string(), |t| format!("Err(<{t}>::from(e))"));
+                    way(format!("{RESULT}<{}, String>", x.saanru), format!("match $ {{ Ok(x) => Ok({}), Err(e) => {bad} }}", x.on("x")), false)?
                 }
                 t => self.part(t)?,
             };
@@ -1657,7 +1657,7 @@ impl<'a> Gen<'a> {
                 t => {
                     let x = self.part(t)?;
                     let code = if x.code == "$" { format!("${end}") } else { format!("$.into_iter().map(|x| {})", x.on("x")) };
-                    way(format!("{VEC}<{}>", x.krait), code, false)
+                    way(format!("{VEC}<{}>", x.saanru), code, false)
                 }
             };
         }
@@ -1675,7 +1675,7 @@ impl<'a> Gen<'a> {
                 // Text has bytes too.
                 ("convert::AsRef", Some(Ty::Slice(t))) if bytes == "$" && **t == Ty::Prim("u8".to_string()) => {
                     let x = self.opened("");
-                    return way(format!("&{}", x.krait), "$", true);
+                    return way(format!("&{}", x.saanru), "$", true);
                 }
                 ("convert::AsRef" | "borrow::Borrow", Some(Ty::Slice(t))) if matches!(&**t, Ty::Prim(n) if is_number(n)) => return way(format!("&{VEC}<{}>", docs.shown(t)), bytes, bytes == "$"),
                 ("convert::Into", Some(t @ Ty::Own(..))) => {
@@ -1696,7 +1696,7 @@ impl<'a> Gen<'a> {
         for b in bounds.iter().filter(|b| b.name.is_empty()) {
             let Some(tr) = docs.items.get(&b.id) else { continue };
             let all = list(inner(tr).1, "implementations").iter().filter_map(|i| Some(docs.ty(inner(docs.items.get(&i.as_usize()?)?).1.get("for")?, &Env::default())));
-            // Text that is there for good is not what a program of Krait has.
+            // Text that is there for good is not what a program of Saanru has.
             let of: Vec<Ty> = all.filter(|t| !is_static(t)).map(|t| without_lives(&t)).collect();
             let borrowed = |t: &Ty| of.contains(t) || of.iter().any(|x| matches!(x, Ty::Ref(_, false, p) if matches!(&**p, Ty::Param(_))));
             // What numbers, `bool` and lists have as well is for any type.
@@ -1723,7 +1723,7 @@ impl<'a> Gen<'a> {
                     Ty::Bounds(_, name) | Ty::Param(name) if !name.is_empty() => self.opened(name),
                     t => self.part(t)?,
                 };
-                return way(format!("({0}, {0})", x.krait), format!("{{ let (a, b) = $; {}..{} }}", x.on("a"), x.on("b")), false);
+                return way(format!("({0}, {0})", x.saanru), format!("{{ let (a, b) = $; {}..{} }}", x.on("a"), x.on("b")), false);
             }
             self.either |= words.is_some() && number.as_ref() == Some(&Ty::Prim("usize".to_string()));
             match (words, number) {
@@ -1744,18 +1744,18 @@ impl<'a> Gen<'a> {
                 // An iterator whose items can fail as well.
                 if self.items(good).is_some_and(|t| matches!(&t, Ty::Std(n, _) if n == "result::Result")) {
                     let x = self.result(good, name)?;
-                    return way(x.krait.clone(), format!("match $ {{ Ok(x) => {}, Err(e) => Err(krait_said!(e)) }}", x.on("x")), false);
+                    return way(x.saanru.clone(), format!("match $ {{ Ok(x) => {}, Err(e) => Err(saanru_said!(e)) }}", x.on("x")), false);
                 }
                 let x = if *good == Ty::Tuple(Vec::new()) { way("()", "$", true)? } else { self.given(good)? };
-                let krait = format!("{RESULT}<{}, String>", x.krait);
+                let saanru = format!("{RESULT}<{}, String>", x.saanru);
                 if *bad == Ty::Other(ERROR.to_string()) {
-                    return way(krait, format!("match $ {{ Ok(x) => Ok({}), Err(e) => Err(e) }}", x.on("x")), x.native);
+                    return way(saanru, format!("match $ {{ Ok(x) => Ok({}), Err(e) => Err(e) }}", x.on("x")), x.native);
                 }
                 if *bad == Ty::Tuple(Vec::new()) {
-                    return way(krait, format!("match $ {{ Ok(x) => Ok({}), Err(_) => Err(krait::Error(\"`{name}` failed\".to_string())) }}", x.on("x")), false);
+                    return way(saanru, format!("match $ {{ Ok(x) => Ok({}), Err(_) => Err(saanru::Error(\"`{name}` failed\".to_string())) }}", x.on("x")), false);
                 }
                 let shows = matches!(bad, Ty::Std(..)) || self.docs.has(bad, "fmt::Display", None).is_some();
-                way(krait, format!("match $ {{ Ok(x) => Ok({}), Err(e) => Err(krait_said!(e)) }}", x.on("x")), x.native && shows)
+                way(saanru, format!("match $ {{ Ok(x) => Ok({}), Err(e) => Err(saanru_said!(e)) }}", x.on("x")), x.native && shows)
             }
             // `Option<Result<T, E>>` fails as a whole.
             Ty::Std(n, ts) if n == "option::Option" && matches!(ts.first(), Some(Ty::Std(n, _)) if n == "result::Result") => {
@@ -1763,7 +1763,7 @@ impl<'a> Gen<'a> {
                 let [good, bad] = parts.as_slice() else { return Err(self.docs.shown(t)) };
                 let turned = Ty::Std(result.clone(), vec![Ty::Std(n.clone(), vec![good.clone()]), bad.clone()]);
                 let x = self.result(&turned, name)?;
-                way(x.krait, x.code.replace('$', "$.transpose()"), false)
+                way(x.saanru, x.code.replace('$', "$.transpose()"), false)
             }
             Ty::Tuple(ts) if ts.is_empty() => way("()", "$", true),
             t => match self.items(t) {
@@ -1771,7 +1771,7 @@ impl<'a> Gen<'a> {
                 Some(Ty::Std(n, ts)) if n == "result::Result" && ts.len() == 2 => {
                     let all = Ty::Std("vec::Vec".to_string(), vec![ts[0].clone()]);
                     let x = self.result(&Ty::Std(n, vec![all, ts[1].clone()]), name)?;
-                    way(x.krait, x.code.replace('$', "$.collect::<Result<Vec<_>, _>>()"), false)
+                    way(x.saanru, x.code.replace('$', "$.collect::<Result<Vec<_>, _>>()"), false)
                 }
                 _ => self.given(t),
             },
@@ -1799,25 +1799,25 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// How a value of type `t` gets to Krait, where `$` is the value.
+    /// How a value of type `t` gets to Saanru, where `$` is the value.
     fn given(&mut self, t: &Ty) -> Fits<Way> {
         let none = || Err(self.docs.shown(t));
         if let Some(item) = self.items(t) {
             let x = self.given(&item)?;
             let code = if x.code == "$" { "$.collect()".to_string() } else { format!("$.map(|x| {}).collect()", x.on("x")) };
-            return way(format!("{VEC}<{}>", x.krait), code, false);
+            return way(format!("{VEC}<{}>", x.saanru), code, false);
         }
         match t {
             Ty::Prim(n) if is_number(n) => way(n.clone(), "$", true),
-            Ty::Prim(n) if is_wide(n) => way("i64", "krait::count($)", true),
+            Ty::Prim(n) if is_wide(n) => way("i64", "saanru::count($)", true),
             Ty::Prim(n) if n == "char" => way(TEXT, "$.to_string()", true),
             Ty::Tuple(ts) if (1..=6).contains(&ts.len()) => {
                 let ways = ts.iter().map(|t| self.given(t)).collect::<Fits<Vec<_>>>()?;
-                let krait = format!("({})", ways.iter().map(|w| w.krait.as_str()).collect::<Vec<_>>().join(", "));
+                let saanru = format!("({})", ways.iter().map(|w| w.saanru.as_str()).collect::<Vec<_>>().join(", "));
                 let names: Vec<String> = (0..ways.len()).map(|i| format!("t{i}")).collect();
                 let values: Vec<String> = ways.iter().zip(&names).map(|(w, n)| w.on(n)).collect();
                 let code = if ways.iter().all(|w| w.code == "$") { "$".to_string() } else { format!("{{ let ({},) = $; ({},) }}", names.join(", "), values.join(", ")) };
-                way(krait, code, ways.iter().all(|w| w.native))
+                way(saanru, code, ways.iter().all(|w| w.native))
             }
             Ty::Slice(t) | Ty::Array(t, _) => self.given_list(t, "$", false),
             // A copy would not change what the original does.
@@ -1827,42 +1827,42 @@ impl<'a> Gen<'a> {
                 Ty::Prim(n) if is_number(n) => way(n.clone(), "*$", false),
                 Ty::Prim(_) => {
                     let x = self.given(of)?;
-                    way(x.krait, x.code.replace('$', "(*$)"), false)
+                    way(x.saanru, x.code.replace('$', "(*$)"), false)
                 }
                 Ty::Slice(t) => self.given_list(t, "$", true),
                 Ty::Array(t, _) => self.given_list(t, "$", false),
                 Ty::Param(name) | Ty::Bounds(_, name) if self.kept.contains(name) => {
                     let x = self.opened(name);
-                    way(x.krait, "$.clone()", false)
+                    way(x.saanru, "$.clone()", false)
                 }
                 Ty::Ref(..) => {
                     let x = self.given(of)?;
-                    way(x.krait, x.code.replace('$', "(*$)"), false)
+                    way(x.saanru, x.code.replace('$', "(*$)"), false)
                 }
                 Ty::Std(n, ts) => match (n.as_str(), ts.as_slice()) {
                     ("string::String", _) => way(TEXT, "$.to_string()", true),
                     ("vec::Vec" | "collections::VecDeque", [t, ..]) => self.given_list(t, "$", false),
                     ("option::Option", [t]) => {
                         let x = self.given(&Ty::Ref("'_".to_string(), false, Box::new(t.clone())))?;
-                        way(format!("{MAYBE}<{}>", x.krait), format!("$.as_ref().map(|x| {})", x.on("x")), false)
+                        way(format!("{MAYBE}<{}>", x.saanru), format!("$.as_ref().map(|x| {})", x.on("x")), false)
                     }
                     ("boxed::Box", [t]) => {
                         let x = self.given(&Ty::Ref("'_".to_string(), false, Box::new(t.clone())))?;
-                        way(x.krait, x.code.replace('$', "(&**$)"), false)
+                        way(x.saanru, x.code.replace('$', "(&**$)"), false)
                     }
                     ("collections::HashMap" | "collections::BTreeMap", [k, v, ..]) => {
                         let (a, b) = (self.given(&Ty::Ref("'_".to_string(), false, Box::new(k.clone())))?, self.given(&Ty::Ref("'_".to_string(), false, Box::new(v.clone())))?);
-                        way(format!("std::map::Map<{}, {}>", a.krait, b.krait), format!("$.iter().map(|(k, v)| ({}, {})).collect()", a.on("k"), b.on("v")), false)
+                        way(format!("std::map::Map<{}, {}>", a.saanru, b.saanru), format!("$.iter().map(|(k, v)| ({}, {})).collect()", a.on("k"), b.on("v")), false)
                     }
                     ("time::Duration", _) => way("f64", "$.as_secs_f64()", false),
                     _ => {
                         let x = self.given(of)?;
-                        way(x.krait, x.code.replace('$', "$.clone()"), false)
+                        way(x.saanru, x.code.replace('$', "$.clone()"), false)
                     }
                 },
                 Ty::Own(..) => {
                     let known = self.own(of)?;
-                    if known.clones { way(known.krait, "$.clone()", false) } else { none() }
+                    if known.clones { way(known.saanru, "$.clone()", false) } else { none() }
                 }
                 _ => none(),
             },
@@ -1874,46 +1874,46 @@ impl<'a> Gen<'a> {
                 ("boxed::Box", [Ty::Slice(t)]) => self.given_list(t, "$", false),
                 ("boxed::Box", [t]) => {
                     let x = self.given(t)?;
-                    way(x.krait, x.code.replace('$', "(*$)"), false)
+                    way(x.saanru, x.code.replace('$', "(*$)"), false)
                 }
                 ("vec::Vec", [t, ..]) => {
                     let x = self.given(t)?;
                     let code = if x.code == "$" { "$".to_string() } else { format!("$.into_iter().map(|x| {}).collect()", x.on("x")) };
-                    way(format!("{VEC}<{}>", x.krait), code, x.native)
+                    way(format!("{VEC}<{}>", x.saanru), code, x.native)
                 }
                 ("collections::VecDeque" | "collections::BinaryHeap" | "collections::LinkedList", [t, ..]) => {
                     let x = self.given(t)?;
-                    way(format!("{VEC}<{}>", x.krait), format!("$.into_iter().map(|x| {}).collect()", x.on("x")), false)
+                    way(format!("{VEC}<{}>", x.saanru), format!("$.into_iter().map(|x| {}).collect()", x.on("x")), false)
                 }
                 ("collections::HashMap" | "collections::BTreeMap", [k, v, ..]) => {
                     let (a, b) = (self.given(k)?, self.given(v)?);
-                    way(format!("std::map::Map<{}, {}>", a.krait, b.krait), format!("$.into_iter().map(|(k, v)| ({}, {})).collect()", a.on("k"), b.on("v")), a.native && b.native)
+                    way(format!("std::map::Map<{}, {}>", a.saanru, b.saanru), format!("$.into_iter().map(|(k, v)| ({}, {})).collect()", a.on("k"), b.on("v")), a.native && b.native)
                 }
                 ("collections::HashSet" | "collections::BTreeSet", [t, ..]) => {
                     let x = self.given(t)?;
-                    way(format!("std::set::Set<{}>", x.krait), format!("$.into_iter().map(|x| {}).collect()", x.on("x")), x.native)
+                    way(format!("std::set::Set<{}>", x.saanru), format!("$.into_iter().map(|x| {}).collect()", x.on("x")), x.native)
                 }
                 ("option::Option", [t]) => {
                     let x = self.given(t)?;
                     let code = if x.code == "$" { "$".to_string() } else { format!("$.map(|x| {})", x.on("x")) };
-                    way(format!("{MAYBE}<{}>", x.krait), code, x.native)
+                    way(format!("{MAYBE}<{}>", x.saanru), code, x.native)
                 }
                 ("time::Duration", _) => way("f64", "$.as_secs_f64()", true),
                 (BYTES, _) => way(format!("{VEC}<u8>"), "$.to_vec()", false),
                 ("io::Cursor", [x]) => {
                     let x = self.given(x)?;
-                    way(x.krait, x.code.replace('$', "$.into_inner()"), false)
+                    way(x.saanru, x.code.replace('$', "$.into_inner()"), false)
                 }
                 ("cmp::Ordering", _) => way("i64", "$ as i64", true),
                 ("ops::Range", [t]) => {
                     let x = self.given(t)?;
-                    way(format!("({0}, {0})", x.krait), format!("{{ let r = $; ({}, {}) }}", x.on("r.start"), x.on("r.end")), false)
+                    way(format!("({0}, {0})", x.saanru), format!("{{ let r = $; ({}, {}) }}", x.on("r.start"), x.on("r.end")), false)
                 }
                 (n, _) if is_address(n) => way(TEXT, "$.to_string()", false),
                 _ => none(),
             },
             Ty::Own(..) => match self.own(t) {
-                Ok(known) => way(known.krait, "$", true),
+                Ok(known) => way(known.saanru, "$", true),
                 // What it shows is mostly all that it is for.
                 Err(_) if self.docs.has(t, "fmt::Display", None).is_some() => way(TEXT, "$.to_string()", false),
                 Err(why) => Err(why),
@@ -1924,18 +1924,18 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// A function of Krait with these parameters and this result.
+    /// A function of Saanru with these parameters and this result.
     fn closure(&self, args: Vec<Way>, ret: Way) -> Fits<Way> {
-        let krait = format!("fn({}) -> {}", args.iter().map(|w| w.krait.as_str()).collect::<Vec<_>>().join(", "), ret.krait);
+        let saanru = format!("fn({}) -> {}", args.iter().map(|w| w.saanru.as_str()).collect::<Vec<_>>().join(", "), ret.saanru);
         if args.iter().all(|w| w.code == "$") && ret.code == "$" {
-            return way(krait, "$", true);
+            return way(saanru, "$", true);
         }
         let names: Vec<String> = (0..args.len()).map(|i| format!("p{i}")).collect();
         let values: Vec<String> = args.iter().zip(&names).map(|(w, n)| w.on(n)).collect();
-        way(krait, format!("{{ let f = $; move |{}| {} }}", names.join(", "), ret.on(&format!("f({})", values.join(", ")))), false)
+        way(saanru, format!("{{ let f = $; move |{}| {} }}", names.join(", "), ret.on(&format!("f({})", values.join(", ")))), false)
     }
 
-    /// How a parameter of a function of Krait gets there. What is lent stays where it is.
+    /// How a parameter of a function of Saanru gets there. What is lent stays where it is.
     fn shown_to(&mut self, t: &Ty) -> Fits<Way> {
         match t {
             Ty::Ref(_, false, of) if matches!(&**of, Ty::Prim(n) if n == "str") => way("str", "$", true),
@@ -1944,7 +1944,7 @@ impl<'a> Gen<'a> {
                 if *mutable && known.plain {
                     return Err(self.docs.shown(t));
                 }
-                way(format!("&{}{}", if *mutable { "mut " } else { "" }, known.krait), "$", true)
+                way(format!("&{}{}", if *mutable { "mut " } else { "" }, known.saanru), "$", true)
             }
             Ty::Bounds(_, name) if !name.is_empty() => Ok(self.opened(name)),
             t => self.given(t),
@@ -1964,7 +1964,7 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Whether a type of Krait could have all of these traits.
+    /// Whether a type of Saanru could have all of these traits.
     fn can_open(&self, bounds: &[Bound]) -> bool {
         let docs = self.docs;
         bounds.iter().all(|b| match b.name.as_str() {
@@ -1983,7 +1983,7 @@ impl<'a> Gen<'a> {
             }
         }
         let x = self.given(&Ty::Ref("'_".to_string(), false, Box::new(t.clone())))?;
-        way(format!("{VEC}<{}>", x.krait), format!("{code}.iter().map(|x| {}).collect()", x.on("x")), false)
+        way(format!("{VEC}<{}>", x.saanru), format!("{code}.iter().map(|x| {}).collect()", x.on("x")), false)
     }
 }
 
@@ -2026,7 +2026,7 @@ fn in_memory(t: &Ty) -> bool {
     }
 }
 
-/// An address of the network is a text in Krait.
+/// An address of the network is a text in Saanru.
 fn is_address(name: &str) -> bool {
     matches!(name, "net::IpAddr" | "net::Ipv4Addr" | "net::Ipv6Addr" | "net::SocketAddr" | "net::SocketAddrV4" | "net::SocketAddrV6")
 }
@@ -2126,22 +2126,22 @@ impl Ty {
 
 /// An array out of a list, whose length `n` is a number if it is known.
 fn sized(n: &str) -> String {
-    if is_length(n) { format!("krait::sized::<_, {n}>($)") } else { "krait::copied($)".to_string() }
+    if is_length(n) { format!("saanru::sized::<_, {n}>($)") } else { "saanru::copied($)".to_string() }
 }
 fn is_length(n: &str) -> bool {
     n.parse::<u32>().is_ok()
 }
 
-/// What a function gives that writes into `krait_out`, and how: those bytes, and what it has
+/// What a function gives that writes into `saanru_out`, and how: those bytes, and what it has
 /// returned if that is anything.
 fn written(back: &Way) -> (String, String) {
-    let (bytes, out) = (format!("{VEC}<u8>"), "krait_out.into_inner()");
-    let begin = "let mut krait_out = std::io::Cursor::new(Vec::<u8>::new());";
-    match back.krait.strip_prefix(RESULT).and_then(|r| r.strip_prefix('<')?.strip_suffix(", String>")) {
+    let (bytes, out) = (format!("{VEC}<u8>"), "saanru_out.into_inner()");
+    let begin = "let mut saanru_out = std::io::Cursor::new(Vec::<u8>::new());";
+    match back.saanru.strip_prefix(RESULT).and_then(|r| r.strip_prefix('<')?.strip_suffix(", String>")) {
         Some("()") => (format!("{RESULT}<{bytes}, String>"), format!("{{ {begin} let r = {}; r.map(|_| {out}) }}", back.code)),
         Some(good) => (format!("{RESULT}<({good}, {bytes}), String>"), format!("{{ {begin} let r = {}; r.map(|x| (x, {out})) }}", back.code)),
-        None if back.krait == "()" => (bytes, format!("{{ {begin} {}; {out} }}", back.code)),
-        None => (format!("({}, {bytes})", back.krait), format!("{{ {begin} let r = {}; (r, {out}) }}", back.code)),
+        None if back.saanru == "()" => (bytes, format!("{{ {begin} {}; {out} }}", back.code)),
+        None => (format!("({}, {bytes})", back.saanru), format!("{{ {begin} let r = {}; (r, {out}) }}", back.code)),
     }
 }
 

@@ -10,10 +10,10 @@ from statistics import median
 here = Path(__file__).resolve().parent
 steps = ('fresh', 'unchanged', 'unrelated_body', 'called_signature_error', 'fixed')
 
-def report(krait, blood):
+def report(saanru, blood):
     samples = {lang: {step: values.copy() for step in steps}
-               for lang, values in [('krait', krait), ('blood', blood)]}
-    return {'versions': {'krait': 'test', 'blood': 'control'}, 'system': 'test',
+               for lang, values in [('saanru', saanru), ('blood', blood)]}
+    return {'versions': {'saanru': 'test', 'blood': 'control'}, 'system': 'test',
             'environment': {'cpu': 'test', 'logical_cpus': 4, 'python': '3.12.14',
                             'driver_sha256': 'a'*64, 'blood_sha256': 'b'*64},
             'groups': 1, 'leaves_per_group': 1, 'rounds': 3, 'samples_ms': samples,
@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as tmp:
         elif key == 'samples_ms':
             changed[key]['blood']['fresh'].pop()
         elif key == 'median_ms':
-            changed[key]['krait']['fixed'] += 1
+            changed[key]['saanru']['fixed'] += 1
         else:
             changed[key] = 2 if key != 'system' else 'different'
         compare(changed, status=2)
@@ -78,6 +78,6 @@ with tempfile.TemporaryDirectory() as tmp:
     del changed['samples_ms']['blood']['fixed']
     compare(changed, status=2)
     changed = copy.deepcopy(original)
-    changed['versions']['krait'] = 'new compiler'
+    changed['versions']['saanru'] = 'new compiler'
     compare(changed)
 print('compiler budget controls passed')

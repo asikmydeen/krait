@@ -18,7 +18,7 @@ from run import EXPECTED, HERE, ROOT
 
 FRAMEWORKS = ["AppKit", "CoreText", "Metal", "QuartzCore", "CoreGraphics", "UniformTypeIdentifiers", "ImageIO"]
 # An app-initiated change and two event changes. This list drives the assertions for both models.
-KRAIT_MODEL = """
+SAANRU_MODEL = """
 fn main() {
     let mut m = start(10000);
     let begin = monotonic_ms();
@@ -61,12 +61,12 @@ def cmd(args, **kwargs):
     return subprocess.run(list(map(str, args)), check=True, text=True, **kwargs)
 
 
-def build_krait(krait, work, header):
+def build_saanru(saanru, work, header):
     project = work / "gallery"
     shutil.copytree(ROOT / "examples/ui/gallery", project)
-    manifest = project / "krait.toml"
-    manifest.write_text(manifest.read_text().replace("../../../registry/", str(ROOT / "registry") + "/"))
-    app = project / "src/main.kr"
+    manifest = project / "saanru.toml"
+    manifest.write_text(manifest.read_text().replace("../../../registry-saanru/", str(ROOT / "registry-saanru") + "/"))
+    app = project / "src/main.snru"
     source = app.read_text()
     entry = 'fn main() { std::ui::run("Fieldnotes", start(10000), update, view); }'
     # The initial drawable itself has the requested viewport.
@@ -76,8 +76,8 @@ def build_krait(krait, work, header):
         std::ui::run_as(opt, start(10000), std::ui::Inbox::new<Msg>(), |m: &mut Model, msg: Msg, inbox: &std::ui::Inbox<Msg>| { update(m, msg); }, view);
     }'''))
     c = work / "gallery.c"
-    exe = work / "krait-window"
-    cmd([krait, "build", app, "--emit-c", c, "-o", exe], cwd=project)
+    exe = work / "saanru-window"
+    cmd([saanru, "build", app, "--emit-c", c, "-o", exe], cwd=project)
     runtime = work / "runtime"
     shutil.copytree(ROOT / "runtime", runtime)
     metal = runtime / "window/metal.m"
@@ -86,9 +86,9 @@ def build_krait(krait, work, header):
     cmd(["cc", "-fobjc-arc", "-O2", "-w", "-c", runtime / "window.m", "-o", obj])
     libs = [arg for name in FRAMEWORKS for arg in ("-framework", name)]
     cmd(["cc", "-std=c11", "-O2", "-w", c, obj, *libs, "-o", exe])
-    app.write_text(changed(source, entry, KRAIT_MODEL))
-    model = work / "krait-model"
-    cmd([krait, "build", app, "-o", model], cwd=project)
+    app.write_text(changed(source, entry, SAANRU_MODEL))
+    model = work / "saanru-model"
+    cmd([saanru, "build", app, "-o", model], cwd=project)
     return exe, model
 
 
@@ -153,15 +153,15 @@ def build_blood(blood, source, work, header):
 
 def measured(programs, samples, clock):
     # Separate processes prevent the model-only measurement from warming either first-frame run.
-    windows = {"Krait": [], "Blood": []}
-    models = {"Krait": [], "Blood": []}
+    windows = {"Saanru": [], "Blood": []}
+    models = {"Saanru": [], "Blood": []}
     events = ["light", "settle", "read", "read press Tidal inlet 2", "settle", "read",
               "read focus Search recordings", "type 9999", "settle", "read",
               "read press Save recording", "settle", "read", "wait 250", "quit"]
-    with open("/tmp/krait-window.lock", "a") as lock:
+    with open("/tmp/saanru-window.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for i in range(samples + 1):  # First repetition warms executables and system caches.
-            for name in (["Krait", "Blood"] if i % 2 == 0 else ["Blood", "Krait"]):
+            for name in (["Saanru", "Blood"] if i % 2 == 0 else ["Blood", "Saanru"]):
                 window, model = programs[name]
                 res = cmd([model], capture_output=True, timeout=90)
                 m = re.fullmatch(r"model-(ms|ns) (\d+)\n", res.stdout)
@@ -169,8 +169,8 @@ def measured(programs, samples, clock):
                     raise ValueError(res.stdout)
                 models[name].append(int(m[2]) / (64 if m[1] == "ms" else 64e6))
                 env = dict(os.environ)
-                if name == "Krait":
-                    env.update(KRAIT_UI_PLAY=";".join(events), KRAIT_UI_TIMES="1")
+                if name == "Saanru":
+                    env.update(SAANRU_UI_PLAY=";".join(events), SAANRU_UI_TIMES="1")
                 t = clock()
                 result = cmd([window], capture_output=True, env=env, timeout=60)
                 matches = re.findall(r"^gallery-presented (\S+)$", result.stderr, re.M)
@@ -211,7 +211,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blood", type=Path, required=True)
     parser.add_argument("--blood-source", type=Path, required=True)
-    parser.add_argument("--krait", type=Path, default=ROOT / "target/release/krait")
+    parser.add_argument("--saanru", type=Path, default=ROOT / "target/release/saanru")
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -222,12 +222,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="fieldnotes-timing-") as directory:
         work = Path(directory)
         header = (HERE / "presented.h").read_text()
-        programs = {"Krait": build_krait(args.krait.resolve(), work, header),
+        programs = {"Saanru": build_saanru(args.saanru.resolve(), work, header),
                     "Blood": build_blood(args.blood.resolve(), args.blood_source.resolve(), work, header)}
         load = os.getloadavg()
         data = measured(programs, args.rounds, clock)
-        versions = {name: cmd([path, "version" if name == "Krait" else "--version"], capture_output=True).stdout.strip()
-                    for name, path in [("Krait", args.krait.resolve()), ("Blood", args.blood.resolve())]}
+        versions = {name: cmd([path, "version" if name == "Saanru" else "--version"], capture_output=True).stdout.strip()
+                    for name, path in [("Saanru", args.saanru.resolve()), ("Blood", args.blood.resolve())]}
     report = dict(host=platform.platform(), cpu=cmd(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True).stdout.strip(),
                   versions=versions, rounds=args.rounds, load_before=load, load_after=os.getloadavg(), samples=data)
     args.output.write_text(json.dumps(report, indent=2) + "\n")

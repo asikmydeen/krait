@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay a schema-1 krait compute --explain certificate using exact integers."""
+"""Replay a schema-1 saanru compute --explain certificate using exact integers."""
 
 import argparse
 import json

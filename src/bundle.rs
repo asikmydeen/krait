@@ -1,6 +1,6 @@
-//! `krait bundle`: makes what users install of a program with a window. On macOS that is a signed `Name.app`, on
-//! Linux a `.tar.gz` with an `install.sh`. What is in it comes from `[app]` in krait.toml. The program itself is
-//! what `krait build` makes, and the tools of the system do the rest: `codesign`, `iconutil`, `tar`.
+//! `saanru bundle`: makes what users install of a program with a window. On macOS that is a signed `Name.app`, on
+//! Linux a `.tar.gz` with an `install.sh`. What is in it comes from `[app]` in saanru.toml. The program itself is
+//! what `saanru build` makes, and the tools of the system do the rest: `codesign`, `iconutil`, `tar`.
 
 mod android;
 mod ios;
@@ -12,7 +12,7 @@ use crate::toml::{Table, Value};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-/// `[app]` of krait.toml.
+/// `[app]` of saanru.toml.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
     pub id: String,
@@ -78,8 +78,8 @@ const KINDS: [(&str, &str); 32] = [
 /// The first system whose windows can draw in step with the screen, see `runtime/window.m`.
 const OLDEST_MAC: &str = "14.0";
 
-/// Set for the compiler that `krait bundle` starts: the program then has no paths of this machine in it.
-const BUNDLING: &str = "KRAIT_BUNDLING";
+/// Set for the compiler that `saanru bundle` starts: the program then has no paths of this machine in it.
+const BUNDLING: &str = "SAANRU_BUNDLING";
 
 /// Reads `[app]`. A key that is not known is an error: a typing mistake would only show on the
 /// machine of a user.
@@ -174,7 +174,7 @@ pub fn fill(program: &mut crate::ast::Program, file: &str) {
     let Some(app) = &m.app else { return };
     let folder = if std::env::var_os(BUNDLING).is_some() { None } else { m.dir.canonicalize().ok() };
     let paths = app.resources.iter().map(|r| {
-        // A page asks for them beside itself, and `krait build --target web` puts them there.
+        // A page asks for them beside itself, and `saanru build --target web` puts them there.
         let place = if crate::web::is_on() { last(r).to_string() } else { folder.as_ref().map_or(String::new(), |f| f.join(r).display().to_string()) };
         format!("{}\n{place}\n", last(r))
     });
@@ -222,9 +222,9 @@ struct Wish<'a> {
 /// Makes the bundle and gives its paths: the last one is what to hand out.
 pub fn run(line: &crate::flags::Line) -> Result<Vec<PathBuf>, String> {
     let from = line.files.first().map_or(Path::new("."), Path::new);
-    let path = crate::manifest::find(from).ok_or("there is no krait.toml in this folder or above it; `krait bundle` needs one with `[app]`")?;
+    let path = crate::manifest::find(from).ok_or("there is no saanru.toml in this folder or above it; `saanru bundle` needs one with `[app]`")?;
     let manifest = crate::manifest::load_own(&path).map_err(|e| e.to_string())?;
-    let app = manifest.app.as_ref().ok_or("krait.toml says nothing about the program; add `[app]` with an `id`, as in `id = \"com.example.player\"`")?;
+    let app = manifest.app.as_ref().ok_or("saanru.toml says nothing about the program; add `[app]` with an `id`, as in `id = \"com.example.player\"`")?;
     let entry = line.files.first().filter(|f| !Path::new(f.as_str()).is_dir()).map_or_else(|| manifest.entry_path(), PathBuf::from);
     let stem = || entry.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let program = manifest.name.clone().unwrap_or_else(stem);
@@ -262,34 +262,34 @@ pub fn run(line: &crate::flags::Line) -> Result<Vec<PathBuf>, String> {
     } else if cfg!(target_os = "linux") {
         linux(&wish, &entry, &work, to)
     } else {
-        Err("`krait bundle` works on macOS and Linux only so far".into())
+        Err("`saanru bundle` works on macOS and Linux only so far".into())
     };
     let _ = std::fs::remove_dir_all(&work);
     made
 }
 
-/// Compiles the program with this compiler, as `krait build` does.
+/// Compiles the program with this compiler, as `saanru build` does.
 fn build(wish: &Wish, entry: &Path, to: &Path, target: Option<&str>, link: &str) -> Result<(), String> {
     let own = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
     // Errors that stop the program name this path, and it should not be one of this machine.
     let here = std::env::current_dir().and_then(|d| d.canonicalize()).ok();
     let near = here.and_then(|d| entry.canonicalize().ok()?.strip_prefix(d).ok().map(Path::to_path_buf));
-    let mut krait = Command::new(own);
-    krait.arg("build").arg(near.as_deref().unwrap_or(entry)).arg("-o").arg(to).env(BUNDLING, "1");
+    let mut saanru = Command::new(own);
+    saanru.arg("build").arg(near.as_deref().unwrap_or(entry)).arg("-o").arg(to).env(BUNDLING, "1");
     if let Some(t) = target {
-        krait.args(["--target", t]);
+        saanru.args(["--target", t]);
     }
     if wish.is_json {
-        krait.arg("--json");
+        saanru.arg("--json");
     }
     let flags = [link, wish.cc_flags.unwrap_or("")].join(" ");
     if !flags.trim().is_empty() {
-        krait.args(["--cc-flags", flags.trim()]);
+        saanru.args(["--cc-flags", flags.trim()]);
     }
     if cfg!(target_os = "macos") && std::env::var_os("MACOSX_DEPLOYMENT_TARGET").is_none() {
-        krait.env("MACOSX_DEPLOYMENT_TARGET", wish.app.minimum.as_deref().unwrap_or(OLDEST_MAC));
+        saanru.env("MACOSX_DEPLOYMENT_TARGET", wish.app.minimum.as_deref().unwrap_or(OLDEST_MAC));
     }
-    let out = krait.output().map_err(|e| format!("cannot run this compiler again: {e}"))?;
+    let out = saanru.output().map_err(|e| format!("cannot run this compiler again: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
@@ -704,7 +704,7 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> Result<App, String> {
-        crate::manifest::parse(text, Path::new("p/krait.toml")).map_err(|e| e.to_string()).map(|m| m.app.unwrap())
+        crate::manifest::parse(text, Path::new("p/saanru.toml")).map_err(|e| e.to_string()).map(|m| m.app.unwrap())
     }
 
     #[test]
@@ -725,7 +725,7 @@ mod tests {
             ("[app]\nid = \"a.b\"\n[app.macos]\nplist = \"a\"", 4, "`[app.macos]` has no `plist`"),
         ] {
             let got = read(text).unwrap_err();
-            assert!(got.starts_with(&format!("krait.toml:{line}: {wrong}")), "{text}\n{got}");
+            assert!(got.starts_with(&format!("saanru.toml:{line}: {wrong}")), "{text}\n{got}");
         }
     }
 

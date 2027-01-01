@@ -1,4 +1,4 @@
-"""Compare two release builds checking the same, already installed Krait application."""
+"""Compare two release builds checking the same, already installed Saanru application."""
 import argparse
 import hashlib
 import json
@@ -29,7 +29,7 @@ def main():
                 cmd = [compilers[build], "check", "--json", args.entry]
                 start = time.perf_counter_ns()
                 run = subprocess.run(cmd, cwd=args.entry.parent, capture_output=True, text=True, timeout=120,
-                                     env={**os.environ, "KRAIT_CACHE": str(Path(scratch) / build), "KRAIT_OFFLINE": "1"})
+                                     env={**os.environ, "SAANRU_CACHE": str(Path(scratch) / build), "SAANRU_OFFLINE": "1"})
                 elapsed = (time.perf_counter_ns() - start) / 1e6
                 if run.returncode or run.stderr:
                     raise RuntimeError(f"{build} exit {run.returncode}\n{run.stdout}{run.stderr}")

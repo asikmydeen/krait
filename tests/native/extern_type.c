@@ -1,4 +1,4 @@
-/* Handles for extern_type.kr, which say when they come and go. */
+/* Handles for extern_type.snru, which say when they come and go. */
 #include <stdio.h>
 #include <stdlib.h>
 

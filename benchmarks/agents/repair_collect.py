@@ -13,7 +13,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 TASKS = ["tsv-widest", "status-streak"]
-ARMS = ["krait", "krait-typed", "rust", "blood"]
+ARMS = ["saanru", "saanru-typed", "rust", "blood"]
 GUIDE = ("You are repairing a small program in the indicated language. You have one submission, "
          "no tools, and no hidden-test feedback. Base your answer only on this task and the "
          "supplied sources. Preserve public signatures. Return only the requested JSON.")
@@ -23,20 +23,20 @@ def digest(contents):
     return hashlib.sha256(contents).hexdigest()
 
 
-def public_prompt(task, arm, directory, krait):
-    language = "krait" if arm == "krait-typed" else arm
+def public_prompt(task, arm, directory, saanru):
+    language = "saanru" if arm == "saanru-typed" else arm
     shutil.copytree(HERE / task / "starter" / language, directory)
     files = sorted(p for p in directory.iterdir() if p.name != "package.blood")
     sources = {p.name: p.read_text() for p in files}
     text = (f"Language: {language}.\n" + (HERE / task / "TASK.md").read_text()
             + "\n" + json.dumps(sources, ensure_ascii=False) + "\n")
     symbols = []
-    if arm == "krait-typed":
-        text += ('You are submitting revision-checked Krait function bodies. For each changed function return one object '
+    if arm == "saanru-typed":
+        text += ('You are submitting revision-checked Saanru function bodies. For each changed function return one object '
                  'in a JSON array: {"file":"filename","symbol":"function name","revision":"revision shown","body":"complete braced function body"}. '
                  'The evaluator applies them to the exact starting sources.\n')
         for path in files:
-            out = subprocess.check_output([krait, "agent", "symbols", path.name], cwd=directory, text=True)
+            out = subprocess.check_output([saanru, "agent", "symbols", path.name], cwd=directory, text=True)
             header = json.loads(out.splitlines()[-1])
             for item in header["symbols"]:
                 slot = dict(file=path.name, symbol=item["name"], revision=header["revision"])
@@ -51,7 +51,7 @@ def public_prompt(task, arm, directory, krait):
 def collect(job, args):
     task, arm, replicate = job
     folder = args.work / f"{task}-{arm}-{replicate}"
-    public = public_prompt(task, arm, folder / "source", args.krait)
+    public = public_prompt(task, arm, folder / "source", args.saanru)
     command = [
         args.claude, "-p", "--model", args.model, "--effort", "low", "--tools", "",
         "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--safe-mode",
@@ -78,7 +78,7 @@ def collect(job, args):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--work", type=Path, required=True, help="a new directory for the full trial")
-    p.add_argument("--krait", default="krait")
+    p.add_argument("--saanru", default="saanru")
     p.add_argument("--claude", default="claude")
     p.add_argument("--model", default="haiku")
     p.add_argument("--replicates", type=int, default=2)
@@ -90,7 +90,7 @@ def main():
     args = p.parse_args()
     if min(args.jobs, args.replicates, args.timeout, args.per_call_usd) <= 0:
         p.error("jobs, replicates, timeout and per-call budget must be positive")
-    for name in ("krait", "claude"):
+    for name in ("saanru", "claude"):
         binary = shutil.which(getattr(args, name))
         if binary is None:
             p.error(f"cannot find {name}")

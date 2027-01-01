@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "krait_rust_packages"
+name = "saanru_rust_packages"
 version = "0.1.0"
 dependencies = [
  "unicode-normalization",

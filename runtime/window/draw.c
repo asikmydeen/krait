@@ -144,7 +144,7 @@ enum { STOP_FREE, STOP_AT, STOP_HINT };
 typedef struct { int64_t color, px; double part; int how; bool has_light; kw_v4 light; } kw_said_stop;
 static kw_said_stop* kw_said;
 static size_t kw_said_count, kw_said_room;
-static int64_t kw_gradient_how;                 /* the kind of a `Gradient` in std/ui/style.kr, and 4 times its `how` */
+static int64_t kw_gradient_how;                 /* the kind of a `Gradient` in std/ui/style.snru, and 4 times its `how` */
 static kw_v4 kw_gradient_at;
 void kw_stop(int64_t color, double part, int64_t px, int64_t how) {
     kw_said = kw_grown(kw_said, kw_said_count, &kw_said_room, sizeof *kw_said);
@@ -395,7 +395,7 @@ void kw_clip_to(int64_t x, int64_t y, int64_t w, int64_t h) {
 void kw_unclip(void) { kw_kept k = kw_clips[--kw_clip_count]; kw_clip = k.clip; kw_clip_radius = k.radius; }
 void kw_fade(double by) { kw_opacity = (float)by; }
 
-/* The next layer or glass has this filter: see `Filter` in std/ui/style.kr. Lengths are in points. */
+/* The next layer or glass has this filter: see `Filter` in std/ui/style.snru. Lengths are in points. */
 static kw_filter kw_next_filters[MOST_FILTERS];
 static int kw_next_count;
 void kw_filter_by(int64_t kind, double amount, int64_t x, int64_t y, int64_t color) {
@@ -446,7 +446,7 @@ void kw_mask_number(double x) {
     kw_mask_numbers = kw_grown(kw_mask_numbers, kw_mask_count, &kw_mask_room, sizeof *kw_mask_numbers);
     kw_mask_numbers[kw_mask_count++] = (float)(x / 64 * kw_px);
 }
-/* The numbers are those of a `Shape` in std/ui/clip.kr, with this kind, from `x`, `y` on. It is for the layer that has just begun, or else for the next glass. */
+/* The numbers are those of a `Shape` in std/ui/clip.snru, with this kind, from `x`, `y` on. It is for the layer that has just begun, or else for the next glass. */
 void kw_mask(int64_t kind, bool is_odd, int64_t x, int64_t y, bool is_layer) {
     kw_shapes = kw_grown(kw_shapes, kw_shape_count, &kw_shape_room, sizeof *kw_shapes);
     kw_shape* s = &kw_shapes[kw_shape_count++];
@@ -1687,7 +1687,7 @@ static void kw_encode_all(gpu_texture* target, const kw_v4* clear, bool readable
 static void kw_draw_open(void) {
     kw_time_frames();
     /* The first step of a play comes some time after the first frame, longer on a busy machine, and a picture that moves would be on its way by then. */
-    const char* play = getenv("KRAIT_UI_PLAY");
+    const char* play = getenv("SAANRU_UI_PLAY");
     if (play && !strncmp(play, "stop", 4)) kw_stop_clock(kw_clock());
     /* The GPU wants a texture for both in each frame, also where nothing is on them. */
     for (int i = 0; i < 2; i++) if (!kw_new_sheet(i, 1)) { fprintf(stderr, "error: the window has no memory for its letters\n"); exit(2); }

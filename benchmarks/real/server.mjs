@@ -1,4 +1,4 @@
-// The API of server.kr as one writes it for Node.js or Bun: with the server and the
+// The API of server.snru as one writes it for Node.js or Bun: with the server and the
 // SQLite that they bring. `node server.mjs PORT WORKERS DATABASE`.
 import cluster from "node:cluster";
 import http from "node:http";

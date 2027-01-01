@@ -1,4 +1,4 @@
-"""Compare the width-40 Krait fixture with original Perl cowsay 3.03 on stdin."""
+"""Compare the width-40 Saanru fixture with original Perl cowsay 3.03 on stdin."""
 
 import argparse
 import datetime
@@ -61,12 +61,12 @@ def replay_checks(commands, env, work):
         with (work / "offset-input").open("w+b") as source:
             source.write(b"skip " + data)
             source.seek(5)
-            check(commands["krait"], expected, stdin=source, preexec_fn=file_limit)
+            check(commands["saanru"], expected, stdin=source, preexec_fn=file_limit)
         if data == late:
-            check(commands["krait"], expected, input=data, preexec_fn=file_limit)
+            check(commands["saanru"], expected, input=data, preexec_fn=file_limit)
         else:
-            check(commands["krait"], expected, input=data)
-            failed = subprocess.run(commands["krait"], input=data, env=env, capture_output=True,
+            check(commands["saanru"], expected, input=data)
+            failed = subprocess.run(commands["saanru"], input=data, env=env, capture_output=True,
                                     preexec_fn=file_limit, timeout=60)
             if failed.returncode != 1 or failed.stdout or b"temporary file" not in failed.stderr:
                 raise ValueError(f"unexpected spool failure: {failed.returncode}, {failed.stderr!r}")
@@ -77,17 +77,17 @@ def run(args, work):
     for name, expected in ORACLE_FILES.items():
         if digest((oracle / name).read_bytes()) != expected:
             raise ValueError(f"expected cowsay 3.03 at {oracle / name}")
-    binary = work / "krait-cow"
-    subprocess.run([args.krait, "build", args.source, "--opt-level", "2", "-o", binary],
+    binary = work / "saanru-cow"
+    subprocess.run([args.saanru, "build", args.source, "--opt-level", "2", "-o", binary],
                    stdout=sys.stderr, check=True)
-    commands = {"krait": [binary], "perl": [args.perl, oracle / "cowsay", "-W", "40"]}
+    commands = {"saanru": [binary], "perl": [args.perl, oracle / "cowsay", "-W", "40"]}
     env = dict(os.environ, COWPATH=str(oracle / "cows"), LC_ALL="C.UTF-8")
     # Cover the first/last border, the 39-column split and a long word.
     for small in (b"", b"one word\n", b"a" * 39 + b" b", b"a" * 85):
         a, b = [subprocess.check_output(cmd, input=small, env=env) for cmd in commands.values()]
         if a != b:
             raise ValueError(f"small fixture differs for {small!r}")
-    if args.source.resolve() == HERE / "main.kr":
+    if args.source.resolve() == HERE / "main.snru":
         replay_checks(commands, env, work)
     data = prose()
     source = work / "prose.txt"
@@ -103,7 +103,7 @@ def run(args, work):
     del outputs
     pairs = []
     for i in range(args.pairs):
-        order = ["krait", "perl"] if i % 2 == 0 else ["perl", "krait"]
+        order = ["saanru", "perl"] if i % 2 == 0 else ["perl", "saanru"]
         times = {}
         for name in order:
             with source.open("rb") as stdin:
@@ -119,10 +119,10 @@ def run(args, work):
         "utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "host": platform.platform(), "cpu": cpu, "logical_cpus": os.cpu_count(),
         "context": "shared host, unpinned, warmed by the parity run, fresh processes, stdout to /dev/null",
-        "krait": subprocess.check_output([args.krait, "--version"], text=True).strip(),
-        "krait_compiler_sha256": digest(args.krait.read_bytes()),
-        "krait_fixture_sha256": digest(args.source.read_bytes()),
-        "krait_program_sha256": digest(binary.read_bytes()), "opt_level": 2,
+        "saanru": subprocess.check_output([args.saanru, "--version"], text=True).strip(),
+        "saanru_compiler_sha256": digest(args.saanru.read_bytes()),
+        "saanru_fixture_sha256": digest(args.source.read_bytes()),
+        "saanru_program_sha256": digest(binary.read_bytes()), "opt_level": 2,
         "cc": subprocess.check_output([os.environ.get("CC", "cc"), "--version"], text=True).splitlines()[0],
         "perl": subprocess.check_output([args.perl, "-e", "print $^V"], text=True),
         "perl_executable_sha256": digest(args.perl.read_bytes()),
@@ -133,19 +133,19 @@ def run(args, work):
         "output_bytes": output_bytes, "output_sha256": output_sha,
         "pairs": pairs,
         "median_ms": {k: statistics.median(row["ms"][k] for row in pairs) for k in commands},
-        "median_paired_perl_over_krait": statistics.median(row["ms"]["perl"] / row["ms"]["krait"] for row in pairs),
+        "median_paired_perl_over_saanru": statistics.median(row["ms"]["perl"] / row["ms"]["saanru"] for row in pairs),
     }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=HERE / "main.kr", help="Krait renderer to build")
-    parser.add_argument("--krait", type=Path, required=True, help="release compiler")
+    parser.add_argument("--source", type=Path, default=HERE / "main.snru", help="Saanru renderer to build")
+    parser.add_argument("--saanru", type=Path, required=True, help="release compiler")
     parser.add_argument("--oracle", type=Path, required=True, help="pinned cowsay 3.03 source directory")
     parser.add_argument("--perl", type=Path, default=Path(shutil.which("perl") or "/usr/bin/perl"))
     parser.add_argument("--pairs", type=int, default=10)
     args = parser.parse_args()
     if args.pairs < 1:
         parser.error("--pairs must be positive")
-    with tempfile.TemporaryDirectory(prefix="krait-cowsay-") as temp:
+    with tempfile.TemporaryDirectory(prefix="saanru-cowsay-") as temp:
         print(json.dumps(run(args, Path(temp)), indent=2))

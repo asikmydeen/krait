@@ -1,30 +1,30 @@
 # Interactive fuzzy picker
 
-Build from the Krait checkout on macOS or Linux. Linux needs the wide ncurses headers. The executable reads one candidate per line from a file or standard input. Its UI uses the controlling terminal and writes the selected line to stdout.
+Build from the Saanru checkout on macOS or Linux. Linux needs the wide ncurses headers. The executable reads one candidate per line from a file or standard input. Its UI uses the controlling terminal and writes the selected line to stdout.
 
 ```sh
-krait build examples/picker/src/main.kr -o /tmp/picker
+saanru build examples/picker/src/main.snru -o /tmp/picker
 git ls-files | /tmp/picker
 git ls-files | /tmp/picker -f 'compiler !test'
 /tmp/picker --file candidates.txt -q 'main'
-python3 -B examples/picker/check.py --compiler target/release/krait
+python3 -B examples/picker/check.py --compiler target/release/saanru
 ```
 
 Type to filter. Use the arrows, Page Up/Down, Home/End, clicks and the wheel to move. Return accepts the selected line. Escape or Ctrl-C cancels. Ctrl-U clears the query. Bracketed paste edits the query. In a shell the exit statuses are 0 for matches or selection, 1 for an empty result, 2 for usage or input errors, and 130 for cancellation.
 
-The matcher accepts subsequences, whitespace-separated required terms and inverse substring terms. `--exact` uses substrings for every positive term. `--no-sort` preserves input order. It reads the entire candidate list before displaying the first screen. The matcher compares non-ASCII scalars literally. Extended fzf anchors, alternation, previews, multiselect, file traversal and key rebinding are outside this example's interface. [Matcher package](../../registry/fuzzy/0.1.0) · [Terminal package](../../registry/terminal/0.1.0)
+The matcher accepts subsequences, whitespace-separated required terms and inverse substring terms. `--exact` uses substrings for every positive term. `--no-sort` preserves input order. It reads the entire candidate list before displaying the first screen. The matcher compares non-ASCII scalars literally. Extended fzf anchors, alternation, previews, multiselect, file traversal and key rebinding are outside this example's interface. [Matcher package](../../registry-saanru/fuzzy/0.2.0) · [Terminal package](../../registry-saanru/terminal/0.2.0)
 
 ## Comparison
 
-`compare.py` runs the four upstream bfzf queries with regular-file stdin over 100,000 paths from Blood commit `2d107f137191b2c89b36998034017627a48fbf34`. It requires byte-identical Krait/bfzf output and equal exit codes on every sample. fzf has its own ranking, so its filter check compares the full multiset including duplicates. The interactive workload uses exact substring matching in source order. Each of four edits changes all ten visible candidates on a 12×60 PTY. The driver verifies each row and the final selected record, replies to terminal capability queries, and checks terminal mode restoration.
+`compare.py` runs the four upstream bfzf queries with regular-file stdin over 100,000 paths from Blood commit `2d107f137191b2c89b36998034017627a48fbf34`. It requires byte-identical Saanru/bfzf output and equal exit codes on every sample. fzf has its own ranking, so its filter check compares the full multiset including duplicates. The interactive workload uses exact substring matching in source order. Each of four edits changes all ten visible candidates on a 12×60 PTY. The driver verifies each row and the final selected record, replies to terminal capability queries, and checks terminal mode restoration.
 
 ```sh
 python3 -B examples/picker/compare.py /tmp/picker /path/to/bfzf /path/to/fzf /path/to/blood --runs 5
 ```
 
-The initial implementation measurements below used an Apple M5 Pro, macOS 27.3 arm64, Krait 0.5.1, bfzf built with Blood v0.0.29 in release mode and the fzf 0.77.0 release executable. Each program had one warm-up and five interleaved measured runs. The host had other build work in progress.
+The initial implementation measurements below used an Apple M5 Pro, macOS 27.3 arm64, Saanru 0.5.1, bfzf built with Blood v0.0.29 in release mode and the fzf 0.77.0 release executable. Each program had one warm-up and five interleaved measured runs. The host had other build work in progress.
 
-| Filter query | Matches | Krait ms | bfzf ms | fzf ms |
+| Filter query | Matches | Saanru ms | bfzf ms | fzf ms |
 |---|---:|---:|---:|---:|
 | instclose | 0 | 37.0 | 20.3 | 39.5 |
 | cli_verdict | 45 | 38.5 | 19.6 | 29.6 |

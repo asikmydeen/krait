@@ -12,27 +12,27 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const MANIFEST: &str = r#"[package]
-name = "krait_rust_packages"
+name = "saanru_rust_packages"
 version = "0.1.0"
 edition = "2021"
 publish = false
 
 [lib]
-path = "krait.rs"
+path = "saanru.rs"
 crate-type = ["staticlib"]
 
 [workspace]
 "#;
 
-const CRATE_ROOT: &str = r#"// Krait adds bindings for the current program when it builds this crate.
+const CRATE_ROOT: &str = r#"// Saanru adds bindings for the current program when it builds this crate.
 #![allow(unexpected_cfgs)]
 #[path = "src/lib.rs"]
 mod adapter;
 #[allow(unused_imports)]
 pub use adapter::*;
 
-#[cfg(krait_bindings)]
-include!(env!("KRAIT_RUST_BINDINGS"));
+#[cfg(saanru_bindings)]
+include!(env!("SAANRU_RUST_BINDINGS"));
 "#;
 
 fn prior(path: &Path) -> Result<Option<Vec<u8>>, String> {
@@ -55,7 +55,7 @@ fn directory(path: &Path) -> Result<(), String> {
 fn cargo_lock(dir: &Path) -> Result<File, String> {
     directory(&dir.join("target"))?;
     super::ignore(dir, super::Source::Rust.ignored())?;
-    let path = dir.join("target/krait-cargo.lock");
+    let path = dir.join("target/saanru-cargo.lock");
     let f = File::options().read(true).write(true).create(true).truncate(false).open(&path)
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     f.lock().map_err(|e| format!("cannot lock {}: {e}", path.display()))?;
@@ -93,7 +93,7 @@ fn restore(root: &Path, dir: &Path, offline: bool) -> Result<(), String> {
 /// Runs rustdoc for some crates at once. Its JSON is not stable yet, so stable compilers
 /// want to be told that this is known, and only rustdoc is told.
 fn describe(dir: &Path, deps: &[&Dependency]) -> Result<(), String> {
-    let shared = dir.join("target/krait");
+    let shared = dir.join("target/saanru");
     directory(&shared)?;
     let mut cmd = Command::new("cargo");
     cmd.current_dir(dir).args(["doc", "--no-deps", "--frozen", "--quiet", "--color", "never", "--target-dir"]).arg(shared.join("doc"));
@@ -101,10 +101,10 @@ fn describe(dir: &Path, deps: &[&Dependency]) -> Result<(), String> {
     #[cfg(unix)]
     {
         let wrapper = shared.join("rustdoc.sh");
-        write(&wrapper, b"#!/bin/sh\nRUSTC_BOOTSTRAP=1 exec \"${KRAIT_RUSTDOC:-rustdoc}\" \"$@\"\n")?;
+        write(&wrapper, b"#!/bin/sh\nRUSTC_BOOTSTRAP=1 exec \"${SAANRU_RUSTDOC:-rustdoc}\" \"$@\"\n")?;
         let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
         fs::set_permissions(&wrapper, runs).map_err(|e| format!("cannot write {}: {e}", wrapper.display()))?;
-        if let Some(own) = std::env::var_os("RUSTDOC") { cmd.env("KRAIT_RUSTDOC", own); }
+        if let Some(own) = std::env::var_os("RUSTDOC") { cmd.env("SAANRU_RUSTDOC", own); }
         cmd.env("RUSTDOC", &wrapper);
     }
     #[cfg(not(unix))]
@@ -113,9 +113,9 @@ fn describe(dir: &Path, deps: &[&Dependency]) -> Result<(), String> {
     cargo(&mut cmd, "doc").map(|_| ())
 }
 
-/// Writes the modules of Krait for the crates that the project names.
+/// Writes the modules of Saanru for the crates that the project names.
 fn bind(root: &Path, dir: &Path, graph: &Graph) -> Result<(), String> {
-    let docs = dir.join("target/krait/doc/doc");
+    let docs = dir.join("target/saanru/doc/doc");
     let mut texts: Vec<(String, Json)> = Vec::new();
     // The package of each one.
     let mut ids: Vec<String> = Vec::new();
@@ -160,7 +160,7 @@ fn bind(root: &Path, dir: &Path, graph: &Graph) -> Result<(), String> {
     // What rustc has refused before is known for the same packages.
     let mut key = DefaultHasher::new();
     (env!("CARGO_PKG_VERSION"), CRATES, crate::glue::PRELUDE, &ids).hash(&mut key);
-    let kept = dir.join(format!("target/krait/refused-{:016x}", key.finish()));
+    let kept = dir.join(format!("target/saanru/refused-{:016x}", key.finish()));
     let mut refused: HashSet<String> = HashSet::new();
     let before = fs::read_to_string(&kept).ok();
     refused.extend(before.iter().flat_map(|t| t.lines()).map(str::to_string));
@@ -195,7 +195,7 @@ fn put(root: &Path, files: &[(Vec<String>, String)]) -> Result<(), String> {
     for (path, text) in files {
         let dir = path.iter().fold(out.clone(), |d, n| d.join(n));
         directory(&dir)?;
-        write(&dir.join("mod.kr"), crates::formatted(text.clone()).as_bytes())?;
+        write(&dir.join("mod.snru"), crates::formatted(text.clone()).as_bytes())?;
     }
     Ok(())
 }
@@ -207,16 +207,16 @@ fn look(root: &Path, dir: &Path, files: &[(Vec<String>, String)]) -> Result<Vec<
         source.push_str(&format!("use rust::{} as x{i};\n", path.join("::")));
     }
     source.push_str("fn main() {}\n");
-    let main = root.join("all.kr").display().to_string();
+    let main = root.join("all.snru").display().to_string();
     let (program, checked) = match crate::analyze_whole(&main, &source) {
         Ok(all) => all,
         Err(errors) => return Ok(errors.iter().filter_map(|(file, line, _)| named_at(root, file, *line)).collect()),
     };
     let glue = crate::glue::generate(&main, &program, &checked, derives(root), |_| true);
-    let source = sources(&dir.join("target/krait"), Some(&glue), "")?;
+    let source = sources(&dir.join("target/saanru"), Some(&glue), "")?;
     let mut cmd = Command::new("cargo");
-    cmd.current_dir(dir).args(["rustc", "--lib", "--profile", "check", "--frozen", "--quiet", "--color", "never", "--target-dir"]).arg(dir.join("target/krait/check"));
-    cmd.args(["--", "--cfg", "krait_bindings", "--cap-lints", "allow"]).args(renamed(&source, Some(&glue))).env("KRAIT_RUST_BINDINGS", &source);
+    cmd.current_dir(dir).args(["rustc", "--lib", "--profile", "check", "--frozen", "--quiet", "--color", "never", "--target-dir"]).arg(dir.join("target/saanru/check"));
+    cmd.args(["--", "--cfg", "saanru_bindings", "--cap-lints", "allow"]).args(renamed(&source, Some(&glue))).env("SAANRU_RUST_BINDINGS", &source);
     let result = cmd.output().map_err(|e| format!("cannot run `cargo rustc`: {e}"))?;
     let _ = fs::remove_dir_all(source.parent().unwrap_or(&source));
     if result.status.success() {
@@ -231,7 +231,7 @@ fn look(root: &Path, dir: &Path, files: &[(Vec<String>, String)]) -> Result<Vec<
             let line = parts.next()?.parse().ok()?;
             named_at(root, parts.next()?, line)
         }).next();
-        if std::env::var_os("KRAIT_DEBUG").is_some() {
+        if std::env::var_os("SAANRU_DEBUG").is_some() {
             let what = error.lines().next().unwrap_or_default();
             eprintln!("debug: rustc refuses {}: {what}", name.as_deref().unwrap_or("something else"));
         }
@@ -243,7 +243,7 @@ fn look(root: &Path, dir: &Path, files: &[(Vec<String>, String)]) -> Result<Vec<
 /// The function or type of a module that is declared at a line of `file`.
 fn named_at(root: &Path, file: &str, line: usize) -> Option<String> {
     let (_, path) = file.split_once(crate::loader::CRATES)?;
-    let module: Vec<&str> = path.trim_end_matches("mod.kr").split('/').filter(|p| !p.is_empty()).collect();
+    let module: Vec<&str> = path.trim_end_matches("mod.snru").split('/').filter(|p| !p.is_empty()).collect();
     let text = fs::read_to_string(root.join(crate::loader::CRATES).join(path.trim_start_matches('/'))).ok()?;
     let lines: Vec<&str> = text.lines().take(line).collect();
     let words = |l: &str| -> Option<String> {
@@ -267,7 +267,7 @@ fn tool(dir: &Path, offline: bool) -> Command {
 
 const ADAPTERS: &str = "// Add C ABI adapters here for APIs that need Rust types.\n";
 
-/// What of a crate `krait install` asks for besides its name.
+/// What of a crate `saanru install` asks for besides its name.
 #[derive(Default)]
 pub struct Features<'a> {
     pub list: Option<&'a str>,
@@ -286,7 +286,7 @@ pub fn install(root: &Path, spec: Option<&str>, features: &Features, offline: bo
     let mut add = tool(&dir, offline);
     add.arg("add");
     let mut list: Vec<&str> = features.list.into_iter().flat_map(|l| l.split([',', ' '])).filter(|f| !f.is_empty()).collect();
-    // Krait reads and writes its structs with what this feature derives.
+    // Saanru reads and writes its structs with what this feature derives.
     let derive = spec.split('@').next() == Some("serde") && !list.contains(&"derive");
     if derive { list.push("derive"); }
     if !list.is_empty() { add.arg("--features").arg(list.join(",")); }
@@ -302,7 +302,7 @@ pub fn install(root: &Path, spec: Option<&str>, features: &Features, offline: bo
         add.args(["--", spec]);
     }
     change(root, offline, |_| cargo(&mut add, "add").map(|_| ()))?;
-    if derive { println!("added the feature `derive` of serde, with which structs of Krait are read and written"); }
+    if derive { println!("added the feature `derive` of serde, with which structs of Saanru are read and written"); }
     Ok(())
 }
 
@@ -326,7 +326,7 @@ pub fn is_blank(dir: &Path) -> bool {
     while let Some((rest, _)) = manifest.rsplit_once('\n').filter(|(_, last)| is_empty_section(last)) {
         manifest = rest.trim_end();
     }
-    manifest == MANIFEST.trim_end() && has("krait.rs", CRATE_ROOT) && has("src/lib.rs", ADAPTERS)
+    manifest == MANIFEST.trim_end() && has("saanru.rs", CRATE_ROOT) && has("src/lib.rs", ADAPTERS)
 }
 
 /// Whether a text of `src/lib.rs` has code in it.
@@ -345,7 +345,7 @@ fn change(root: &Path, offline: bool, step: impl FnOnce(&Path) -> Result<(), Str
     let snapshots = [(&manifest, prior(&manifest)?), (&lockfile, prior(&lockfile)?)];
     let mut created = Vec::new();
     let result = (|| {
-        for (path, content) in [(dir.join("krait.rs"), CRATE_ROOT), (dir.join("src/lib.rs"), ADAPTERS), (manifest.clone(), MANIFEST)] {
+        for (path, content) in [(dir.join("saanru.rs"), CRATE_ROOT), (dir.join("src/lib.rs"), ADAPTERS), (manifest.clone(), MANIFEST)] {
             match File::create_new(&path) {
                 Ok(mut f) => {
                     created.push(path.clone());
@@ -375,7 +375,7 @@ fn change(root: &Path, offline: bool, step: impl FnOnce(&Path) -> Result<(), Str
 }
 
 /// The folder for one set of functions, with what rustc has to compile for them. Different
-/// Krait entries can use different ones of the same crate, so each set has its own archive
+/// Saanru entries can use different ones of the same crate, so each set has its own archive
 /// and a concurrent build cannot relink the other entry. The path of the crate root in it.
 fn sources(dir: &Path, glue: Option<&Glue>, more: &str) -> Result<PathBuf, String> {
     let mut h = DefaultHasher::new();
@@ -404,7 +404,7 @@ fn sources(dir: &Path, glue: Option<&Glue>, more: &str) -> Result<PathBuf, Strin
 /// Where `sources` puts the file `i`. The messages of rustc name it, so it has the name that
 /// the user knows.
 fn place(build: &Path, i: usize, f: &GlueFile) -> PathBuf {
-    build.join(i.to_string()).join(Path::new(&f.path).file_name().unwrap_or("program.kr".as_ref()))
+    build.join(i.to_string()).join(Path::new(&f.path).file_name().unwrap_or("program.snru".as_ref()))
 }
 
 /// Has rustc call the files in `sources` by the paths that the user knows, also in the
@@ -418,7 +418,7 @@ fn renamed(root: &Path, glue: Option<&Glue>) -> Vec<String> {
 /// What may be wrong when rustc has refused the code for `glue`.
 fn hint(text: &str) -> &'static str {
     if ["E0432", "E0433", "E0463"].iter().any(|code| text.contains(code)) {
-        "\na crate has to be in the project first: `krait install rust CRATE`"
+        "\na crate has to be in the project first: `saanru install rust CRATE`"
     } else if text.contains("must outlive `'static`") || text.contains("variable `call`") || text.contains("`call` does not live long enough") {
         "\nthe result refers to a parameter: give its type a lifetime, as in `extern rust type Found = regex::Match<'static>;`, and name the parameter if there is a `borrows { }`"
     } else {
@@ -581,7 +581,7 @@ fn dependencies(dir: &Path, target: Option<&str>) -> Result<Graph, String> {
         }
     }
     // Cargo accepts a binary-only package in [dependencies] and omits it from
-    // the resolved graph. It has no module or C symbol that Krait can import.
+    // the resolved graph. It has no module or C symbol that Saanru can import.
     let owner = packages.get(root).ok_or("missing Cargo project manifest")?;
     for d in array(owner, "dependencies") {
         if d.get("kind") == Some(&Json::Null) && d.get("target") == Some(&Json::Null) && d.get("optional") == Some(&Json::Bool(false)) {
@@ -611,7 +611,7 @@ fn rlib(dir: &Path, build: &Path, target: Option<&str>, dep: &Dependency) -> Res
         if obj.get("package_id").and_then(Json::as_str) != Some(&dep.id) { continue; }
         let Some(file) = array(&obj, "filenames").iter().filter_map(Json::as_str).find(|f| f.ends_with(".rlib")) else { continue; };
         // Two aliased versions may have the same library filename.
-        let copy = build.join(format!("libkrait_dependency_{}.rlib", dep.name));
+        let copy = build.join(format!("libsaanru_dependency_{}.rlib", dep.name));
         if copy.exists() { fs::remove_file(&copy).map_err(|e| format!("cannot replace {}: {e}", copy.display()))?; }
         fs::hard_link(file, &copy).or_else(|_| fs::copy(file, &copy).map(|_| ()))
             .map_err(|e| format!("cannot prepare {}: {e}", copy.display()))?;
@@ -639,8 +639,8 @@ fn tokio(dir: &Path, shared: &Path, target: Option<&str>, id: &str, externs: &[S
         if obj.get("package_id").and_then(Json::as_str) != Some(id) { continue; }
         let has = |name: &str| array(&obj, "features").iter().any(|f| f.as_str() == Some(name));
         let Some(file) = array(&obj, "filenames").iter().filter_map(Json::as_str).find(|f| f.ends_with(".rlib")).filter(|_| has("rt")) else { continue };
-        flags = vec!["--cfg".to_string(), "krait_tokio".to_string()];
-        if has("rt-multi-thread") { flags.extend(["--cfg".to_string(), "krait_tokio_threads".to_string()]); }
+        flags = vec!["--cfg".to_string(), "saanru_tokio".to_string()];
+        if has("rt-multi-thread") { flags.extend(["--cfg".to_string(), "saanru_tokio_threads".to_string()]); }
         flags.extend(["--extern".to_string(), format!("tokio={file}")]);
     }
     if result.status.success() {
@@ -668,7 +668,7 @@ pub fn build(root: Option<&PathBuf>, target: Option<&str>, glue: Option<&Glue>, 
     let _lock = cargo_lock(&dir)?;
     let dir = dir.canonicalize().map_err(|e| format!("cannot find {}: {e}", dir.display()))?;
     let manifest = dir.join("Cargo.toml");
-    let own = [manifest.clone(), dir.join("Cargo.lock"), dir.join("krait.rs"), dir.join("src/lib.rs")];
+    let own = [manifest.clone(), dir.join("Cargo.lock"), dir.join("saanru.rs"), dir.join("src/lib.rs")];
     let mut more = format!("// {target:?}\n");
     let mut known = None;
     if manual {
@@ -677,7 +677,7 @@ pub fn build(root: Option<&PathBuf>, target: Option<&str>, glue: Option<&Glue>, 
         for dep in graph.direct.iter().filter(|d| !d.dylib_only) { more.push_str(&format!("extern crate r#{} as _;\n", dep.name)); }
         known = Some(graph);
     }
-    let source = sources(&dir.join("target/krait"), glue, &more)?;
+    let source = sources(&dir.join("target/saanru"), glue, &more)?;
     let build = source.parent().unwrap_or(&dir).to_path_buf();
     if let Some(linked) = finished(&build) { return Ok(linked) }
     let graph = match known {
@@ -687,7 +687,7 @@ pub fn build(root: Option<&PathBuf>, target: Option<&str>, glue: Option<&Glue>, 
     let deps = &graph.direct;
     // All sets share what Cargo made of the dependencies. The lock keeps another build from
     // replacing the archive before it is copied.
-    let shared = dir.join("target/krait/cargo");
+    let shared = dir.join("target/saanru/cargo");
     let mut externs = Vec::new();
     for dep in deps.iter().filter(|d| d.needs_rlib) {
         let file = rlib(&dir, &shared, target, dep)?;
@@ -697,16 +697,16 @@ pub fn build(root: Option<&PathBuf>, target: Option<&str>, glue: Option<&Glue>, 
         let flags = tokio(&dir, &shared, target, id, &externs);
         // Those that need it, also when they do not wait.
         if !flags.is_empty() {
-            deps.iter().filter(|d| graph.reaches(&d.id, id)).for_each(|d| externs.extend(["--cfg".to_string(), format!("krait_tokio_{}", d.name)]));
+            deps.iter().filter(|d| graph.reaches(&d.id, id)).for_each(|d| externs.extend(["--cfg".to_string(), format!("saanru_tokio_{}", d.name)]));
         }
         externs.extend(flags);
     }
     let mut cmd = compiler(&dir, &shared, target);
-    cmd.args(["--", "--cfg", "krait_bindings", "--print", "native-static-libs"]).args(renamed(&source, glue)).args(&externs).env("KRAIT_RUST_BINDINGS", &source);
+    cmd.args(["--", "--cfg", "saanru_bindings", "--print", "native-static-libs"]).args(renamed(&source, glue)).args(&externs).env("SAANRU_RUST_BINDINGS", &source);
     let result = cargo(&mut cmd, "rustc").map_err(|e| {
         let e = explained(&e, &source, glue);
         if deps.iter().any(|d| d.dylib_only) && e.contains("required to be available in rlib format") {
-            format!("{e}\na Rust dylib cannot be embedded in Krait's static archive; add \"rlib\" to the dependency's [lib] crate-type")
+            format!("{e}\na Rust dylib cannot be embedded in Saanru's static archive; add \"rlib\" to the dependency's [lib] crate-type")
         } else { format!("{e}{}", hint(&e)) }
     })?;
     let mut archive = None;
@@ -739,7 +739,7 @@ pub fn build(root: Option<&PathBuf>, target: Option<&str>, glue: Option<&Glue>, 
     let archive = archive.ok_or("Cargo did not produce a static library; set crate-type = [\"staticlib\"] in interop/rust/Cargo.toml")?;
     // Files of packages from a registry do not change, and are not in the list.
     let mut inputs = read_by(&Path::new(&archive).with_extension("d"));
-    let copy = build.join("libkrait_glue.a");
+    let copy = build.join("libsaanru_glue.a");
     fs::copy(&archive, &copy).map_err(|e| format!("cannot copy {archive}: {e}"))?;
     let archive = copy.display().to_string();
     inputs.extend(own.into_iter().filter(|p| p.is_file()));
@@ -751,15 +751,15 @@ pub fn build(root: Option<&PathBuf>, target: Option<&str>, glue: Option<&Glue>, 
 
 /// Functions that need no crate, which rustc compiles without Cargo.
 fn alone(target: Option<&str>, glue: Option<&Glue>) -> Result<(Vec<String>, PathBuf), String> {
-    let dir = crate::cache::root().ok_or("no cache directory: set HOME or KRAIT_CACHE")?.join("rust");
+    let dir = crate::cache::root().ok_or("no cache directory: set HOME or SAANRU_CACHE")?.join("rust");
     let source = sources(&dir, glue, &format!("// {target:?}\n"))?;
     let build = source.parent().unwrap_or(&dir).to_path_buf();
     if let Some(linked) = finished(&build) { return Ok(linked) }
-    let archive = build.join("libkrait_glue.a");
+    let archive = build.join("libsaanru_glue.a");
     // Another run may want the same one.
     let temp = build.join(format!("glue-{}.a", std::process::id()));
     let mut cmd = Command::new("rustc");
-    cmd.args(["--edition", "2021", "--crate-type", "staticlib", "--crate-name", "krait_glue", "-Copt-level=3", "-Cpanic=unwind", "--color", "never", "--print", "native-static-libs", "-o"]);
+    cmd.args(["--edition", "2021", "--crate-type", "staticlib", "--crate-name", "saanru_glue", "-Copt-level=3", "-Cpanic=unwind", "--color", "never", "--print", "native-static-libs", "-o"]);
     cmd.arg(&temp).arg(&source).args(renamed(&source, glue));
     if let Some(t) = target { cmd.args(["--target", t]); }
     let result = cmd.output().map_err(|e| match e.kind() {

@@ -10,10 +10,10 @@ p.add_argument('--verify', type=Path)
 args = p.parse_args()
 root = args.project.resolve()
 patterns = [
-    'app/src/**/*.kr', 'app/krait.toml', 'app/packages.lock', 'labels/**/*.kr',
-    'labels/krait.toml', 'app/.krait/rust/**/*.kr', 'app/interop/python/*',
+    'app/src/**/*.snru', 'app/saanru.toml', 'app/packages.lock', 'labels/**/*.snru',
+    'labels/saanru.toml', 'app/.saanru/rust/**/*.snru', 'app/interop/python/*',
     'app/interop/npm/package*.json', 'app/interop/rust/Cargo.*',
-    'app/interop/rust/krait.rs', 'app/interop/rust/src/**/*.rs',
+    'app/interop/rust/saanru.rs', 'app/interop/rust/src/**/*.rs',
     'benchmarks/README.md', 'benchmarks/run.py', 'benchmarks/parity.py',
     'benchmarks/node_server.cjs', 'benchmarks/python_server.py',
     'web/package*.json', 'web/dist/**/*',

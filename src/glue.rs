@@ -31,19 +31,19 @@ pub struct GlueFile {
 impl Glue {
     /// Where `root` says that the file `i` is.
     pub fn place(i: usize) -> String {
-        format!("@KRAIT_FILE_{i}@")
+        format!("@SAANRU_FILE_{i}@")
     }
 }
 
 /// For the code of the program: see `print` in `glue.rs`.
 const MACROS: &str = "#[allow(unused_macros)]
-macro_rules! krait_settled { ($e:expr) => {{ use crate::krait::{AsFuture, AsItIs}; (&crate::krait::Given(std::cell::Cell::new(Some($e)))).settled() }} }
+macro_rules! saanru_settled { ($e:expr) => {{ use crate::saanru::{AsFuture, AsItIs}; (&crate::saanru::Given(std::cell::Cell::new(Some($e)))).settled() }} }
 #[allow(unused_macros)]
-macro_rules! print { ($($t:tt)*) => { crate::krait::print(format_args!($($t)*)) } }
+macro_rules! print { ($($t:tt)*) => { crate::saanru::print(format_args!($($t)*)) } }
 #[allow(unused_macros)]
-macro_rules! krait_said { ($e:expr) => {{ use crate::krait::{ByDebug, ByDisplay, BySource}; (&&&crate::krait::Said(&$e)).said() }} }
+macro_rules! saanru_said { ($e:expr) => {{ use crate::saanru::{ByDebug, ByDisplay, BySource}; (&&&crate::saanru::Said(&$e)).said() }} }
 #[allow(unused_macros)]
-macro_rules! println { () => { crate::krait::print(format_args!(\"\\n\")) }; ($($t:tt)*) => { crate::krait::print(format_args!(\"{}\\n\", format_args!($($t)*))) } }
+macro_rules! println { () => { crate::saanru::print(format_args!(\"\\n\")) }; ($($t:tt)*) => { crate::saanru::print(format_args!(\"{}\\n\", format_args!($($t)*))) } }
 ";
 
 const QUIET: &str = "#[allow(unused, dead_code, non_snake_case, non_camel_case_types, improper_ctypes_definitions, private_interfaces, async_fn_in_trait, clippy::all)]";
@@ -85,12 +85,12 @@ pub fn generate(main: &str, program: &Program, checked: &Checked, serde: bool, w
             Item::Struct(StructDecl { name, span, opaque: Some(Opaque { rust: Some(_), drop, .. }), .. }) if wanted(drop) => {
                 places.push((drop.clone(), format!("{}:{}:{}", span.file_name(main), span.line, span.col)));
                 let ty = g.rust(&Type::Named(name.clone()));
-                let _ = writeln!(drops, "#[no_mangle]\npub unsafe extern \"C\" fn {drop}(x: *mut std::ffi::c_void) {{ krait::drop_value::<{ty}>(x) }}");
+                let _ = writeln!(drops, "#[no_mangle]\npub unsafe extern \"C\" fn {drop}(x: *mut std::ffi::c_void) {{ saanru::drop_value::<{ty}>(x) }}");
             }
             _ => {}
         }
     }
-    let mut root = format!("{QUIET}\npub mod krait {{\n{PRELUDE}}}\n{QUIET}\npub mod types {{\nuse super::krait::{{self, Give, Take}};\nuse std::mem::ManuallyDrop;\n{}}}\n{MACROS}", g.types);
+    let mut root = format!("{QUIET}\npub mod saanru {{\n{PRELUDE}}}\n{QUIET}\npub mod types {{\nuse super::saanru::{{self, Give, Take}};\nuse std::mem::ManuallyDrop;\n{}}}\n{MACROS}", g.types);
     for (i, file) in g.files.iter().enumerate() {
         // Of two with one name, the file means its own.
         let own = format!("crate::code_{i}::");
@@ -104,7 +104,7 @@ pub fn generate(main: &str, program: &Program, checked: &Checked, serde: bool, w
         let names: String = names.iter().map(|(short, full)| format!("pub type {short} = {full};\n")).collect();
         let _ = write!(root, "{QUIET}\npub mod names_{i} {{\n{names}}}\n{QUIET}\n#[path = \"{}\"]\nmod code_{i};\n", Glue::place(i));
     }
-    let _ = writeln!(root, "{QUIET}\nmod drops {{\nuse super::krait;\n{drops}}}");
+    let _ = writeln!(root, "{QUIET}\nmod drops {{\nuse super::saanru;\n{drops}}}");
     let files = g.files.into_iter().enumerate().map(|(i, f)| f.finished(i)).collect();
     Glue { root, files, places }
 }
@@ -141,8 +141,8 @@ impl File {
         let first = lines.first().cloned().unwrap_or_default();
         let rest = lines.get(1..).unwrap_or_default().join("\n");
         let own = lines.len().max(1);
-        let calls = format!("mod krait_calls {{\nuse super::*;\nuse crate::krait::{{self, Give, Take, Back}};\n{}}}\n", self.calls);
-        let text = format!("use crate::{{krait, names_{i}::*}}; {first}\n{rest}\n{}{calls}", self.types);
+        let calls = format!("mod saanru_calls {{\nuse super::*;\nuse crate::saanru::{{self, Give, Take, Back}};\n{}}}\n", self.calls);
+        let text = format!("use crate::{{saanru, names_{i}::*}}; {first}\n{rest}\n{}{calls}", self.types);
         GlueFile { path: self.path, text, own }
     }
 }
@@ -161,7 +161,7 @@ struct Gen<'a> {
     /// The function that is being written, as a text of C in Rust.
     name: String,
     serde: bool,
-    /// Whether an error of Krait can go on after it has left what Rust has on the stack.
+    /// Whether an error of Saanru can go on after it has left what Rust has on the stack.
     catches: bool,
 }
 
@@ -169,7 +169,7 @@ struct Gen<'a> {
 #[derive(Clone, Copy, PartialEq)]
 enum For {
     Call,
-    /// The call may call Krait, which can have the same value.
+    /// The call may call Saanru, which can have the same value.
     CallBack,
     /// As long as the result, which refers to it.
     Result,
@@ -185,7 +185,7 @@ struct Param {
 }
 
 /// The same for a parameter of a function that Rust calls: its layout is that of what goes to
-/// Krait.
+/// Saanru.
 #[derive(Default)]
 struct Given {
     ty: String,
@@ -224,7 +224,7 @@ impl Gen<'_> {
     fn declared(&mut self, n: &str) -> Option<String> {
         let (span, text) = *self.theirs.get(n)?;
         let i = self.file(span);
-        let name = format!("krait_{}", mangle(n));
+        let name = format!("saanru_{}", mangle(n));
         if self.made.insert(name.clone()) {
             let _ = writeln!(self.files[i].types, "pub(crate) type {name} = {text};");
         }
@@ -240,7 +240,7 @@ impl Gen<'_> {
         if parts.len() == 1 {
             return full;
         }
-        let name = format!("krait_{}_in", mangle(n));
+        let name = format!("saanru_{}_in", mangle(n));
         let i = self.file(span);
         if self.made.insert(name.clone()) {
             let lives: Vec<String> = (1..parts.len()).map(|i| format!("'a{i}")).collect();
@@ -278,23 +278,23 @@ impl Gen<'_> {
         }
     }
 
-    /// The type with the layout that `t` has in Krait. In a `Vec` it is `packed`.
+    /// The type with the layout that `t` has in Saanru. In a `Vec` it is `packed`.
     fn layout(&mut self, t: &Type, packed: bool) -> String {
         match t {
-            t if t.is_integer() && !packed && !matches!(t, Type::I64 | Type::U64) => format!("krait::Narrow<{t}>"),
-            Type::Unit => "krait::Unit".to_string(),
-            Type::String => "krait::Text".to_string(),
-            Type::Str => "krait::Str".to_string(),
+            t if t.is_integer() && !packed && !matches!(t, Type::I64 | Type::U64) => format!("saanru::Narrow<{t}>"),
+            Type::Unit => "saanru::Unit".to_string(),
+            Type::String => "saanru::Text".to_string(),
+            Type::Str => "saanru::Str".to_string(),
             Type::Array(x, n) => format!("[{}; {n}]", self.layout(x, false)),
-            Type::Tuple(ts) => format!("krait::Tuple{}<{}>", ts.len(), ts.iter().map(|t| self.layout(t, false)).collect::<Vec<_>>().join(", ")),
-            Type::Fn(..) => "krait::Function".to_string(),
+            Type::Tuple(ts) => format!("saanru::Tuple{}<{}>", ts.len(), ts.iter().map(|t| self.layout(t, false)).collect::<Vec<_>>().join(", ")),
+            Type::Fn(..) => "saanru::Function".to_string(),
             Type::Named(n) => match self.checked.known(t) {
-                Some(Known::Vec(x)) => format!("krait::List<{}>", self.layout(&x, true)),
-                Some(Known::Map(k, x)) => format!("krait::Dict<{}, {}>", self.layout(&k, true), self.layout(&x, true)),
-                Some(Known::Set(x)) => format!("krait::Items<{}>", self.layout(&x, true)),
-                Some(Known::Maybe(x)) => format!("krait::Maybe<{}>", self.layout(&x, false)),
-                Some(Known::Result(x)) => format!("krait::Outcome<{}>", self.layout(&x, false)),
-                None if self.checked.opaque.contains_key(n) => format!("krait::Handle<{}>", self.rust(t)),
+                Some(Known::Vec(x)) => format!("saanru::List<{}>", self.layout(&x, true)),
+                Some(Known::Map(k, x)) => format!("saanru::Dict<{}, {}>", self.layout(&k, true), self.layout(&x, true)),
+                Some(Known::Set(x)) => format!("saanru::Items<{}>", self.layout(&x, true)),
+                Some(Known::Maybe(x)) => format!("saanru::Maybe<{}>", self.layout(&x, false)),
+                Some(Known::Result(x)) => format!("saanru::Outcome<{}>", self.layout(&x, false)),
+                None if self.checked.opaque.contains_key(n) => format!("saanru::Handle<{}>", self.rust(t)),
                 None => {
                     self.make(n);
                     format!("crate::types::K_{}", mangle(n))
@@ -304,7 +304,7 @@ impl Gen<'_> {
         }
     }
 
-    /// The struct or enum `n` in Rust, and as Krait has it.
+    /// The struct or enum `n` in Rust, and as Saanru has it.
     fn make(&mut self, n: &str) {
         if !self.made.insert(n.to_string()) {
             return;
@@ -331,7 +331,7 @@ impl Gen<'_> {
             let packed = self.extern_structs.contains(n);
             let (mut there, mut here, mut take, mut give) = (String::new(), String::new(), String::new(), String::new());
             for (f, t) in fields {
-                // Those of a tuple struct are `_0` and so on in Krait.
+                // Those of a tuple struct are `_0` and so on in Saanru.
                 let f = f.strip_prefix('_').filter(|n| theirs.is_some() && n.parse::<u32>().is_ok()).map_or_else(|| word(f), str::to_string);
                 let _ = write!(there, "pub {f}: {}, ", self.rust(t));
                 let k = if f.starts_with(|c: char| c.is_ascii_digit()) { format!("_{f}") } else { f.clone() };
@@ -355,14 +355,14 @@ impl Gen<'_> {
                 if payload.is_empty() {
                     let _ = write!(there, "{v}, ");
                     let _ = write!(take, "{i} => T_{id}::{v}, ");
-                    let _ = write!(give, "T_{id}::{v} => K_{id} {{ tag: {i}, of: U_{id} {{ krait_none: 0 }} }}, ");
+                    let _ = write!(give, "T_{id}::{v} => K_{id} {{ tag: {i}, of: U_{id} {{ saanru_none: 0 }} }}, ");
                     continue;
                 }
                 let types: Vec<String> = payload.iter().map(|t| self.rust(t)).collect();
                 let layouts: Vec<String> = payload.iter().map(|t| self.layout(t, false)).collect();
                 let names: Vec<String> = (0..payload.len()).map(|j| format!("x{j}")).collect();
                 let _ = write!(there, "{v}({}), ", types.join(", "));
-                let _ = write!(here, "{v}: ManuallyDrop<krait::Tuple{}<{}>>, ", payload.len(), layouts.join(", "));
+                let _ = write!(here, "{v}: ManuallyDrop<saanru::Tuple{}<{}>>, ", payload.len(), layouts.join(", "));
                 let _ = write!(take, "{i} => {{ let ({},) = Take::take(&*k.of.{v}); T_{id}::{v}({}) }} ", names.join(", "), names.join(", "));
                 let _ = write!(give, "T_{id}::{v}({}) => K_{id} {{ tag: {i}, of: U_{id} {{ {v}: ManuallyDrop::new(({},).give()) }} }}, ", names.join(", "), names.join(", "));
             }
@@ -381,7 +381,7 @@ impl Gen<'_> {
             }
             let _ = writeln!(
                 out,
-                "#[repr(C)] pub union U_{id} {{ {here}krait_none: u8 }}\n#[repr(C)] pub struct K_{id} {{ tag: u32, of: U_{id} }}\nimpl Take<K_{id}> for T_{id} {{ unsafe fn take(k: &K_{id}) -> Self {{ match k.tag {{ {take}_ => unreachable!() }} }} }}\nimpl Give<K_{id}> for T_{id} {{ fn give(self) -> K_{id} {{ match self {{ {give}}} }} }}"
+                "#[repr(C)] pub union U_{id} {{ {here}saanru_none: u8 }}\n#[repr(C)] pub struct K_{id} {{ tag: u32, of: U_{id} }}\nimpl Take<K_{id}> for T_{id} {{ unsafe fn take(k: &K_{id}) -> Self {{ match k.tag {{ {take}_ => unreachable!() }} }} }}\nimpl Give<K_{id}> for T_{id} {{ fn give(self) -> K_{id} {{ match self {{ {give}}} }} }}"
             );
         }
         self.types.push_str(&out);
@@ -415,7 +415,7 @@ impl Gen<'_> {
         }
     }
 
-    /// The parameter that comes as `a`, a pointer to a value of Krait.
+    /// The parameter that comes as `a`, a pointer to a value of Saanru.
     fn param(&mut self, t: &Type, a: &str, time: For) -> Param {
         let x = format!("x{}", &a[1..]);
         let simple = |ty: String, value: String| Param { ty, before: String::new(), value, after: String::new() };
@@ -424,7 +424,7 @@ impl Gen<'_> {
         let text = || Param {
             ty: format!("&{life}str"),
             before: if kept { format!("let {x}: &'static str = keep.hold((*{a}).read().to_owned()); ") } else { String::new() },
-            value: if kept { x.clone() } else { format!("krait::lent(&call, (*{a}).read())") },
+            value: if kept { x.clone() } else { format!("saanru::lent(&call, (*{a}).read())") },
             after: String::new(),
         };
         match t {
@@ -436,12 +436,12 @@ impl Gen<'_> {
                 };
                 let opaque = self.is_opaque(t);
                 match (&**t, list) {
-                    // The values stay where Krait has them.
+                    // The values stay where Saanru has them.
                     (_, Some(e)) if !*mutable && self.is_opaque(&e) => {
                         let ty = self.rust(&e);
                         let (before, value) = match time {
-                            For::Call => (format!("let {x}: Vec<&{ty}> = (*{a}).slice().iter().map(|h| krait::lent(&call, h.get())).collect(); "), format!("&{x}")),
-                            For::CallBack => (format!("let {x}: Vec<&{ty}> = (*{a}).slice().iter().map(|h| krait::lent(&call, h.get())).collect(); let _busy{x}: Vec<krait::Busy> = (*{a}).slice().iter().map(|h| krait::Busy::new(h, false)).collect(); "), format!("&{x}")),
+                            For::Call => (format!("let {x}: Vec<&{ty}> = (*{a}).slice().iter().map(|h| saanru::lent(&call, h.get())).collect(); "), format!("&{x}")),
+                            For::CallBack => (format!("let {x}: Vec<&{ty}> = (*{a}).slice().iter().map(|h| saanru::lent(&call, h.get())).collect(); let _busy{x}: Vec<saanru::Busy> = (*{a}).slice().iter().map(|h| saanru::Busy::new(h, false)).collect(); "), format!("&{x}")),
                             For::Result => (format!("let {x}: &'static [&'static {ty}] = keep.hold((*{a}).slice().iter().map(|h| {{ let x = h.get(); keep.lend(h, false); x }}).collect::<Vec<_>>()); "), x),
                         };
                         Param { ty: format!("&{life}[&{life}{ty}]"), before, value, after: String::new() }
@@ -450,21 +450,21 @@ impl Gen<'_> {
                     (_, Some(e)) if is_plain(&e) => {
                         let e = self.rust(&e);
                         if *mutable {
-                            simple(format!("&mut [{e}]"), format!("krait::lent_mut(&call, (*{a}).slice_mut())"))
+                            simple(format!("&mut [{e}]"), format!("saanru::lent_mut(&call, (*{a}).slice_mut())"))
                         } else if kept {
                             let before = format!("let {x}: &'static [{e}] = keep.hold((*{a}).slice().to_vec()); ");
                             Param { ty: format!("&'static [{e}]"), before, value: x, after: String::new() }
                         } else {
-                            simple(format!("&[{e}]"), format!("krait::lent(&call, (*{a}).slice())"))
+                            simple(format!("&[{e}]"), format!("saanru::lent(&call, (*{a}).slice())"))
                         }
                     }
                     _ if opaque => {
                         let ty = self.rust(t);
                         let (m, get, lent) = if *mutable { ("mut ", "get_mut", "lent_mut") } else { ("", "get", "lent") };
-                        let short = format!("krait::{lent}(&call, (*{a}).{get}())");
+                        let short = format!("saanru::{lent}(&call, (*{a}).{get}())");
                         let (before, value) = match time {
                             For::Call => (String::new(), short),
-                            For::CallBack => (format!("let {x} = {short}; let _busy{x} = krait::Busy::new(&*{a}, {mutable}); "), x),
+                            For::CallBack => (format!("let {x} = {short}; let _busy{x} = saanru::Busy::new(&*{a}, {mutable}); "), x),
                             For::Result => (format!("let {x} = (*{a}).{get}(); keep.lend(&*{a}, {mutable}); "), x),
                         };
                         Param { ty: format!("&{life}{m}{ty}"), before, value, after: String::new() }
@@ -499,14 +499,14 @@ impl Gen<'_> {
     fn given(&mut self, t: &Type, i: usize) -> Given {
         let p = format!("p{i}");
         match t {
-            Type::Str => Given { ty: "&str".into(), layout: "krait::Str".into(), value: format!("krait::Str::of({p})"), ..Given::default() },
+            Type::Str => Given { ty: "&str".into(), layout: "saanru::Str".into(), value: format!("saanru::Str::of({p})"), ..Given::default() },
             Type::Ref(x, mutable) if self.is_opaque(x) => {
                 let (m, cast) = if *mutable { ("mut ", "*mut _") } else { ("", "*const _") };
                 let full = self.rust(x);
                 Given {
                     ty: format!("&{m}{}", self.declared_for_call(x)),
-                    layout: format!("*const krait::Handle<{full}>"),
-                    before: format!("let h{i} = krait::Shown::<{full}>::new({}, {p} as {cast} as *mut std::ffi::c_void, {mutable}); ", self.name),
+                    layout: format!("*const saanru::Handle<{full}>"),
+                    before: format!("let h{i} = saanru::Shown::<{full}>::new({}, {p} as {cast} as *mut std::ffi::c_void, {mutable}); ", self.name),
                     value: format!("h{i}.handle()"),
                 }
             }
@@ -521,7 +521,7 @@ impl Gen<'_> {
                 Given {
                     ty: format!("&{ty}"),
                     layout: format!("*const {layout}"),
-                    before: format!("let k{i} = {{ extern \"C\" {{ fn {end}(x: *mut std::ffi::c_void); }} krait::Copied::<{layout}>::new({p}.{copy}(), {end}) }}; "),
+                    before: format!("let k{i} = {{ extern \"C\" {{ fn {end}(x: *mut std::ffi::c_void); }} saanru::Copied::<{layout}>::new({p}.{copy}(), {end}) }}; "),
                     value: format!("k{i}.at()"),
                 }
             }
@@ -529,7 +529,7 @@ impl Gen<'_> {
         }
     }
 
-    /// The function of Krait that comes as `a`, as one of Rust.
+    /// The function of Saanru that comes as `a`, as one of Rust.
     fn function(&mut self, params: &[Type], ret: &Type, a: &str) -> String {
         let all: Vec<Given> = params.iter().enumerate().map(|(i, t)| self.given(t, i)).collect();
         let (rust, layout) = (self.rust(ret), self.layout(ret, false));
@@ -549,7 +549,7 @@ impl Gen<'_> {
             // What goes to C is computed before, and is nothing but numbers and addresses.
             let values: String = all.iter().enumerate().map(|(i, g)| format!("let g{i} = std::mem::ManuallyDrop::new({}); let g{i}: *const {} = &*g{i}; ", g.value, g.layout)).collect();
             let read: String = (0..all.len()).map(|i| format!(", std::ptr::read(g{i})")).collect();
-            call = format!("{{ {values}let env = f.env(); krait::called(|| code(env{read})) }}");
+            call = format!("{{ {values}let env = f.env(); saanru::called(|| code(env{read})) }}");
             abi = "C-unwind";
         }
         format!(
@@ -560,7 +560,7 @@ impl Gen<'_> {
     }
 
     /// What comes before the code of `f`, and after it. A method is one of a trait, so that
-    /// `self` is what it is in Krait.
+    /// `self` is what it is in Saanru.
     fn head(&mut self, f: &FnDecl, file: usize) -> (String, String) {
         let mut params = Vec::new();
         for (i, (n, t)) in f.params.iter().enumerate() {
@@ -578,8 +578,8 @@ impl Gen<'_> {
         self.name_types(&f.ret, file);
         let ret = match self.checked.known(&f.ret) {
             // `?` makes an error with a text of any other.
-            Some(Known::Result(x)) => format!("std::result::Result<{}, krait::Error>", self.rust(&x)),
-            _ if self.is_same(f) && !waits(f) => format!("impl krait::Back<{}>", self.rust(&f.ret)),
+            Some(Known::Result(x)) => format!("std::result::Result<{}, saanru::Error>", self.rust(&x)),
+            _ if self.is_same(f) && !waits(f) => format!("impl saanru::Back<{}>", self.rust(&f.ret)),
             _ => self.rust(&f.ret),
         };
         let own = own_name(f);
@@ -604,7 +604,7 @@ impl Gen<'_> {
         types.iter().map(|(n, t)| format!("type {n} = {}; ", if *t == Type::Str { "str".to_string() } else { self.rust(t) })).collect()
     }
 
-    /// The structs, enums and types of Rust in `t`, under the names they have in Krait.
+    /// The structs, enums and types of Rust in `t`, under the names they have in Saanru.
     fn name_types(&mut self, t: &Type, file: usize) {
         match t {
             Type::Ref(x, _) | Type::Array(x, _) => self.name_types(x, file),
@@ -637,8 +637,8 @@ impl Gen<'_> {
         };
         // A path can lead to a function that gives a future.
         let (before_call, after_call) = match &f.foreign {
-            Some(Foreign { source: Source::Path(_), .. }) => ("krait_settled!(", ")"),
-            _ if waits(f) => ("krait::wait(", ")"),
+            Some(Foreign { source: Source::Path(_), .. }) => ("saanru_settled!(", ")"),
+            _ if waits(f) => ("saanru::wait(", ")"),
             _ => ("", ""),
         };
         // Where there is tokio, what may use it finds a runtime. The code of the program can do
@@ -648,7 +648,7 @@ impl Gen<'_> {
             _ => f.name.strip_prefix("rust::").unwrap_or_default().to_string(),
         };
         let of: String = inside.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-        let inside = format!("#[cfg(krait_tokio{}{of})] krait::inside(); ", if of.is_empty() { "" } else { "_" });
+        let inside = format!("#[cfg(saanru_tokio{}{of})] saanru::inside(); ", if of.is_empty() { "" } else { "_" });
         let ret = self.layout(&f.ret, false);
         let name = format!("b\"{}\\0\"", shown_name(f).escape_default());
         self.name = name.clone();
@@ -656,7 +656,7 @@ impl Gen<'_> {
             let params: Vec<String> = f.params.iter().enumerate().map(|(i, (_, t))| format!("a{i}: {}", self.layout(t, false))).collect();
             let args: Vec<String> = f.params.iter().enumerate().map(|(i, (_, t))| format!("<{t} as Take<{}>>::take(&a{i})", self.layout(t, false))).collect();
             let types = self.types_of(f);
-            return format!("#[no_mangle]\npub unsafe extern \"C\" fn {symbol}({}) -> {ret} {{ {types}krait::value({name}, || {{ {inside}{before_call}{callee}({}){after_call}.give() }}) }}\n", params.join(", "), args.join(", "));
+            return format!("#[no_mangle]\npub unsafe extern \"C\" fn {symbol}({}) -> {ret} {{ {types}saanru::value({name}, || {{ {inside}{before_call}{callee}({}){after_call}.give() }}) }}\n", params.join(", "), args.join(", "));
         }
         let (mut params, mut args, mut before, mut after) = (String::new(), Vec::new(), String::new(), String::new());
         let refers = self.refers(&f.ret);
@@ -675,21 +675,21 @@ impl Gen<'_> {
                     let _ = write!(before, "keep.join(&*a{i}); ");
                 }
                 Type::Ref(..) => {}
-                t if !before.contains("krait::Held") && self.refers(t) => before.insert_str(0, "let _held = krait::Held; "),
+                t if !before.contains("saanru::Held") && self.refers(t) => before.insert_str(0, "let _held = saanru::Held; "),
                 _ => {}
             }
             after.push_str(&p.after);
             args.push(p.value);
         }
         let give = if self.is_same(f) { "r.back(&*a0)" } else { "r.give()" };
-        let (keep, give) = if refers { ("let keep = std::rc::Rc::<krait::Keep>::default(); ", format!("keep.during(|| {give})")) } else { ("", give.to_string()) };
+        let (keep, give) = if refers { ("let keep = std::rc::Rc::<saanru::Keep>::default(); ", format!("keep.during(|| {give})")) } else { ("", give.to_string()) };
         let types = self.types_of(f);
-        // What a function of Krait returns as an `Err` can come out here.
+        // What a function of Saanru returns as an `Err` can come out here.
         let fails = matches!(self.checked.known(&f.ret), Some(Known::Result(_)));
         let run = if fails { "try_run" } else { "run" };
-        let said = if fails && before_call == "krait_settled!(" { "let r = r.map_err(|e| krait_said!(e)); " } else { "" };
+        let said = if fails && before_call == "saanru_settled!(" { "let r = r.map_err(|e| saanru_said!(e)); " } else { "" };
         format!(
-            "#[no_mangle]\npub unsafe extern \"C\" fn {symbol}({params}out: *mut {ret}) {{ {types}krait::{run}({name}, out, || {{ {inside}let call = (); {keep}{before}let r = {before_call}{callee}({}){after_call}; {said}let r = {give}; {after}r }}) }}\n",
+            "#[no_mangle]\npub unsafe extern \"C\" fn {symbol}({params}out: *mut {ret}) {{ {types}saanru::{run}({name}, out, || {{ {inside}let call = (); {keep}{before}let r = {before_call}{callee}({}){after_call}; {said}let r = {give}; {after}r }}) }}\n",
             args.join(", ")
         )
     }
@@ -719,17 +719,17 @@ fn own_name(f: &FnDecl) -> String {
     let method = f.params.first().is_some_and(|(n, _)| n == "self");
     // Beside the traits of the crate itself no name there may be another one's.
     if method && f.name.starts_with("rust::") {
-        return format!("krait_{name}");
+        return format!("saanru_{name}");
     }
     // A function of a type can have the name of another one.
     let of = short(of);
     if method || !of.starts_with(char::is_uppercase) { word(name) } else { format!("{of}_{name}") }
 }
 
-/// How the names of the functions of C begin that Rust calls with a value of Krait.
-pub const RESULT_END: &str = "krait_rust_end_";
+/// How the names of the functions of C begin that Rust calls with a value of Saanru.
+pub const RESULT_END: &str = "saanru_rust_end_";
 
-/// The function of C that ends a `t` which a function of Krait has returned to Rust.
+/// The function of C that ends a `t` which a function of Saanru has returned to Rust.
 pub fn result_end(t: &Type) -> String {
     format!("{RESULT_END}{}", mangle(&t.to_string()))
 }

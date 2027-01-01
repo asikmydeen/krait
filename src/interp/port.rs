@@ -84,9 +84,9 @@ pub fn maybe(v: Option<Value>, none: Value) -> Value {
 pub fn call(symbol: &str, args: &[Value]) -> Option<Value> {
     let Value::Port(port) = deref_value(args.first()?.clone()) else { return None };
     Some(match symbol {
-        "krait_port_len" => Value::Int(port.values.borrow().len() as i64),
-        "krait_port_is_shut" => Value::Bool(port.closed.get()),
-        "krait_port_shut" => {
+        "saanru_port_len" => Value::Int(port.values.borrow().len() as i64),
+        "saanru_port_is_shut" => Value::Bool(port.closed.get()),
+        "saanru_port_shut" => {
             port.close();
             Value::Unit
         }

@@ -1,14 +1,14 @@
 # Repository Guidelines
 
-For AI assistants and people who change the Krait compiler. To write Krait programs, read
-`docs/AGENT.md`, which `krait guide` prints.
+For AI assistants and people who change the Saanru compiler. To write Saanru programs, read
+`docs/AGENT.md`, which `saanru guide` prints.
 
 ## Project Overview
 
-Krait is a systems language in the style of Rust. Its functions state contracts (`requires`,
+Saanru is a systems language in the style of Rust. Its functions state contracts (`requires`,
 `ensures`, `invariant`, `decreases`): the compiler proves what it can, leaves a run-time check
 for the rest, and reports which is which. This repository holds the compiler (`src/`, one Rust
-binary), the standard library in Krait (`std/`), the C, Metal and CUDA runtimes (`runtime/`)
+binary), the standard library in Saanru (`std/`), the C, Metal and CUDA runtimes (`runtime/`)
 and the tests.
 
 Two promises come before any feature: nothing false is ever reported as proved, and native code
@@ -19,7 +19,7 @@ behaves exactly like the interpreter.
 `analyze_overlay` in `src/main.rs` is the front end of every command that needs a checked program:
 
 ```
-.kr files
+.snru files
   | loader.rs      lex and parse each file, follow `mod`, qualify names -> one flat Program
   | ui.rs          `ui { }` -> calls of `std::ui::Frame`; ui/css.rs and ui/style.rs turn its CSS into tables
   | sugar.rs       rewrite spellings; decreases.rs turns `decreases` into asserts
@@ -51,14 +51,14 @@ Program + Checked
   back. So nothing there may write to a table of the program or to a `thread_local!`.
 - The tree has no node IDs. `Checked` holds side tables, most of them keyed by the address of an
   expression (`e as *const Expr as usize`), such as `proved_bounds` and `proved_arith`.
-- `krait run` is **native** code, cached. Without a C compiler it interprets, and says so on stderr.
-- `krait compute` (`src/compute/`) is a small compiler of its own for `u32` maps. It does not use
+- `saanru run` is **native** code, cached. Without a C compiler it interprets, and says so on stderr.
+- `saanru compute` (`src/compute/`) is a small compiler of its own for `u32` maps. It does not use
   `codegen_c.rs`. `laws.rs`, `agent.rs` and `lock.rs` are commands of their own as well.
-- `src/registry/` is `krait install` and its relatives. The front end only calls `registry::graph::of`,
-  which reads `krait.toml`, `packages.lock` and `.krait/packages` and never the network.
+- `src/registry/` is `saanru install` and its relatives. The front end only calls `registry::graph::of`,
+  which reads `saanru.toml`, `packages.lock` and `.saanru/packages` and never the network.
 - `fmt` and `doc` parse a single file. `lsp` runs the whole front end.
-- `krait install rust` writes modules of Krait for crates (`src/packages/crates.rs`, from the JSON of
-  rustdoc) into `.krait/rust`, and has rustc look at every function in them.
+- `saanru install rust` writes modules of Saanru for crates (`src/packages/crates.rs`, from the JSON of
+  rustdoc) into `.saanru/rust`, and has rustc look at every function in them.
 - Tasks, sockets, TLS, Python and JavaScript are C in `runtime/`, which a program gets when it uses
   them. Python and TLS are opened when the program runs. With JavaScript the program is an addon that
   `node` loads, and what the user starts is `runtime/launch.c`.
@@ -81,10 +81,10 @@ Program + Checked
    soundness bug.
 4. **Nothing checks a loop invariant at run time.** One that is not proved is a compile error.
    Other contracts fall back to a check.
-5. **`audit.rs` parses the generated C.** It relies on the names `krait_f_*` and `krait_clo_*`, on
-   `krait_fail("kind", "function", message, place)` and on helper calls that end in
+5. **`audit.rs` parses the generated C.** It relies on the names `saanru_f_*` and `saanru_clo_*`, on
+   `saanru_fail("kind", "function", message, place)` and on helper calls that end in
    `"function", place`. A new libc function goes into `effect_of`, or programs that use it get
-   the effect `extern`. What a program declares with `extern fn` is `krait_c_*` in C
+   the effect `extern`. What a program declares with `extern fn` is `saanru_c_*` in C
    (`extern_name`), and any mention of that name is the effect `extern`.
 6. **C does not order operands.** An expression with several parts goes through `order_parts`.
    Never hoist a temporary out of the right side of `&&` or `||`. Nor does it order the arguments
@@ -93,23 +93,23 @@ Program + Checked
 7. **Every owning variable in C holds one reference.** `owned_expr` gives a value away,
    `borrowed_expr` reads it, and every way out of a scope emits its drops (`emit_scope_end`,
    `emit_all_drops`, `emit_loop_exit_drops`). Only what `main` has at its end stays, if it is
-   nothing but memory (`last_drop`). Storage moves only if it is `KRAIT_RC_ALONE`: an array of
+   nothing but memory (`last_drop`). Storage moves only if it is `SAANRU_RC_ALONE`: an array of
    JavaScript can show that of a `Vec` without being an owner. That of a text has its room above
-   the count (`krait_string_block`), so only `krait_string_drop` lets go of it. In a program with
+   the count (`saanru_string_block`), so only `saanru_string_drop` lets go of it. In a program with
    `attempt` an error can leave at every check, call and wait, without these drops. So a variable
    that owns something is declared with `owner` and gives its value away with `handed`, and `hold`
    names what waits for another part of an expression. `runtime/` holds nothing there, or has it in
-   a `KRAIT_OWNER`.
-8. **Any call can let another task run.** Tasks of a thread switch in `krait_task_*` and
-   `krait_watch_wait`, and in what calls them. C code keeps nothing across such a call in a
+   a `SAANRU_OWNER`.
+8. **Any call can let another task run.** Tasks of a thread switch in `saanru_task_*` and
+   `saanru_watch_wait`, and in what calls them. C code keeps nothing across such a call in a
    variable that is static or of the thread. Work on another thread comes back with
-   `krait_task_call`, the only function of `task.c` for other threads, and values through a port
+   `saanru_task_call`, the only function of `task.c` for other threads, and values through a port
    (`runtime/port.c`). Only a task that `lends`
    may point to the one that started it: what JavaScript calls returns while its task waits. In the
    interpreter `Waits` has to find all code that can wait, and that is also what gives up the last handle of
    a task that `lends`.
 9. **An object of another language is touched only where that is allowed**: one of Python with its
-   lock (`krait_py_run`), one of JavaScript on the stack that Node.js called (the start of `js.c`).
+   lock (`saanru_py_run`), one of JavaScript on the stack that Node.js called (the start of `js.c`).
    An error must not jump over their frames: it goes through as an exception.
 10. **In doubt, take the safe answer.** A builtin that is not listed has effects, a doubtful loop
    runs serially, an unproved check stays.
@@ -120,30 +120,30 @@ Program + Checked
 |---|---|
 | Builtin function | `check.rs` (`BUILTINS` with its signature, for several types also `BUILTINS_OF_ANY_TYPE`, and `call`), `sugar.rs` (`reads`), `interp.rs` (`call_or_builtin`, `coerce_str_args`), `codegen_c.rs` (`type_of`, `call`, `prelude`, `is_pure_builtin` or `is_effectful_builtin`), `audit.rs` (`effect_of`); SPEC, STDLIB, AGENT |
 | Kind of expression or statement | Rust finds only the exhaustive matches. These end in `_ =>` and need a look: `always_returns`, `may_leave`, `breaks` (`check.rs`), `collect_writes_expr` (`range.rs`), `written`, `aliased_in` (`proof.rs`), `stmt` (`share.rs`), `acts`, `expr_mentions`, `uses_root_outside_len` (`codegen_c.rs`), `expr` (`Walk` in `interp/tasks.rs`, which needs all that has parts). `Expr::children` gives nothing for `Closure` and `Value` |
-| Layout of a value in a text | `Layout` in `text.rs` and `krait_layout` in `codegen_c.rs`, which read the same; `no_layout` in `parser.rs` says what is wrong with one; `tests/format_model.py`; SPEC §11 |
+| Layout of a value in a text | `Layout` in `text.rs` and `saanru_layout` in `codegen_c.rs`, which read the same; `no_layout` in `parser.rs` says what is wrong with one; `tests/format_model.py`; SPEC §11 |
 | Kind of pattern | `Pattern` in `ast.rs` with its methods, `parser.rs`, `check/patterns.rs` (`shape`, and `left` for what is missing), `interp/patterns.rs`, `matches.rs`, `gfits` in `gpu.rs`, `shape` and `fits` in `proof.rs`, `narrow` in `range.rs`, `bindings` in `share.rs`, `names` in `logic.rs`; `tests/pattern_model.py`; SPEC |
 | Function of the C library | Its header and types in `libc.rs`, where a `long` and a size have letters of their own for WebAssembly; `tests/libc_check.py` compares them with the headers, on macOS and on Linux |
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
-| Property of CSS | `set`, `computed` and the numbers in `mod p` of `src/ui/style.rs`, with the same numbers in `std/ui/style.kr`; `PROPERTIES` in `runtime/web_ui.js` if it can be computed, and `pairs` in `src/ui/page.rs` if browsers have it in another way; what `class_compare.py` reads; UI_DESIGN "Which CSS" |
-| What a program tells the system, or hears of it, outside of the windows | `Ties` in `std/ui/app.kr`, and where `window.kr`, `web.kr` and `test.kr` fill it; `runtime/window/told.c`, `system.m` and `session.c`, or `krait_app_is_told` for what a page does not have; STDLIB |
-| Element or property of `ui { }` | `ELEMENTS` in `ui.rs`, `set_NAME` in `std/ui/mod.kr` with a `NEW_...` for pages, `tell` in `std/ui/web.kr` and `node` in `runtime/web_ui.js`, `shown` in `std/ui/test.kr`; SPEC "Elements of a window", STDLIB |
+| Property of CSS | `set`, `computed` and the numbers in `mod p` of `src/ui/style.rs`, with the same numbers in `std/ui/style.snru`; `PROPERTIES` in `runtime/web_ui.js` if it can be computed, and `pairs` in `src/ui/page.rs` if browsers have it in another way; what `class_compare.py` reads; UI_DESIGN "Which CSS" |
+| What a program tells the system, or hears of it, outside of the windows | `Ties` in `std/ui/app.snru`, and where `window.snru`, `web.snru` and `test.snru` fill it; `runtime/window/told.c`, `system.m` and `session.c`, or `saanru_app_is_told` for what a page does not have; STDLIB |
+| Element or property of `ui { }` | `ELEMENTS` in `ui.rs`, `set_NAME` in `std/ui/mod.snru` with a `NEW_...` for pages, `tell` in `std/ui/web.snru` and `node` in `runtime/web_ui.js`, `shown` in `std/ui/test.snru`; SPEC "Elements of a window", STDLIB |
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
-| Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
+| Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/saanru/references/errors.md`; for a new code also SPEC section 22 and CLI |
 | Advice on names and syntax of other languages | `ELSEWHERE` and `syntax` in `suggest.rs`, with an example in `tests/names_test.py` |
 | What can be done with an object of Python or JavaScript, or a conversion | `check/foreign.rs`, `foreign.rs`, `runtime/python.c`, and `runtime/js.c` with `js_help.js`; syntax also in `raw.rs`, `loader.rs` and `fmt.rs`; SPEC "Python and JavaScript", INTEROP |
 | What can cross to Rust | `fits_rust` in `check/foreign.rs`, `src/glue.rs`, and `Take` and `Give` in `runtime/glue.rs`; what crates get of it in `packages/crates.rs`; SPEC "Rust", INTEROP |
-| What waits | `runtime/task.c` and `interp/tasks.rs`, for ports `runtime/port.c` and `interp/port.rs`, or a `krait_watch_wait` in `runtime/net.c`, which the interpreter refuses; STDLIB |
-| How input is read | `runtime/input.c` and `interp/input.rs`, which do the same; `std/io.kr`; STDLIB, and the first example of AGENT and of its topic `io` |
-| What C can do with a port | `runtime/krait_port.h`, `runtime/port.c`; the table in INTEROP |
-| Effect | `EFFECTS` and `effect_of` in `audit.rs`, by the start of the name in C (`krait_net_`, `krait_tls_`, `krait_py_`, `krait_js_`, `krait_rust_`); CLI |
-| How requests and WebSockets travel | `std/link.kr` over sockets, and for a page `std/link_page.kr` with `runtime/web_net.c` and `web_net.js`: the same types and functions in both, since `std/http.kr` uses either. A C function that no page has goes into `instead` in `effects.rs`; WEB "In a page of a browser", and `tests/web/net.py` |
+| What waits | `runtime/task.c` and `interp/tasks.rs`, for ports `runtime/port.c` and `interp/port.rs`, or a `saanru_watch_wait` in `runtime/net.c`, which the interpreter refuses; STDLIB |
+| How input is read | `runtime/input.c` and `interp/input.rs`, which do the same; `std/io.snru`; STDLIB, and the first example of AGENT and of its topic `io` |
+| What C can do with a port | `runtime/saanru_port.h`, `runtime/port.c`; the table in INTEROP |
+| Effect | `EFFECTS` and `effect_of` in `audit.rs`, by the start of the name in C (`saanru_net_`, `saanru_tls_`, `saanru_py_`, `saanru_js_`, `saanru_rust_`); CLI |
+| How requests and WebSockets travel | `std/link.snru` over sockets, and for a page `std/link_page.snru` with `runtime/web_net.c` and `web_net.js`: the same types and functions in both, since `std/http.snru` uses either. A C function that no page has goes into `instead` in `effects.rs`; WEB "In a page of a browser", and `tests/web/net.py` |
 | Kind of run-time error | The table with `E_RUNTIME_` in `codegen_c.rs`, `audit.rs`; SPEC section 22, `errors.md` |
-| Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`, and `ON_DEMAND` there if no other module uses it, or every command gets slower; STDLIB |
+| Module of `std` | `std/NAME.snru`, `std/mod.snru`, the table `STD` in `loader.rs`, and `ON_DEMAND` there if no other module uses it, or every command gets slower; STDLIB |
 | Function or method of `std` | STDLIB, and its topic in `docs/guide/` if agents will look for it |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |
-| Key of `krait.toml` | `manifest.rs`, and `registry/edit.rs` if a command writes it; PACKAGES. Those of `[link]` are in `link.rs`, and in `lock.rs`; FFI. Those of `[app]` are in `bundle.rs`; CLI |
-| Header that Krait offers to C sources | A file in `runtime/include/` and a line in `HEADERS` of `objects.rs`; FFI |
+| Key of `saanru.toml` | `manifest.rs`, and `registry/edit.rs` if a command writes it; PACKAGES. Those of `[link]` are in `link.rs`, and in `lock.rs`; FFI. Those of `[app]` are in `bundle.rs`; CLI |
+| Header that Saanru offers to C sources | A file in `runtime/include/` and a line in `HEADERS` of `objects.rs`; FFI |
 | What a package may hold, or its hash | `registry/files.rs`. Locks in use have the old hash, so a change needs a new `FORMAT` in `registry/lock.rs` |
 | Version | `Cargo.toml`, `Cargo.lock`, `docs/CLI.md` and `docs/INSTALL.md`. A release is a tag `v` + that version. Before it, `gh workflow run release.yml` tries the binaries for all systems |
 
@@ -152,7 +152,7 @@ Program + Checked
 | Path | What to know |
 |---|---|
 | `src/` | One flat crate. The `//!` comment at the top of a file says what it decides and what is trusted. Read it first |
-| `std/`, `runtime/` | Compiled into the binary with `include_str!`. `runtime/gpu/{prelude,machine,lane}.h` compile both as Metal and as C. A program whose values stay on one thread has its small blocks from `runtime/blocks.c` instead of `malloc`, which tools for memory errors cannot see: with a sanitizer, or `-DKRAIT_CHECK_MEMORY`, all are from `malloc`, and `main` drops everything |
+| `std/`, `runtime/` | Compiled into the binary with `include_str!`. `runtime/gpu/{prelude,machine,lane}.h` compile both as Metal and as C. A program whose values stay on one thread has its small blocks from `runtime/blocks.c` instead of `malloc`, which tools for memory errors cannot see: with a sanitizer, or `-DSAANRU_CHECK_MEMORY`, all are from `malloc`, and `main` drops everything |
 | `tests/` | See [Testing & QA](#testing--qa) |
 | `formal/` | Z3 checks of the kernel's linear rules, with hashes of the parts of `proof.rs` they describe |
 | `tools/` | `check_evidence.py` and `check_compute.py` check evidence without the compiler |
@@ -163,14 +163,14 @@ Program + Checked
 
 ```sh
 cargo build --release --locked               # about 15 s
-K=target/release/krait
-$K run --interp f.kr                         # the reference
-$K run f.kr                                  # native, cached
-$K check f.kr --json                         # one JSON object per error, with its code
-$K contracts f.kr                            # what is proved, and by which rule
-$K proofs f.kr                               # the facts behind each proof
-$K build f.kr -o /tmp/f --emit-c /tmp/f.c    # keep the generated C
-KRAIT_DEBUG=1 $K check f.kr                  # files and names the loader found
+K=target/release/saanru
+$K run --interp f.snru                         # the reference
+$K run f.snru                                  # native, cached
+$K check f.snru --json                         # one JSON object per error, with its code
+$K contracts f.snru                            # what is proved, and by which rule
+$K proofs f.snru                               # the facts behind each proof
+$K build f.snru -o /tmp/f --emit-c /tmp/f.c    # keep the generated C
+SAANRU_DEBUG=1 $K check f.snru                  # files and names the loader found
 ```
 
 Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
@@ -179,14 +179,14 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 
 - **Never run `cargo fmt`.** `src/` is formatted by hand. rustfmt would change about 1,500 places,
   and a reformatted `proof.rs` fails `formal/check.py` in CI. Match the lines around yours.
-- **Rebuild before you test.** Test scripts use `target/release/krait` as they find it. An edit in
+- **Rebuild before you test.** Test scripts use `target/release/saanru` as they find it. An edit in
   `std/`, `runtime/`, `docs/AGENT.md` or `docs/guide/` needs a rebuild too. In the repository root
   `mod std;` finds `./std` first, which hides that the binary is old.
-- **Flags for a program go after `--`**, as in `krait run f.kr -- --verbose`. Any other flag that a
+- **Flags for a program go after `--`**, as in `saanru run f.snru -- --verbose`. Any other flag that a
   command does not know is an error, and so is a second file.
 - **`CC` names one program.** With flags in it `build` fails and `run` interprets. Use `--cc-flags`.
 - **A generic function that nobody calls is not checked.** Its test has to call it.
-- `check` wants a `main`. For a file without one, use `check f.kr --lib`.
+- `check` wants a `main`. For a file without one, use `check f.snru --lib`.
 
 ## Code Conventions & Common Patterns
 
@@ -201,7 +201,7 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 - Errors: a phase collects `{ span, msg }` values and returns them all. Code generation returns
   `Result<_, String>`, the interpreter `RuntimeError`. User input must never cause a panic.
 - `print!`, `println!` and `eprintln!` are those of `output.rs`, which do not panic after
-  `krait guide | head -1`. What writes to stdout in another way takes `output::Stdout`.
+  `saanru guide | head -1`. What writes to stdout in another way takes `output::Stdout`.
 - Messages: lower case, no full stop, names in backticks, the fix after `; ` (it becomes `hint` in
   JSON): ``format!("`{}` cannot be used as a value; call it", name)``.
 - Text of a program is bytes in the interpreter (`Text`), and so is the message of a run-time error. It need
@@ -214,21 +214,21 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
   is emitted once:
 
   ```rust
-  let name = format!("krait_drop_{}", mangle(&t.to_string()));
+  let name = format!("saanru_drop_{}", mangle(&t.to_string()));
   if !self.emitted_drop.insert(name.clone()) {
       return Ok(Some(name));
   }
   ```
 
-- An edit must not change the C of other functions, or `krait run` compiles more than it has to: `tmp_counter` and the
+- An edit must not change the C of other functions, or `saanru run` compiles more than it has to: `tmp_counter` and the
   others begin anew in each function. So a name at file scope that has such a number also has the function in it. A macro
   cannot declare a `static` variable: `parts.rs` would not know that its function has to be in one place.
-- Names: `krait_f_` functions, `krait_s_` types, `krait_clo_` closures, `v_` variables, `kr_` CPU
-  pool, `kg_` GPU. `mangle` writes any other character as `_<hex>_`: `krait_f_add_5f_bounded`.
+- Names: `saanru_f_` functions, `saanru_s_` types, `saanru_clo_` closures, `v_` variables, `saanru_cpu_` CPU
+  pool, `saanru_gpu_` GPU. `mangle` writes any other character as `_<hex>_`: `saanru_f_add_5f_bounded`.
 - A new `#include` in the prelude can clash with an `extern fn` of a program, as `<time.h>` does
   with `clock_gettime`.
 
-**Krait (`std/`, tests)**
+**Saanru (`std/`, tests)**
 
 - It is not Rust. `Maybe { Yes, No }` instead of `Option`, no `pub`, never `*x`, `str_from("text")`
   for a `String`. `println` takes values, not a template.
@@ -255,7 +255,7 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 | `docs/SPEC.md`, `docs/SEMANTICS.md` | The language. SPEC section 23 lists what is missing |
 | `docs/TRUST.md`, `docs/FORMAL.md` | What "proved" rests on. Read both before you touch the kernel |
 | `docs/PACKAGES.md` | Packages and registries, for users |
-| `docs/CLI.md`, `docs/STDLIB.md` | Flags, builtins, `std`. `USAGE` and `std/*.kr` win over them |
+| `docs/CLI.md`, `docs/STDLIB.md` | Flags, builtins, `std`. `USAGE` and `std/*.snru` win over them |
 | `docs/AGENT.md`, `docs/guide/*.md` | The language on one page, and more for each topic, compiled into the binary. Agents pay for every byte of the first: it may have 9,000 with `SKILL.md`, a topic 2,500. A new topic goes into `src/guide.rs` |
 
 Records, not references, so do not rewrite them to match the code: `docs/AGENT_FIRST_*.md`,
@@ -275,25 +275,25 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 
 | Variable | Effect |
 |---|---|
-| `KRAIT_CACHE` | where `run` and `test` keep binaries, and `install` repositories |
-| `KRAIT_REGISTRY`, `KRAIT_OFFLINE=1` | another registry; nothing from the network |
-| `KRAIT_PATH` | more directories with modules, separated by `:` |
-| `KRAIT_SMT` | the solver to use |
-| `KRAIT_UI_PLAY`, `KRAIT_UI_KEYS=linux`, `KRAIT_UI_TIMES=1` | in programs with a window: events to play, as in `tests/ui/window/events.txt`, and these with the keys of Linux; how long frames took |
-| `KRAIT_UI_SYSTEM`, `KRAIT_UI_FONT`, `KRAIT_VULKAN_DEVICE` | in the same on Linux: `wayland` or `x11`; the font; a part of the name of the device |
-| `KRAIT_THREADS` | in built programs and in the compiler: number of threads |
-| `KRAIT_GPU` | in built programs: `off`, `host` or `metal` |
-| `KRAIT_PYTHON`, `KRAIT_NODE` | the `python3` and `node` to build with; `KRAIT_NODE` also in built programs |
-| `KRAIT_LIBPYTHON` | in built programs: the library of Python to open |
-| `KRAIT_OPENSSL` | in built programs: the folder with `libssl` and `libcrypto` for `std::tls` |
-| `KRAIT_WILD_GUESSES` | a seed: offers the kernel wrong facts, to test it |
-| `KRAIT_TEST_CLOCK=1` | in the interpreter time passes only while every task waits, as with `tests/test_clock.h` in native code |
-| `KRAIT_PARTS` | `off`: `run` and `test` compile the C of a program in one piece; `all`: in parts also if it is small, and it is an error when that fails |
-| `KRAIT_REQUIRE_ALL=1` | `tests/run.sh` fails for what it cannot test, as in CI |
+| `SAANRU_CACHE` | where `run` and `test` keep binaries, and `install` repositories |
+| `SAANRU_REGISTRY`, `SAANRU_OFFLINE=1` | another registry; nothing from the network |
+| `SAANRU_PATH` | more directories with modules, separated by `:` |
+| `SAANRU_SMT` | the solver to use |
+| `SAANRU_UI_PLAY`, `SAANRU_UI_KEYS=linux`, `SAANRU_UI_TIMES=1` | in programs with a window: events to play, as in `tests/ui/window/events.txt`, and these with the keys of Linux; how long frames took |
+| `SAANRU_UI_SYSTEM`, `SAANRU_UI_FONT`, `SAANRU_VULKAN_DEVICE` | in the same on Linux: `wayland` or `x11`; the font; a part of the name of the device |
+| `SAANRU_THREADS` | in built programs and in the compiler: number of threads |
+| `SAANRU_GPU` | in built programs: `off`, `host` or `metal` |
+| `SAANRU_PYTHON`, `SAANRU_NODE` | the `python3` and `node` to build with; `SAANRU_NODE` also in built programs |
+| `SAANRU_LIBPYTHON` | in built programs: the library of Python to open |
+| `SAANRU_OPENSSL` | in built programs: the folder with `libssl` and `libcrypto` for `std::tls` |
+| `SAANRU_WILD_GUESSES` | a seed: offers the kernel wrong facts, to test it |
+| `SAANRU_TEST_CLOCK=1` | in the interpreter time passes only while every task waits, as with `tests/test_clock.h` in native code |
+| `SAANRU_PARTS` | `off`: `run` and `test` compile the C of a program in one piece; `all`: in parts also if it is small, and it is an error when that fails |
+| `SAANRU_REQUIRE_ALL=1` | `tests/run.sh` fails for what it cannot test, as in CI |
 
 ## Testing & QA
 
-`$K` is `target/release/krait`. No test script builds it.
+`$K` is `target/release/saanru`. No test script builds it.
 
 ```sh
 tests/run.sh NAME..              # only the cases with one of these in their name: 1 s for one program
@@ -309,14 +309,14 @@ cargo test --release --locked    # 27 unit tests: intervals, linear prover, kern
   run). One case after the other, version 0.4.0 took 67 min on the Mac of CI and 103 on its Linux, so
   CI gives each system four machines, one part for each.
 - `tests/run.sh` prints `FAIL (...)` lines, then what this machine cannot test, then `N/M tests
-  passed`. Work with single cases, `tests/run.sh pass/hello.kr`, and run it all once at the end. With
+  passed`. Work with single cases, `tests/run.sh pass/hello.snru`, and run it all once at the end. With
   `-j` the lines come in the order in which the cases end. `--part I/N` runs one of N parts, as CI
   does, `--list` prints the names, and `--times FILE` writes how long each case took. Start it as
   `tests/run.sh`: `bash tests/run.sh` in the built-in shell of an agent tool can report a false
   `library: CSV filter from C`.
-- With `-j` each process has its own `KRAIT_CACHE` and folder, and what cannot run beside others has a
+- With `-j` each process has its own `SAANRU_CACHE` and folder, and what cannot run beside others has a
   lane: files with fixed names, clocks, servers, windows. The top of `tests/run.sh` says how a case is
-  written and which lane it needs. On a Mac it takes the lock `/tmp/krait-window.lock` for each window
+  written and which lane it needs. On a Mac it takes the lock `/tmp/saanru-window.lock` for each window
   itself, so never start it inside of that lock.
 - Cases with Python need a `python3` with a shared library, and those with JavaScript Node.js 20.12.
 - There is no coverage tool. A fix comes with a case that failed before. A change to the provers
@@ -327,13 +327,13 @@ cargo test --release --locked    # 27 unit tests: intervals, linear prover, kern
 
 | Directory | A case | What has to hold |
 |---|---|---|
-| `tests/pass` | `x.kr`, `x.out` | stdout and stderr are `x.out`: interpreted, native, `--parallel`, `--memoize --parallel`, and after `fmt` |
-| `tests/fail` | `x.kr` and **a line in `codes.txt`** | rejected with these codes |
-| `tests/runtime_fail` | `x.kr` | status 2 and the same error in both backends |
-| `tests/native` | `x.kr`, `x.out`, `// link: LIB` | native output is `x.out`; the interpreter refuses with status 2. A name with `python` or `javascript` in it is skipped without that language |
-| `tests/native_fail` | `x.kr`, `x.out` | native code stops with status 2 and prints `x.out` |
-| `tests/proofs_open.kr` | an `assert` | is never proved |
-| `tests/proofs_must_trap.kr` | a function `test_*` | stops with an error |
+| `tests/pass` | `x.snru`, `x.out` | stdout and stderr are `x.out`: interpreted, native, `--parallel`, `--memoize --parallel`, and after `fmt` |
+| `tests/fail` | `x.snru` and **a line in `codes.txt`** | rejected with these codes |
+| `tests/runtime_fail` | `x.snru` | status 2 and the same error in both backends |
+| `tests/native` | `x.snru`, `x.out`, `// link: LIB` | native output is `x.out`; the interpreter refuses with status 2. A name with `python` or `javascript` in it is skipped without that language |
+| `tests/native_fail` | `x.snru`, `x.out` | native code stops with status 2 and prints `x.out` |
+| `tests/proofs_open.snru` | an `assert` | is never proved |
+| `tests/proofs_must_trap.snru` | a function `test_*` | stops with an error |
 
 New files in the first five are found by glob. The messages of `tests/fail` programs with other
 languages in them are in `MESSAGES` of `tests/names_test.py`. Checks of reports, policies, `library/`, `gpu/` and
@@ -341,10 +341,10 @@ languages in them are in `MESSAGES` of `tests/names_test.py`. Checks of reports,
 
 ```sh
 n=my_case
-$K run --interp tests/pass/$n.kr > tests/pass/$n.out 2>&1    # record, then read it
-$K build tests/pass/$n.kr -o /tmp/$n && /tmp/$n 2>&1 | diff - tests/pass/$n.out
-$K check --json tests/fail/$n.kr                             # its codes; codes.txt is sorted by name
-$K run --interp tests/runtime_fail/$n.kr; echo $?            # 2
+$K run --interp tests/pass/$n.snru > tests/pass/$n.out 2>&1    # record, then read it
+$K build tests/pass/$n.snru -o /tmp/$n && /tmp/$n 2>&1 | diff - tests/pass/$n.out
+$K check --json tests/fail/$n.snru                             # its codes; codes.txt is sorted by name
+$K run --interp tests/runtime_fail/$n.snru; echo $?            # 2
 cargo test --release linear_prover_is_sound                  # one unit test
 ```
 
@@ -354,69 +354,69 @@ cargo test --release linear_prover_is_sound                  # one unit test
 |---|---|
 | `parser.rs`, `fmt.rs` | the case; `$K fmt` on it, and again on the result |
 | `check.rs` | cases in `fail` and `pass`; `tests/state_fuzz.py`, `tests/literal_fuzz.py` |
-| `text.rs`, `check/texts.rs`, and `krait_laid` and `krait_join` in `codegen_c.rs` | `cargo test --release text`; `tests/format_model.py 60 S`; `tests/pass/text_values.kr`, `tests/pass/text_add.kr` |
-| `check/patterns.rs`, `matches.rs`, `interp/patterns.rs` | `tests/pattern_model.py 100 S`; `tests/pass/match_*.kr`, `tests/pass/let_patterns.kr`; `tests/gpu/fuzz.py` |
+| `text.rs`, `check/texts.rs`, and `saanru_laid` and `saanru_join` in `codegen_c.rs` | `cargo test --release text`; `tests/format_model.py 60 S`; `tests/pass/text_values.snru`, `tests/pass/text_add.snru` |
+| `check/patterns.rs`, `matches.rs`, `interp/patterns.rs` | `tests/pattern_model.py 100 S`; `tests/pass/match_*.snru`, `tests/pass/let_patterns.snru`; `tests/gpu/fuzz.py` |
 | `range.rs`, `evidence.rs` | `cargo test --release`; `tests/prove_fuzz.py`, `tests/assign_fuzz.py`, `tests/assert_fuzz.py $K` |
 | `proof.rs`, `logic.rs` | the same, and `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `formal/check.py`, `formal/test_guards.py` |
 | `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/order_fuzz.py $K`, `tests/state_fuzz.py`, `tests/literal_fuzz.py`, `tests/tree_model.py`, `tests/pattern_model.py`, `tests/u64_model.py`, `tests/f32_model.py`, `tests/float_model.py`; `tests/sanitize_check.sh` (1 min) |
 | ownership, `std/`, `runtime/blocks.c` | `tests/vec_model.py`, `tests/map_model.py`, `tests/text_model.py`; `tests/fault_test.py $K` (3 min, with `--few` 15 s); `tests/leak_check.sh` (macOS, 2.5 min) |
-| `std/hash.kr` | `tests/hash_test.py $K` |
-| `src/mono.rs`, `src/mono/copies.rs` | `tests/pass/impl_for_one_type.kr`, `tests/fail/vec_no_equal.kr`; `tests/state_fuzz.py`; `krait check --timings` of `examples/ui/tasks` before and after |
-| `runtime/floats.c`, `runtime/positions.c` | `tests/float_model.py --runs 100000`; `tests/pass/text_positions.kr` |
-| `runtime/files.c`, and `read_part` in `interp.rs`, which does the same | `tests/pass/file_parts.kr` |
-| `runtime/disk.c`, `interp/disk.rs`, which take the same steps, `std/{fs,dirs,settings,settings_disk}.kr` | `tests/pass/file_moves.kr`; `tests/files_test.py $K`, also with `--runs 1000` and a new seed |
-| `runtime/follow.c`, `watch` in `std/fs.kr` | `tests/follow_test.py $K --runs 20` on macOS and Linux, there also with `--cc-flags "-fsanitize=address,undefined"` and `=thread` |
-| `std/settings_page.kr`, `runtime/web_store.{c,js}`, the files in `runtime/web.js` | with `WASI_SDK_PATH` and Node.js 24: `tests/web/files.py $K` |
-| `runtime/input.c`, `interp/input.rs`, `std/io.kr` | `tests/pass/io_reader.kr`; `tests/stream_test.py $K --runs 1000 --large 100` |
+| `std/hash.snru` | `tests/hash_test.py $K` |
+| `src/mono.rs`, `src/mono/copies.rs` | `tests/pass/impl_for_one_type.snru`, `tests/fail/vec_no_equal.snru`; `tests/state_fuzz.py`; `saanru check --timings` of `examples/ui/tasks` before and after |
+| `runtime/floats.c`, `runtime/positions.c` | `tests/float_model.py --runs 100000`; `tests/pass/text_positions.snru` |
+| `runtime/files.c`, and `read_part` in `interp.rs`, which does the same | `tests/pass/file_parts.snru` |
+| `runtime/disk.c`, `interp/disk.rs`, which take the same steps, `std/{fs,dirs,settings,settings_disk}.snru` | `tests/pass/file_moves.snru`; `tests/files_test.py $K`, also with `--runs 1000` and a new seed |
+| `runtime/follow.c`, `watch` in `std/fs.snru` | `tests/follow_test.py $K --runs 20` on macOS and Linux, there also with `--cc-flags "-fsanitize=address,undefined"` and `=thread` |
+| `std/settings_page.snru`, `runtime/web_store.{c,js}`, the files in `runtime/web.js` | with `WASI_SDK_PATH` and Node.js 24: `tests/web/files.py $K` |
+| `runtime/input.c`, `interp/input.rs`, `std/io.snru` | `tests/pass/io_reader.snru`; `tests/stream_test.py $K --runs 1000 --large 100` |
 | `share.rs`, `fork.rs`, `runtime/cpu/`, `--parallel` | `tests/race_fuzz.py`, `tests/recursion/fuzz.py $K` |
 | `gpu.rs`, `runtime/gpu/` | `tests/gpu/fuzz.py $K`; `sh tests/gpu/float.sh $K` |
 | `src/compute/`, `runtime/`, laws, locks, agent edits | `sh tests/compute/suite.sh $K`, with `--metal` on a Mac |
 | `audit.rs`, helpers in generated C | `tests/audit_check.py` |
 | `libc.rs`, `extern fn` | `tests/libc_check.py`, with `CC=gcc` and `CC=clang` on Linux |
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
-| `bundle.rs`, `std/ui/app.kr`, `runtime/app.c` | `tests/bundle_test.py $K` on macOS and Linux, and with `--window` |
-| `std/ui/app.kr`, `tray`, `runtime/window/{told,session}.c`, `system.m` | `tests/pass/ui_app.kr`, `tests/fail/ui_tray.kr`; `tests/ui/window/told/` on macOS and Linux; `tests/ui/window/told.py $K` on both, which is the desktop on Linux; `tests/web/ui.py $K --only told`. A play shows no notification and no icon: look at those by hand, and at the question of macOS before the first notification |
+| `bundle.rs`, `std/ui/app.snru`, `runtime/app.c` | `tests/bundle_test.py $K` on macOS and Linux, and with `--window` |
+| `std/ui/app.snru`, `tray`, `runtime/window/{told,session}.c`, `system.m` | `tests/pass/ui_app.snru`, `tests/fail/ui_tray.snru`; `tests/ui/window/told/` on macOS and Linux; `tests/ui/window/told.py $K` on both, which is the desktop on Linux; `tests/web/ui.py $K --only told`. A play shows no notification and no icon: look at those by hand, and at the question of macOS before the first notification |
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `parts.rs`, `Sites` in `ast.rs`, names in `codegen_c.rs` | `cargo test --release parts`; `tests/parts_test.py $K`; what a program does at all also with `--all` (4 min), on Linux with `CC=gcc` and `CC=clang` |
 | `link.rs`, `objects.rs`, `inputs.rs` | the same, on macOS and on Linux with `CC=gcc` and `CC=clang`; `tests/link_fuzz.py $K --runs 500`; `tests/registry_test.py $K`; `tests/locks/check.py $K` |
-| `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
-| `runtime/port.c`, `krait_port.h`, `interp/port.rs`, `port.rs`, `check/port.rs` | `tests/pass/task_port*.kr`, `ui_port.kr`; `tests/native/port_*.kr`, `tests/native_fail/port_*.kr`; `port_many.kr` with `-fsanitize=thread`; `tests/ui/window/port.kr`; `benchmarks/ports.kr` before and after; and the next row |
-| `runtime/task.c`, `interp/tasks.rs`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/runtime_fail/{deadlock,task,thread}_*.kr`; `tests/task_fuzz.py --runs 1000` (1 min); `tests/fault_test.py $K`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after; what is for `__wasi__` as in the next row |
+| `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.snru` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
+| `runtime/port.c`, `saanru_port.h`, `interp/port.rs`, `port.rs`, `check/port.rs` | `tests/pass/task_port*.snru`, `ui_port.snru`; `tests/native/port_*.snru`, `tests/native_fail/port_*.snru`; `port_many.snru` with `-fsanitize=thread`; `tests/ui/window/port.snru`; `benchmarks/ports.snru` before and after; and the next row |
+| `runtime/task.c`, `interp/tasks.rs`, `std/task.snru` | `tests/pass/task_*.snru`, `tests/runtime_fail/{deadlock,task,thread}_*.snru`; `tests/task_fuzz.py --runs 1000` (1 min); `tests/fault_test.py $K`; `tests/net_test.py`; `benchmarks/tasks.snru` before and after; what is for `__wasi__` as in the next row |
 | `runtime/web.js`, `src/wasi.rs`, `WEB_STACK` in `codegen_c.rs`, `WEB_UNWINDING` in `cc.rs` | with `WASI_SDK_PATH` and Node.js 24: `tests/web/tasks.py $K`; `tests/task_fuzz.py --runs 300 --web`. The C of a program with `attempt` is compiled as C++ for the web, so all that is generated and all in `runtime/` that a page can have is valid as both |
 | `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/fault_test.py $K` with them; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |
-| `std/ui/layout.kr` | `tests/ui/css_compare.py --runs 10000` (3 min, needs Chrome), then with `--runs 400 --save` if places changed on purpose; `tests/ui_fuzz.py`; `benchmarks/ui/layout.kr` before and after |
-| `src/ui/svg.rs`, `src/ui/icons.rs`, `std/ui/pictures.kr` | `cargo test --release svg`; `tests/pass/ui_icon.kr`, `ui_image.kr`; `tests/ui/css_compare.py --pictures`; on a Mac `tests/ui/window/pictures/`, and look at the picture |
-| `runtime/window/remake.c`, `sys_encode` in `system.m` and `pango.c` | on a Mac and on Linux `tests/ui/window/remake.kr` with `remake.py`, as `tests/run.sh` does it; `tests/web/ui.py $K` for `ui_remake` in `web_ui.js` |
-| `std/ui/drop.kr`, `runtime/window/{drop,carry}.c`, `system.m` | `tests/pass/ui_drop.kr`; `tests/ui/window/drop/` on macOS and Linux with `drop.py`, as `tests/run.sh` does it; on Linux `tests/ui/window/dragged.py $K`, which drags them with a real pointer; `tests/web/ui.py $K` |
-| `std/ui/menu.kr` | `tests/pass/ui_menu.kr`, `ui_menu_icon.kr`, `tests/fail/ui_menu.kr`; on a Mac `tests/ui/window/menu.kr`, and open the menus by hand: a test shows none |
-| `std/ui/reader.kr` | `tests/pass/ui_spoken.kr`; on a Mac `tests/ui/window/reader.kr` |
-| `std/ui/{matrix,motion,space,moving}.kr` | `tests/pass/ui_looks.kr`, `tests/pass/ui_moving.kr`; on a Mac `tests/ui/window/looks.kr` and `graphics.kr`, and look at their pictures; `tests/ui/class_compare.py --moves` |
-| `dialog`, `Options` and questions of the system | `tests/pass/ui_dialog.kr`; on a Mac `tests/ui/window/dialog.kr` |
-| `window`, and what belongs to one window (`Pane`, `kw_win`) | `tests/pass/ui_windows.kr`, `tests/fail/ui_window.kr`, `tests/ui_fuzz.py`, `examples/ui/notes`; `tests/ui/window/windows.kr` on macOS and Linux, and look at its pictures; opening and closing 1,000 windows |
-| `std/ui/pointer.kr`, `Inbox` | `tests/pass/ui_pointer.kr`; `tests/ui/window/pointer.kr` in a window on macOS and Linux, with `-- test`, and in `tests/web/ui.py --only pointer`: all print the same |
-| `std/ui/canvas.kr`, `runtime/window/canvas.c`, `runtime/web_canvas.js` | `tests/pass/ui_canvas.kr`, `tests/fail/ui_canvas.kr`; `tests/ui/picture_compare.py canvas canvas-text`, and `canvas-page canvas-text-page`; `tests/ui/window/canvas.kr` on macOS and Linux and in `tests/web/ui.py --only canvas` |
-| `src/ui/fonts.rs`, `runtime/window/fonts.c`, `std/ui/fonts.kr` | `cargo test --release ui::`; `tests/ui/window/fonts` on macOS and Linux and in `tests/web/ui.py --only fonts`: all print the same; `tests/ui/picture_compare.py fonts`; `tests/ui/app/wrong.kr` |
-| `std/ui/{gauge,tabs,tip}.kr`, `runtime/web_controls.{js,css}` | `tests/pass/ui_controls.kr`; `tests/ui/window/controls/` in a window on macOS and Linux, with `-- test`, and in `tests/web/ui.py --only controls` and `--only touch`: all print the same, and look at the pictures; `tests/ui/window/reader.kr`; `tests/ui_fuzz.py` |
-| `std/ui/rows.kr`, `std/ui/stuck.kr` | `tests/pass/ui_rows.kr`, with `-- 5000`; `tests/ui/css_compare.py --sticky`; `tests/ui/window/rows.kr` and `sticky.kr` in a window on macOS and Linux and in `tests/web/ui.py` with `--only`: all print the same; the last four cases of `benchmarks/ui/bench.kr` |
-| `std/ui/tiles.kr`, `src/ui/picture.rs` | `cargo test --release ui::`; `tests/pass/ui_backgrounds.kr`; `tests/ui/picture_compare.py backgrounds backgrounds-in-boxes`; `tests/ui/window/surfaces/`, and `tests/web/ui.py $K --only surfaces` |
-| `std/ui/clip.kr` | `tests/pass/ui_shapes.kr`; `tests/ui/css_compare.py --shapes`; `tests/ui/picture_compare.py shapes`; `tests/ui/window/surfaces/`, and `tests/web/ui.py $K --only surfaces` |
-| `std/ui/edit.kr` | `tests/pass/ui_edit.kr`, `ui_menu_icon.kr`; on a Mac `tests/ui/window/edit.kr`, and `select.kr` with `select_linux.txt` |
-| `runtime/window/caret.c`, `kw_visual_step` and `kw_caret_at` | `sh tests/ui/window/input.sh /tmp/input` and `tests/ui/window/walk.kr` on macOS and Linux |
-| `std/ui/select.kr` | `tests/pass/ui_select.kr`; on a Mac `tests/ui/window/select.kr`, and look at its pictures |
-| `runtime/window/{draw,planes,film}.c`, `metal.m`, `vulkan.c`, `shaders/` | `tests/ui/picture_compare.py` and `film_compare.py` (need Chrome); `tests/ui/window/graphics.kr` on macOS and Linux, whose pictures are the same; `KRAIT_UI_TIMES=1` before and after. The shaders are in `metal.m` and in `shaders/`, which `make.py` compiles |
-| `std/ui/web.kr`, `runtime/web_ui.{js,c}`, `runtime/web.css`, `src/web.rs`, `src/ui/page.rs` | with `WASI_SDK_PATH` and Chrome: `tests/web/ui.py $K`, and with `--measure` before and after; for CSS `tests/web/ui_classes.py $K --runs 600`. What a `window` of `window.kr` offers to `mod.kr` is in `web.kr` too |
-| `runtime/window.{m,c}`, `std/ui/window.kr` | on a Mac the programs of `tests/ui/window/` as `tests/run.sh` plays them, and look at the picture; `examples/ui/tasks`; `KRAIT_UI_TIMES=1` before and after. A new function is in `window.m`, `desktop.c` or `pango.c`, `window.c` and `window.kr` |
-| `runtime/window/{desktop,input,wayland,x11,pango,atspi}.c` | the same programs on Linux: they run without a screen where there is none, and `KRAIT_UI_SYSTEM` with a desktop such as `sway` or `openbox`. gcc and clang give no warnings. `runtime/window/check_vulkan.py` |
-| `std/ui/mod.kr`, `src/ui.rs` | `tests/pass/ui_*.kr`; `tests/ui_fuzz.py`; `benchmarks/ui/bench.kr`, whose counts are in `bench.out`, and with `time` before and after |
-| `src/ui/css.rs`, `src/ui/style.rs`, `std/ui/{style,matrix,motion}.kr` | `cargo test --release style`; `tests/pass/ui_looks.kr`; `tests/ui/class_compare.py --runs 3000` (2 min, needs Chrome), and with `--page`; `tests/ui/app`; `tests/ui_fuzz.py`; `benchmarks/ui/styles` before and after |
-| `src/ui.rs`, `src/effects.rs`, `std/ui/` | `tests/pass/ui_*.kr`, `tests/fail/ui_*.kr`; `tests/names_test.py $K`; `tests/ui_fuzz.py --runs 400` |
-| `src/glue.rs`, `runtime/glue.rs`, `runtime/rust.c` | the cases with `rust_` in `native`, `native_fail` and `fail`; `tests/rust_packages.py`; `tests/sanitize_check.sh`; `benchmarks/foreign/rust.kr` before and after |
-| `src/packages/` | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py`; for `crates.rs` also real crates: `KRAIT_DEBUG=1 krait install rust regex` says what rustc refuses |
+| `std/ui/layout.snru` | `tests/ui/css_compare.py --runs 10000` (3 min, needs Chrome), then with `--runs 400 --save` if places changed on purpose; `tests/ui_fuzz.py`; `benchmarks/ui/layout.snru` before and after |
+| `src/ui/svg.rs`, `src/ui/icons.rs`, `std/ui/pictures.snru` | `cargo test --release svg`; `tests/pass/ui_icon.snru`, `ui_image.snru`; `tests/ui/css_compare.py --pictures`; on a Mac `tests/ui/window/pictures/`, and look at the picture |
+| `runtime/window/remake.c`, `sys_encode` in `system.m` and `pango.c` | on a Mac and on Linux `tests/ui/window/remake.snru` with `remake.py`, as `tests/run.sh` does it; `tests/web/ui.py $K` for `ui_remake` in `web_ui.js` |
+| `std/ui/drop.snru`, `runtime/window/{drop,carry}.c`, `system.m` | `tests/pass/ui_drop.snru`; `tests/ui/window/drop/` on macOS and Linux with `drop.py`, as `tests/run.sh` does it; on Linux `tests/ui/window/dragged.py $K`, which drags them with a real pointer; `tests/web/ui.py $K` |
+| `std/ui/menu.snru` | `tests/pass/ui_menu.snru`, `ui_menu_icon.snru`, `tests/fail/ui_menu.snru`; on a Mac `tests/ui/window/menu.snru`, and open the menus by hand: a test shows none |
+| `std/ui/reader.snru` | `tests/pass/ui_spoken.snru`; on a Mac `tests/ui/window/reader.snru` |
+| `std/ui/{matrix,motion,space,moving}.snru` | `tests/pass/ui_looks.snru`, `tests/pass/ui_moving.snru`; on a Mac `tests/ui/window/looks.snru` and `graphics.snru`, and look at their pictures; `tests/ui/class_compare.py --moves` |
+| `dialog`, `Options` and questions of the system | `tests/pass/ui_dialog.snru`; on a Mac `tests/ui/window/dialog.snru` |
+| `window`, and what belongs to one window (`Pane`, `kw_win`) | `tests/pass/ui_windows.snru`, `tests/fail/ui_window.snru`, `tests/ui_fuzz.py`, `examples/ui/notes`; `tests/ui/window/windows.snru` on macOS and Linux, and look at its pictures; opening and closing 1,000 windows |
+| `std/ui/pointer.snru`, `Inbox` | `tests/pass/ui_pointer.snru`; `tests/ui/window/pointer.snru` in a window on macOS and Linux, with `-- test`, and in `tests/web/ui.py --only pointer`: all print the same |
+| `std/ui/canvas.snru`, `runtime/window/canvas.c`, `runtime/web_canvas.js` | `tests/pass/ui_canvas.snru`, `tests/fail/ui_canvas.snru`; `tests/ui/picture_compare.py canvas canvas-text`, and `canvas-page canvas-text-page`; `tests/ui/window/canvas.snru` on macOS and Linux and in `tests/web/ui.py --only canvas` |
+| `src/ui/fonts.rs`, `runtime/window/fonts.c`, `std/ui/fonts.snru` | `cargo test --release ui::`; `tests/ui/window/fonts` on macOS and Linux and in `tests/web/ui.py --only fonts`: all print the same; `tests/ui/picture_compare.py fonts`; `tests/ui/app/wrong.snru` |
+| `std/ui/{gauge,tabs,tip}.snru`, `runtime/web_controls.{js,css}` | `tests/pass/ui_controls.snru`; `tests/ui/window/controls/` in a window on macOS and Linux, with `-- test`, and in `tests/web/ui.py --only controls` and `--only touch`: all print the same, and look at the pictures; `tests/ui/window/reader.snru`; `tests/ui_fuzz.py` |
+| `std/ui/rows.snru`, `std/ui/stuck.snru` | `tests/pass/ui_rows.snru`, with `-- 5000`; `tests/ui/css_compare.py --sticky`; `tests/ui/window/rows.snru` and `sticky.snru` in a window on macOS and Linux and in `tests/web/ui.py` with `--only`: all print the same; the last four cases of `benchmarks/ui/bench.snru` |
+| `std/ui/tiles.snru`, `src/ui/picture.rs` | `cargo test --release ui::`; `tests/pass/ui_backgrounds.snru`; `tests/ui/picture_compare.py backgrounds backgrounds-in-boxes`; `tests/ui/window/surfaces/`, and `tests/web/ui.py $K --only surfaces` |
+| `std/ui/clip.snru` | `tests/pass/ui_shapes.snru`; `tests/ui/css_compare.py --shapes`; `tests/ui/picture_compare.py shapes`; `tests/ui/window/surfaces/`, and `tests/web/ui.py $K --only surfaces` |
+| `std/ui/edit.snru` | `tests/pass/ui_edit.snru`, `ui_menu_icon.snru`; on a Mac `tests/ui/window/edit.snru`, and `select.snru` with `select_linux.txt` |
+| `runtime/window/caret.c`, `kw_visual_step` and `kw_caret_at` | `sh tests/ui/window/input.sh /tmp/input` and `tests/ui/window/walk.snru` on macOS and Linux |
+| `std/ui/select.snru` | `tests/pass/ui_select.snru`; on a Mac `tests/ui/window/select.snru`, and look at its pictures |
+| `runtime/window/{draw,planes,film}.c`, `metal.m`, `vulkan.c`, `shaders/` | `tests/ui/picture_compare.py` and `film_compare.py` (need Chrome); `tests/ui/window/graphics.snru` on macOS and Linux, whose pictures are the same; `SAANRU_UI_TIMES=1` before and after. The shaders are in `metal.m` and in `shaders/`, which `make.py` compiles |
+| `std/ui/web.snru`, `runtime/web_ui.{js,c}`, `runtime/web.css`, `src/web.rs`, `src/ui/page.rs` | with `WASI_SDK_PATH` and Chrome: `tests/web/ui.py $K`, and with `--measure` before and after; for CSS `tests/web/ui_classes.py $K --runs 600`. What a `window` of `window.snru` offers to `mod.snru` is in `web.snru` too |
+| `runtime/window.{m,c}`, `std/ui/window.snru` | on a Mac the programs of `tests/ui/window/` as `tests/run.sh` plays them, and look at the picture; `examples/ui/tasks`; `SAANRU_UI_TIMES=1` before and after. A new function is in `window.m`, `desktop.c` or `pango.c`, `window.c` and `window.snru` |
+| `runtime/window/{desktop,input,wayland,x11,pango,atspi}.c` | the same programs on Linux: they run without a screen where there is none, and `SAANRU_UI_SYSTEM` with a desktop such as `sway` or `openbox`. gcc and clang give no warnings. `runtime/window/check_vulkan.py` |
+| `std/ui/mod.snru`, `src/ui.rs` | `tests/pass/ui_*.snru`; `tests/ui_fuzz.py`; `benchmarks/ui/bench.snru`, whose counts are in `bench.out`, and with `time` before and after |
+| `src/ui/css.rs`, `src/ui/style.rs`, `std/ui/{style,matrix,motion}.snru` | `cargo test --release style`; `tests/pass/ui_looks.snru`; `tests/ui/class_compare.py --runs 3000` (2 min, needs Chrome), and with `--page`; `tests/ui/app`; `tests/ui_fuzz.py`; `benchmarks/ui/styles` before and after |
+| `src/ui.rs`, `src/effects.rs`, `std/ui/` | `tests/pass/ui_*.snru`, `tests/fail/ui_*.snru`; `tests/names_test.py $K`; `tests/ui_fuzz.py --runs 400` |
+| `src/glue.rs`, `runtime/glue.rs`, `runtime/rust.c` | the cases with `rust_` in `native`, `native_fail` and `fail`; `tests/rust_packages.py`; `tests/sanitize_check.sh`; `benchmarks/foreign/rust.snru` before and after |
+| `src/packages/` | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py`; for `crates.rs` also real crates: `SAANRU_DEBUG=1 saanru install rust regex` says what rustc refuses |
 | `loader.rs`, `manifest.rs`, `toml.rs`, `src/registry/`, `src/packages/needs.rs` | `cargo test --release`; `tests/registry_test.py $K` (90 s, needs `git`, no network; without npm, Cargo and venv it leaves out `needs`) |
-| `check/keeps.rs` | `tests/fail/text_kept.kr`, `tests/pass/text_lent_kept.kr`; `tests/state_fuzz.py` |
+| `check/keeps.rs` | `tests/fail/text_kept.snru`, `tests/pass/text_lent_kept.snru`; `tests/state_fuzz.py` |
 | `suggest.rs`, `check/names.rs`, `check/open.rs`, `BUILTINS` | `tests/names_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |
-| README, `skills/`, `docs/guide/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks, follows the topics `ffi` and `lib`, and checks how long the guide is. SPEC and the docs not in its list `DOCS` are not checked |
+| README, `skills/`, `docs/guide/`, most guides in `docs/` | `tests/guide_check.py` compiles their `saanru` blocks, follows the topics `ffi` and `lib`, and checks how long the guide is. SPEC and the docs not in its list `DOCS` are not checked |
 
 Random tests take `--runs N --seed S`. Exceptions: `$K N S` for `assert_fuzz.py`, `recursion/fuzz.py`
 and `gpu/fuzz.py`, `N S` for `tree_model.py`,

@@ -1,0 +1,584 @@
+//! A window in a page of a browser, in place of `window.snru` with `--target web`: what the user does goes to
+//! the view as an event, and what is new goes to the page, where each element is one of HTML. The browser
+//! lays it out, draws it, and knows what the pointer and the focus are on. `runtime/web_ui.js` is the other half,
+//! and has the same numbers for events and commands.
+
+use std::result::Maybe;
+use std::ui::{Button, Clip, Frame, Inbox, Key, KeyCode, Options, Phase, Question, Scroll, Ui};
+use std::ui::pointer::Spot;
+use std::vec::Vec;
+
+/// Whether the elements are shown by a page. `mod.snru` asks this.
+const IS_PAGE: bool = true;
+
+extern fn saanru_page_open(title: str);
+extern fn saanru_page_is_mac() -> bool;
+extern fn saanru_page_next() -> i64;
+extern fn saanru_page_wait();
+extern fn saanru_page_call();
+extern fn saanru_page_number(i: i64) -> i64;
+extern fn saanru_page_real(i: i64) -> f64;
+extern fn saanru_page_text() -> String;
+extern fn saanru_page_taken();
+extern fn saanru_page_grab(n: i64);
+extern fn saanru_page_put(x: i64);
+extern fn saanru_page_put_real(x: f64);
+extern fn saanru_page_put_text(text: str);
+extern fn saanru_page_put_drawing(calls: Ptr, count: i64, texts: i64);
+extern fn saanru_page_begin();
+extern fn saanru_page_end();
+extern fn saanru_page_step();
+extern fn saanru_page_notify(title: str, text: str) -> bool;
+extern fn saanru_page_badge(n: i64) -> bool;
+extern fn saanru_page_ask(number: i64, kind: i64, title: str, text: str, yes: str, no: str);
+
+// What `saanru_page_next` gives. Its numbers are the element and its `id`, and then what is said here.
+const CLICK: i64 = 1;
+/// The text.
+const INPUT: i64 = 2;
+const SUBMIT: i64 = 3;
+/// Whether it is checked.
+const CHECK: i64 = 4;
+/// The key, those that are held, and whether a text wants it itself. The element is that with the focus, or -1.
+const KEY: i64 = 5;
+const CLOSE: i64 = 6;
+/// Of a `list`: where in its rows the part begins that one can see, how high that is, and where it begins below the header above all rows.
+const SIGHT: i64 = 7;
+/// How high the page is, in place of an element.
+const SIZE: i64 = 8;
+/// The user wants a context menu.
+const MENU: i64 = 9;
+/// The number of the question, whether it is a yes, and a path.
+const ANSWER: i64 = 10;
+/// The phase, the button, how many clicks, the keys that are held, and how many elements follow: each with its number, where
+/// the pointer is in it, and how large it is.
+const POINTER: i64 = 11;
+/// The pointer is over this element now, or over none with -1. And the same of the focus.
+const OVER: i64 = 12;
+const FOCUS: i64 = 13;
+/// As `Scroll` has them.
+const SCROLLED: i64 = 14;
+/// How many milliseconds passed since the last frame.
+const FRAME: i64 = 15;
+/// `DARK` and `LESS_MOTION`, in place of an element.
+const LOOK: i64 = 16;
+/// Files, as `drop.snru` lists them.
+const DROP: i64 = 17;
+/// Where the user has a `slider`, and whether that is where it stays.
+const SLID: i64 = 18;
+/// How large a `canvas` is within its padding, in pixels.
+const ROOM: i64 = 30;
+
+// Kinds of `saanru_page_ask`, next to those of a `Question`.
+const COPY: i64 = 5;
+const PASTE: i64 = 6;
+
+// Commands. Each has the element first.
+const NODE: i64 = 1;
+const INSIDE: i64 = 2;
+const ROWS: i64 = 3;
+const DIALOGS: i64 = 4;
+const ENTRIES: i64 = 5;
+/// A `list` or a `scroll`, and which row or element it has to show. Of a row also where it begins, how high it is, and how high the header is that is over it.
+const SHOW: i64 = 6;
+
+// More of what can be new about a node, while the commands are written.
+const IS_LINKED: i64 = 16777216;
+const IS_BORN: i64 = 33554432;
+
+struct App<S, M> {
+    model: S,
+    frame: Frame<M>,
+    inbox: Inbox<M>,
+    update: fn(&mut S, M, &Inbox<M>),
+    view: fn(&S) -> Ui<M>,
+    /// What the page asks the user, and the number of each.
+    asked: Vec<Question<M>>,
+    numbers: Vec<i64>,
+    count: i64,
+    had_dialogs: bool,
+    /// The elements in one, for the commands.
+    level: Vec<i64>,
+    /// The context menu that is about to open, whose texts have to stay until the page has read them.
+    entries: Vec<std::ui::menu::Entry>,
+    shortcuts: Vec<String>,
+}
+
+fn run<S, M>(title: str, model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) {
+    run_with(title, model, Inbox::new<M>(), |m: &mut S, message: M, inbox: &Inbox<M>| { update(m, message); }, view);
+}
+
+fn run_with<S, M>(title: str, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) {
+    run_as(std::ui::options(title), model, inbox, update, view);
+}
+
+/// Browsers own page teardown and cannot wait for a desktop quit decision.
+fn run_guarded<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>, before_quit: fn(&mut S) -> bool) {
+    run_as(options, model, inbox, update, view);
+}
+
+/// Of the options only the title says something here: the user has the size of a page, and nothing is behind it.
+fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) {
+    saanru_page_open(options.title);
+    inbox.call.set(|| { saanru_page_call(); });
+    inbox.ties.notify.set(|title: String, text: String| -> bool { saanru_page_notify(title, text) });
+    inbox.ties.badge.set(|n: i64| -> bool { saanru_page_badge(n) });
+    let mut a = App<S, M> {
+        model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, asked: Vec::new(), numbers: Vec::new(), count: 0, had_dialogs: false,
+        level: Vec::new(), entries: Vec::new(), shortcuts: Vec::new(),
+    };
+    a.frame.is_linux = !saanru_page_is_mac();
+    // The browser shows some rows before the program knows that they are in sight.
+    a.frame.rows_more = std::ui::ROWS_AT_ONCE;
+    a.frame.height = saanru_page_number(0);
+    a.frame.settings = saanru_page_number(1);
+    a.bring();
+    a.show();
+    loop {
+        // Everything that came is handled before the page is changed.
+        let kind = saanru_page_next();
+        if kind != 0 { a.handle(kind); continue; }
+        a.receive();
+        a.show();
+        saanru_page_wait();
+    }
+}
+
+impl<S, M> App<S, M> {
+    fn bring(&mut self) { (self.view)(&mut self.frame, 0, &self.model); }
+
+    /// Returns whether the program has a message for this.
+    fn send(&mut self, n: i64, event: i64, typed: String, checked: bool) -> bool {
+        self.frame.asked = n;
+        self.frame.event = event;
+        self.frame.typed_text = typed;
+        self.frame.checked_value = checked;
+        self.frame.answer = Maybe::No;
+        self.frame.ask_rows(n, true);
+        self.frame.is_same_model = true;
+        self.bring();
+        self.frame.is_same_model = false;
+        self.frame.ask_rows(n, false);
+        self.frame.asked = -1;
+        self.frame.event = 0;
+        if let Maybe::Yes(message) = self.frame.answer {
+            self.frame.answer = Maybe::No;
+            (self.update)(&mut self.model, message, &self.inbox);
+            self.bring();
+            return true;
+        }
+        false
+    }
+
+    /// The same for an event that has no text.
+    fn happens(&mut self, n: i64, event: i64) -> bool { self.send(n, event, str_from(""), false) }
+
+    /// Gives `update` the messages that tasks have sent. What it sends itself then is for after the next change
+    /// of the page.
+    fn receive(&mut self) {
+        for q in self.inbox.take_questions() { if std::ui::pointer::is_used() { self.end_pointer(Phase::Cancel); } self.ask(q); }
+        for c in self.inbox.take_clips() {
+            match c {
+                Clip::Copy(text) => { saanru_page_ask(0, COPY, "", text, "", ""); }
+                // The browser may ask the user before it says what is there.
+                Clip::Paste(then) => { self.ask(Question<M> { kind: PASTE, title: str_from(""), text: str_from(""), yes: str_from(""), no: str_from(""), then: |is_yes: bool, text: String| -> M { then(text) } }); }
+            }
+        }
+        let all = self.inbox.take();
+        let mut has_some = all.len() > 0;
+        for i in 0..all.len() { (self.update)(&mut self.model, all[i], &self.inbox); }
+        while let Maybe::Yes(message) = self.inbox.take_tick() { (self.update)(&mut self.model, message, &self.inbox); has_some = true; }
+        if !has_some { return; }
+        self.bring();
+        self.tell_news();
+    }
+
+    fn ask(&mut self, q: Question<M>) {
+        self.count += 1;
+        saanru_page_ask(self.count, q.kind, q.title, q.text, q.yes, q.no);
+        self.asked.push(q);
+        self.numbers.push(self.count);
+    }
+
+    fn take_answer(&mut self, number: i64, is_yes: bool, text: String) {
+        let i = self.numbers.index_of(number);
+        if i < 0 { return; }
+        self.numbers.remove(i);
+        let q = self.asked.remove(i);
+        (self.update)(&mut self.model, (q.then)(is_yes, text), &self.inbox);
+        self.bring();
+    }
+
+    // What the user does.
+
+    fn handle(&mut self, kind: i64) {
+        self.take(kind);
+        self.tell_news();
+    }
+
+    fn take(&mut self, kind: i64) {
+        let n = saanru_page_number(0);
+        let x = saanru_page_number(2);
+        if kind == LOOK { self.frame.settings = n; self.bring(); return; }
+        if kind == SIZE { self.frame.height = n; self.look_for_rows(); return; }
+        if kind == ANSWER { self.take_answer(n, x == 1, saanru_page_text()); return; }
+        let id = saanru_page_number(1);
+        // It can be gone, or be another one by now.
+        let is_there = n >= 0 && n < self.frame.kind.len() && short(self.frame.id_of(n)) == id;
+        if kind == KEY { self.key(if is_there { n } else { -1 }, x, saanru_page_number(3), saanru_page_text(), saanru_page_number(4) == 1); return; }
+        if kind == OVER { self.frame.hovered = if is_there { n } else { -1 }; return; }
+        if kind == FOCUS { self.frame.focused = if is_there { n } else { -1 }; return; }
+        if !is_there { return; }
+        match kind {
+            1 => { if !self.frame.is_disabled[n] { self.happens(n, std::ui::CLICK); } }
+            2 => { self.send(n, std::ui::INPUT_TEXT, saanru_page_text(), false); }
+            3 => { if self.happens(n, std::ui::SUBMIT) { saanru_page_taken(); } }
+            4 => { self.send(n, std::ui::CHANGE, str_from(""), x == 1); }
+            6 => { self.happens(n, std::ui::CLOSE); }
+            7 => {
+                self.frame.top[n] = x;
+                self.frame.left[n] = saanru_page_number(3) + 1;
+                let i = std::ui::rows::at_of(&self.frame, n);
+                if i >= 0 { self.frame.talls[i].line = saanru_page_number(4); }
+                self.look_for_rows();
+            }
+            9 => { self.open_menu(n); }
+            11 => { if std::ui::pointer::is_used() { self.point(n, x); } }
+            14 => {
+                self.frame.ears.scroll = Scroll { top: saanru_page_real(2), left: saanru_page_real(3), width: saanru_page_real(4), height: saanru_page_real(5), content_width: saanru_page_real(6), content_height: saanru_page_real(7) };
+                self.happens(n, std::ui::SCROLLED);
+            }
+            15 => { self.frame.ears.ms = x; self.happens(n, std::ui::FRAME); }
+            17 => { if self.frame.taker(n) == n { self.send(n, std::ui::DROP, saanru_page_text(), false); } }
+            18 => { if std::ui::gauge::is_used() { self.slide(n, saanru_page_real(2), saanru_page_number(3) == 1); } }
+            30 => {
+                if std::ui::canvas::is_used() {
+                    let i = std::ui::canvas::of(&self.frame, n);
+                    self.frame.canvases[i].wide = floor(saanru_page_real(2) * 64.0 + 0.5) as i64;
+                    self.frame.canvases[i].high = floor(saanru_page_real(3) * 64.0 + 0.5) as i64;
+                    self.bring();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// See `gauge.snru`. The page hears what is shown then, also if the program has not changed it.
+    fn slide(&mut self, n: i64, to: f64, is_end: bool) {
+        let id = self.frame.id_of(n);
+        // At the end it is where the last event had it, whatever the program made of that. One that was disabled meanwhile only hears of the end.
+        if !is_end && !self.frame.is_disabled[n] && std::ui::gauge::move_to(&mut self.frame, n, to) {
+            let has_message = self.happens(n, std::ui::INPUT_TEXT);
+            if !std::ui::gauge::is_there(&self.frame, n, id) { return; }
+            if has_message { std::ui::gauge::heard(&mut self.frame, n); }
+        }
+        if is_end && std::ui::gauge::finish(&mut self.frame, n) { self.happens(n, std::ui::CHANGE); }
+        if std::ui::gauge::is_there(&self.frame, n, id) { self.frame.mark_new(n, std::ui::NEW_RANGE); }
+    }
+
+    // What elements hear of: see `pointer.snru`. The page knows where they are.
+
+    /// `phase` is 0 for down, 1 for a move, 2 for up and 3 when the browser takes the pointer away.
+    fn point(&mut self, n: i64, phase: i64) {
+        let held = saanru_page_number(3);
+        let mods = saanru_page_number(5);
+        self.frame.ears.spots.clear();
+        for i in 0..saanru_page_number(6) {
+            let k = 7 + i * 5;
+            self.frame.ears.spots.push(Spot { node: saanru_page_number(k), x: saanru_page_real(k + 1), y: saanru_page_real(k + 2), width: saanru_page_real(k + 3), height: saanru_page_real(k + 4) });
+        }
+        if phase == 0 {
+            let button = if held == 2 { Button::Middle } else if held == 1 || !self.frame.is_linux && mods / 2 % 2 == 1 { Button::Right } else { Button::Left };
+            if !std::ui::pointer::begin(&mut self.frame, n, 0, 0, held, button, saanru_page_number(4), mods) { return; }
+            let has_message = self.happens(n, std::ui::POINTER);
+            self.frame.key_path.clear();
+            // The browser does nothing with it then, and sends what comes next to this one, wherever the pointer is.
+            if has_message { saanru_page_taken(); saanru_page_grab(self.frame.ears.holder); }
+            return;
+        }
+        if n != self.frame.ears.holder { return; }
+        if phase > 1 {
+            std::ui::pointer::go_to(&mut self.frame, 0, 0, mods);
+            self.end_pointer(if phase == 2 { Phase::Up } else { Phase::Cancel });
+            return;
+        }
+        std::ui::pointer::move_to(&mut self.frame, 0, 0, mods);
+        self.happens(n, std::ui::POINTER);
+        self.frame.key_path.clear();
+    }
+
+    /// Nobody has it after this. With `Cancel` it is where it was the last time.
+    fn end_pointer(&mut self, phase: Phase) {
+        let n = std::ui::pointer::end(&mut self.frame, phase);
+        if n < 0 { return; }
+        saanru_page_grab(-1);
+        self.happens(n, std::ui::POINTER);
+        self.frame.key_path.clear();
+    }
+
+    /// The same as in `window.snru`.
+    fn tell_news(&mut self) {
+        if !std::ui::pointer::is_used() { return; }
+        if std::ui::pointer::is_lost(&self.frame) { self.end_pointer(Phase::Cancel); }
+        for i in 0..32 {
+            let (n, event) = std::ui::pointer::next(&mut self.frame);
+            if n < 0 { return; }
+            self.happens(n, event);
+        }
+    }
+
+    fn look_for_rows(&mut self) {
+        self.frame.look_for_rows();
+        if !self.frame.wants_rows { return; }
+        self.frame.is_same_model = true;
+        self.bring();
+        self.frame.is_same_model = false;
+    }
+
+    /// First come the shortcuts of items, then `on_key` of what has the focus and of all around it, and then what
+    /// a `dialog` does by itself. All other keys are for the browser.
+    fn key(&mut self, focused: i64, code: i64, mods: i64, text: String, is_for_text: bool) {
+        let key = pressed(key_code(code, text), mods);
+        let item = std::ui::menu::with_shortcut(&self.frame, &key, focused);
+        if item >= 0 { saanru_page_taken(); self.happens(item, std::ui::CLICK); return; }
+        if is_for_text { return; }
+        self.frame.key_path.clear();
+        if focused < 0 { for n in self.frame.roots() { if !self.frame.is_hidden[n] { self.frame.key_path.push(n); } } }
+        let mut n = focused;
+        let field_only = n >= 0 && self.frame.kind[n] == std::ui::INPUT && mods == 0 && (code == 6 || code == 7);
+        while n >= 0 {
+            self.frame.key_path.push(n);
+            if field_only { break; }
+            n = self.frame.around(n);
+        }
+        self.frame.key = key;
+        let has_message = self.happens(-1, std::ui::KEY);
+        self.frame.key_path.clear();
+        if has_message { saanru_page_taken(); return; }
+        let modal = self.frame.modal();
+        if code == 2 && modal >= 0 { saanru_page_taken(); self.happens(modal, std::ui::CLOSE); }
+    }
+
+    /// Opens the innermost context menu around `n`. Without one the browser shows its own.
+    fn open_menu(&mut self, n: i64) {
+        if !self.frame.has_menus { return; }
+        let owner = std::ui::menu::owner(&self.frame, n);
+        if owner < 0 { return; }
+        saanru_page_taken();
+        self.entries = std::ui::menu::context(&self.frame, owner);
+        self.shortcuts.clear();
+        for i in 0..self.entries.len() { self.shortcuts.push(if self.entries[i].shortcut > 0 { std::ui::menu::shortcut_text(self.entries[i].shortcut, self.entries[i].is_linux) } else { str_from("") }); }
+        saanru_page_put(ENTRIES);
+        saanru_page_put(self.entries.len());
+        for i in 0..self.entries.len() {
+            saanru_page_put(self.entries[i].node);
+            saanru_page_put(short(self.entries[i].id));
+            saanru_page_put(self.entries[i].around);
+            saanru_page_put(self.entries[i].kind);
+            saanru_page_put((if self.entries[i].is_checked { 1 } else { 0 }) + (if self.entries[i].is_disabled { 2 } else { 0 }));
+            saanru_page_put(self.entries[i].icon);
+            saanru_page_put_text(self.entries[i].title);
+            saanru_page_put_text(self.shortcuts[i]);
+        }
+    }
+
+    // What the page gets: only what is new.
+
+    fn show(&mut self) {
+        let has_dialogs = self.frame.dialogs.len() > 0;
+        if has_dialogs || self.had_dialogs {
+            saanru_page_put(DIALOGS);
+            saanru_page_put(self.frame.dialogs.len());
+            for n in self.frame.dialogs { saanru_page_put(n); }
+            self.had_dialogs = has_dialogs;
+        }
+        for i in 0..self.frame.changed.len() { self.tell(self.frame.changed[i]); }
+        self.link();
+        if std::ui::pointer::is_used() {
+            loop {
+                let (n, what) = std::ui::pointer::next_shown(&mut self.frame);
+                if n < 0 { break; }
+                saanru_page_put(SHOW);
+                saanru_page_put(n);
+                saanru_page_put(what);
+                if self.frame.kind[n] == std::ui::ROLL {
+                    let head = std::ui::rows::head_before(&self.frame, n, what);
+                    put_large(std::ui::rows::top(&self.frame, n, what));
+                    saanru_page_put(std::ui::rows::high(&self.frame, n, what));
+                    saanru_page_put(if head < 0 || head == what { 0 } else { std::ui::rows::high(&self.frame, n, head) });
+                }
+            }
+        }
+        for i in 0..self.frame.changed.len() { self.frame.news[self.frame.changed[i]] = 0; }
+        self.frame.settled();
+        saanru_page_step();
+        self.entries.clear();
+    }
+
+    /// Whether the page has an element for `n`. The parts of a context menu it only gets when that opens.
+    fn has_element(&self, n: i64) -> bool {
+        let mut at = n;
+        while at >= 0 && std::ui::menu::is_part(self.frame.kind[at]) { at = self.frame.around(at); }
+        at == n || at >= 0 && self.frame.kind[at] == std::ui::SELECT
+    }
+
+    fn tell(&mut self, n: i64) {
+        let kind = self.frame.kind[n];
+        let mut what = self.frame.news[n];
+        self.frame.news[n] = if what % 2 == 1 { IS_BORN } else { 0 };
+        if what == 0 || what >= IS_LINKED || kind == std::ui::HOLE || kind == std::ui::LIST || std::ui::menu::is_part(kind) && !self.has_element(n) { return; }
+        // How it is without classes is a look too, and so are the columns of a grid, the first icon, and the numbers of a slider that nobody said.
+        if what % 2 == 1 { what = what | std::ui::NEW_LOOK | (if kind == std::ui::GRID || kind == std::ui::AREA { std::ui::NEW_ROOM } else if kind == std::ui::ICON { std::ui::NEW_ICON } else if std::ui::gauge::is_gauge(kind) { std::ui::NEW_RANGE } else { 0 }); }
+        saanru_page_put(NODE);
+        saanru_page_put(n);
+        saanru_page_put(what);
+        if what & std::ui::NEW_NODE != 0 { saanru_page_put(kind + self.frame.ears.of[n] * 4); saanru_page_put(short(self.frame.id_of(n))); }
+        if what & std::ui::NEW_ROOM != 0 { saanru_page_put(self.frame.gap[n]); saanru_page_put(self.frame.padding[n]); saanru_page_put(self.frame.columns[n]); }
+        if what & std::ui::NEW_LOOK != 0 { saanru_page_put(self.frame.class[n]); saanru_page_put(self.frame.style[n]); saanru_page_put(self.frame.look[n]); }
+        if what & std::ui::NEW_OWN != 0 {
+            saanru_page_put(self.frame.own[n].len());
+            for i in 0..self.frame.own[n].len() { saanru_page_put(self.frame.own[n][i]); }
+        }
+        if what & std::ui::NEW_STATE != 0 { saanru_page_put((if self.frame.is_checked[n] { 1 } else { 0 }) + (if self.frame.is_disabled[n] { 2 } else { 0 }) + (if self.frame.is_hidden[n] { 4 } else { 0 }) + (if self.frame.takers.contains(n) { 8 } else { 0 })); }
+        if what & std::ui::NEW_ICON != 0 { saanru_page_put(self.frame.drawing[n]); }
+        if std::ui::canvas::is_used() && kind == std::ui::CANVAS && what & std::ui::NEW_TEXT != 0 {
+            let i = std::ui::canvas::of(&self.frame, n);
+            saanru_page_put_drawing(buffer_ptr(self.frame.canvases[i].calls.buf), self.frame.canvases[i].calls.len(), self.frame.canvases[i].texts.len());
+            for k in 0..self.frame.canvases[i].texts.len() { saanru_page_put_text(self.frame.canvases[i].texts[k]); }
+        } else if what & std::ui::NEW_TEXT != 0 {
+            if kind == std::ui::IMAGE { saanru_page_put(short(self.frame.drawing[n])); }
+            saanru_page_put_text(self.frame.text[n]);
+        }
+        if what & std::ui::NEW_LABEL != 0 { saanru_page_put_text(self.frame.label[n]); }
+        if what & std::ui::NEW_HINT != 0 { saanru_page_put_text(self.frame.placeholder[n]); }
+        if what & std::ui::NEW_ROWS != 0 {
+            put_large(self.frame.total[n]);
+            saanru_page_put(self.frame.row_from[n]);
+            // One with rows of several heights, or headers, says where each of them is, and where the part ends that a header has.
+            let is_tall = std::ui::rows::at_of(&self.frame, n) >= 0;
+            saanru_page_put(if is_tall { 0 } else { self.frame.row_height[n] });
+            if is_tall {
+                put_large(std::ui::rows::top(&self.frame, n, self.frame.total[n]));
+                let count = self.frame.row_count(n);
+                saanru_page_put(count);
+                for i in 0..count {
+                    let row = std::ui::rows::number(&self.frame, n, i);
+                    put_large(row);
+                    put_large(std::ui::rows::top(&self.frame, n, row));
+                    put_large(std::ui::rows::high(&self.frame, n, row));
+                    put_large(if std::ui::rows::is_head(&self.frame, n, row) { std::ui::rows::top(&self.frame, n, std::ui::rows::end_of(&self.frame, n, row)) } else { 0 });
+                }
+            }
+        }
+        if std::ui::gauge::is_used() && what & std::ui::NEW_RANGE != 0 {
+            let numbers = std::ui::gauge::written_out(&self.frame, n);
+            saanru_page_put(if self.frame.gauges[self.frame.total[n]].is_busy { 1 } else { 0 });
+            for x in numbers { saanru_page_put_real(x); }
+        }
+        if std::ui::tip::is_used() && what & std::ui::NEW_TIP != 0 { saanru_page_put_text(std::ui::tip::of(&self.frame, n)); }
+    }
+
+    /// What is in the elements where that is not what it was. First come those that are new, so that all of them are put
+    /// together before one of them is in the page.
+    fn link(&mut self) {
+        let mut is_new_on_top = false;
+        for i in 0..self.frame.relinked.len() {
+            let mut n = self.frame.relinked[i];
+            if n >= 0 && (self.frame.kind[n] == std::ui::HOLE || self.frame.kind[n] == std::ui::LIST) { n = self.frame.around(n); }
+            if n < 0 { is_new_on_top = true; }
+            self.frame.relinked[i] = n;
+            if n >= 0 && self.frame.news[n] == IS_BORN { self.frame.news[n] = IS_BORN + IS_LINKED; self.link_one(n); }
+        }
+        for i in 0..self.frame.relinked.len() {
+            let n = self.frame.relinked[i];
+            if n >= 0 && self.frame.news[n] == 0 { self.frame.news[n] = IS_LINKED; self.link_one(n); }
+        }
+        for i in 0..self.frame.relinked.len() { let n = self.frame.relinked[i]; if n >= 0 { self.frame.news[n] = 0; } }
+        if !is_new_on_top { return; }
+        self.level.clear();
+        self.frame.level_of(self.frame.held[0], &mut self.level);
+        saanru_page_put(INSIDE);
+        saanru_page_put(-1);
+        self.put_level(-1);
+    }
+
+    fn link_one(&mut self, n: i64) {
+        if self.frame.first[n] < 0 || std::ui::menu::is_part(self.frame.kind[n]) && !self.has_element(n) { return; }
+        if self.frame.kind[n] == std::ui::ROLL {
+            saanru_page_put(ROWS);
+            saanru_page_put(n);
+            self.level = self.frame.header_of(n);
+            self.put_level(n);
+            let count = self.frame.row_count(n);
+            saanru_page_put(count);
+            for i in 0..count {
+                self.level.clear();
+                self.frame.level_of(self.frame.lists[self.frame.held[self.frame.hole_slot[self.frame.last[n]]]].blocks[i], &mut self.level);
+                self.put_level(n);
+            }
+            return;
+        }
+        self.level.clear();
+        self.frame.walk_level(self.frame.first[n], &mut self.level);
+        saanru_page_put(INSIDE);
+        saanru_page_put(n);
+        self.put_level(n);
+    }
+
+    /// How many elements are in `level`, and which. A component can put something where it cannot be.
+    fn put_level(&mut self, n: i64) {
+        let is_menu = n >= 0 && std::ui::menu::has_items(self.frame.kind[n]);
+        saanru_page_begin();
+        for i in 0..self.level.len() {
+            let c = self.level[i];
+            let kind = self.frame.kind[c];
+            let is_part = std::ui::menu::is_part(kind);
+            if is_menu != is_part {
+                if is_menu { assert(false, format("`{}` is in a `{}`, which has only `item`, `menu` and `separator`", [str_from(std::ui::test::kind_name(kind)), str_from(std::ui::test::kind_name(self.frame.kind[n]))])); }
+                if kind != std::ui::MENU { assert(false, format("`{}` is in no `menu` and no `select`, and can only stand in one", [str_from(std::ui::test::kind_name(kind))])); }
+                if n < 0 { assert(false, "a page has no menu bar; put the `menu` in an element, whose context menu it is then, or use buttons"); }
+                continue;
+            }
+            saanru_page_put(c);
+        }
+        saanru_page_end();
+    }
+}
+
+/// A number that can be too large for one.
+fn put_large(x: i64) {
+    saanru_page_put(x / 16777216);
+    saanru_page_put(x % 16777216);
+}
+
+/// As much of the number of an element as the page has. Two that are the same in this are 2,000,000,000 elements apart.
+fn short(id: i64) -> i64 { id & 0x7fffffff }
+
+fn pressed(code: KeyCode, mods: i64) -> Key { Key { code: code, shift: mods % 2 == 1, control: mods / 2 % 2 == 1, alt: mods / 4 % 2 == 1, command: mods / 8 % 2 == 1 } }
+
+fn key_code(code: i64, text: String) -> KeyCode {
+    match code {
+        1 => KeyCode::Enter,
+        2 => KeyCode::Escape,
+        3 => KeyCode::Tab,
+        4 => KeyCode::Backspace,
+        5 => KeyCode::Delete,
+        6 => KeyCode::Up,
+        7 => KeyCode::Down,
+        8 => KeyCode::Left,
+        9 => KeyCode::Right,
+        10 => KeyCode::Home,
+        11 => KeyCode::End,
+        12 => KeyCode::PageUp,
+        13 => KeyCode::PageDown,
+        _ => if code > 100 { KeyCode::Function(code - 100) } else { KeyCode::Text(text) },
+    }
+}
+
+extern fn saanru_page_remade(bytes: str, w: i64, h: i64, quality: i64) -> bool;
+extern fn saanru_page_made() -> String;
+
+/// The browser makes it. All tasks wait meanwhile.
+fn remade(bytes: str, w: i64, h: i64, quality: i64) -> std::result::Result<String, String> {
+    if saanru_page_remade(bytes, w, h, quality) { std::result::Result::Ok(saanru_page_made()) } else { std::result::Result::Err(saanru_page_made()) }
+}

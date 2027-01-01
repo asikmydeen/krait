@@ -30,9 +30,9 @@ def flags():
     return _flags[0]
 
 
-def build(krait, source, folder, more=(), env=None):
+def build(saanru, source, folder, more=(), env=None):
     """The module of a program, or the message of the compiler."""
-    p = subprocess.run([krait, "build", source, "--target", "web", "-o", folder, *more], capture_output=True, text=True, env=env)
+    p = subprocess.run([saanru, "build", source, "--target", "web", "-o", folder, *more], capture_output=True, text=True, env=env)
     return (Path(folder) / "app.wasm", None) if p.returncode == 0 else (None, p.stderr.strip() or p.stdout.strip())
 
 

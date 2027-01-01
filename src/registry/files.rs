@@ -3,6 +3,7 @@
 //! are refused, whatever the package is for.
 
 use crate::lock::Sha256;
+use crate::manifest::MANIFEST_FILE;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -21,7 +22,7 @@ const FOLDERS: [&str; 4] = ["src", "examples", "tests", "interop"];
 pub enum Take {
     /// All of them, as in a registry. A symbolic link is an error.
     All,
-    /// What `krait publish` packs. A symbolic link is left out.
+    /// What `saanru publish` packs. A symbolic link is left out.
     Packed,
 }
 
@@ -36,7 +37,7 @@ fn is_left_out(name: &str) -> bool {
 pub fn is_packed(path: &str) -> bool {
     match path.split_once('/') {
         Some((top, _)) => FOLDERS.contains(&top),
-        None => path == "krait.toml" || path.starts_with("README") || path.starts_with("LICENSE"),
+        None => path == MANIFEST_FILE || path.starts_with("README") || path.starts_with("LICENSE"),
     }
 }
 
@@ -152,13 +153,13 @@ mod tests {
     #[test]
     fn paths_of_a_package() {
         for (path, want) in [
-            ("src/lib.kr", Some(true)),
+            ("src/lib.snru", Some(true)),
             ("src/.hidden/x", Some(false)),
             (".git/config", Some(false)),
             ("interop/js/node_modules/x/index.js", Some(false)),
             ("target/x", Some(false)),
             ("src/__pycache__/x.pyc", Some(false)),
-            ("src/targets.kr", Some(true)),
+            ("src/targets.snru", Some(true)),
             ("../x", None),
             ("src/../../x", None),
             ("/etc/x", None),
@@ -173,8 +174,8 @@ mod tests {
         }
         assert!(no_twins(["a/b", "a/c", "ab"].into_iter()).is_ok());
         assert!(no_twins(["a/b", "A/c"].into_iter()).is_err());
-        assert!(no_twins(["src/É.kr", "src/é.kr"].into_iter()).is_err());
-        assert!(is_packed("README.md") && is_packed("LICENSE-MIT") && is_packed("src/a/b.kr") && !is_packed("notes.txt") && !is_packed("src"));
+        assert!(no_twins(["src/É.snru", "src/é.snru"].into_iter()).is_err());
+        assert!(is_packed("README.md") && is_packed("LICENSE-MIT") && is_packed("src/a/b.snru") && !is_packed("notes.txt") && !is_packed("src"));
     }
 
     #[test]

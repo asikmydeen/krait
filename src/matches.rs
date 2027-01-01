@@ -41,7 +41,7 @@ impl<'a> CGen<'a> {
     /// The value of the pattern `e`, a text or a number, is what is at `v`.
     fn is_equal(&self, e: &Expr, v: &str) -> Result<String, String> {
         if let ExprKind::Str(s) = &e.kind {
-            return Ok(format!("(({v}).len == {0} && krait_cmp(({v}).ptr, {1}, {0}) == 0)", s.len(), c_string(s)));
+            return Ok(format!("(({v}).len == {0} && saanru_cmp(({v}).ptr, {1}, {0}) == 0)", s.len(), c_string(s)));
         }
         let number = const_label(e).ok_or_else(|| format!("internal: no constant in a pattern (line {})", e.span.line))?;
         Ok(format!("(int64_t)({v}) == (int64_t)({number})"))
@@ -63,7 +63,7 @@ impl<'a> CGen<'a> {
                 all.extend(high.filter(|n| *n < most).map(|n| format!("({ct})({v}) <= ({ct})({})", c_int(n))));
             }
             Pattern::Variant { variant, .. } => {
-                all.push(format!("({v}).tag == krait_tag_{}_{}", mangle(&t.to_string()), mangle(variant)));
+                all.push(format!("({v}).tag == saanru_tag_{}_{}", mangle(&t.to_string()), mangle(variant)));
                 for (p, at, t) in self.inside(p, v, t) {
                     self.fits(p, &at, &t, all)?;
                 }
@@ -135,7 +135,7 @@ impl<'a> CGen<'a> {
     /// `match scrutinee { arms }`, for a value of type `st` that `scrut` is C for.
     pub(super) fn match_in_turn(&mut self, scrut: &str, st: &Type, arms: &'a [MatchArm], out: &mut String) -> Result<(), String> {
         let value = format!("__m_{}", self.match_counter);
-        let done = format!("__krait_matched_{}", self.match_counter);
+        let done = format!("__saanru_matched_{}", self.match_counter);
         // Nothing else sees a value without a name, so what an arm binds moves out of it.
         let unnamed = scrut.strip_prefix("__t_").is_some_and(|n| n.bytes().all(|c| c.is_ascii_digit()));
         let _ = writeln!(out, "        {{\n            {} {} = {};", self.reg.ctype(st), value, scrut);

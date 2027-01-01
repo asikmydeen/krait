@@ -1,6 +1,6 @@
 """Random recursive programs: the machine for the GPU against normal code.
 
-    fuzz.py <krait> [programs] [seed] [--metal]
+    fuzz.py <saanru> [programs] [seed] [--metal]
 
 Each program runs natively, in the interpreter now and then, and as the machine
 on the host with limits so small that tasks split, sleep, wait for records and
@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 args = [a for a in sys.argv[1:] if a != '--metal']
-krait = str(Path(args[0]).resolve())
+saanru = str(Path(args[0]).resolve())
 count = int(args[1]) if len(args) > 1 else 60
 seed = int(args[2]) if len(args) > 2 else 1
 metal = '--metal' in sys.argv
@@ -175,45 +175,45 @@ def run(cmd, env=None, limit=20):
 tried = refused = slow = traps = 0
 reports = {}
 with tempfile.TemporaryDirectory() as tmp:
-    src, exe = Path(tmp) / 'p.kr', Path(tmp) / 'p'
+    src, exe = Path(tmp) / 'p.snru', Path(tmp) / 'p'
     i = 0
     while tried < count:
         i += 1
         rng = random.Random(seed * 100003 + i)
         text, calls = Gen(rng).program()
         src.write_text(text)
-        built = run([krait, 'build', str(src), '--gpu', ','.join(calls), '-o', str(exe)], limit=60)
+        built = run([saanru, 'build', str(src), '--gpu', ','.join(calls), '-o', str(exe)], limit=60)
         if built is None or built[0]:
             refused += 1
             why = (built[2] if built else 'timeout')
             if 'failed with' in why or 'panicked' in why or 'internal' in why or 'cannot run on the GPU' in why and 'it mixes `u64`' not in why:
-                Path('gpu_fuzz_failure.kr').write_text(text)
-                sys.exit(f'seed {seed}, program {i}: does not build, see gpu_fuzz_failure.kr\n{why[-1500:]}')
+                Path('gpu_fuzz_failure.snru').write_text(text)
+                sys.exit(f'seed {seed}, program {i}: does not build, see gpu_fuzz_failure.snru\n{why[-1500:]}')
             if refused > 20 * count + 100:
                 sys.exit('too few programs are accepted: ' + why)
             continue
-        want = run([str(exe)], {'KRAIT_GPU': 'off'}, 5)
+        want = run([str(exe)], {'SAANRU_GPU': 'off'}, 5)
         if want is None:
             slow += 1
             continue
         tried += 1
         traps += want[0] != 0
-        modes = [{'KRAIT_GPU': 'host', 'KRAIT_GPU_LANES': str(rng.choice([1, 3, 64])), 'KRAIT_GPU_FIRST': '2', 'KRAIT_GPU_BUDGET': str(rng.choice([2, 5, 40, 3000])),
-                  'KRAIT_GPU_RECORDS': str(rng.choice([64, 1024, 65536])), 'KRAIT_GPU_STACK': str(rng.choice([1, 256]))} for _ in range(3)]
+        modes = [{'SAANRU_GPU': 'host', 'SAANRU_GPU_LANES': str(rng.choice([1, 3, 64])), 'SAANRU_GPU_FIRST': '2', 'SAANRU_GPU_BUDGET': str(rng.choice([2, 5, 40, 3000])),
+                  'SAANRU_GPU_RECORDS': str(rng.choice([64, 1024, 65536])), 'SAANRU_GPU_STACK': str(rng.choice([1, 256]))} for _ in range(3)]
         if metal:
-            modes += [{'KRAIT_GPU': 'metal', 'KRAIT_GPU_LANES': '1024'},
-                      {'KRAIT_GPU': 'auto', 'KRAIT_GPU_FIRST': str(rng.choice([2, 20, 200])), 'KRAIT_GPU_LANES': str(rng.choice([64, 4096]))}]
+            modes += [{'SAANRU_GPU': 'metal', 'SAANRU_GPU_LANES': '1024'},
+                      {'SAANRU_GPU': 'auto', 'SAANRU_GPU_FIRST': str(rng.choice([2, 20, 200])), 'SAANRU_GPU_LANES': str(rng.choice([64, 4096]))}]
         same = lambda got: got is not None and got[:2] == want[:2]
-        if tried % 5 == 0 and want[0] == 0 and not same(run([krait, 'run', '--interp', str(src)])):
-            Path('gpu_fuzz_failure.kr').write_text(text)
-            sys.exit(f'seed {seed}, program {i}: the interpreter differs, see gpu_fuzz_failure.kr')
+        if tried % 5 == 0 and want[0] == 0 and not same(run([saanru, 'run', '--interp', str(src)])):
+            Path('gpu_fuzz_failure.snru').write_text(text)
+            sys.exit(f'seed {seed}, program {i}: the interpreter differs, see gpu_fuzz_failure.snru')
         for m in modes:
-            got = run([str(exe)], dict(m, KRAIT_GPU_REPORT='1'), 60)
+            got = run([str(exe)], dict(m, SAANRU_GPU_REPORT='1'), 60)
             if not same(got):
-                Path('gpu_fuzz_failure.kr').write_text(text)
-                sys.exit(f'seed {seed}, program {i}: {m} differs, see gpu_fuzz_failure.kr (--gpu {",".join(calls)})\nwant {want}\ngot {got}')
+                Path('gpu_fuzz_failure.snru').write_text(text)
+                sys.exit(f'seed {seed}, program {i}: {m} differs, see gpu_fuzz_failure.snru (--gpu {",".join(calls)})\nwant {want}\ngot {got}')
             for how in re.findall(r'^gpu: \w+: (.*?), [\d.]+ ms', got[2], re.M):
-                key = (m['KRAIT_GPU'], how)
+                key = (m['SAANRU_GPU'], how)
                 reports[key] = reports.get(key, 0) + 1
 print(f'{tried} programs agree ({traps} stop with an error, {refused} were not valid, {slow} too slow)')
 for (mode, how), n in sorted(reports.items()):

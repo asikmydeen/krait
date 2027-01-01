@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Random elements with random classes of Tailwind: a program of Krait against a browser.
+"""Random elements with random classes of Tailwind: a program of Saanru against a browser.
 
 Both get the same CSS, which Tailwind wrote. Then every element has to be at the same place, and
 to have the same colors, borders, corners, shadows, texts, filters and transitions, and its transforms have
@@ -13,7 +13,7 @@ With `--moves` it is random pairs of values of `transform`, and what is between 
 With `--page` it is the page in `page.py` instead, in windows of several sizes. There is no
 random part in it, and nothing may differ.
 
-usage: python3 tests/ui/class_compare.py [--page | --moves] [--runs N] [--seed S] [--css FILE] [--krait FILE] [--browser FILE] [--show N]
+usage: python3 tests/ui/class_compare.py [--page | --moves] [--runs N] [--seed S] [--css FILE] [--saanru FILE] [--browser FILE] [--show N]
 """
 
 import argparse
@@ -51,7 +51,7 @@ DRAWN = r"\[clip-path|bg-|mix-blend-|isolat|border|rounded|shadow|ring|opacity-|
 MOVED = r"-?(translate|rotate|scale|skew|origin|perspective|backface|transform|hue-rotate|backdrop)-?|(blur|brightness|contrast|drop-shadow|grayscale|invert|saturate|sepia|filter)(-|$)"
 TIMED = r"(transition|duration|delay|ease|animate|will-change|pointer-events|select)(-|$)"
 TEXT = r"underline|overline|line-through|no-underline|truncate|line-clamp-|whitespace-"
-# What `std/ui/layout.kr` does in its own way (docs/UI_DESIGN.md), and gradients, which are not compared.
+# What `std/ui/layout.snru` does in its own way (docs/UI_DESIGN.md), and gradients, which are not compared.
 NOT = r"baseline|aspect-|(^|:)block$|bg-\[url\(dots\.png\),linear|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|radial|conic|none|\[(repeating|conic|linear))|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
 
 
@@ -95,14 +95,14 @@ class Node:
                 out.append("is-enabled")
         return out
 
-    def krait(self, depth):
+    def saanru(self, depth):
         pad = "    " * depth
         classes = json.dumps(" ".join(self.classes))
         if self.kind == "button":
             return "%sbutton(label = \"it\", class = %s, disabled = %s) { text(%s) }\n" % (pad, classes, "true" if self.state == "disabled" else "false", json.dumps(self.text))
         if self.kind == "text":
             return "%stext(%s, class = %s)\n" % (pad, json.dumps(self.text), classes)
-        return "%s%s(class = %s) {\n%s%s}\n" % (pad, self.kind, classes, "".join(c.krait(depth + 1) for c in self.children), pad)
+        return "%s%s(class = %s) {\n%s%s}\n" % (pad, self.kind, classes, "".join(c.saanru(depth + 1) for c in self.children), pad)
 
     def all(self):
         yield self
@@ -141,7 +141,7 @@ def make(r, classes, depth, is_top=False):
 def program(trees):
     out = ["mod std;\nuse std::ui::Ui;\nuse std::vec::Vec;\n"]
     for i, t in enumerate(trees):
-        out.append("fn t%d() -> Ui<i64> {\n    ui {\n%s    }\n}\n" % (i, t.krait(2)))
+        out.append("fn t%d() -> Ui<i64> {\n    ui {\n%s    }\n}\n" % (i, t.saanru(2)))
     arms = "\n".join("        %d => t%d()," % (i, i) for i in range(len(trees)))
     out.append("fn view(m: &i64) -> Ui<i64> {\n    match m {\n%s\n        _ => ui {},\n    }\n}\n" % arms)
     out.append("""fn update(m: &mut i64, n: i64) { m = n; }
@@ -206,7 +206,7 @@ fn main() {
 PAGE = """<!doctype html><meta charset=utf-8><body><script>
 const css=%s, trees=%s, dark=%s
 const f=document.createElement("iframe"); f.style="width:%dpx;height:%dpx;border:0"; document.body.append(f)
-const d=f.contentDocument; d.open(); d.write("<!doctype html><style>@layer krait{.k-column{display:flex;flex-direction:column}.k-row{display:flex;flex-direction:row}.k-button{display:flex;flex-direction:column;align-items:center;justify-content:center}}</style><style>"+css+"</style><style>@font-face{font-family:T;src:url(data:font/ttf;base64,%s)} *{font-family:T !important;overflow-wrap:break-word;scrollbar-width:none} body{color:%s} section{position:absolute;left:0;top:0;width:100%%;height:100%%;display:flex;flex-direction:column}</style><body></body>"); d.close()
+const d=f.contentDocument; d.open(); d.write("<!doctype html><style>@layer saanru{.k-column{display:flex;flex-direction:column}.k-row{display:flex;flex-direction:row}.k-button{display:flex;flex-direction:column;align-items:center;justify-content:center}}</style><style>"+css+"</style><style>@font-face{font-family:T;src:url(data:font/ttf;base64,%s)} *{font-family:T !important;overflow-wrap:break-word;scrollbar-width:none} body{color:%s} section{position:absolute;left:0;top:0;width:100%%;height:100%%;display:flex;flex-direction:column}</style><body></body>"); d.close()
 const canvas=document.createElement("canvas").getContext("2d",{willReadFrequently:true})
 const known={}
 function rgba(c){ if(!(c in known)){ const p=/\\/ ([\\d.]+)\\)|rgba\\(.*, ([\\d.]+)\\)/.exec(c); const a=c=="transparent"?0:p?+(p[1]??p[2]):1; canvas.clearRect(0,0,1,1); canvas.fillStyle=c.replace(/ \\/ [\\d.]+\\)/,")").replace(/rgba\\((.*), [\\d.]+\\)/,"rgb($1)"); canvas.fillRect(0,0,1,1); known[c]=[...canvas.getImageData(0,0,1,1).data].slice(0,3).concat(Math.round(a*255)) } return known[c] }
@@ -323,7 +323,7 @@ def looks(line):
     return out
 
 
-# What the pictures of `tailwind_classes.py` are for Krait: their numbers go by the order in which a program uses them.
+# What the pictures of `tailwind_classes.py` are for Saanru: their numbers go by the order in which a program uses them.
 PICTURES = {"dots.png": "16px 16px", "flag.png": "60px 40px"}
 
 
@@ -336,24 +336,24 @@ def write_pictures(folder):
             f.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
 
 
-def in_krait(trees, css, size, dark, args, tmp, number):
+def in_saanru(trees, css, size, dark, args, tmp, number):
     folder = os.path.join(tmp, "k%d" % number)
     os.makedirs(folder)
     write_pictures(folder)
     with open(os.path.join(folder, "app.css"), "w", encoding="utf-8") as f:
         f.write(css)
-    with open(os.path.join(folder, "krait.toml"), "w") as f:
+    with open(os.path.join(folder, "saanru.toml"), "w") as f:
         f.write('[package]\nname = "x"\n\n[ui]\nstyles = ["app.css"]\n')
-    path = os.path.join(folder, "main.kr")
+    path = os.path.join(folder, "main.snru")
     with open(path, "w", encoding="utf-8") as f:
         f.write(program(trees))
     exe = os.path.join(folder, "main")
     if args.std:
         os.symlink(args.std, os.path.join(folder, "std"))
-    built = subprocess.run([args.krait, "build", "main.kr", "-o", exe], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    built = subprocess.run([args.saanru, "build", "main.snru", "-o", exe], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if built.returncode:
         sys.exit(built.stdout.decode()[:4000])
-    # `arg` counts from the program, as in `krait run f.kr -- a b`.
+    # `arg` counts from the program, as in `saanru run f.snru -- a b`.
     ran = subprocess.run([exe, "-", "dark" if dark else "light", str(size[0]), str(size[1])], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if ran.returncode:
         sys.exit("%s\n%s" % (path, ran.stderr.decode()[:4000]))
@@ -451,7 +451,7 @@ def ease(text):
 
 
 def transitions(theirs):
-    """What a browser says about them, as `std/ui/style.kr` has it."""
+    """What a browser says about them, as `std/ui/style.snru` has it."""
     names, times, eases, delays = map(parts, theirs)
     out = {}
     for i, name in enumerate(names):
@@ -524,7 +524,7 @@ def move(r):
     n = lambda most: r.choice([0, 0, 1, -1]) if r.random() < 0.2 else round(r.uniform(-most, most), 3)
     angle = lambda: "%sdeg" % (r.choice([0, 90, 180, -90, 270, 360, 45]) if r.random() < 0.4 else round(r.uniform(-400, 400), 2))
     axis = lambda: ", ".join(str(r.choice([0, 0, 1, -1, 0.5, 2])) for _ in range(3))
-    # Krait has lengths in 1/64 of a pixel.
+    # Saanru has lengths in 1/64 of a pixel.
     px = lambda most: round(n(most) * 64) / 64
     length = lambda: r.choice(["%spx" % px(80), "%s%%" % n(90)])
     flat = lambda: "matrix(%s)" % ", ".join(str(n(2)) for _ in range(6))
@@ -595,12 +595,12 @@ fn main() {
 }
 """ % lines
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "main.kr"), "w") as f:
+        with open(os.path.join(tmp, "main.snru"), "w") as f:
             f.write(source)
         if args.std:
             os.symlink(args.std, os.path.join(tmp, "std"))
         exe = os.path.join(tmp, "main")
-        built = subprocess.run([args.krait, "build", "main.kr", "-o", exe], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        built = subprocess.run([args.saanru, "build", "main.snru", "-o", exe], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if built.returncode:
             sys.exit(built.stdout.decode()[:4000])
         ours = [[float(x) for x in line.split()] for line in subprocess.run([exe, "-", " ".join(str(t) for _, _, t in pairs)], stdout=subprocess.PIPE, check=True).stdout.decode().splitlines()]
@@ -633,7 +633,7 @@ def compare_page(args):
     with tempfile.TemporaryDirectory() as tmp:
         for number, (width, dark) in enumerate((w, d) for w in sizes for d in (False, True)):
             size = (width, 800)
-            ours, theirs = in_krait(trees, css, size, dark, args, tmp, number), in_browser(trees, css, size, dark, args, tmp, number)
+            ours, theirs = in_saanru(trees, css, size, dark, args, tmp, number), in_browser(trees, css, size, dark, args, tmp, number)
             for t, a, b in zip(trees, ours, theirs):
                 msg = differs(a, b)
                 if msg:
@@ -652,7 +652,7 @@ def main():
     p.add_argument("--show", type=int, default=6)
     p.add_argument("--css", default=os.path.join(HERE, "tailwind.css"))
     p.add_argument("--std", help="a folder with another std")
-    p.add_argument("--krait", default=os.path.join(ROOT, "target", "release", "krait"))
+    p.add_argument("--saanru", default=os.path.join(ROOT, "target", "release", "saanru"))
     p.add_argument("--browser", default=next((shutil.which(b) for b in BROWSERS if shutil.which(b)), None))
     args = p.parse_args()
     if not args.browser:
@@ -669,7 +669,7 @@ def main():
         trees = [make(r, classes, r.choice([1, 2, 3]), True) for _ in range(min(EACH, args.runs - number * EACH))]
         trees = [with_button(r, classes, t) if r.random() < 0.6 else t for t in trees]
         size, dark = (r.choice([360, 700, 900, 1200]), 600), r.random() < 0.4
-        ours, theirs = in_krait(trees, css, size, dark, args, tmp, number), in_browser(trees, css, size, dark, args, tmp, number)
+        ours, theirs = in_saanru(trees, css, size, dark, args, tmp, number), in_browser(trees, css, size, dark, args, tmp, number)
         return [(t, size, dark, differs(a, b)) for t, a, b in zip(trees, ours, theirs)]
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -677,7 +677,7 @@ def main():
             all = [x for part in pool.map(batch, range((args.runs + EACH - 1) // EACH)) for x in part]
     bad = [x for x in all if x[3]]
     for t, size, dark, msg in sorted(bad, key=lambda x: len(x[0].html()))[:args.show]:
-        print("FAIL (window %d%s) %s\n%s" % (size[0], ", dark" if dark else "", msg, t.krait(1)))
+        print("FAIL (window %d%s) %s\n%s" % (size[0], ", dark" if dark else "", msg, t.saanru(1)))
     print("%d of %d trees look as in %s" % (len(all) - len(bad), len(all), os.path.basename(args.browser)))
     return 1 if len(bad) * 200 > len(all) else 0
 

@@ -1,11 +1,11 @@
 # Packages of Python, npm and Rust
 
-What comes with Python and Node.js needs no installing. For the rest, in a project (`krait new demo`):
+What comes with Python and Node.js needs no installing. For the rest, in a project (`saanru new demo`):
 
-    krait install pypi numpy        krait install npm lodash
-    krait install rust regex
+    saanru install pypi numpy        saanru install npm lodash
+    saanru install rust regex
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 use std::vec::Vec;
@@ -27,7 +27,7 @@ fn main() -> Result<(), String> {
     let mut v: Vec<f64> = Vec::new();
     v.push(1.0);
     v.push(4.0);
-    let mean: f64 = st.mean(&v);        // a type makes it a value of Krait
+    let mean: f64 = st.mean(&v);        // a type makes it a value of Saanru
     println(mean, path.join("a", "b"), shout("hi"), words("a b").len());
     println(user("{\"name\": \"Ann\", \"age\": 41}")?.name);
 
@@ -48,7 +48,7 @@ fn main() -> Result<(), String> {
 - `let view = std::node::view(&mut v);` gives a JavaScript typed array to reuse across calls.
 - `js::Math.max(1, 2)`; `new Date(0)` is `js::Date.new(0)`; there are no `**`, `with`, `x[a:b]`.
 - `x.await` waits for a coroutine or a promise. `extern js async fn` gives a task.
-- Rust: after `krait install rust regex`, `use rust::regex::Regex;`. All signatures are in
-  `.krait/rust/regex/mod.kr`. An `async fn` is called without `await`: its task waits.
-- Commit `interop/`. git ignores the packages; `krait install` gets them again.
+- Rust: after `saanru install rust regex`, `use rust::regex::Regex;`. All signatures are in
+  `.saanru/rust/regex/mod.snru`. An `async fn` is called without `await`: its task waits.
+- Commit `interop/`. git ignores the packages; `saanru install` gets them again.
 - Only native code can do this, not `--interp`. More: `docs/INTEROP.md`.

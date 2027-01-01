@@ -1,5 +1,5 @@
 //! Files of C, C++ and Objective-C that are compiled alone and kept in the cache: `[link] sources` of
-//! packages, those in `--cc-flags` of `krait run`, and the window of Krait. The key of one is how it is
+//! packages, those in `--cc-flags` of `saanru run`, and the window of Saanru. The key of one is how it is
 //! compiled, and it is used as long as the files that it was made from stay the same.
 
 use crate::inputs::{self, Inputs};
@@ -9,12 +9,12 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-/// Headers that a source file can include, by these names: what Krait offers to C. They are found last, so a
+/// Headers that a source file can include, by these names: what Saanru offers to C. They are found last, so a
 /// package can have its own. The files are in `runtime/include/`.
 pub const HEADERS: &[(&str, &str)] = &[
-    ("krait_port.h", crate::codegen_c::port::HEADER),
+    ("saanru_port.h", crate::codegen_c::port::HEADER),
     #[cfg(test)]
-    ("krait_sample.h", "#define KRAIT_SAMPLE 42\n"),
+    ("saanru_sample.h", "#define SAANRU_SAMPLE 42\n"),
 ];
 
 /// Kept; the least recently used go first. A program with a window has about 20 of its own.
@@ -23,7 +23,7 @@ const KEEP: usize = 800;
 /// What is compiled.
 pub enum Code<'a> {
     File(&'a Path),
-    /// Files of Krait itself. The first one includes the others, by these names, and the bytes by their numbers.
+    /// Files of Saanru itself. The first one includes the others, by these names, and the bytes by their numbers.
     Own(&'a [(&'a str, &'a str)], &'a [&'a [u8]]),
 }
 
@@ -92,7 +92,7 @@ pub fn include_flags() -> Vec<String> {
 /// Compiles `code` alone, unless the cache has what comes out. `toolchain` says which compiler this is; without
 /// it nobody can tell, and nothing is kept.
 pub fn compile(cc: &Path, toolchain: Option<&str>, flags: &[String], code: &Code) -> Result<Object, String> {
-    let root = cache::root().ok_or("no cache directory: set HOME or KRAIT_CACHE")?;
+    let root = cache::root().ok_or("no cache directory: set HOME or SAANRU_CACHE")?;
     let (what, main) = match code {
         Code::File(path) => (format!("{path:?}"), *path),
         Code::Own(files, bytes) => (format!("{files:?} {:?}", bytes.iter().map(|b| sha256(b)).collect::<Vec<_>>()), Path::new(files[0].0)),
@@ -211,24 +211,24 @@ fn at_once<T: Sync>(jobs: &[T], one: impl Fn(&T) -> Result<Object, String> + Syn
 mod tests {
     use super::*;
 
-    /// A source finds what Krait ships, by both ways to write it, and its own header of the same name first.
+    /// A source finds what Saanru ships, by both ways to write it, and its own header of the same name first.
     #[test]
     fn sources_find_shipped_headers() {
         let Ok(cc) = crate::cc::compiler() else { return };
-        let dir = std::env::temp_dir().join(format!("krait-headers-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("saanru-headers-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("own")).unwrap();
         let file = |name: &str, text: &str| {
             std::fs::write(dir.join(name), text).unwrap();
             dir.join(name)
         };
-        let wants = |n: u32| format!("_Static_assert(KRAIT_SAMPLE == {n}, \"which one\");\n");
-        let near = file("near.c", &format!("#include \"krait_sample.h\"\n{}", wants(42)));
-        let far = file("far.c", &format!("#include <krait_sample.h>\n{}", wants(42)));
-        file("own/krait_sample.h", "#define KRAIT_SAMPLE 7\n");
-        let own = file("own/own.c", &format!("#include \"krait_sample.h\"\n{}", wants(7)));
+        let wants = |n: u32| format!("_Static_assert(SAANRU_SAMPLE == {n}, \"which one\");\n");
+        let near = file("near.c", &format!("#include \"saanru_sample.h\"\n{}", wants(42)));
+        let far = file("far.c", &format!("#include <saanru_sample.h>\n{}", wants(42)));
+        file("own/saanru_sample.h", "#define SAANRU_SAMPLE 7\n");
+        let own = file("own/own.c", &format!("#include \"saanru_sample.h\"\n{}", wants(7)));
         let made = compile_all(&cc, None, [near, far, own].map(|f| (f, Vec::new())).into()).unwrap_or_else(|e| panic!("{e}"));
         assert!(made.iter().all(|o| o.path.is_file()));
-        assert!(made[0].files().iter().any(|f| f.ends_with("krait_sample.h")));
+        assert!(made[0].files().iter().any(|f| f.ends_with("saanru_sample.h")));
         let gone = made[0].path.clone();
         drop(made);
         assert!(!gone.exists());

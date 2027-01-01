@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-BIN = Path(__file__).resolve().parent.parent / "target/release/krait"
+BIN = Path(__file__).resolve().parent.parent / "target/release/saanru"
 HEAD = """mod std;
 use std::vec::Vec;
 use std::result::Maybe;
@@ -141,7 +141,7 @@ def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 20
     first = int(sys.argv[2]) if len(sys.argv) > 2 else 0
     with tempfile.TemporaryDirectory() as tmp:
-        path, exe = Path(tmp) / "case.kr", Path(tmp) / "case"
+        path, exe = Path(tmp) / "case.snru", Path(tmp) / "case"
         for seed in range(first, first + runs):
             text, want = case(seed)
             path.write_text(text)

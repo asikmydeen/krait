@@ -1,6 +1,6 @@
 # Tasks: waiting for several things at once
 
-```krait
+```saanru
 mod std;
 use std::result::{Maybe, Result};
 use std::task::{attempt, Channel};

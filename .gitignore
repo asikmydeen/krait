@@ -1,5 +1,6 @@
 target/
 .krait/
+.saanru/
 interop/npm/node_modules/
 research/
 __pycache__/

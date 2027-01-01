@@ -6,7 +6,7 @@ const NEEDS = 'this program needs a newer browser: Chrome or Edge 137, Firefox 1
 const NO_CALL = 52, BAD_FILE = 8, NO_FILE = 44, BAD_SEEK = 28;
 
 /** Runs the module in `source`: the bytes, a `Response` or a promise of either. Each of `more` gets the host, which it
-    may change, and gives other functions of `krait_web`. Resolves with the exit status. */
+    may change, and gives other functions of `saanru_web`. Resolves with the exit status. */
 export async function start(source, ...more) {
   let program = {}, ring = null, status = null, over, error = '';
   const ended = new Promise(resolve => { over = resolve; });
@@ -46,7 +46,7 @@ export async function start(source, ...more) {
   const broke = e => {
     if (status !== null) return;
     // The stack of the browser is full: the program says so itself, as it does for its own.
-    if (/call stack|recursion/.test(e?.message)) try { program.krait_web_over(); } catch { if (status !== null) return; }
+    if (/call stack|recursion/.test(e?.message)) try { program.saanru_web_over(); } catch { if (status !== null) return; }
     // Firefox keeps somewhat more than 1,000.
     const full = /too many continuation stacks/.test(e?.message);
     failed(full ? 'runtime error[E_RUNTIME_UNSUPPORTED] (unsupported) in `async`: the browser keeps no more stacks for tasks'
@@ -55,7 +55,7 @@ export async function start(source, ...more) {
     over(status);
   };
 
-  const enter = () => { program.krait_web_enter().then(go, broke); };
+  const enter = () => { program.saanru_web_enter().then(go, broke); };
   // The name of a stack is twice its number, and one more if it has yet to begin.
   const go = to => {
     if (to & 1) return enter();
@@ -88,25 +88,25 @@ export async function start(source, ...more) {
     if (isOther(module, source)) {
       module = await compile(source = await fetch(source.url, { cache: 'reload' }));
       if (isOther(module, source)) {
-        if (sessionStorage.krait_mark === source.url) throw new Error('app.js and app.wasm on the server are not of one build');
-        sessionStorage.krait_mark = source.url;
+        if (sessionStorage.saanru_mark === source.url) throw new Error('app.js and app.wasm on the server are not of one build');
+        sessionStorage.saanru_mark = source.url;
         location.reload();
         return ended;
       }
     }
   } catch (e) { return failed(e instanceof WebAssembly.CompileError ? `${NEEDS} (${e.message})` : `the program did not arrive: ${e.message}`); }
-  const waits = WebAssembly.Module.imports(module).some(i => i.module === 'krait_web' && (i.name === 'switch' || i.name === 'wait'));
+  const waits = WebAssembly.Module.imports(module).some(i => i.module === 'saanru_web' && (i.name === 'switch' || i.name === 'wait'));
   if (waits && !('Suspending' in WebAssembly)) return failed(NEEDS);
   if (waits) for (const name of ['switch', 'wait']) imports[name] = new WebAssembly.Suspending(imports[name]);
   Object.assign(imports, ...others);
   if (waits) for (const name in imports) if (imports[name].waits) imports[name] = new WebAssembly.Suspending(imports[name]);
   const system = wasi(host, data, bytes, exit, part => { error = (error + read.decode(part)).slice(-4000); });
   const instance = await WebAssembly.instantiate(module, {
-    krait_web: imports,
+    saanru_web: imports,
     wasi_snapshot_preview1: new Proxy(system, { get: (all, name) => all[name] ?? (() => NO_CALL) }),
   });
   program = host.exports = { ...instance.exports };
-  if (waits) for (const name of ['_start', 'krait_web_enter']) if (program[name]) program[name] = WebAssembly.promising(program[name]);
+  if (waits) for (const name of ['_start', 'saanru_web_enter']) if (program[name]) program[name] = WebAssembly.promising(program[name]);
   try { Promise.resolve(program._start()).then(() => exit(0), broke); } catch (e) { broke(e); }
   return ended;
 }
@@ -121,7 +121,7 @@ async function compile(source) {
 
 /** Whether it is not the module that the address names: `src/web.rs` writes the mark into both. */
 function isOther(module, source) {
-  const wanted = /\?v=(\w+)$/.exec(source.url ?? ''), is = WebAssembly.Module.customSections(module, 'krait_mark')[0];
+  const wanted = /\?v=(\w+)$/.exec(source.url ?? ''), is = WebAssembly.Module.customSections(module, 'saanru_mark')[0];
   return !!wanted && !!is && new TextDecoder().decode(is) !== wanted[1];
 }
 

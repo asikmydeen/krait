@@ -3,7 +3,7 @@
 A `Reader` goes through a file or stdin of any size, and has one piece of it in memory. It,
 `std::fs`, `lines` and `split` need `mod std;`.
 
-```krait
+```saanru
 mod std;
 use std::io::Reader;
 use std::result::{Maybe, Result};
@@ -52,4 +52,4 @@ The rest:
 - A thread takes what it uses. To lend it a value:
   `{ let r = &mut sum; let t = spawn(|| { r = 42; }); join(t); }`. For reads, use `&text`.
 - To inject a clock or a text store: `std::services::{Clock, TextFiles}`.
-- JSON, CSV, options such as `--verbose`, SQLite: `krait guide registry`.
+- JSON, CSV, options such as `--verbose`, SQLite: `saanru guide registry`.

@@ -1,17 +1,17 @@
 # Project laws
 
-Keep the claims in `LAWS.kr` and import the implementation as an ordinary Krait module.
+Keep the claims in `LAWS.snru` and import the implementation as an ordinary Saanru module.
 Run from the repository root after building the CLI.
 
 ```sh
-target/debug/krait laws examples/laws/LAWS.kr --require floor_zero,keep_positive --json
+target/debug/saanru laws examples/laws/LAWS.snru --require floor_zero,keep_positive --json
 python3 tests/laws/check.py
 ```
 
 The example checks that clamping always gives a nonnegative value and preserves
 positive inputs. Each law is a root function with a postcondition.
 
-```krait
+```saanru
 mod numbers;
 
 fn keep_positive(x: i64) -> i64
@@ -22,12 +22,12 @@ fn keep_positive(x: i64) -> i64
 }
 ```
 
-The body must return one resolved, imported Krait function call with all
+The body must return one resolved, imported Saanru function call with all
 parameters forwarded unchanged in order. An imported function with the same
 short name cannot satisfy a required root law. The implementation supplies its
 own checked contracts so the prover can reason across the module boundary.
 A wrong implementation fails even when the wrapper follows from its declared
-contract. Optional `PROOFS.kr` helpers can be included with `mod PROOFS;` and
+contract. Optional `PROOFS.snru` helpers can be included with `mod PROOFS;` and
 used as ordinary checked functions. There is no implicit proof script or trusted
 helper. Only imported modules participate.
 
@@ -37,7 +37,7 @@ A law's parameters are implicitly universally quantified. For every i64
 `x > 0`, the checked `keep_positive` wrapper above returns `x`. To reuse that
 fact twice, add this root function to the same file.
 
-```krait
+```saanru
 fn twice(y: i64) -> i64
     requires { y > 0 }
     ensures { result == y }
@@ -47,7 +47,7 @@ fn twice(y: i64) -> i64
 ```
 
 ```sh
-target/debug/krait laws LAWS.kr --require keep_positive --instantiate twice=keep_positive --json
+target/debug/saanru laws LAWS.snru --require keep_positive --instantiate twice=keep_positive --json
 ```
 
 The inner call uses the premise on `y`. Its postcondition establishes that
@@ -73,7 +73,7 @@ search or trusted axioms.
 
 ## Acceptance
 
-The file defaults to `LAWS.kr`. Supply at least one exact name with `--require`.
+The file defaults to `LAWS.snru`. Supply at least one exact name with `--require`.
 Repeat the flag or use commas. Exit codes are 0 for acceptance, 1 for rejection
 and 2 for invalid arguments. All checks are read-only.
 
@@ -108,24 +108,24 @@ and 2 for invalid arguments. All checks are read-only.
   finite: an enum cannot contain itself, and what a `match` binds is a copy that
   nobody else changes. Data with a `Vec` in it is not recognized.
 - Recursion that ends can still need more stack than there is. That is not among
-  the claims, and `krait audit` goes on listing it.
+  the claims, and `saanru audit` goes on listing it.
 - Use scalar i64 or bool helpers, direct calls, `abs`, `min`, `max`, `assert`,
   branches, `match` and assignments to variables. Indirect calls, externs,
   strings and storage are excluded.
 
-[examples/laws/recursive](../examples/laws/recursive/lib.kr) has Ackermann's function, a proof by
+[examples/laws/recursive](../examples/laws/recursive/lib.snru) has Ackermann's function, a proof by
 induction (`count(n) == n`, from its `ensures` at `n - 1`), a `for` and a
 halving loop:
 
 ```sh
-target/release/krait laws examples/laws/recursive/LAWS.kr --require counts,ack_nonneg,up,half
+target/release/saanru laws examples/laws/recursive/LAWS.snru --require counts,ack_nonneg,up,half
 ```
 
-[examples/laws/trees](../examples/laws/trees/lib.kr) has claims about every tree, proved by
+[examples/laws/trees](../examples/laws/trees/lib.snru) has claims about every tree, proved by
 induction on it:
 
 ```sh
-target/release/krait laws examples/laws/trees/LAWS.kr --require height_bounded,largest_within
+target/release/saanru laws examples/laws/trees/LAWS.snru --require height_bounded,largest_within
 ```
 
 - `--json` emits one object. Check `ok` for acceptance. `laws` includes each
@@ -134,7 +134,7 @@ target/release/krait laws examples/laws/trees/LAWS.kr --require height_bounded,l
   `rejected` if any project check fails. `obligations` distinguishes assumed,
   runtime-checked, unproved and proved contracts with source locations.
   `errors` includes policy and replay failures. `tested` is empty because this
-  command never runs tests. Run `krait test` separately.
+  command never runs tests. Run `saanru test` separately.
 
 ## Replay saved evidence
 
@@ -142,8 +142,8 @@ By default the checker collects and replays fresh evidence. To require an
 existing record, save it once from reviewed sources and verify it in CI.
 
 ```sh
-target/debug/krait proofs examples/laws/LAWS.kr --lib -o evidence.json
-target/debug/krait laws examples/laws/LAWS.kr --require floor_zero --require keep_positive --verify evidence.json
+target/debug/saanru proofs examples/laws/LAWS.snru --lib -o evidence.json
+target/debug/saanru laws examples/laws/LAWS.snru --require floor_zero --require keep_positive --verify evidence.json
 ```
 
 Use the same source paths for both commands. The saved JSON must match the

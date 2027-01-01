@@ -1,0 +1,152 @@
+// A list of notes, each of which can be opened in a window of its own: `saanru run` in this folder, on macOS or Linux.
+mod std;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Note { id: i64, title: String, text: String, is_open: bool }
+struct Model { notes: Vec<Note>, next: i64 }
+enum Msg { New, Open(i64), Close(i64), CloseAll, Title(i64, String), Text(i64, String), Ask(i64), Remove(i64), Nothing }
+
+impl Model {
+    fn change(&mut self, id: i64, how: fn(&mut Note)) { for i in 0..self.notes.len() { if self.notes[i].id == id { how(&mut self.notes[i]); } } }
+
+    fn add(&mut self, title: str, text: str, is_open: bool) {
+        self.notes.push(Note { id: self.next, title: str_from(title), text: str_from(text), is_open: is_open });
+        self.next += 1;
+    }
+
+    fn open(&self) -> i64 {
+        let mut n = 0;
+        for i in 0..self.notes.len() { if self.notes[i].is_open { n += 1; } }
+        n
+    }
+}
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::New => m.add("", "", true),
+        Msg::Open(id) => m.change(id, |n: &mut Note| { n.is_open = true; }),
+        // A note that nobody wrote anything into is not kept.
+        Msg::Close(id) => {
+            m.change(id, |n: &mut Note| { n.is_open = false; });
+            m.keep(|n: &Note| -> bool { n.id != id || n.title != "" || n.text != "" });
+        }
+        Msg::CloseAll => { for i in 0..m.notes.len() { m.notes[i].is_open = false; } }
+        Msg::Title(id, s) => m.change(id, |n: &mut Note| { n.title = s.clone(); }),
+        Msg::Text(id, s) => m.change(id, |n: &mut Note| { n.text = s.clone(); }),
+        Msg::Ask(id) => inbox.confirm("Delete this note?", "It cannot be brought back.", "Delete", "Cancel", |yes: bool| -> Msg { if yes { Msg::Remove(id) } else { Msg::Nothing } }),
+        Msg::Remove(id) => m.keep(|n: &Note| -> bool { n.id != id }),
+        Msg::Nothing => {}
+    }
+}
+
+impl Model {
+    fn keep(&mut self, wanted: fn(&Note) -> bool) {
+        let mut left: Vec<Note> = Vec::new();
+        for i in 0..self.notes.len() { if wanted(&self.notes[i]) { left.push(self.notes[i].clone()); } }
+        self.notes = left;
+    }
+}
+
+fn name(n: &Note) -> String { if n.title == "" { str_from("Untitled") } else { n.title.clone() } }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        menu("File") {
+            item("New Note", icon = "plus", shortcut = "cmd+n", on_click = Msg::New)
+            item("Close All Notes", disabled = m.open() == 0, on_click = Msg::CloseAll)
+        }
+        column(class = "page") {
+            row(class = "bar") {
+                text("Notes", class = "title")
+                button(on_click = Msg::New, class = "action") { text("New note") }
+            }
+            text(format("{} notes, {} open", [int_to_str(m.notes.len()), int_to_str(m.open())]), class = "quiet")
+            scroll(label = "All notes", gap = 8) { for n in m.notes key n.id { card(&n) } }
+        }
+        // Each open note has a window, as long as `is_open` says so.
+        for n in m.notes key n.id { if n.is_open { paper(&n) } }
+    }
+}
+
+fn card(n: &Note) -> Ui<Msg> {
+    ui {
+        row(class = "card") {
+            column(class = "words") {
+                text(name(n), class = "name")
+                text(n.text, class = "quiet", line_clamp = 1)
+            }
+            button(label = format("Open {}", [name(n)]), on_click = Msg::Open(n.id), disabled = n.is_open, class = "action") { text(if n.is_open { "Is open" } else { "Open" }) }
+            button(label = format("Delete {}", [name(n)]), on_click = Msg::Ask(n.id), class = "plain") { icon("trash") }
+        }
+    }
+}
+
+fn paper(n: &Note) -> Ui<Msg> {
+    ui {
+        window(name(n), width = 360, height = 300, min_width = 200, min_height = 120, on_close = Msg::Close(n.id)) {
+            column(class = "paper") {
+                input(label = "Title", placeholder = "Title", value = n.title, on_input = |s: String| -> Msg { Msg::Title(n.id, s) }, class = "heading")
+                textarea(label = "Text", placeholder = "Write something", value = n.text, on_input = |s: String| -> Msg { Msg::Text(n.id, s) }, class = "text")
+                text(format("{} letters", [int_to_str(n.text.len())]), class = "count")
+            }
+        }
+    }
+}
+
+fn start() -> Model {
+    let mut m = Model { notes: Vec::new(), next: 1 };
+    m.add("Tea", "Green tea wants 80 degrees, and two minutes.", false);
+    m.add("Books", "The one about bees.\nThe other one.", false);
+    m
+}
+
+fn main() {
+    let mut o = std::ui::options("Notes");
+    o.width = 420;
+    o.height = 520;
+    std::ui::run_as(o, start(), Inbox::new<Msg>(), update, view);
+}
+
+fn test_a_note_has_a_window() {
+    let mut w = std::ui::test::open_with(start(), Inbox::new<Msg>(), update, view);
+    w.click("Open Tea");
+    w.click("Open Books");
+    assert(w.windows().join(", ") == "Tea, Books", "both are open");
+    // Both windows have an input with this name.
+    w.in_window("Tea");
+    w.type_into("Title", "Green tea");
+    assert(w.windows().join(", ") == "Green tea, Books", "the title of the window is that of the note");
+    w.in_window("");
+    assert(w.has_text("Green tea") && w.has_text("2 notes, 2 open"), "and the list has it, too");
+    w.close_window("Green tea");
+    assert(w.windows().join(", ") == "Books" && w.has_text("2 notes, 1 open"), "the note is still there");
+}
+
+fn test_an_empty_note_goes() {
+    let mut w = std::ui::test::open_with(start(), Inbox::new<Msg>(), update, view);
+    w.click("New note");
+    assert(w.has_text("3 notes, 1 open"), "it is there while it is open");
+    w.close_window("Untitled");
+    assert(w.has_text("2 notes, 0 open"), "and goes, since nothing is in it");
+}
+
+fn test_a_note_is_deleted_while_it_is_open() {
+    let mut w = std::ui::test::open_with(start(), Inbox::new<Msg>(), update, view);
+    w.click("Open Books");
+    w.click("Delete Books");
+    w.answer(false);
+    assert(w.windows().len() == 1, "nothing happens without a yes");
+    w.click("Delete Books");
+    w.answer(true);
+    assert(w.windows().len() == 0 && !w.has_text("Books"), "its window goes with it");
+}
+
+fn test_a_narrow_window_has_no_count() {
+    let mut w = std::ui::test::open_with(start(), Inbox::new<Msg>(), update, view);
+    w.click("Open Tea");
+    w.in_window("Tea");
+    assert(w.has_text("44 letters"), "there is room for it");
+    w.resize(250, 300);
+    assert(!w.has_text("44 letters"), "and here is none");
+}

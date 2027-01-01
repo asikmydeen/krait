@@ -18,9 +18,9 @@ from run import ROOT
 
 
 def measure(compiler, project, cache, mode, label):
-    env = dict(os.environ, KRAIT_CACHE=str(cache), KRAIT_PARTS=mode, KRAIT_UI_PLAY="settle;read;quit")
+    env = dict(os.environ, SAANRU_CACHE=str(cache), SAANRU_PARTS=mode, SAANRU_UI_PLAY="settle;read;quit")
     before = set(cache.glob("objects/*/*.o"))
-    with open("/tmp/krait-window.lock", "a") as lock:
+    with open("/tmp/saanru-window.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         start = time.monotonic_ns()
         result = subprocess.run([compiler, "run"], cwd=project, env=env, text=True, capture_output=True, timeout=180)
@@ -37,21 +37,21 @@ def measure(compiler, project, cache, mode, label):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--krait", type=Path, default=ROOT / "target/release/krait")
+    parser.add_argument("--saanru", type=Path, default=ROOT / "target/release/saanru")
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if sys.platform != "darwin" or args.rounds < 1:
         parser.error("requires macOS with a window session and at least one round")
-    compiler = args.krait.resolve()
+    compiler = args.saanru.resolve()
     results = {mode: [] for mode in ("off", "all")}
     with tempfile.TemporaryDirectory(prefix="fieldnotes-edits-") as d:
         work = Path(d)
         project = work / "gallery"
         shutil.copytree(ROOT / "examples/ui/gallery", project)
-        toml = project / "krait.toml"
-        toml.write_text(toml.read_text().replace("../../../registry/", str(ROOT / "registry") + "/"))
-        entry = project / "src/main.kr"
+        toml = project / "saanru.toml"
+        toml.write_text(toml.read_text().replace("../../../registry-saanru/", str(ROOT / "registry-saanru") + "/"))
+        entry = project / "src/main.snru"
         source = entry.read_text()
         old = 'text("Fieldnotes", class = "brand")'
         if source.count(old) != 1:

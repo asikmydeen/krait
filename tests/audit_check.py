@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks `krait audit` against what programs do.
+"""Checks `saanru audit` against what programs do.
 
 Every runtime error a program stops with must be among the places the audit
 lists, so a program it lists nothing for cannot stop. Runs the programs of
@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "target/release/krait"
+BIN = ROOT / "target/release/saanru"
 KINDS = {
     "E_RUNTIME_BOUNDS": "bounds", "E_RUNTIME_OVERFLOW": "overflow", "E_RUNTIME_DIV_ZERO": "division by zero",
     "E_RUNTIME_CONTRACT": "contract", "E_RUNTIME_STACK": "stack", "E_RUNTIME_TYPE": "type",
@@ -81,7 +81,7 @@ EFFECTS = [
     ('file_write("/dev/null", file_read("/dev/null", 0, 5));', "files"),
     ('std::net::connect("127.0.0.1:1");', "network"),
     ('let l = std::net::listen("127.0.0.1:0");', "network"),
-    ('let s = std::net::Stream { socket: std::http::krait_net_signals(false) }; s.write("x");', "network process"),
+    ('let s = std::net::Stream { socket: std::http::saanru_net_signals(false) }; s.write("x");', "network process"),
     ('std::tls::connect("127.0.0.1:1");', "network"),
     ('std::tls::Server::new("chain.pem", "key.pem");', "files network"),
     ('std::http::get("http://127.0.0.1:1/");', "network time"),
@@ -101,7 +101,7 @@ def effects(tmp):
     """The effects of each program above, and whether `--allow-effects` goes by them."""
     wrong = 0
     for i, (code, want) in enumerate(EFFECTS):
-        path = Path(tmp) / f"e{i}.kr"
+        path = Path(tmp) / f"e{i}.snru"
         path.write_text("mod std;\nfn main() {\n    " + code + "\n}\n")
         got = sorted({t["effect"] for t in lines(["audit", str(path), "--json"]) if t.get("event") == "effect"})
         if got != want.split():
@@ -119,7 +119,7 @@ def effects(tmp):
 def main():
     files = [Path(a) for a in sys.argv[1:]]
     for folder in [] if files else ["runtime_fail", "native_fail", "pass", "main"]:
-        files += sorted((ROOT / "tests" / folder).glob("*.kr"))
+        files += sorted((ROOT / "tests" / folder).glob("*.snru"))
     stopped = failed = 0
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         results = list(pool.map(lambda f: check(f.relative_to(ROOT) if f.is_absolute() and ROOT in f.parents else f), files))

@@ -1,4 +1,4 @@
-//! `krait publish`: checks a package, shows what it is made of and copies it into a
+//! `saanru publish`: checks a package, shows what it is made of and copies it into a
 //! registry. A version that is there already never changes.
 
 use super::files::{self, Files, Take};
@@ -7,7 +7,8 @@ use super::project::{here, location};
 use super::source::{inside, Location, Place, Registry};
 use super::version::Version;
 use crate::link::{Link, Linked};
-use crate::manifest::{self, Manifest, Origin};
+use crate::loader::SOURCE_EXTENSION;
+use crate::manifest::{self, Manifest, Origin, MANIFEST_FILE};
 use crate::packages::needs;
 use std::collections::HashSet;
 use std::fs;
@@ -22,7 +23,7 @@ fn identity(m: &Manifest) -> Result<(String, Version), String> {
         }
     }
     if !missing.is_empty() {
-        return Err(format!("`[package]` in krait.toml needs {}, which everybody who looks for a package reads", missing.join(", ")));
+        return Err(format!("`[package]` in saanru.toml needs {}, which everybody who looks for a package reads", missing.join(", ")));
     }
     let name = m.name.clone().unwrap_or_default();
     super::package_name(&name)?;
@@ -32,7 +33,7 @@ fn identity(m: &Manifest) -> Result<(String, Version), String> {
             Origin::Git { url, .. } if !git::is_url(url) => url,
             _ => continue,
         };
-        return Err(format!("krait.toml:{}: `{}` is in the folder {}, which nobody else has; publish it first, then ask for its version", dep.line, dep.alias, folder));
+        return Err(format!("saanru.toml:{}: `{}` is in the folder {}, which nobody else has; publish it first, then ask for its version", dep.line, dep.alias, folder));
     }
     Ok((name, Version::parse(m.version.as_deref().unwrap_or(""))?))
 }
@@ -40,7 +41,7 @@ fn identity(m: &Manifest) -> Result<(String, Version), String> {
 /// Checks the package as the library that others see, and that it needs no file which is
 /// not part of it.
 fn check(dir: &Path, packed: &HashSet<&str>) -> Result<(), String> {
-    let lib = dir.join("src").join("lib.kr");
+    let lib = dir.join("src/lib").with_extension(SOURCE_EXTENSION);
     if !lib.is_file() {
         return Err(format!("{} is not there, and that is the file others load", lib.display()));
     }
@@ -70,7 +71,7 @@ fn check(dir: &Path, packed: &HashSet<&str>) -> Result<(), String> {
 fn check_sources(dir: &Path, name: &str, link: &Link, packed: &HashSet<&str>) -> Result<(), String> {
     const WHERE: &str = "is not part of the package: it is hidden, ignored by git, or in another folder than `interop` and `src`";
     if let Some((file, line)) = link.sources().find(|(f, _)| !packed.contains(f.as_str())) {
-        return Err(format!("krait.toml:{line}: `{file}` {WHERE}"));
+        return Err(format!("saanru.toml:{line}: `{file}` {WHERE}"));
     }
     let mut own = Linked::new(cfg!(target_os = "macos"));
     own.add(name, dir, link, true);
@@ -102,17 +103,17 @@ fn size(bytes: u64) -> String {
 /// Publishes the package that the working directory is in.
 pub fn run(registry: Option<&str>, dry_run: bool, offline: bool) -> Result<(), String> {
     let dir = here()?;
-    let m = manifest::load_own(&dir.join("krait.toml")).map_err(|e| e.to_string())?;
+    let m = manifest::load_own(&dir.join(MANIFEST_FILE)).map_err(|e| e.to_string())?;
     let (name, version) = identity(&m)?;
     let at = location(m.registry.as_deref(), registry, &dir)?;
     if offline && !dry_run && matches!(at.place, Place::Git { .. }) {
-        return Err(format!("{} cannot be reached without the network; leave out `--offline` and `KRAIT_OFFLINE`", at.shown));
+        return Err(format!("{} cannot be reached without the network; leave out `--offline` and `SAANRU_OFFLINE`", at.shown));
     }
 
     let all: Vec<String> = files::list(&dir, Take::Packed)?.into_iter().map(|(p, _)| p).collect();
     let ignored = git::ignored(&dir, &all)?;
-    if ignored.contains("krait.toml") {
-        return Err("git ignores `krait.toml`, without which there is no package; take it out of `.gitignore`".to_string());
+    if ignored.contains(MANIFEST_FILE) {
+        return Err("git ignores `saanru.toml`, without which there is no package; take it out of `.gitignore`".to_string());
     }
     let files = files::read(&dir, all.into_iter().filter(|p| !ignored.contains(p)))?;
     let text = |path: &str| files.iter().find(|(p, _)| p == path).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
@@ -136,7 +137,7 @@ pub fn run(registry: Option<&str>, dry_run: bool, offline: bool) -> Result<(), S
     println!("{:>10}  in {} file(s)", size(files.iter().map(|(_, b)| b.len() as u64).sum()), files.len());
 
     if dry_run {
-        println!("nothing was written; `krait publish` would add {} {} to {}", name, version, at.shown);
+        println!("nothing was written; `saanru publish` would add {} {} to {}", name, version, at.shown);
         return Ok(());
     }
     match &at.place {
@@ -198,7 +199,7 @@ fn into_repository(url: &str, folder: &str, at: &Location, name: &str, version: 
 
 /// How the commit can still get into the registry.
 fn pull_request(url: &str, dir: &str, branch: &str, to: &str) -> String {
-    let start = format!("The commit is the branch `{}` in {}.\nIf somebody else published just now, run `krait publish` again. If you may not push there, offer it as a pull request:", branch, dir);
+    let start = format!("The commit is the branch `{}` in {}.\nIf somebody else published just now, run `saanru publish` again. If you may not push there, offer it as a pull request:", branch, dir);
     let github = url.strip_prefix("https://github.com/").or_else(|| url.strip_prefix("git@github.com:")).map(|p| p.trim_end_matches('/').trim_end_matches(".git"));
     let commands = match github {
         Some(path) => {

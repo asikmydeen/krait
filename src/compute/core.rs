@@ -328,7 +328,7 @@ impl<'a> Core<'a> {
         let bundled = called.all(|f| {
             let path = f.span.file_name("");
             crate::loader::read_module(std::path::Path::new(&path))
-                .is_ok_and(|text| text == include_str!("../../std/vec.kr"))
+                .is_ok_and(|text| text == include_str!("../../std/vec.snru"))
         });
         if !bundled {
             return Err(refuse(
@@ -492,7 +492,7 @@ impl<'a> Core<'a> {
         let split = Split::detect(f);
         let name = &f.name;
         let (what, fix) = if f.is_extern {
-            (format!("a map cannot call the extern function `{name}`"), "call a Krait function over `u32`")
+            (format!("a map cannot call the extern function `{name}`"), "call a Saanru function over `u32`")
         } else if f.ret != Type::U32
             || f.params.iter().any(|(_, t)| *t != Type::U32)
             || !f.type_params.is_empty()

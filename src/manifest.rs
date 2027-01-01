@@ -1,5 +1,5 @@
-//! `krait.toml` - a package manifest. `toml.rs` reads the file, this says what is in it.
-//! Unknown keys are accepted, so that a manifest written for a newer Krait still loads. Only `[link]`
+//! `saanru.toml` - a package manifest. `toml.rs` reads the file, this says what is in it.
+//! Unknown keys are accepted, so that a manifest written for a newer Saanru still loads. Only `[link]`
 //! refuses them: `link.rs` says why.
 
 use crate::link::Link;
@@ -8,9 +8,11 @@ use crate::toml::{self, Entry, Table, Value};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub const MANIFEST_FILE: &str = "saanru.toml";
+
 pub struct Manifest {
     pub dir: PathBuf,
-    /// What `krait build` calls the program.
+    /// What `saanru build` calls the program.
     pub name: Option<String>,
     pub version: Option<String>,
     pub description: Option<String>,
@@ -33,11 +35,11 @@ pub struct Manifest {
     /// The CSS files with the classes of `ui { }`, each with the line that names it. What
     /// Tailwind writes is the first.
     pub styles: Vec<(String, usize)>,
-    /// `[ui] tailwind`: what `krait ui css` gives to Tailwind.
+    /// `[ui] tailwind`: what `saanru ui css` gives to Tailwind.
     pub tailwind: Option<String>,
     /// `[ui] icons`: the folder with the SVG files for `icon`, and the line that names it.
     pub icons: Option<(String, usize)>,
-    /// `[app]`: what users see of the program, for `krait bundle` and `std::ui::app`.
+    /// `[app]`: what users see of the program, for `saanru bundle` and `std::ui::app`.
     pub app: Option<crate::bundle::App>,
 }
 
@@ -126,7 +128,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.line {
             0 => f.write_str(&self.msg),
-            line => write!(f, "krait.toml:{}: {}", line, self.msg),
+            line => write!(f, "saanru.toml:{}: {}", line, self.msg),
         }
     }
 }
@@ -143,7 +145,7 @@ impl Manifest {
     }
 }
 
-/// Walks up from `start` looking for a `krait.toml`.
+/// Walks up from `start` looking for a `saanru.toml`.
 pub fn find(start: &Path) -> Option<PathBuf> {
     let absolute = if start.is_absolute() {
         start.to_path_buf()
@@ -157,7 +159,7 @@ pub fn find(start: &Path) -> Option<PathBuf> {
         absolute.parent()?.to_path_buf()
     };
     loop {
-        let candidate = dir.join("krait.toml");
+        let candidate = dir.join(MANIFEST_FILE);
         crate::loader::seen::note(&candidate);
         if crate::watch::is_file(&candidate) {
             return Some(candidate);
@@ -263,7 +265,7 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, Error> {
         description: string(package, "description")?,
         license: string(package, "license")?,
         explicit_entry: package.get("entry").is_some(),
-        entry: PathBuf::from(string(package, "entry")?.unwrap_or_else(|| "src/main.kr".to_string())),
+        entry: PathBuf::from(string(package, "entry")?.unwrap_or_else(|| "src/main.snru".to_string())),
         exports,
         members,
         effects,
@@ -331,7 +333,7 @@ pub fn parse_own(src: &str, path: &Path) -> Result<Manifest, Error> {
     match toolchain(&toml::parse(src)?)? {
         Some((wanted, line)) if wanted != env!("CARGO_PKG_VERSION") => Err(Error {
             line,
-            msg: format!("this project requires Krait {wanted}, running {}; use `krait toolchain exec` with the project's compiler installed", env!("CARGO_PKG_VERSION")),
+            msg: format!("this project requires Saanru {wanted}, running {}; use `saanru toolchain exec` with the project's compiler installed", env!("CARGO_PKG_VERSION")),
         }),
         _ => parse(src, path),
     }
@@ -342,7 +344,7 @@ mod tests {
     use super::*;
 
     fn deps(lines: &str) -> Result<String, String> {
-        let m = parse(&format!("[dependencies]\n{}", lines), Path::new("p/krait.toml")).map_err(|e| e.to_string())?;
+        let m = parse(&format!("[dependencies]\n{}", lines), Path::new("p/saanru.toml")).map_err(|e| e.to_string())?;
         let shown = m.deps.iter().map(|d| {
             let from = match &d.from {
                 Origin::Path(p) => format!("path {}", p),
@@ -371,16 +373,16 @@ mod tests {
             assert_eq!(deps(line).as_deref(), Ok(want), "{}", line);
         }
         for (line, want) in [
-            ("x = { }", "krait.toml:2: `x` does not say where it comes from; write"),
-            ("x = \"^\"", "krait.toml:2: `^` is no requirement"),
-            ("\nx = { git = \"g\", tag = \"a\", branch = \"b\" }", "krait.toml:3: `tag` and `branch` both"),
-            ("x = { git = \"--upload-pack=x\" }", "krait.toml:2: `--upload-pack=x` is not the address"),
-            ("x = { git = \"g\", tag = \"a:b\" }", "krait.toml:2: `a:b` cannot be the name of a tag"),
-            ("My-X = \"1\"", "krait.toml:2: `My-X` cannot be the name of a package"),
-            ("my-x = { package = \"x\", version = \"1\" }", "krait.toml:2: `mod my-x;` cannot be written for a package"),
-            ("npm = \"1\"", "krait.toml:2: `npm` is a reserved name"),
-            ("x = [\"1\"]", "krait.toml:2: `x` takes a version, a path or a table"),
-            ("x = { path = [] }", "krait.toml:2: `path` takes a string"),
+            ("x = { }", "saanru.toml:2: `x` does not say where it comes from; write"),
+            ("x = \"^\"", "saanru.toml:2: `^` is no requirement"),
+            ("\nx = { git = \"g\", tag = \"a\", branch = \"b\" }", "saanru.toml:3: `tag` and `branch` both"),
+            ("x = { git = \"--upload-pack=x\" }", "saanru.toml:2: `--upload-pack=x` is not the address"),
+            ("x = { git = \"g\", tag = \"a:b\" }", "saanru.toml:2: `a:b` cannot be the name of a tag"),
+            ("My-X = \"1\"", "saanru.toml:2: `My-X` cannot be the name of a package"),
+            ("my-x = { package = \"x\", version = \"1\" }", "saanru.toml:2: `mod my-x;` cannot be written for a package"),
+            ("npm = \"1\"", "saanru.toml:2: `npm` is a reserved name"),
+            ("x = [\"1\"]", "saanru.toml:2: `x` takes a version, a path or a table"),
+            ("x = { path = [] }", "saanru.toml:2: `path` takes a string"),
         ] {
             let got = deps(line).unwrap_err();
             assert!(got.starts_with(want), "{}: {}", line, got);
@@ -391,32 +393,32 @@ mod tests {
     fn manifest_package_and_link() {
         let m = parse(
             "[package]\nname = \"a\"\ndescription = \"what \\\"it\\\" does\"\nnew = [1, { x = 2 }]\n[link]\nlibs = [\"m\", \"z, q\"]\n[registry]\nurl = \"../r\"\n",
-            Path::new("p/krait.toml"),
+            Path::new("p/saanru.toml"),
         )
         .unwrap();
         assert_eq!((m.name.as_deref(), m.version.as_deref(), m.description.as_deref()), (Some("a"), None, Some("what \"it\" does")));
-        assert_eq!((m.link.told().join(" "), m.registry.as_deref(), m.entry_path()), ("links m, z, q".to_string(), Some("../r"), PathBuf::from("p/src/main.kr")));
+        assert_eq!((m.link.told().join(" "), m.registry.as_deref(), m.entry_path()), ("links m, z, q".to_string(), Some("../r"), PathBuf::from("p/src/main.snru")));
         assert_eq!(m.requires, Vec::<String>::new());
-        let m = parse("[link.linux]\nsources = [\"interop/a.c\"]\n", Path::new("p/krait.toml")).unwrap();
+        let m = parse("[link.linux]\nsources = [\"interop/a.c\"]\n", Path::new("p/saanru.toml")).unwrap();
         assert_eq!(m.requires, ["extern"]);
     }
 
     #[test]
     fn styles_of_a_package() {
-        let of = |text: &str| parse(&format!("[package]\nname = \"p\"\n[ui]\n{}", text), Path::new("p/krait.toml")).map(|m| m.styles).map_err(|e| e.to_string());
+        let of = |text: &str| parse(&format!("[package]\nname = \"p\"\n[ui]\n{}", text), Path::new("p/saanru.toml")).map(|m| m.styles).map_err(|e| e.to_string());
         assert_eq!(of("styles = [\"src/a.css\", \"src/b.css\"]"), Ok(vec![("src/a.css".to_string(), 4), ("src/b.css".to_string(), 4)]));
         assert_eq!(of("styles = [\"src/b.css\"]\ntailwind = \"src/app.css\""), Ok(vec![("src/app.tailwind.css".to_string(), 5), ("src/b.css".to_string(), 4)]));
         for wrong in ["tailwind = [\"a.css\"]", "tailwind = \"a.scss\"", "tailwind = \"/a.css\"", "tailwind = \"a.tailwind.css\""] {
-            assert!(of(wrong).unwrap_err().starts_with("krait.toml:4: `tailwind` takes the CSS file"), "{}", wrong);
+            assert!(of(wrong).unwrap_err().starts_with("saanru.toml:4: `tailwind` takes the CSS file"), "{}", wrong);
         }
-        let icons = |text: &str| parse(&format!("[ui]\n{}", text), Path::new("p/krait.toml")).map(|m| m.icons).map_err(|e| e.to_string());
+        let icons = |text: &str| parse(&format!("[ui]\n{}", text), Path::new("p/saanru.toml")).map(|m| m.icons).map_err(|e| e.to_string());
         assert_eq!(icons("icons = \"src/icons\""), Ok(Some(("src/icons".to_string(), 2))));
         for wrong in ["icons = [\"a\"]", "icons = \"/a\"", "icons = \"\""] {
-            assert!(icons(wrong).unwrap_err().starts_with("krait.toml:2: `icons` takes a folder"), "{}", wrong);
+            assert!(icons(wrong).unwrap_err().starts_with("saanru.toml:2: `icons` takes a folder"), "{}", wrong);
         }
         assert_eq!(of(""), Ok(Vec::new()));
         for wrong in ["styles = \"src/a.css\"", "styles = [\"/a.css\"]", "styles = [\"\"]"] {
-            assert!(of(wrong).unwrap_err().starts_with("krait.toml:4: `styles` takes an array of CSS files"), "{}", wrong);
+            assert!(of(wrong).unwrap_err().starts_with("saanru.toml:4: `styles` takes an array of CSS files"), "{}", wrong);
         }
     }
 }

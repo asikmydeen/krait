@@ -1,11 +1,11 @@
 # A library for C and Python
 
-    krait build stats.kr --lib --strict-exports
+    saanru build stats.snru --lib --strict-exports
 
 writes `stats.dylib` (Linux: `libstats.so`), `stats.h` and `stats.py`. `main` is not needed;
-without it, check with `krait check stats.kr --lib`.
+without it, check with `saanru check stats.snru --lib`.
 
-```krait
+```saanru
 mod std;
 use std::vec::Vec;
 
@@ -50,7 +50,7 @@ stats_free(q);
 Every function of the file that is not generic is exported, if its types can cross.
 `--strict-exports` makes it an error when they cannot: move helpers to a module.
 
-| Krait | C | Python |
+| Saanru | C | Python |
 |---|---|---|
 | numbers, `bool` | the same | `int`, `float`, `bool` |
 | `str`, `String` | `const char *`; a result is freed with `stats_free` | `str` |
@@ -61,7 +61,7 @@ Every function of the file that is not generic is exported, if its types can cro
 - `T` is a number. No `Vec` parameters, structs or enums. Text ends at the first NUL.
 - To refuse an argument: `assert(size > 0, "size must be positive");`. Such an error, like any
   run-time error, does not end the host. In C the call returns 0 and `stats_error()` gives the
-  message, NULL after a call that worked. Python raises `stats.KraitError`.
+  message, NULL after a call that worked. Python raises `stats.SaanruError`.
 - `buffer_filled(n: i64, x: T) -> Buffer<T>`, `buffer_len(b) -> i64`, `buffer_get(b, i: i64) -> T`,
   `buffer_set(b, i: i64, x: T)`.
 - C has to give the right count, and buffers that are written must not overlap others.

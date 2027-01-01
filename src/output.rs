@@ -1,5 +1,5 @@
-//! What `krait` prints. The macros of std panic when nobody reads the output any more, as
-//! after `krait guide | head -1`. Those here take their names in every module, and end the
+//! What `saanru` prints. The macros of std panic when nobody reads the output any more, as
+//! after `saanru guide | head -1`. Those here take their names in every module, and end the
 //! process then as SIGPIPE ends a native program: without a word, and with the status a
 //! shell shows for it.
 

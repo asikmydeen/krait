@@ -1,0 +1,9 @@
+[package]
+name = "sqlite"
+version = "0.2.0"
+description = "SQLite databases: prepared statements, typed columns and transactions"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/saanru"
+
+[link]
+libs = "sqlite3"

@@ -1,4 +1,4 @@
-"""Run with python3 -B tests/compute_evidence/test_replay.py [krait]."""
+"""Run with python3 -B tests/compute_evidence/test_replay.py [saanru]."""
 
 import json
 import random
@@ -14,12 +14,12 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(TOOL.parent))
 from check_compute import MAX, check, evaluate
 
-KRAIT = ROOT / "target/release/krait"
+SAANRU = ROOT / "target/release/saanru"
 
 
 def compute(name, *flags):
     return subprocess.check_output(
-        [KRAIT, "compute", HERE / "maps.kr", "--map", name, *flags],
+        [SAANRU, "compute", HERE / "maps.snru", "--map", name, *flags],
         text=True,
         timeout=10,
     )
@@ -313,5 +313,5 @@ class Replay(unittest.TestCase):
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
-        KRAIT = Path(sys.argv.pop(1)).resolve()
+        SAANRU = Path(sys.argv.pop(1)).resolve()
     unittest.main()

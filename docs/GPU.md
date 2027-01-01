@@ -1,10 +1,10 @@
 # Recursion on the GPU
 
-`krait build f.kr --gpu fib,trees` runs the named functions on the Apple GPU when the
-rest of the program calls them. They stay ordinary Krait functions: no annotations, no other
+`saanru build f.snru --gpu fib,trees` runs the named functions on the Apple GPU when the
+rest of the program calls them. They stay ordinary Saanru functions: no annotations, no other
 result, and the same errors.
 
-```krait
+```saanru
 enum Tree { Leaf(u64), Branch(Tree, Tree) }
 
 fn build(d: u32, x: u64) -> Tree {
@@ -22,7 +22,7 @@ fn trees(d: u32) -> u64 { let t = build(d, 1); return sum(&t); }
 fn main() { println(trees(20)); }
 ```
 
-This is separate from [`krait compute`](COMPUTE.md), which maps a function over an array.
+This is separate from [`saanru compute`](COMPUTE.md), which maps a function over an array.
 
 ## What can run there
 
@@ -40,7 +40,7 @@ Not possible, and an error when building:
 
 ### Single precision
 
-```krait
+```saanru
 fn split(n: u32, x: f32) -> f32 {
     if n == 0 { return x; }
     return split(n - 1, x * 0.5) + split(n - 1, x / 2.0);
@@ -53,7 +53,7 @@ Each operation rounds separately. A loop that sums floats keeps its original ord
 
 Metal handles division by powers of two when the result is normal or exactly zero.
 Other divisions, remainder, subnormal values, non-finite values and possible underflow
-cause the whole call to restart on the CPU. With `KRAIT_GPU_REPORT=1` these retries
+cause the whole call to restart on the CPU. With `SAANRU_GPU_REPORT=1` these retries
 say `needs CPU floating point`. The host state machine uses the normal compiler's
 double intermediates and rounds each result to `f32`.
 
@@ -64,7 +64,7 @@ Compare individual fields instead.
 ## Does it pay?
 
 M5 Max (18 cores), milliseconds, the fastest of four calls after the first, each function in a
-program of its own on the GPU; `benchmarks/gpu/recursion.kr`:
+program of its own on the GPU; `benchmarks/gpu/recursion.snru`:
 
 | | one thread | `--parallel` | GPU |
 |---|---:|---:|---:|
@@ -111,36 +111,36 @@ functions have no effects, so nobody can tell.
 
 | Variable | Meaning |
 |---|---|
-| `KRAIT_GPU` | `off`: the normal version. `host`: the same state machine on the CPU, for tests. `metal`: do not start on the CPU |
-| `KRAIT_GPU_REPORT=1` | print to stderr where each call ran, or why the GPU was left |
-| `KRAIT_GPU_LANES` | lanes, 16384 |
-| `KRAIT_GPU_STACK` | words of stack for each lane, 1024 |
-| `KRAIT_GPU_RECORDS` | tasks and continuations at a time, 524288 |
-| `KRAIT_GPU_HEAP_MB` | most memory for values such as trees, 512. It is freed when the call ends, not before |
-| `KRAIT_GPU_BUDGET`, `KRAIT_GPU_FIRST` | steps of a lane in one epoch, and on the CPU before the GPU is asked |
+| `SAANRU_GPU` | `off`: the normal version. `host`: the same state machine on the CPU, for tests. `metal`: do not start on the CPU |
+| `SAANRU_GPU_REPORT=1` | print to stderr where each call ran, or why the GPU was left |
+| `SAANRU_GPU_LANES` | lanes, 16384 |
+| `SAANRU_GPU_STACK` | words of stack for each lane, 1024 |
+| `SAANRU_GPU_RECORDS` | tasks and continuations at a time, 524288 |
+| `SAANRU_GPU_HEAP_MB` | most memory for values such as trees, 512. It is freed when the call ends, not before |
+| `SAANRU_GPU_BUDGET`, `SAANRU_GPU_FIRST` | steps of a lane in one epoch, and on the CPU before the GPU is asked |
 
 On Linux the option builds, and calls run the state machine on the CPU for the first steps and
 then the normal version. There is no CUDA or Vulkan version.
 
 ## Checks
 
-`tests/gpu/fuzz.py KRAIT [runs] [seed] [--metal]` makes random recursive programs and compares
+`tests/gpu/fuzz.py SAANRU [runs] [seed] [--metal]` makes random recursive programs and compares
 the machine, with limits so small that everything runs out, with the normal build and the
 interpreter. CI runs it on the host only. With `--metal` it uses the GPU of the Mac it runs on.
 
-`sh tests/gpu/float.sh KRAIT` compares the normal build with all four execution modes.
+`sh tests/gpu/float.sh SAANRU` compares the normal build with all four execution modes.
 Add `--metal` on a Mac to require actual GPU execution, a host-to-GPU handoff and
 the expected floating-point retries.
 
 ## Borrowed inputs and local closures
 
-[The range sum](../tests/gpu/inputs.kr) takes `&Buffer<u32>` and
+[The range sum](../tests/gpu/inputs.snru) takes `&Buffer<u32>` and
 `&std::vec::Vec<u32>`. The runtime copies the logical input into its
 bounded heap for each top-level call. Recursive calls share that snapshot.
 Vector indices use the current length, even if more space was reserved.
 An invalid read retries the original function so the normal diagnostic is
 preserved. Heap limits can also cause CPU fallback.
 
-[The closure example](../tests/gpu/captures.kr) uses an immutable local
+[The closure example](../tests/gpu/captures.snru) uses an immutable local
 closure that captures scalar values and is called directly. This support
 does not extend to passing closures across the host boundary.

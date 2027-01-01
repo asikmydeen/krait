@@ -14,7 +14,7 @@ export function net(host) {
   // Header fields are bytes, and a browser wants a sign for each.
   const signs = (at, n) => { let s = ''; for (const b of bytes(at, n)) s += String.fromCharCode(b); return s; };
   const lines = fields => fields.split('\r\n').filter(Boolean).map(line => { const at = line.indexOf(': '); return [line.slice(0, at), line.slice(at + 2)]; });
-  const news = (id, o) => { if (all.get(id) === o) { host.exports.krait_web_net(id); host.ring(); } };
+  const news = (id, o) => { if (all.get(id) === o) { host.exports.saanru_web_net(id); host.ring(); } };
   const isOffline = () => globalThis.navigator?.onLine === false;
 
   // The browser gives a reason only to its console. For a request that it could send there are no others.

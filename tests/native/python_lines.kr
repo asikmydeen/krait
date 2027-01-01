@@ -1,1 +1,0 @@
-// Lines that end with a CR alone count in Python as they do in Krait: the second function is at its own line.extern python fn first() -> i64 {    return 1}extern python fn line() -> i64 {    import sys    return sys._getframe().f_lineno}fn main() { println(first(), line()); }

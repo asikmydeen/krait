@@ -1,10 +1,10 @@
---- krait/fields.kr
-+++ krait/fields.kr
+--- saanru/fields.snru
++++ saanru/fields.snru
 @@ -4 +4 @@
 -        if row.byte(i) == b' ' { total += 1; }
 +        if row.byte(i) == b'\t' { total += 1; }
---- krait/main.kr
-+++ krait/main.kr
+--- saanru/main.snru
++++ saanru/main.snru
 @@ -14 +14 @@
 -        if count >= best_count { best_count = count; best_row = number; }
 +        if count > best_count { best_count = count; best_row = number; }

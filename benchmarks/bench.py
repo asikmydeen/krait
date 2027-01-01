@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark harness for Krait.
+"""Benchmark harness for Saanru.
 
 Every implementation of a benchmark must print the same result: a benchmark
 that disagrees is reported as a mismatch and never counted as a time. Every
@@ -7,8 +7,8 @@ run is checked, programs are built afresh, and the order of the
 implementations changes from round to round. Times are medians of whole
 processes. Three separate questions:
 
-  checked    krait build            against C -O2 and Python: the same algorithm
-  unchecked  krait build --no-check: what the run-time checks cost
+  checked    saanru build            against C -O2 and Python: the same algorithm
+  unchecked  saanru build --no-check: what the run-time checks cost
   rewritten  --memoize --parallel, checked: not the same algorithm as C any more
 
 `benchmarks/audit/compare.py` adds Rust and memory use.
@@ -27,7 +27,7 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KRAT = os.path.join(ROOT, "target", "release", "krait")
+KRAT = os.path.join(ROOT, "target", "release", "saanru")
 CC = os.environ.get("CC", "cc")
 
 BENCHES = ["fib", "loop_sum", "mandelbrot", "sieve"]
@@ -45,7 +45,7 @@ IMPLS = {
 
 def command(impl, bench, tmp):
     """Builds the program and returns how to run it."""
-    src = os.path.join(ROOT, "benchmarks", bench + {"python": ".py", "c": ".c"}.get(impl, ".kr"))
+    src = os.path.join(ROOT, "benchmarks", bench + {"python": ".py", "c": ".c"}.get(impl, ".snru"))
     if impl == "interpreter":
         return [KRAT, "run", "--interp", src]
     if impl == "python":
@@ -74,7 +74,7 @@ def main():
 
     benches = args.benches or BENCHES
     results, samples, mismatches = {}, {}, []
-    tmp = tempfile.mkdtemp(prefix="krait_bench_")
+    tmp = tempfile.mkdtemp(prefix="saanru_bench_")
     try:
         for bench in benches:
             cmds = {impl: command(impl, bench, tmp) for impl in IMPLS}
@@ -101,12 +101,12 @@ def main():
         print(f"{bench:<12}" + "".join(f"{r[i] * 1000:>10.1f} ms{r[i] / r['c']:>6.1f}x" for i in IMPLS))
 
     # Compile latency: front end + checker, no execution.
-    check_src = os.path.join(ROOT, "benchmarks", "sieve.kr")
+    check_src = os.path.join(ROOT, "benchmarks", "sieve.snru")
     best_check = None
     for _ in range(args.runs + 1):
         dt, _out = run_once([KRAT, "check", check_src])
         best_check = dt if best_check is None else min(best_check, dt)
-    print(f"\ncompile latency (krait check benchmarks/sieve.kr): {best_check * 1000:.1f} ms")
+    print(f"\ncompile latency (saanru check benchmarks/sieve.snru): {best_check * 1000:.1f} ms")
 
     if mismatches:
         print("\nMISMATCHES (not comparable):")

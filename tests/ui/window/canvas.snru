@@ -1,0 +1,107 @@
+// What a program draws by itself. `canvas.py` looks at the pictures, of a window and of a page, and with an argument the calls are printed.
+mod std;
+use std::result::Maybe;
+use std::ui::{Align, Canvas, Color, Phase, Pointer, Ui};
+use std::vec::Vec;
+
+struct Model { bars: Vec<f64>, accent: Color, is_running: bool, wide: i64, name: String }
+enum Msg { Run, Tick(i64), Wide, At(f64, f64, f64, f64), Other }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Run => { m.is_running = !m.is_running; }
+        Msg::Tick(ms) => {
+            for i in 0..m.bars.len() { m.bars[i] += ms as f64; }
+            println("frame", ms);
+        }
+        Msg::Wide => { m.wide = 400 - m.wide; }
+        Msg::At(x, y, wide, high) => println("at", float_to_str(x, 1), float_to_str(y, 1), "of", float_to_str(wide, 1), float_to_str(high, 1)),
+        Msg::Other => { m.accent = std::ui::rgb(0x7c3aed); m.name = str_from("Other"); }
+    }
+}
+
+fn shapes(c: &mut Canvas, m: &Model) {
+    c.rect(10, 10, 60, 40, "#dc2626");
+    c.rect(90, 10, 60, 40, "rgb(220 38 38 / 0.5)");
+    c.round(170, 10, 60, 40, 15, m.accent);
+    c.circle(280, 30, 20, "#16a34a");
+    c.line(320, 30, 380, 30, 10, "black");
+    // Not filled where it goes around twice the other way.
+    c.move_to(10, 70);
+    c.line_to(70, 70);
+    c.line_to(70, 130);
+    c.line_to(10, 130);
+    c.close();
+    c.move_to(30, 90);
+    c.line_to(30, 110);
+    c.line_to(50, 110);
+    c.line_to(50, 90);
+    c.close();
+    c.fill(m.accent);
+    c.move_to(90, 130);
+    c.curve_to(90, 60, 150, 60, 150, 130);
+    c.stroke(8, "#dc2626");
+    let across = c.linear(170, 0, 230, 0, "#dc2626", "#2563eb");
+    c.stop(&across, 0.5, "white");
+    c.rect(170, 70, 60, 60, across);
+    let around = c.radial(280, 100, 30, "#16a34a", "white");
+    c.circle(280, 100, 30, around);
+    c.save();
+    c.translate(350, 100);
+    c.rotate(45);
+    c.scale(2, 1);
+    c.rect(-10, -10, 20, 20, "#2563eb");
+    c.restore();
+    c.save();
+    c.clip_round(10, 150, 60, 60, 20);
+    c.clip(10, 150, 60, 30);
+    c.rect(0, 0, 400, 300, "#dc2626");
+    c.restore();
+    c.align(Align::Center);
+    c.font(40, 700);
+    c.text(m.name, 200, 200, "black");
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(background = "white", height = "100%") {
+            canvas(width = 400, height = 300, label = "Shapes", draw = |c: &mut Canvas| { shapes(c, m); }, on_pointer = |p: Pointer| -> Maybe<Msg> { if p.phase == Phase::Down { Maybe::Yes(Msg::At(p.x, p.y, p.width, p.height)) } else { Maybe::No } })
+            // Border and padding are not part of what it draws in.
+            row(width = m.wide, height = 100) {
+                canvas(flex_grow = 1.0, border_width = 5, border_style = "solid", border_color = "black", padding = 5, draw = |c: &mut Canvas| {
+                    c.rect(0, 0, c.width(), c.height(), "#fde68a");
+                    c.rect(c.width() - 10.0, c.height() - 10.0, 10, 10, "#dc2626");
+                    c.rect(c.width(), 0, 500, 500, "#16a34a");
+                })
+            }
+            if m.is_running { canvas(width = 200, height = 100, on_frame = Msg::Tick, draw = |c: &mut Canvas| { bars(c, m); }) } else { canvas(width = 200, height = 100, draw = |c: &mut Canvas| { bars(c, m); }) }
+            row(gap = 10) {
+                button(on_click = Msg::Run, width = 90, height = 40) { text("Run") }
+                button(on_click = Msg::Wide, width = 90, height = 40) { text("Wide") }
+                button(on_click = Msg::Other, width = 90, height = 40) { text("Other") }
+            }
+        }
+    }
+}
+
+fn bars(c: &mut Canvas, m: &Model) { for i in 0..m.bars.len() { c.rect(i as f64 * 20.0, 100.0 - m.bars[i], 18, m.bars[i], "#2563eb"); } }
+
+fn start() -> Model {
+    let mut bars: Vec<f64> = Vec::new();
+    for i in 0..10 { bars.push(i as f64 * 4.0); }
+    Model { bars: bars, accent: std::ui::color("#2563eb"), is_running: false, wide: 100, name: str_from("Hello") }
+}
+
+fn main() {
+    if arg_count() == 1 { std::ui::run("Canvas", start(), update, view); return; }
+    let mut w = std::ui::test::open(start(), update, view);
+    print(w.show());
+    print(w.spoken());
+    w.click("Run");
+    w.advance(16);
+    w.advance(16);
+    w.click("Other");
+    w.click("Wide");
+    print(w.show());
+    println(w.changes());
+}

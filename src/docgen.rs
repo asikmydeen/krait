@@ -1,4 +1,4 @@
-//! `krait doc`: render Markdown documentation from `///` and `//!` comments.
+//! `saanru doc`: render Markdown documentation from `///` and `//!` comments.
 //!
 //! One file per source file: module docs, then structs, enums, traits,
 //! functions and impl blocks, each with its signature and documentation.

@@ -25,7 +25,7 @@ pub struct Trap {
 pub struct Effect {
     pub effect: &'static str,
     pub fn_name: String,
-    /// The function outside Krait that has the effect.
+    /// The function outside Saanru that has the effect.
     pub through: String,
     pub span: Span,
 }
@@ -185,37 +185,37 @@ pub fn effect_of(name: &str) -> Option<&'static str> {
         // The words of C in front of a `(`.
         | "void" | "__typeof__"
         | "defined" | "exit" | "_exit" | "_setjmp" | "_longjmp" | "raise" | "signal" => return None,
-        n if n.starts_with("krait_rust_") => "extern",
-        "krait_input_stdin" | "krait_read_line" | "krait_stdin_read_all" => "input",
-        "krait_input_open" | "krait_list_dir" | "krait_dir_entries" => "files",
-        n if n.starts_with("krait_input_") => return None,
+        n if n.starts_with("saanru_rust_") => "extern",
+        "saanru_input_stdin" | "saanru_read_line" | "saanru_stdin_read_all" => "input",
+        "saanru_input_open" | "saanru_list_dir" | "saanru_dir_entries" => "files",
+        n if n.starts_with("saanru_input_") => return None,
         // Where the program itself is, which stays the same.
-        "krait_app_folder" | "krait_app_is_told" | "krait_app_is_bundled" => return None,
+        "saanru_app_folder" | "saanru_app_is_told" | "saanru_app_is_bundled" => return None,
         // Only a window asks it, whether what the program was started with is there.
-        "krait_app_place" => "window",
-        "krait_disk_is_mac" => return None,
-        "krait_follow_why" | "krait_follow_rest" | "krait_follow_end" => return None,
-        n if n.starts_with("krait_disk_") || n.starts_with("krait_follow_") || n.starts_with("krait_store_") => "files",
-        n if n.starts_with("krait_ui_") => return None,
-        n if n.starts_with("krait_win_") || n.starts_with("krait_page_") => "window",
-        "krait_task_sleep" | "krait_task_join_for" => "time",
-        "krait_task_errand" => "threads",
-        n if n.starts_with("krait_py_") => "python",
-        n if n.starts_with("krait_js_") => "javascript",
-        n if n.starts_with("krait_task_") || n.starts_with("krait_port_") || n == "krait_ports_rung" => return None,
+        "saanru_app_place" => "window",
+        "saanru_disk_is_mac" => return None,
+        "saanru_follow_why" | "saanru_follow_rest" | "saanru_follow_end" => return None,
+        n if n.starts_with("saanru_disk_") || n.starts_with("saanru_follow_") || n.starts_with("saanru_store_") => "files",
+        n if n.starts_with("saanru_ui_") => return None,
+        n if n.starts_with("saanru_win_") || n.starts_with("saanru_page_") => "window",
+        "saanru_task_sleep" | "saanru_task_join_for" => "time",
+        "saanru_task_errand" => "threads",
+        n if n.starts_with("saanru_py_") => "python",
+        n if n.starts_with("saanru_js_") => "javascript",
+        n if n.starts_with("saanru_task_") || n.starts_with("saanru_port_") || n == "saanru_ports_rung" => return None,
         // Of `net.c`, what is about no connection. All that is not listed counts as one.
-        "krait_net_file_open" | "krait_net_folder" => "files",
-        "krait_net_fork" | "krait_net_kill" | "krait_net_ended" | "krait_net_quit" | "krait_net_lifeline" | "krait_net_let_go" | "krait_net_signals" | "krait_net_signals_end" => "process",
-        "krait_net_date" | "krait_net_date_line" => "time",
-        "krait_net_append" | "krait_net_can_fork" | "krait_net_clear" | "krait_net_copy" | "krait_net_cores" | "krait_net_count" | "krait_net_crowd_new" | "krait_net_crowd_share"
-        | "krait_net_crowd_free" | "krait_net_date_read" | "krait_net_deals" | "krait_net_decoded" | "krait_net_decoded_text" | "krait_net_encoded"
-        | "krait_net_failed" | "krait_net_file_changed" | "krait_net_file_free" | "krait_net_file_mark" | "krait_net_file_missing" | "krait_net_file_share" | "krait_net_file_size"
-        | "krait_net_files" | "krait_net_free" | "krait_net_function_free" | "krait_net_function_get" | "krait_net_function_new" | "krait_net_function_share"
-        | "krait_net_is_utf8" | "krait_net_is_utf8_text" | "krait_net_log" | "krait_net_move" | "krait_net_room" | "krait_net_share" | "krait_net_text"
-        | "krait_net_unmask" | "krait_net_view" | "krait_net_went_well" | "krait_net_why" | "krait_net_ws_accept" | "krait_net_ws_code"
-        | "krait_net_ws_head" | "krait_net_ws_key" | "krait_net_ws_masked" | "krait_tls_context_free" | "krait_tls_context_share" | "krait_tls_missing" => return None,
-        n if n.starts_with("krait_net_") || n.starts_with("krait_tls_") => "network",
-        n if n.starts_with("__builtin_") || n.starts_with("__atomic_") || n.starts_with("KRAIT_") || n == "__attribute__" => return None,
+        "saanru_net_file_open" | "saanru_net_folder" => "files",
+        "saanru_net_fork" | "saanru_net_kill" | "saanru_net_ended" | "saanru_net_quit" | "saanru_net_lifeline" | "saanru_net_let_go" | "saanru_net_signals" | "saanru_net_signals_end" => "process",
+        "saanru_net_date" | "saanru_net_date_line" => "time",
+        "saanru_net_append" | "saanru_net_can_fork" | "saanru_net_clear" | "saanru_net_copy" | "saanru_net_cores" | "saanru_net_count" | "saanru_net_crowd_new" | "saanru_net_crowd_share"
+        | "saanru_net_crowd_free" | "saanru_net_date_read" | "saanru_net_deals" | "saanru_net_decoded" | "saanru_net_decoded_text" | "saanru_net_encoded"
+        | "saanru_net_failed" | "saanru_net_file_changed" | "saanru_net_file_free" | "saanru_net_file_mark" | "saanru_net_file_missing" | "saanru_net_file_share" | "saanru_net_file_size"
+        | "saanru_net_files" | "saanru_net_free" | "saanru_net_function_free" | "saanru_net_function_get" | "saanru_net_function_new" | "saanru_net_function_share"
+        | "saanru_net_is_utf8" | "saanru_net_is_utf8_text" | "saanru_net_log" | "saanru_net_move" | "saanru_net_room" | "saanru_net_share" | "saanru_net_text"
+        | "saanru_net_unmask" | "saanru_net_view" | "saanru_net_went_well" | "saanru_net_why" | "saanru_net_ws_accept" | "saanru_net_ws_code"
+        | "saanru_net_ws_head" | "saanru_net_ws_key" | "saanru_net_ws_masked" | "saanru_tls_context_free" | "saanru_tls_context_share" | "saanru_tls_missing" => return None,
+        n if n.starts_with("saanru_net_") || n.starts_with("saanru_tls_") => "network",
+        n if n.starts_with("__builtin_") || n.starts_with("__atomic_") || n.starts_with("SAANRU_") || n == "__attribute__" => return None,
         _ => "extern",
     })
 }
@@ -223,7 +223,7 @@ pub fn effect_of(name: &str) -> Option<&'static str> {
 /// The effect that a function of the runtime has besides that of `effect_of`.
 fn effect_too(name: &str) -> Option<&'static str> {
     // They read the certificates and keys that the program names.
-    matches!(name, "krait_tls_server" | "krait_tls_trust").then_some("files")
+    matches!(name, "saanru_tls_server" | "saanru_tls_trust").then_some("files")
 }
 
 /// The errors that a function of the runtime can end the program with, which are not in
@@ -231,18 +231,18 @@ fn effect_too(name: &str) -> Option<&'static str> {
 fn fails_as(symbol: &str) -> &'static [&'static str] {
     match symbol {
         // A stack for the task can be too much for the system.
-        "krait_task_start" | "krait_task_attempt" => &["unsupported"],
-        "krait_task_join" | "krait_task_join_for" => &["deadlock"],
-        "krait_task_line_wait" | "krait_port_get" | "krait_port_put" => &["deadlock"],
-        "krait_task_check" => &["task"],
+        "saanru_task_start" | "saanru_task_attempt" => &["unsupported"],
+        "saanru_task_join" | "saanru_task_join_for" => &["deadlock"],
+        "saanru_task_line_wait" | "saanru_port_get" | "saanru_port_put" => &["deadlock"],
+        "saanru_task_check" => &["task"],
         // C gets the port, and may send what is not of its type.
-        "krait_port_of" => &["type"],
-        "krait_read_line" | "krait_stdin_read_all" => &["unsupported"],
+        "saanru_port_of" => &["type"],
+        "saanru_read_line" | "saanru_stdin_read_all" => &["unsupported"],
         // Two tasks that wait for the same thing at one connection.
-        "krait_net_accept" | "krait_net_crowd_accept" | "krait_net_crowd_idle" | "krait_net_read" | "krait_net_take" | "krait_net_write" | "krait_net_send_file"
-        | "krait_tls_start" | "krait_net_ws_key" | "krait_net_ws_masked" | "krait_net_page_ask" | "krait_net_page_read" | "krait_net_page_open" | "krait_net_page_message" => &["unsupported"],
-        // `krait_rust_0_name`, not what the runtime has.
-        s if s.strip_prefix("krait_rust_").is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit())) => &["rust"],
+        "saanru_net_accept" | "saanru_net_crowd_accept" | "saanru_net_crowd_idle" | "saanru_net_read" | "saanru_net_take" | "saanru_net_write" | "saanru_net_send_file"
+        | "saanru_tls_start" | "saanru_net_ws_key" | "saanru_net_ws_masked" | "saanru_net_page_ask" | "saanru_net_page_read" | "saanru_net_page_open" | "saanru_net_page_message" => &["unsupported"],
+        // `saanru_rust_0_name`, not what the runtime has.
+        s if s.strip_prefix("saanru_rust_").is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit())) => &["rust"],
         _ => &[],
     }
 }
@@ -289,7 +289,7 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
             });
         } else if member {
             node.indirect |= called;
-        } else if let (true, true, Tok::Id(drop)) = (called, name == "KRAIT_OWNER", &t[i + 2]) {
+        } else if let (true, true, Tok::Id(drop)) = (called, name == "SAANRU_OWNER", &t[i + 2]) {
             // An error that is caught calls it on the way.
             node.calls.push((drop.clone(), None));
             i += 3;
@@ -298,13 +298,13 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
             let place = match (&t[end - 3], &t[end - 1]) {
                 (Tok::Str(f), Tok::Num(code)) if t[end - 2] == Tok::P(',') => Some((f.clone(), *code)),
                 // Here the message comes between the two.
-                (_, Tok::Num(code)) if name == "krait_assert_fail" => match &t[i + 2] {
+                (_, Tok::Num(code)) if name == "saanru_assert_fail" => match &t[i + 2] {
                     Tok::Str(f) => Some((f.clone(), *code)),
                     _ => None,
                 },
                 _ => None,
             };
-            if name == "krait_fail" || name == "krait_fail_with" {
+            if name == "saanru_fail" || name == "saanru_fail_with" {
                 let kind = match &t[i + 2] {
                     Tok::Str(k) => k.clone(),
                     _ => "error".to_string(),
@@ -374,10 +374,10 @@ fn read_nodes(t: &[Tok], externs: &HashMap<String, String>) -> (HashMap<String, 
     }
     // A function that Python calls cannot wait where Node.js has the thread.
     let has = |table: &str| t.iter().any(|x| matches!(x, Tok::Id(n) if n == table));
-    if has("krait_py_guests") && has("krait_js_guests") {
+    if has("saanru_py_guests") && has("saanru_js_guests") {
         let waits = [
-            "krait_task_join", "krait_task_join_for", "krait_task_line_wait", "krait_task_pause", "krait_task_sleep", "krait_task_errand", "krait_py_await", "krait_js_await", "krait_js_run",
-            "krait_input_line", "krait_input_chunk", "krait_read_line", "krait_stdin_read_all",
+            "saanru_task_join", "saanru_task_join_for", "saanru_task_line_wait", "saanru_task_pause", "saanru_task_sleep", "saanru_task_errand", "saanru_py_await", "saanru_js_await", "saanru_js_run",
+            "saanru_input_line", "saanru_input_chunk", "saanru_read_line", "saanru_stdin_read_all",
         ];
         for n in &mut nodes {
             if n.outside.iter().any(|name| waits.contains(&externs.get(name).unwrap_or(name).as_str())) {
@@ -418,7 +418,7 @@ fn reach(next: &[BTreeSet<usize>], from: usize) -> BTreeSet<usize> {
 
 /// Whether the C function comes from a function or closure in the source.
 fn is_written(name: &str) -> bool {
-    name.starts_with("krait_f_") || name.starts_with("krait_clo_")
+    name.starts_with("saanru_f_") || name.starts_with("saanru_clo_")
 }
 
 /// Function pointer targets grow as each newly reachable body is inspected.
@@ -426,7 +426,7 @@ fn reachable(ids: &HashMap<String, usize>, names: &[String], nodes: &[Node], roo
     -> (BTreeSet<usize>, Vec<BTreeSet<usize>>)
 {
     let mut live: BTreeSet<_> = roots.iter().filter_map(|r| ids.get(r)).copied().collect();
-    // Rust calls these with what a function of Krait has given it.
+    // Rust calls these with what a function of Saanru has given it.
     live.extend(ids.iter().filter(|(n, _)| n.starts_with(crate::glue::RESULT_END)).map(|(_, id)| *id));
     loop {
         let next = edges(ids, names, nodes, &live);
@@ -479,7 +479,7 @@ pub fn audit_from(program: &Program, reports: &[ContractReport], c: &str, only_r
     let mut externs: HashMap<String, String> = HashMap::new();
     // What `extern rust fn` imports, by the name of its symbol.
     let mut imports: HashMap<&str, String> = HashMap::new();
-    // C name -> (Krait name, declaration).
+    // C name -> (Saanru name, declaration).
     let mut known: HashMap<String, (String, Span)> = HashMap::new();
     let mut roots = Vec::new();
     let std = crate::loader::std_files();
@@ -506,10 +506,10 @@ pub fn audit_from(program: &Program, reports: &[ContractReport], c: &str, only_r
                 }
             }
             Item::Struct(s) => {
-                known.insert(format!("krait_drop_{}", mangle(&s.name)), (format!("freeing `{}`", s.name), s.span));
+                known.insert(format!("saanru_drop_{}", mangle(&s.name)), (format!("freeing `{}`", s.name), s.span));
             }
             Item::Enum(e) => {
-                known.insert(format!("krait_drop_{}", mangle(&e.name)), (format!("freeing `{}`", e.name), e.span));
+                known.insert(format!("saanru_drop_{}", mangle(&e.name)), (format!("freeing `{}`", e.name), e.span));
             }
             _ => {}
         }
@@ -634,8 +634,8 @@ pub fn audit_from(program: &Program, reports: &[ContractReport], c: &str, only_r
                     through: match effect {
                         "python" => "CPython".to_string(),
                         "javascript" => "Node.js".to_string(),
-                        "network" => if name.starts_with("krait_tls_") { "TLS" } else { "sockets" }.to_string(),
-                        _ if name.starts_with("krait_rust_") => imports.get(name.as_str()).map_or("Rust".to_string(), String::clone),
+                        "network" => if name.starts_with("saanru_tls_") { "TLS" } else { "sockets" }.to_string(),
+                        _ if name.starts_with("saanru_rust_") => imports.get(name.as_str()).map_or("Rust".to_string(), String::clone),
                         _ => name.clone(),
                     },
                     span: decl,

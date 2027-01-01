@@ -6,11 +6,11 @@ now and then, and have to be what Python finds in them. Half of them are not all
 program does while it waits: the user sees the question, other tasks go on, and two that read take
 turns. A file is closed with its last reader, also when a task that waits for more has to stop: who
 writes to it finds that out. At last the tool of
-`benchmarks/packages/dates_log.kr` reads a small log and a large one, from a file and from a pipe.
+`benchmarks/packages/dates_log.snru` reads a small log and a large one, from a file and from a pipe.
 It has to print what the same tool prints that has all of the file in memory, and what Python says,
 in the same memory for both logs.
 
-usage: python3 tests/stream_test.py KRAIT [--runs N] [--seed S] [--large MB] [--cc-flags FLAGS]
+usage: python3 tests/stream_test.py SAANRU [--runs N] [--seed S] [--large MB] [--cc-flags FLAGS]
 With flags for the C compiler, such as `-fsanitize=address,undefined`, it leaves out the logs.
 """
 import argparse
@@ -475,20 +475,20 @@ NAMES = r"""mod std;
 use std::result::Result;
 
 fn main() -> Result<(), String> {
-    let folder = env("KRAIT_FOLDER");
-    assert(std::fs::read_dir(env("KRAIT_EMPTY"))?.len() == 0, "empty directory");
+    let folder = env("SAANRU_FOLDER");
+    assert(std::fs::read_dir(env("SAANRU_EMPTY"))?.len() == 0, "empty directory");
     let entries = std::fs::read_dir(folder)?;
-    let separated = std::fs::read_dir(env("KRAIT_SEPARATE"))?;
+    let separated = std::fs::read_dir(env("SAANRU_SEPARATE"))?;
     assert(separated.len() == 2 && separated.get(0) == "break" && separated.get(1) == "line", "two names");
     println(entries.len());
-    for item in std::fs::read_dir(env("KRAIT_MANY"))? { println(item); }
+    for item in std::fs::read_dir(env("SAANRU_MANY"))? { println(item); }
     for name in entries { println(name, name.len(), file_size(format("{}/{}", [folder.clone(), name.clone()]))); }
     println(std::fs::read_dir(format("{}/missing", [folder.clone()])).is_err());
-    Result::Err(format("{} {}", [env("KRAIT_ODD"), stdin_read_all()]))
+    Result::Err(format("{} {}", [env("SAANRU_ODD"), stdin_read_all()]))
 }
 """
 
-# What `benchmarks/packages/dates_log.kr` was, with all of the file in memory.
+# What `benchmarks/packages/dates_log.snru` was, with all of the file in memory.
 WHOLE = """mod std;
 mod dates;
 use std::result::Result;
@@ -707,7 +707,7 @@ def random_calls(backends, runs, seed, tmp):
         want = Model(data).run(asked)
         if (p.returncode, p.stdout) == (0, want):
             return None
-        kept = Path(tempfile.gettempdir()) / f"krait_stream_{seed + k}.txt"
+        kept = Path(tempfile.gettempdir()) / f"saanru_stream_{seed + k}.txt"
         kept.write_bytes(data)
         at = next((i for i, (a, b) in enumerate(zip(p.stdout, want)) if a != b), min(len(p.stdout), len(want)))
         return f"{name}, {way}, calls {' '.join(asked)}, input {kept}: status {p.returncode}, at byte {at} of the output {p.stdout[max(0, at - 60) : at + 60]!r} and not {want[max(0, at - 60) : at + 60]!r} {p.stderr[:200]!r}"
@@ -808,7 +808,7 @@ def ask(name, command):
             seen += part
 
     try:
-        for question, answer in (b"name? ", b"Ada"), (b"and yours? ", b"Krait"), (b"really? ", b"yes"):
+        for question, answer in (b"name? ", b"Ada"), (b"and yours? ", b"Saanru"), (b"really? ", b"yes"):
             until(question)
             time.sleep(0.1)
             os.write(home, answer + b"\n")
@@ -819,7 +819,7 @@ def ask(name, command):
     p.wait()
     late.cancel()
     os.close(home)
-    check(f"a question at a terminal, {name}", seen == b"name? and yours? really? hello Ada and Krait: yes\r\n", seen)
+    check(f"a question at a terminal, {name}", seen == b"name? and yours? really? hello Ada and Saanru: yes\r\n", seen)
 
 
 def inputs(name, command, tmp):
@@ -1104,7 +1104,7 @@ def names(name, command, tmp):
         # A Mac has no such names.
         pass
     said = b"\xe2\x82 \xf0\x9f\x98\x80"
-    p = subprocess.run(command, input=said, capture_output=True, timeout=60, env={**os.environb, b"KRAIT_FOLDER": os.fsencode(folder), b"KRAIT_EMPTY": os.fsencode(empty), b"KRAIT_MANY": os.fsencode(many_entries), b"KRAIT_SEPARATE": os.fsencode(separate), b"KRAIT_ODD": odd})
+    p = subprocess.run(command, input=said, capture_output=True, timeout=60, env={**os.environb, b"SAANRU_FOLDER": os.fsencode(folder), b"SAANRU_EMPTY": os.fsencode(empty), b"SAANRU_MANY": os.fsencode(many_entries), b"SAANRU_SEPARATE": os.fsencode(separate), b"SAANRU_ODD": odd})
     check(f"names and errors that are no UTF-8, {name}", (p.returncode, p.stdout, p.stderr) == (1, str(count).encode() + b"\n" + sorted_names + listed + b"true\n", b"error: " + odd + b" " + said + b"\n"), p)
 
 
@@ -1160,19 +1160,19 @@ def measured(starter, command, stdin, out):
     return os.waitstatus_to_exitcode(status), took / 1e9, most / (1e6 if sys.platform == "darwin" else 1e3)
 
 
-def logs(krait, large, tmp):
+def logs(saanru, large, tmp):
     folder = Path(tmp) / "log"
     folder.mkdir()
-    dates = ROOT / "registry/dates/0.1.2"
-    (folder / "krait.toml").write_text(f'[dependencies]\ndates = "{dates}"\n')
-    shutil.copy(ROOT / "benchmarks/packages/dates_log.kr", folder / "reader.kr")
-    (folder / "whole.kr").write_text(WHOLE)
+    dates = ROOT / "registry-saanru/dates/0.2.0"
+    (folder / "saanru.toml").write_text(f'[dependencies]\ndates = "{dates}"\n')
+    shutil.copy(ROOT / "benchmarks/packages/dates_log.snru", folder / "reader.snru")
+    (folder / "whole.snru").write_text(WHOLE)
     (folder / "starter.c").write_text(STARTER)
     starter = folder / "starter"
     subprocess.run([os.environ.get("CC") or "cc", "-O2", "-o", starter, starter.with_suffix(".c")], check=True)
-    subprocess.run([krait, "install"], cwd=folder, check=True, capture_output=True)
+    subprocess.run([saanru, "install"], cwd=folder, check=True, capture_output=True)
     for name in ("reader", "whole"):
-        built = subprocess.run([krait, "build", f"{name}.kr", "-o", name], cwd=folder, capture_output=True, text=True)
+        built = subprocess.run([saanru, "build", f"{name}.snru", "-o", name], cwd=folder, capture_output=True, text=True)
         if built.returncode:
             return check("the tool for logs", False, built.stderr)
     memory = {}
@@ -1215,24 +1215,24 @@ def logs(krait, large, tmp):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("krait")
+    ap.add_argument("saanru")
     ap.add_argument("--runs", type=int, default=150)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--large", type=int, default=16, help="the size of the large log")
     ap.add_argument("--cc-flags", default="", help="more flags for the C compiler")
     args = ap.parse_args()
-    krait = os.path.abspath(args.krait)
+    saanru = os.path.abspath(args.saanru)
     with tempfile.TemporaryDirectory() as tmp:
         backends = {}
         programs = {"calls": CALLS, "waits": WAITS, "steady": STEADY, "there": THERE, "shared": SHARED, "inputs": INPUTS, "named": NAMED, "gives": GIVES, "stops": STOPS, "threads": THREADS, "task_threads": TASK_THREADS, "asks": ASKS, "task_asks": TASK_ASKS, "file": FILE, "all": ALL, "one": ONE, "names": NAMES, "cancel_read": CANCEL_READ, "handoff": HANDOFF, "nested": NESTED}
         for name, source in programs.items():
-            file = Path(tmp) / f"{name}.kr"
+            file = Path(tmp) / f"{name}.snru"
             file.write_text(source)
             flags = ["--cc-flags", args.cc_flags] if args.cc_flags else []
-            built = subprocess.run([krait, "build", file, "-o", file.with_suffix(""), *flags], capture_output=True, text=True)
+            built = subprocess.run([saanru, "build", file, "-o", file.with_suffix(""), *flags], capture_output=True, text=True)
             if built.returncode:
                 sys.exit(f"FAIL ({name} does not compile): {built.stderr}")
-            backends[name] = [("native", [file.with_suffix("")]), ("interpreted", [krait, "run", "--interp", file, "--"])]
+            backends[name] = [("native", [file.with_suffix("")]), ("interpreted", [saanru, "run", "--interp", file, "--"])]
         random_calls(backends, args.runs, args.seed, tmp)
         for name, command in backends["waits"]:
             talk(name, command)
@@ -1269,7 +1269,7 @@ def main():
             nested(name, command)
         without_input(backends)
         if not args.cc_flags:
-            logs(krait, args.large, tmp)
+            logs(saanru, args.large, tmp)
     print(f"streams: {count - bad} of {count} checks passed")
     return 1 if bad else 0
 

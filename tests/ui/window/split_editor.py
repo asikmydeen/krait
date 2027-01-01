@@ -12,11 +12,11 @@ def main():
     compiler = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as folder:
         app = Path(folder) / "split-editor"
-        subprocess.run([compiler, "build", "examples/ui/split_editor/src/main.kr", "-o", app], check=True)
+        subprocess.run([compiler, "build", "examples/ui/split_editor/src/main.snru", "-o", app], check=True)
         play = ["size 900 560", "wait 300", "read focus Right pane", "read select Right pane=6+7",
                 "read focus Left pane", "read select Left pane=0+0", "type My", "read focus Right pane", "read",
                 "mark か", "read", "type 海", "read", "read press Undo", "read", "read press Redo", "read", "quit"]
-        env = dict(os.environ, KRAIT_UI_PLAY=";".join(play), KRAIT_UI_SYSTEM="x11", XDG_RUNTIME_DIR=folder)
+        env = dict(os.environ, SAANRU_UI_PLAY=";".join(play), SAANRU_UI_SYSTEM="x11", XDG_RUNTIME_DIR=folder)
         proc = subprocess.run(["xvfb-run", "-a", app], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               encoding="utf-8", timeout=60)
         pattern = r"AXTextArea Description=(Left|Right) pane Value=([^\n]*)\n SelectedTextRange=(\d+\+\d+)( focused)? at"

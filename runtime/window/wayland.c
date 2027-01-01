@@ -163,7 +163,7 @@ static uint8_t* way_pixels(int panel, int w, int h, size_t* bytes_per_row) {
     way_free_buffer(b);
     /* One more row, since for the desktop a part of the last one is as long as a whole one. */
     size_t bytes = (size_t)w * (size_t)(h + 1) * 4;
-    int f = memfd_create("krait-window", MFD_CLOEXEC);
+    int f = memfd_create("saanru-window", MFD_CLOEXEC);
     void* pixels = MAP_FAILED;
     if (f >= 0 && !ftruncate(f, (off_t)bytes)) pixels = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0);
     if (pixels == MAP_FAILED) { if (f >= 0) close(f); return NULL; }

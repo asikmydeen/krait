@@ -1,4 +1,0 @@
-fn main() {
-    println("hello, krait");
-    println(1 + 2 * 3);
-}

@@ -1,5 +1,5 @@
-"""An assert that `krait contracts` calls proved must never fail, whatever the
-inputs, and neither may a `decreases`. assert_fuzz.py KRAIT [runs] [seed]"""
+"""An assert that `saanru contracts` calls proved must never fail, whatever the
+inputs, and neither may a `decreases`. assert_fuzz.py SAANRU [runs] [seed]"""
 import json
 import random
 import re
@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-krait = str(Path(sys.argv[1]).resolve())
+saanru = str(Path(sys.argv[1]).resolve())
 runs = int(sys.argv[2]) if len(sys.argv) > 2 else 40
 seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 EDGE = [0, 1, -1, 2, -2, 3, -3, 5, 7, -7, 10, 12, -13, 100, 9223372036854775807, -9223372036854775807, -9223372036854775808]
@@ -62,7 +62,7 @@ def recursion(r):
 found = checked = failed = rejected = 0
 why = ''
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / 'p.kr'
+    path = Path(tmp) / 'p.snru'
     for i in range(runs):
         r = random.Random(f'{seed}-{i}')
         lines = [f'fn f(a: i64, b: i64, c: i64) requires {{ {r.choice(["true", "b > 0", "a >= 0 && b > 0", "b != 0", "a >= 0", "b >= 0", "b >= 0 - 1", "a >= 0 - 1 && b >= 0 - 1", "a >= 0 && b >= 0 - 1"])} }} {{', *body(r, ['a', 'b', 'c'], 2, '    '), '}']
@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory() as tmp:
             what = f'f({lit(pick())}, {lit(pick())}, {lit(pick())})' if k % 2 else f'let _ = g({lit(pick())}, {lit(pick())}, 12)'
             lines.append(f'fn test_{k}() {{ {what}; }}')
         path.write_text('\n'.join(lines) + '\nfn main() { }\n')
-        p = subprocess.run([krait, 'contracts', path], capture_output=True, text=True)
+        p = subprocess.run([saanru, 'contracts', path], capture_output=True, text=True)
         if p.returncode:
             rejected, why = rejected + 1, p.stdout + p.stderr
             continue
@@ -84,8 +84,8 @@ with tempfile.TemporaryDirectory() as tmp:
             if m[3] == 'assert':
                 checked += 1
                 found += m[4] == 'proved'
-        t = subprocess.run([krait, 'test', path, '--interp'], capture_output=True, text=True, timeout=100)
-        for m in re.finditer(r'assertion failed: [^\n]*\n\s*--> [^\n]*p\.kr:(\d+):(\d+)', t.stdout + t.stderr):
+        t = subprocess.run([saanru, 'test', path, '--interp'], capture_output=True, text=True, timeout=100)
+        for m in re.finditer(r'assertion failed: [^\n]*\n\s*--> [^\n]*p\.snru:(\d+):(\d+)', t.stdout + t.stderr):
             at = (int(m[1]), int(m[2]))
             failed += 1
             if status.get(at):

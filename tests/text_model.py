@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-BIN = Path(__file__).resolve().parent.parent / "target/release/krait"
+BIN = Path(__file__).resolve().parent.parent / "target/release/saanru"
 PARTS = ["é", "日", "🐍", "a", "b", "ab", " ", "\n", "\t", "\r", ",", ",,", "/", ".", "-", '"', "\\", "x1", "0"]
 # Parts of characters, some that only look like one, and letters of Latin-1.
 BYTES = [b"\xa3", b"\xa9", b"\x80", b"\xbf", b"\xa0", b"\xc3", b"\xc9", b"\xe9", b"\xff", b"\xc3\xa9", b"\xc9\xa0", b"\xe2\x82", b"\xe2\x82\xac",
@@ -122,7 +122,7 @@ def inside(s):
 def case_of_bytes(r):
     """Three arguments, and what `ON_BYTES` prints for them."""
     args = [b"".join(r.choice(BYTES) for _ in range(r.randrange(most))) for most in (9, 3, 3)]
-    # Python does here with characters what Krait does with bytes.
+    # Python does here with characters what Saanru does with bytes.
     s, t, u = (a.decode("latin-1") for a in args)
     show = lambda x: shown(x, "latin-1")
     show_all = lambda x: parts(x, "latin-1")
@@ -148,7 +148,7 @@ def main():
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     cases = [c for i in range(runs) for c in case(random.Random(seed + i))]
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "case.kr"
+        path = Path(tmp) / "case.snru"
         size = 400
         for first in range(0, len(cases), size):
             some = cases[first:first + size]

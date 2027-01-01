@@ -1,8 +1,8 @@
 4.0 4 a/c
-Krait 1
+Saanru 1
 Python 2
 JavaScript 3
-Krait 4
+Saanru 4
 Python 5
 é😀 11
 Python, JavaScript
@@ -18,6 +18,6 @@ Python caught SyntaxError: Cannot convert ?2 to a BigInt
 13
 3
 true
-bounds in `main`: index 7 out of bounds for array of length 3 (tests/native/python_javascript.kr:125)
-bounds in `main`: index 8 out of bounds for array of length 3 (tests/native/python_javascript.kr:125)
+bounds in `main`: index 7 out of bounds for array of length 3 (tests/native/python_javascript.snru:125)
+bounds in `main`: index 8 out of bounds for array of length 3 (tests/native/python_javascript.snru:125)
 end

@@ -1,12 +1,12 @@
-# Krait in one page
+# Saanru in one page
 
-Krait looks like Rust. Here is what differs, and the library with exact signatures. Other Rust
-gets an error that says what to write. `krait guide TOPIC` has more on `vec`, `string`, `map`,
+Saanru looks like Rust. The syntax and library signatures are below. Unsupported Rust syntax
+gets a diagnostic. `saanru guide TOPIC` has more on `vec`, `string`, `map`,
 `set`, `io`, `async` (tasks), `ui` (windows, pages), `app`, `ffi` (call C), `lib` (for C and Python),
 `registry` (packages `json`, `csv`, `args`, `dates`, `sqlite`), `packages` (of Python, npm and
 Rust), `contracts`, `gpu` and `compute`.
 
-```krait
+```saanru
 // Counts the numbers on stdin, several on a line, and prints them in order.
 mod std;    // the standard library is built in
 use std::io::Reader;
@@ -35,22 +35,22 @@ fn main() -> Result<(), String> {          // an `Err` goes to stderr, with exit
 
 ## Check your work
 
-    krait check f.kr --json    an object for each error: line, code, message, mostly a hint
-    krait run f.kr             native code; arguments for the program go after `--`
-    krait test f.kr            runs every `fn test_*()`; `assert(ok, "message")` in it
-    krait build f.kr -o f      an optimized program, which keeps the run-time checks
-    krait fmt f.kr --write
+    saanru check f.snru --json    an object for each error: line, code, message, mostly a hint
+    saanru run f.snru             native code; arguments for the program go after `--`
+    saanru test f.snru            runs every `fn test_*()`; `assert(ok, "message")` in it
+    saanru build f.snru -o f      an optimized program, which keeps the run-time checks
+    saanru fmt f.snru --write
 
 Exit status: 0 fine, 1 did not compile, 2 run-time error.
 
 Check in proportion. Run the examples you were given. Then check the risky cases (limits,
 empty input, ties) once against something independent: values you know, a slower version, a
-few lines of Python. Then stop. `krait run --interp` runs the same program, so it says nothing
+few lines of Python. Then stop. `saanru run --interp` runs the same program, so it says nothing
 about your logic. Audits, contracts and benchmarks are for when they are asked for.
 
 ## Language
 
-```krait
+```saanru
 mod std;
 use std::vec::Vec;
 use std::result::{Maybe, Result};
@@ -125,7 +125,7 @@ fn main() {    // `fn main() -> i64` gives the exit status
 - An array has a fixed length: `let mut a = [0; 8];`, `len(a)`, `&[i64; 8]` as a parameter.
 - None of these: `pub`, macros, attributes, lifetimes, `Self`, `usize`, `char`, slices,
   iterators, shadowing in a block, `mut` parameters, functions in functions, global variables.
-- `mod name;` loads `name.kr`. `mod std;` is only in the file with `main`, and each file has its
+- `mod name;` loads `name.snru`. `mod std;` is only in the file with `main`, and each file has its
   own `use` lines. `r"\d+"` has no escapes.
 
 ## Library
@@ -161,7 +161,7 @@ Functions. The first two read a whole document at once:
 
     push(x: T)   pop() -> T   last() -> T   remove(i: i64) -> T   try_get(i: i64) -> Maybe<T>
     len() -> i64   slice(from: i64, to: i64) -> Vec<T>   extend(other: &Vec<T>)
-    sort()   contains(x) -> bool   sort_by, map, position, retain and more: `krait guide vec`
+    sort()   contains(x) -> bool   sort_by, map, position, retain and more: `saanru guide vec`
     join(by: str) -> String   only of `String`
 
 `std::map::Map<K, V>`, made by `Map::new()`, and `std::set::Set<T>`, by `Set::new()`. Keys are
@@ -177,9 +177,9 @@ whole numbers, `bool`, text, and tuples, structs and enums of these; `&p` for a 
 
 ## Rarely needed
 
-- Speed: `krait build` is optimized already. A `Vec<u8>` takes one byte for each element. Reading
+- Speed: `saanru build` is optimized already. A `Vec<u8>` takes one byte for each element. Reading
   a `String` out of a `Vec` copies it, so pass `&Vec<T>`. `--parallel` uses more cores.
-- `requires`, `ensures`, `where`, `forall`, and checks such as `--no-traps`: `krait guide contracts`.
-- `krait laws`, `krait agent` (edits functions) and `krait lock` explain themselves with `--help`.
-- `use python::math;`, `use npm::lodash;`, `use rust::regex::Regex;`: `krait guide packages`.
-- `let t = async { f() }; t.await` waits for several things at once: `krait guide async`.
+- `requires`, `ensures`, `where`, `forall`, and checks such as `--no-traps`: `saanru guide contracts`.
+- `saanru laws`, `saanru agent` (edits functions) and `saanru lock` explain themselves with `--help`.
+- `use python::math;`, `use npm::lodash;`, `use rust::regex::Regex;`: `saanru guide packages`.
+- `let t = async { f() }; t.await` waits for several things at once: `saanru guide async`.

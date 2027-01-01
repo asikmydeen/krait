@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Random-program soundness testing for Krait's static contract prover.
+"""Random-program soundness testing for Saanru's static contract prover.
 
 For each generated program:
   1. write a small function with a `requires` and an `ensures` clause,
-  2. ask `krait contracts --json` which clauses are reported as proved,
+  2. ask `saanru contracts --json` which clauses are reported as proved,
   3. compile and run the program on many random inputs that satisfy `requires`,
   4. if a clause reported as PROVED is violated at run time, the prover is
      unsound: print the program and the diagnostics and fail.
@@ -23,7 +23,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, "target", "release", "krait")
+BIN = os.path.join(ROOT, "target", "release", "saanru")
 
 ATOMS = ["a", "b", "0", "1", "2", "3", "5", "7"]
 
@@ -173,13 +173,13 @@ def main():
         sys.exit("error: build first: cargo build --release")
 
     rng = random.Random(args.seed)
-    tmpdir = tempfile.mkdtemp(prefix="krait-prove-fuzz-")
+    tmpdir = tempfile.mkdtemp(prefix="saanru-prove-fuzz-")
     unsound = 0
     proved_count = 0
 
     for k in range(args.runs):
         src, req, ens = gen_program(rng)
-        path = os.path.join(tmpdir, "p%d.kr" % k)
+        path = os.path.join(tmpdir, "p%d.snru" % k)
         exe = os.path.join(tmpdir, "p%d" % k)
         with open(path, "w") as f:
             f.write(src)

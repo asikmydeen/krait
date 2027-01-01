@@ -1,4 +1,4 @@
-/* A sample C header for `krait bind`. */
+/* A sample C header for `saanru bind`. */
 #ifndef SAMPLE_H
 #define SAMPLE_H
 
@@ -19,7 +19,7 @@ bool sample_ready(const int *values, int n);
 const char *sample_name(int id);
 int sample_fill(char *out, size_t size);
 
-// A struct whose fields Krait can have, one with an array, and one that nobody sees.
+// A struct whose fields Saanru can have, one with an array, and one that nobody sees.
 typedef struct { double lat, lon; } sample_point;
 struct sample_big { char name[16]; int n; };
 struct sample_ctx;

@@ -175,7 +175,7 @@ impl<O: Offer> Solver<'_, O> {
     }
 
     fn who(&self, by: &Option<String>) -> String {
-        let Some(name) = by else { return "krait.toml".to_string() };
+        let Some(name) = by else { return "saanru.toml".to_string() };
         match self.chosen.get(name) {
             Some(Choice::Version(v)) => format!("`{}` {}", name, v),
             Some(Choice::This(this)) => self.offer.version(*this).map_or_else(|| format!("`{}`", name), |v| format!("`{}` {}", name, v)),
@@ -291,7 +291,7 @@ mod tests {
             solve(&mut table(rows, ""), "a 2; b *"),
             "no version of `c` suits everybody:\n  `a` 2.0.0 asks for `2`\n  `b` 1.0.0 asks for `1`\n  that is all"
         );
-        assert_eq!(solve(&mut table(rows, ""), "c 3"), "no version of `c` fits `3`, which krait.toml asks for; that is all");
+        assert_eq!(solve(&mut table(rows, ""), "c 3"), "no version of `c` fits `3`, which saanru.toml asks for; that is all");
         assert_eq!(solve(&mut table("a 1.0.0: x 1", ""), "a 1"), "no `x` (`a` 1.0.0 asks for it)");
         // A cycle, and a lock that has everything: nobody is asked.
         let mut t = table("a 1.0.0: b 1\n b 1.0.0: a 1\n b 1.1.0: a 1", "a 1.0.0;b 1.0.0");

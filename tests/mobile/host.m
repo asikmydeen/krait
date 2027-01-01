@@ -1,4 +1,4 @@
-// UIKit owns the controls. The value shown to the user comes from the Krait library.
+// UIKit owns the controls. The value shown to the user comes from the Saanru library.
 #import <UIKit/UIKit.h>
 #import "pixels.h"
 

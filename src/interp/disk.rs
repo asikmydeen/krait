@@ -22,16 +22,16 @@ pub fn call(symbol: &str, args: &[Value]) -> Option<Value> {
     let done = |d: Done| Some(text(d.err().unwrap_or_default()));
     let name = |i: usize| str_of(args.get(i)?);
     match (symbol, args) {
-        ("krait_disk_is_mac", []) => Some(Value::Bool(cfg!(target_os = "macos"))),
-        ("krait_disk_create_dirs", [_, Value::Bool(is_own)]) => done(create_dirs(name(0)?, *is_own)),
-        ("krait_disk_rename", [_, _]) => done(rename(name(0)?, name(1)?)),
-        ("krait_disk_replace", [_, _, Value::Bool(is_own)]) => {
+        ("saanru_disk_is_mac", []) => Some(Value::Bool(cfg!(target_os = "macos"))),
+        ("saanru_disk_create_dirs", [_, Value::Bool(is_own)]) => done(create_dirs(name(0)?, *is_own)),
+        ("saanru_disk_rename", [_, _]) => done(rename(name(0)?, name(1)?)),
+        ("saanru_disk_replace", [_, _, Value::Bool(is_own)]) => {
             let (path, mut bytes) = (name(0)?, name(1)?);
             done(is_name(path).and_then(|()| put(path, &mut bytes, 0o666, *is_own, true)))
         }
-        ("krait_disk_copy", [_, _]) => done(copy(name(0)?, name(1)?)),
-        ("krait_disk_modified", [_]) => Some(Value::Int(modified(name(0)?))),
-        ("krait_disk_read", [_]) => {
+        ("saanru_disk_copy", [_, _]) => done(copy(name(0)?, name(1)?)),
+        ("saanru_disk_modified", [_]) => Some(Value::Int(modified(name(0)?))),
+        ("saanru_disk_read", [_]) => {
             let path = name(0)?;
             let read = if path.contains(&0) { Err(io::Error::from_raw_os_error(22)) } else { std::fs::read(os_text(path)) };
             let (bytes, why) = match read {
@@ -41,7 +41,7 @@ pub fn call(symbol: &str, args: &[Value]) -> Option<Value> {
             WHY.set(why);
             Some(text(bytes))
         }
-        ("krait_disk_why", []) => Some(text(WHY.take())),
+        ("saanru_disk_why", []) => Some(text(WHY.take())),
         _ => None,
     }
 }
@@ -104,7 +104,7 @@ fn put(path: &[u8], from: &mut dyn Read, mode: u32, is_own: bool, sync: bool) ->
     let mode = if is_own { 0o600 } else { there.as_ref().map_or(mode, rights) };
     let mut made = None;
     for i in 0.. {
-        let fresh = folder.join(format!(".krait-{}-{}", std::process::id(), i));
+        let fresh = folder.join(format!(".saanru-{}-{}", std::process::id(), i));
         let mut how = OpenOptions::new();
         how.write(true).create_new(true);
         #[cfg(unix)]

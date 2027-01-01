@@ -1,4 +1,4 @@
-"""Interleave fresh Krait check processes. Both release binaries must support --timings."""
+"""Interleave fresh Saanru check processes. Both release binaries must support --timings."""
 import argparse
 import hashlib
 import json
@@ -16,7 +16,7 @@ from blood_check import project
 def check(binary, source, cache):
     start = perf_counter_ns()
     run = subprocess.run([binary, "check", source.name, "--timings"], cwd=source.parent, text=True,
-                         env={**os.environ, "KRAIT_CACHE": str(cache)}, capture_output=True, check=True)
+                         env={**os.environ, "SAANRU_CACHE": str(cache)}, capture_output=True, check=True)
     wall = (perf_counter_ns() - start) / 1e6
     record = json.loads(run.stderr)
     if record.get("event") != "timings" or record.get("unit") != "ms":
@@ -34,12 +34,12 @@ if __name__ == "__main__":
         parser.error("--rounds must be positive")
     binaries = {"before": args.before, "after": args.after}
     results = {}
-    with tempfile.TemporaryDirectory(prefix="krait-sugar-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="saanru-sugar-") as tmp:
         work = Path(tmp)
         large = work / "generated"
-        project(large, "krait", 32, 64)
-        actual = Path(__file__).resolve().parents[2] / "examples" / "service-injection" / "main.kr"
-        for name, source in (("generated_2082", large / "main.kr"), ("service_injection", actual)):
+        project(large, "saanru", 32, 64)
+        actual = Path(__file__).resolve().parents[2] / "examples" / "service-injection" / "main.snru"
+        for name, source in (("generated_2082", large / "main.snru"), ("service_injection", actual)):
             for binary in binaries.values():
                 check(binary, source, work / "warmup")
             rows = []

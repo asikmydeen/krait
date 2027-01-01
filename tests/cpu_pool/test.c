@@ -33,7 +33,7 @@ static void record(void *ptr, uint32_t begin, uint32_t end) {
 static void verify(uint32_t count, uint32_t workers, uint32_t grain,
                    int adaptive, uint32_t parts) {
     check c = {.count = count, .parts = parts};
-    assert(kr_parallel(count, workers, grain, adaptive, record, &c) == 0);
+    assert(saanru_cpu_parallel(count, workers, grain, adaptive, record, &c) == 0);
     for (unsigned i = 0; i < parts; ++i) assert(atomic_load(&c.seen[i]) == 1);
 }
 
@@ -66,19 +66,19 @@ int main(void) {
     // Simulate a delayed owner. Lane zero must drain the peer from
     // the opposite end, and the late lane must never repeat work.
     check stolen = {.count = 15, .parts = 15};
-    kr_pool_job job = {.run = record, .ctx = &stolen, .count = 15,
+    saanru_cpu_pool_job job = {.run = record, .ctx = &stolen, .count = 15,
                        .parts = 15, .lanes = 2, .adaptive = 1};
     atomic_init(&job.bounds[0], 7u << 8);
     atomic_init(&job.bounds[1], 8u << 8);
-    kr_pool_execute(&job, 0);
+    saanru_cpu_pool_execute(&job, 0);
     assert(atomic_load(&job.bounds[1]) == 0);
-    kr_pool_execute(&job, 1);
+    saanru_cpu_pool_execute(&job, 1);
     for (unsigned i = 0; i < 15; ++i) assert(atomic_load(&stolen.seen[i]) == 1);
-    kr_shutdown();
-    assert(kr_parallel(1, 0, 1, 0, record, NULL) == EINVAL);
-    assert(kr_parallel(1, 65, 1, 0, record, NULL) == EINVAL);
-    assert(kr_parallel(1, 1, 0, 0, record, NULL) == EINVAL);
-    assert(kr_parallel(1, 1, 1, 0, NULL, NULL) == EINVAL);
+    saanru_cpu_shutdown();
+    assert(saanru_cpu_parallel(1, 0, 1, 0, record, NULL) == EINVAL);
+    assert(saanru_cpu_parallel(1, 65, 1, 0, record, NULL) == EINVAL);
+    assert(saanru_cpu_parallel(1, 1, 0, 0, record, NULL) == EINVAL);
+    assert(saanru_cpu_parallel(1, 1, 1, 0, NULL, NULL) == EINVAL);
     verify(0, 4, 1, 0, 0);
     verify(7, 64, 7, 1, 1);
     verify(99, 4, 1, 0, 4);
@@ -91,17 +91,17 @@ int main(void) {
     verify(UINT32_MAX, 64, UINT32_MAX, 0, 1);
     verify(UINT32_MAX, 64, 1, 1, 512);
     verify(UINT32_MAX, 64, 1, 0, 64);
-    assert(kr_parallel(64, 64, 1, 0, nested, NULL) == 0);
+    assert(saanru_cpu_parallel(64, 64, 1, 0, nested, NULL) == 0);
     pthread_t callers[96];
     for (unsigned i = 0; i < 96; ++i)
         assert(!pthread_create(&callers[i], NULL, stress, NULL));
     for (unsigned i = 0; i < 96; ++i) assert(!pthread_join(callers[i], NULL));
-    assert(created == 64 && kr_pool_state.live == 64);
-    kr_shutdown();
-    assert(!kr_pool_state.live);
+    assert(created == 64 && saanru_cpu_pool_state.live == 64);
+    saanru_cpu_shutdown();
+    assert(!saanru_cpu_pool_state.live);
     verify(37, 3, 1, 1, 24);
     assert(created == 67);
-    kr_shutdown();
-    kr_shutdown();
+    saanru_cpu_shutdown();
+    saanru_cpu_shutdown();
     puts("cpu_pool passed");
 }

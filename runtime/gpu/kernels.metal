@@ -1,11 +1,11 @@
 
-kernel void kg_run_lanes(device kg_atomic *ctl [[buffer(0)]], device kg_u *queue [[buffer(1)]],
-                         device kg_u *ring [[buffer(2)]], device kg_u *rec [[buffer(3)]],
-                         device kg_atomic *pend [[buffer(4)]], device kg_u *stack [[buffer(5)]],
-                         device kg_u *heap [[buffer(6)]], device kg_u *spare [[buffer(7)]],
-                         device kg_u *out [[buffer(8)]], constant kg_sizes &z [[buffer(9)]],
+kernel void saanru_gpu_run_lanes(device saanru_gpu_atomic *ctl [[buffer(0)]], device saanru_gpu_u *queue [[buffer(1)]],
+                         device saanru_gpu_u *ring [[buffer(2)]], device saanru_gpu_u *rec [[buffer(3)]],
+                         device saanru_gpu_atomic *pend [[buffer(4)]], device saanru_gpu_u *stack [[buffer(5)]],
+                         device saanru_gpu_u *heap [[buffer(6)]], device saanru_gpu_u *spare [[buffer(7)]],
+                         device saanru_gpu_u *out [[buffer(8)]], constant saanru_gpu_sizes &z [[buffer(9)]],
                          uint lane [[thread_position_in_grid]]) {
-    kg_cx c;
+    saanru_gpu_cx c;
     c.ctl = ctl;
     c.queue = queue;
     c.ring = ring;
@@ -18,8 +18,8 @@ kernel void kg_run_lanes(device kg_atomic *ctl [[buffer(0)]], device kg_u *queue
     c.z = z;
     c.lane = lane;
     c.bad = 0;
-    kg_lane(&c);
+    saanru_gpu_lane(&c);
 }
-kernel void kg_next_epoch(device kg_atomic *ctl [[buffer(0)]], constant kg_sizes &z [[buffer(9)]]) {
-    kg_turn(ctl, z.lanes);
+kernel void saanru_gpu_next_epoch(device saanru_gpu_atomic *ctl [[buffer(0)]], constant saanru_gpu_sizes &z [[buffer(9)]]) {
+    saanru_gpu_turn(ctl, z.lanes);
 }

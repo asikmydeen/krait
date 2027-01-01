@@ -1,4 +1,4 @@
-/* What `use.kr` calls through the declarations that `krait bind` writes. */
+/* What `use.snru` calls through the declarations that `saanru bind` writes. */
 #include "sample.h"
 #include <math.h>
 #include <stdlib.h>

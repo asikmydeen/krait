@@ -175,8 +175,8 @@ static bool x_drag_said(const x_message* m) {
     }
     if (is_drop && ca_x.has_files && ca_x.is_over && kw_wants(ca_x.number)) {
         ca_x.is_dropped = true;
-        xl.XDeleteProperty(x.display, x.board, ATOM(KRAIT_DROP));
-        xl.XConvertSelection(x.display, ATOM(XdndSelection), x_atoms[A_FILES], ATOM(KRAIT_DROP), x.board, (x_id)m->data.l[2]);
+        xl.XDeleteProperty(x.display, x.board, ATOM(SAANRU_DROP));
+        xl.XConvertSelection(x.display, ATOM(XdndSelection), x_atoms[A_FILES], ATOM(SAANRU_DROP), x.board, (x_id)m->data.l[2]);
         return true;
     }
     if (ca_x.has_files) kw_carry(ca_x.number, 0, 0, false);
@@ -191,7 +191,7 @@ static void x_drag_piece(bool is_first) {
     unsigned long n = 0, left = 0;
     unsigned char* data = NULL;
     if (!ca_x.is_dropped || (!is_first && !ca_x.comes_in_pieces)) return;
-    bool is_good = !xl.XGetWindowProperty(x.display, x.board, ATOM(KRAIT_DROP), 0, LONG_MAX / 4, 1, 0, &type, &format, &n, &left, &data);
+    bool is_good = !xl.XGetWindowProperty(x.display, x.board, ATOM(SAANRU_DROP), 0, LONG_MAX / 4, 1, 0, &type, &format, &n, &left, &data);
     if (is_first && is_good && type == ATOM(INCR)) { ca_x.comes_in_pieces = true; if (data) xl.XFree(data); return; }
     if (is_good && format == 8) for (unsigned long i = 0; i < n; i++) kw_path_byte(&ca_x.list, (char)data[i]);
     if (data) xl.XFree(data);

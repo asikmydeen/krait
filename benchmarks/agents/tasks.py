@@ -494,19 +494,19 @@ def rules_cases(r):
 
 
 def rules_hold(folder, env):
-    """Callers of `rules.kr` that must compile, and callers that must not."""
+    """Callers of `rules.snru` that must compile, and callers that must not."""
     good = ['rules::next(5, rules::next(5, 4))', 'rules::next(11, rules::span(10, 2, 7))',
             'rules::next(8, rules::clamp(arg_count(), 0, 7))', 'rules::clamp(arg_count(), rules::span(3, 1, 2), 3)']
     bad = ['rules::next(5, 5)', 'rules::next(9, arg_count())', 'rules::next(arg_count(), 0)', 'rules::span(arg_count(), 0, 0)',
            'rules::span(9, arg_count(), 9)', 'rules::span(9, 5, arg_count())', 'rules::clamp(5, arg_count(), 7)',
            'rules::next(10, rules::span(10, 0, 10))']
-    main = folder / 'main.kr'
+    main = folder / 'main.snru'
     own = main.read_text()
-    std = 'mod std;\n' if 'std::' in (folder / 'rules.kr').read_text() else ''
+    std = 'mod std;\n' if 'std::' in (folder / 'rules.snru').read_text() else ''
     try:
         for call in good + bad:
             main.write_text(f'{std}mod rules;\nfn main() {{ println({call}); }}\n')
-            p = subprocess.run(['krait', 'build', 'main.kr', '--no-check', '-o', 'caller'], cwd=folder, env=env, capture_output=True, text=True)
+            p = subprocess.run(['saanru', 'build', 'main.snru', '--no-check', '-o', 'caller'], cwd=folder, env=env, capture_output=True, text=True)
             if (p.returncode == 0) != (call in good):
                 return f'{call}: ' + (p.stderr[-250:] or 'compiles')
     finally:
@@ -534,7 +534,7 @@ def recurse_cases(r):
 def recurse_runs(folder, env):
     """Both functions must do their work in the GPU's machine, here run by the host."""
     text, want = cases('recurse')[3]
-    p = subprocess.run(['./main'], cwd=folder, input=text, env=dict(env, KRAIT_GPU='host', KRAIT_GPU_REPORT='1'), capture_output=True, text=True, timeout=60)
+    p = subprocess.run(['./main'], cwd=folder, input=text, env=dict(env, SAANRU_GPU='host', SAANRU_GPU_REPORT='1'), capture_output=True, text=True, timeout=60)
     if p.stdout.split() != want.split():
         return 'other output on the GPU machine: ' + p.stderr[-200:]
     for f in ('total', 'decay'):
@@ -543,7 +543,7 @@ def recurse_runs(folder, env):
 
 
 def order_right(folder, env):
-    r = random.Random('krait-order')
+    r = random.Random('saanru-order')
     xs = [0, 1, 2**32 - 1, 0x01020304, 0x04030201, 0xFF00FF00, 0x80808080, 0x7F80007F] + [r.randrange(2**32) for _ in range(100000)]
     for part in ([], xs[:1], xs):
         want = [int.from_bytes(bytes(sorted(x.to_bytes(4, 'little'))), 'little') for x in part]
@@ -593,12 +593,12 @@ When the input ends, free all rings and print `live N`, where N comes from `ring
 It counts the pairs in which an earlier number is larger than a later one. The first line is n, from 0 to 1000000, then come n numbers that fit a signed 64-bit integer. It must finish within 5 seconds for the largest n on this machine.'''),
     'rangemax': ('optimize', rangemax, rangemax_cases, f'''This program is right but far too slow. Make it fast; the output must stay the same. {PROGRAM}
 The first line is `n q`, both at least 1 and at most 300000. Then come n numbers that fit a signed 64-bit integer, one per line, and q lines `from to`, positions that count from 0, with from < to. It prints the largest of the numbers at from, from+1, ..., to-1 for each. It must finish within 5 seconds for the largest n and q on this machine.'''),
-    # These need features that only Krait has, so there is no Rust to compare with.
-    'rules': ('proved', rules, rules_cases, f'''Write a file `rules.kr` with three functions over `i64`, and a program `main.kr` that uses them.
+    # These need features that only Saanru has, so there is no Rust to compare with.
+    'rules': ('proved', rules, rules_cases, f'''Write a file `rules.snru` with three functions over `i64`, and a program `main.snru` that uses them.
 `next(size, at)` is the position after `at` in a ring of `size` places: at + 1, or 0 after the last. Rule: size > 0 and 0 <= at < size. The result is again a position in the ring.
 `span(size, from, to)` is to - from. Rule: size >= 0 and 0 <= from <= to <= size. The result is from 0 to size.
 `clamp(x, low, high)` is the number nearest to x from low to high. Rule: low <= high. The result is from low to high.
-Other programs will import `rules.kr`. A call for which the compiler cannot prove the rule must not compile, not even with `--no-check`; a check while the program runs is not enough. What is said about a result must be proved too, so that callers can build on it: `rules::next(5, rules::next(5, 4))` compiles.
+Other programs will import `rules.snru`. A call for which the compiler cannot prove the rule must not compile, not even with `--no-check`; a check while the program runs is not enough. What is said about a result must be proved too, so that callers can build on it: `rules::next(5, rules::next(5, 4))` compiles.
 {PROGRAM} Each line is `next SIZE AT`, `span SIZE FROM TO` or `clamp X LOW HIGH` with numbers that fit a signed 64-bit integer. Print the result, or `invalid` if the numbers break the rule.'''),
     'recurse': ('gpu', recurse, recurse_cases, f'''Write a program with two recursive functions that can run on the Apple GPU. {PROGRAM}
 The first line is `n x`, with n from 0 to 12 and x from 1 to 30. Each further line is a number from 1 to 4294967295; there may be none, and there are at most 3000.
@@ -606,7 +606,7 @@ The first line is `n x`, with n from 0 to 12 and x from 1 to 30. Each further li
 `decay` gets n and x, as `f32`. decay(0, x) is x, otherwise it is decay(n - 1, x / 2) + decay(n - 1, x / 4).
 Print the total of all numbers, then decay(n, x) times 4 to the power n as a whole number, each on a line of its own. The build runs both functions on the GPU, called by the rest of the program.'''),
     'order': ('compute', None, None, '''Write a function `order(x: u32) -> u32` that sorts the four bytes of x: the smallest becomes the lowest byte of the result, the largest the highest. 0x01FF0280 gives 0xFF800201.
-`krait compute` builds it into a program that applies it to every number of its input, which is binary: unsigned 32-bit numbers in the byte order of the machine, and so is the output.'''),
+`saanru compute` builds it into a program that applies it to every number of its input, which is binary: unsigned 32-bit numbers in the byte order of the machine, and so is the output.'''),
 }
 # How to check that the feature did what was asked: None, or what is wrong.
 FEATURES = {'rules': rules_hold, 'recurse': recurse_runs, 'order': order_right}
@@ -662,4 +662,4 @@ print("fine")
 def cases(name):
     """(input, expected output) pairs; the first two are the examples shown."""
     _, answer, make, _ = TASKS[name]
-    return [(text, answer(text)) for text in make(random.Random(f'krait-{name}'))]
+    return [(text, answer(text)) for text in make(random.Random(f'saanru-{name}'))]

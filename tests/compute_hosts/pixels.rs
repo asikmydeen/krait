@@ -1,4 +1,4 @@
-#[path = "../../runtime/adapters/krait_compute.rs"]
+#[path = "../../runtime/adapters/saanru_compute.rs"]
 mod compute;
 
 fn main() {

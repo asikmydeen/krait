@@ -1,0 +1,19 @@
+// Reads a table, and writes some of its rows as another one.
+mod std;
+mod csv;
+use std::result::Result;
+use std::vec::Vec;
+
+fn main() -> Result<(), String> {
+    let text = "name,city,age\n\"Lovelace, Ada\",London,36\nAlan,Wilmslow,41\nGrace,\"New York\",85\n";    // or `file_read("people.csv")`
+    let people = csv::table(text)?;
+    for i in 0..people.len() { println(people.get(i, "name"), "from", people.get(i, "city")); }
+
+    let age = people.column("age")?;
+    let mut old = Vec::new();
+    for row in &people.rows {
+        if row[age].to_int() > 40 { old.push(row); }
+    }
+    print(csv::Table { names: people.names, rows: old }.to_text_with(";"));
+    Result::Ok(())
+}

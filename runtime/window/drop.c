@@ -1,6 +1,6 @@
 /* Files that the user drags over a window and drops there, for every system. The system says where they are with EV_CARRY, whose `key` is
    1, or 0 when they are gone, and with EV_DROP which they are. The program says with `kw_takes` whether something at that place wants
-   them, and what the system is told then is what it said last. `text` is a line for each path, as `std/ui/drop.kr` reads them. */
+   them, and what the system is told then is what it said last. `text` is a line for each path, as `std/ui/drop.snru` reads them. */
 
 /* What the program wants of the files over `kw_on` is new. A system that asks by itself, again and again, has nothing to do. */
 static void sys_takes(void);

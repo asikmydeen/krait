@@ -1,5 +1,5 @@
 """Random recursive programs: --parallel must print what the serial build prints,
-including which run-time error comes first. fuzz.py KRAIT [runs] [seed]"""
+including which run-time error comes first. fuzz.py SAANRU [runs] [seed]"""
 import os
 import random
 import subprocess
@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-krait = Path(sys.argv[1]).resolve()
+saanru = Path(sys.argv[1]).resolve()
 runs = int(sys.argv[2]) if len(sys.argv) > 2 else 20
 seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 
@@ -106,7 +106,7 @@ def family(r):
 
 
 def run(exe, threads):
-    p = subprocess.run([exe], capture_output=True, text=True, timeout=120, env=dict(os.environ, KRAIT_THREADS=str(threads)))
+    p = subprocess.run([exe], capture_output=True, text=True, timeout=120, env=dict(os.environ, SAANRU_THREADS=str(threads)))
     return p.returncode, p.stdout, p.stderr
 
 
@@ -116,11 +116,11 @@ with tempfile.TemporaryDirectory() as tmp:
         r = random.Random(f'{seed}-{i}')
         grown = i % 2 == 1
         text = family(r) if grown else program(r)
-        path = Path(tmp) / 'p.kr'
+        path = Path(tmp) / 'p.snru'
         path.write_text(text)
         for name, extra in (('serial', []), ('parallel', ['--parallel', '--emit-c', Path(tmp) / 'p.c'])):
-            subprocess.run([krait, 'build', path, '-o', Path(tmp) / name, *extra], check=True, capture_output=True)
-        forks = 'krait_job__task' in (Path(tmp) / 'p.c').read_text()
+            subprocess.run([saanru, 'build', path, '-o', Path(tmp) / name, *extra], check=True, capture_output=True)
+        forks = 'saanru_job__task' in (Path(tmp) / 'p.c').read_text()
         assert forks or grown, text
         forked += grown and forks
         want = run(Path(tmp) / 'serial', 1)

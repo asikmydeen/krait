@@ -1,4 +1,4 @@
-id com.example.krait-told
+id com.example.saanru-told
 opened "http://x.y/?a%20b"
 opened "/a b.mp3"
 opened "player://x?y=%20"

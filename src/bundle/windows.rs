@@ -34,13 +34,13 @@ pub(super) fn desktop(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Resu
     let host = work.join("host");
     let app = work.join("windows");
     std::fs::create_dir(&host).map_err(|e| e.to_string())?;
-    write(&host.join("KraitApp.csproj"), include_str!("../../runtime/window_host/KraitApp.csproj"))?;
+    write(&host.join("SaanruApp.csproj"), include_str!("../../runtime/window_host/SaanruApp.csproj"))?;
     write(&host.join("Program.cs"), include_str!("../../runtime/window_host/Program.cs"))?;
     build(wish, entry, &app.join("www"), Some("web"), "")?;
     portable_assets(&app.join("www"))?;
-    let dotnet = std::env::var("KRAIT_DOTNET").unwrap_or_else(|_| "dotnet".into());
+    let dotnet = std::env::var("SAANRU_DOTNET").unwrap_or_else(|_| "dotnet".into());
     tool(&dotnet, |c| {
-        c.arg("publish").arg(host.join("KraitApp.csproj"))
+        c.arg("publish").arg(host.join("SaanruApp.csproj"))
             .args(["-c", "Release", "-r", "win-x64", "--no-self-contained", "-o"]).arg(&app);
     })?;
     let meta = format!(r#"{{"name":{},"id":{}}}"#, crate::json_str(&wish.name), crate::json_str(&wish.app.id));

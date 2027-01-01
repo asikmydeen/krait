@@ -58,7 +58,7 @@ fn ignored_dir(path: &Path) -> bool {
 }
 
 fn source(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "kr")
+    path.extension().is_some_and(|e| e == crate::loader::SOURCE_EXTENSION)
 }
 
 fn folders(value: Option<&Json>) -> impl Iterator<Item = PathBuf> + '_ {

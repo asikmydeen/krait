@@ -24,7 +24,7 @@ pub enum Source { Npm, Pypi, Rust }
 impl Source {
     const ALL: [Source; 3] = [Source::Npm, Source::Pypi, Source::Rust];
 
-    /// The one that `krait install NAME` means.
+    /// The one that `saanru install NAME` means.
     fn named(name: &str) -> Option<Source> {
         match name {
             "node" | "nodejs" | "npm" => Some(Source::Npm),
@@ -48,7 +48,7 @@ impl Source {
         [NPM, PYPI, CARGO][self as usize]
     }
 
-    /// The `.gitignore` next to that file: what `krait install` can make again.
+    /// The `.gitignore` next to that file: what `saanru install` can make again.
     fn ignored(self) -> &'static str {
         ["node_modules/\n", "", "target/\n"][self as usize]
     }
@@ -64,29 +64,29 @@ impl Source {
     }
 }
 
-/// Whether `krait install NAME` is about the packages of another language.
+/// Whether `saanru install NAME` is about the packages of another language.
 pub fn is_source(name: &str) -> bool {
     Source::named(name).is_some()
 }
 
-pub const HELP: &str = "krait install [PACKAGE...] [--offline]
-krait install npm|pypi|rust [PACKAGE] [--offline]
-  krait install router                      a package of Krait, see docs/PACKAGES.md
-  krait install npm lodash@4.17.21
-  krait install pypi 'packaging==24.2'
-  krait install rust 'libm@=0.2.15'
-  krait install rust tokio --features rt,net --no-default-features
+pub const HELP: &str = "saanru install [PACKAGE...] [--offline]
+saanru install npm|pypi|rust [PACKAGE] [--offline]
+  saanru install router                      a package of Saanru, see docs/PACKAGES.md
+  saanru install npm lodash@4.17.21
+  saanru install pypi 'packaging==24.2'
+  saanru install rust 'libm@=0.2.15'
+  saanru install rust tokio --features rt,net --no-default-features
 
-With no arguments, install the packages of krait.toml, what they need of npm, PyPI and
+With no arguments, install the packages of saanru.toml, what they need of npm, PyPI and
 crates.io, and what is listed under interop/. With just a package source, only what is listed
-for that. See `krait guide packages` for calls from Krait.";
+for that. See `saanru guide packages` for calls from Saanru.";
 
-const USAGE: &str = "krait install npm|pypi|rust [PACKAGE]";
+const USAGE: &str = "saanru install npm|pypi|rust [PACKAGE]";
 
 /// Project-owned inputs to record in the offline inventory, before resolution.
 pub const INPUTS: &[(&str, &str)] = &[
     ("npm", NPM), ("npm", "interop/npm/package-lock.json"), ("pypi", PYPI),
-    ("rust", CARGO), ("rust", "interop/rust/Cargo.lock"), ("rust", "interop/rust/krait.rs"), ("rust", "interop/rust/src/lib.rs"),
+    ("rust", CARGO), ("rust", "interop/rust/Cargo.lock"), ("rust", "interop/rust/saanru.rs"), ("rust", "interop/rust/src/lib.rs"),
 ];
 
 /// The nearest manifest owns its whole source tree. A standalone source uses
@@ -110,9 +110,9 @@ fn ignore(dir: &Path, text: &str) -> Result<(), String> {
     fs::write(&file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))
 }
 
-/// The files under `interop/` and `.krait` for this process alone.
+/// The files under `interop/` and `.saanru` for this process alone.
 fn alone(root: &Path) -> Result<fs::File, String> {
-    let state = root.join(".krait");
+    let state = root.join(".saanru");
     fs::create_dir_all(&state).map_err(|e| format!("cannot create {}: {e}", state.display()))?;
     ignore(&state, "*\n")?;
     // The OS releases this lock on exit, including when an install is interrupted.
@@ -137,7 +137,7 @@ fn restore(source: Source, root: &Path, offline: bool) -> Result<(), String> {
     }
 }
 
-/// `krait install npm|pypi|rust [PACKAGE]`.
+/// `saanru install npm|pypi|rust [PACKAGE]`.
 pub fn install(line: &crate::flags::Line, offline: bool) -> Result<(), String> {
     let (name, spec) = match &line.files[..] {
         [source] => (source, None),
@@ -150,7 +150,7 @@ pub fn install(line: &crate::flags::Line, offline: bool) -> Result<(), String> {
     only_rust(line, source == Source::Rust && spec.is_some())?;
     let root = root(Path::new("."))?;
     if spec.is_none() && !root.join(source.file()).is_file() {
-        return Err(format!("`{name}` has nothing to restore here, there is no {}; add a package with `krait install {name} PACKAGE`", source.file()));
+        return Err(format!("`{name}` has nothing to restore here, there is no {}; add a package with `saanru install {name} PACKAGE`", source.file()));
     }
     source.tool(&root)?;
     let _alone = alone(&root)?;
@@ -172,12 +172,12 @@ pub fn install(line: &crate::flags::Line, offline: bool) -> Result<(), String> {
 /// Refuses the flags for crates where there is none.
 pub fn only_rust(line: &crate::flags::Line, is_crate: bool) -> Result<(), String> {
     match ["--features", "--no-default-features"].into_iter().find(|f| line.has(f)) {
-        Some(flag) if !is_crate => Err(format!("`{flag}` is about one crate of Rust; write `krait install rust CRATE {flag}{}`", if flag == "--features" { " a,b" } else { "" })),
+        Some(flag) if !is_crate => Err(format!("`{flag}` is about one crate of Rust; write `saanru install rust CRATE {flag}{}`", if flag == "--features" { " a,b" } else { "" })),
         _ => Ok(()),
     }
 }
 
-/// Installs what the folder of a program without a `krait.toml` lists under `interop/`.
+/// Installs what the folder of a program without a `saanru.toml` lists under `interop/`.
 pub fn restore_all(root: &Path, offline: bool) -> Result<(), String> {
     let done = needs::settle(root, &[], true, offline)?;
     done.report();
@@ -271,7 +271,7 @@ pub fn native(file: &str, program: &Program, checked: &Checked, c: &str, roots: 
         let files = crate::ui::files::take();
         if !files.is_empty() {
             let object = window::files(&files, target)?;
-            native.defines.push_str("#define KRAIT_WINDOW_FILES
+            native.defines.push_str("#define SAANRU_WINDOW_FILES
 ");
             native.flags.push(object.path.display().to_string());
             native.inputs.push(object.path.clone());

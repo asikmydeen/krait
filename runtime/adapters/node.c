@@ -1,7 +1,7 @@
 #define NAPI_VERSION 8
 #include <node_api.h>
 #include <pthread.h>
-#include "krait_compute.h"
+#include "saanru_compute.h"
 
 /* Worker environments may exit while another environment uses this addon. */
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
@@ -9,7 +9,7 @@ static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
 static void cleanup(void *unused) {
     (void)unused;
     pthread_mutex_lock(&gate);
-    kr_shutdown();
+    saanru_compute_shutdown();
     pthread_mutex_unlock(&gate);
 }
 
@@ -38,7 +38,7 @@ static napi_value map_into(napi_env env, napi_callback_info info) {
     }
     char error[1024] = {0};
     pthread_mutex_lock(&gate);
-    int rc = kr_map_into(src, n, dst, capacity, error, sizeof error);
+    int rc = saanru_compute_map_into(src, n, dst, capacity, error, sizeof error);
     pthread_mutex_unlock(&gate);
     if (rc) {
         napi_throw_error(env, NULL, *error ? error : "compute failed");

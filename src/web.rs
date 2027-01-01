@@ -1,5 +1,5 @@
-//! `krait build --target web`: a folder that any web server can hand out, with the page, the program as WebAssembly, what
-//! joins them and the CSS. The elements of `ui { }` are those of HTML: `std/ui/web.kr` says what is new, and `runtime/web_ui.js`
+//! `saanru build --target web`: a folder that any web server can hand out, with the page, the program as WebAssembly, what
+//! joins them and the CSS. The elements of `ui { }` are those of HTML: `std/ui/web.snru` says what is new, and `runtime/web_ui.js`
 //! does it. Nothing in there is made for one program but `app.wasm`, the CSS and the tables of [`Looks`].
 
 use std::cell::{Cell, RefCell};
@@ -96,7 +96,7 @@ pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Resu
             images.push((path.as_str(), mark));
         }
     }
-    let script = script(&looks, &images, &wasm, c.contains("\nstatic void krait_page_open("), c.contains("\nstatic krait_net* krait_net_page(void)"), c.contains("\nstatic krait_string krait_store_read("));
+    let script = script(&looks, &images, &wasm, c.contains("\nstatic void saanru_page_open("), c.contains("\nstatic saanru_net* saanru_net_page(void)"), c.contains("\nstatic saanru_string saanru_store_read("));
     let css = small_css(CSS) + &if looks.has_controls { small_css(CONTROLS_CSS) } else { String::new() } + &looks.css;
     put(&folder.join("app.js"), script.as_bytes())?;
     put(&folder.join("app.css"), css.as_bytes())?;
@@ -114,7 +114,7 @@ pub fn mark(data: &[u8]) -> String {
 /// replaced while the page was loading.
 fn marked(mut module: Vec<u8>) -> (Vec<u8>, String) {
     let mark = mark(&module);
-    let name = b"krait_mark";
+    let name = b"saanru_mark";
     module.extend([0, (1 + name.len() + mark.len()) as u8, name.len() as u8]);
     module.extend(name);
     module.extend(mark.as_bytes());

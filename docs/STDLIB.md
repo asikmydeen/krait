@@ -1,6 +1,6 @@
-# Krait standard library and builtins
+# Saanru standard library and builtins
 
-The standard library is ordinary Krait code in `std/`, imported with `mod std;`.
+The standard library is ordinary Saanru code in `std/`, imported with `mod std;`.
 Builtins are functions the compiler knows natively. Both backends (interpreter
 and C) implement the same set, and `tests/run.sh` requires identical output.
 
@@ -12,7 +12,7 @@ values, unless noted.
 
 ## Using the standard library
 
-```krait
+```saanru
 mod std;
 
 fn main() {
@@ -25,7 +25,7 @@ fn main() {
 
 ## `std::vec`
 
-```krait
+```saanru
 // fragment
 struct Vec<T> {
     buf: Buffer<T>,   // heap storage
@@ -90,7 +90,7 @@ an enum as `&x`. `contains`, `index_of` and `dedup` need a type with `==`, and `
 for another type is an error. For a type with a `Vec` in it, write `position` with the comparison that you
 mean.
 
-```krait
+```saanru
 mod std;
 use std::result::Maybe;
 use std::vec::Vec;
@@ -193,7 +193,7 @@ as `&key`. To count words, write `m.insert(word, m.get(word) + 1);`.
 What `get` gives is a copy. A `Vec` or another map that is a value shares its elements with
 the copy, so put it back after a change, or change it in its place:
 
-```krait
+```saanru
 mod std;
 use std::map::Map;
 use std::vec::Vec;
@@ -229,7 +229,7 @@ key is made of, and passed the same way.
 
 ## `std::result`
 
-```krait
+```saanru
 // fragment
 enum Maybe<T> { Yes(T), No }
 enum Result<T, E> { Ok(T), Err(E) }
@@ -259,7 +259,7 @@ enum Result<T, E> { Ok(T), Err(E) }
 (`return Maybe::No;`) or explicitly (`Result::Ok<i64, String>(5)`), and are
 matched by base name:
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 
@@ -278,7 +278,7 @@ fn main() {
 
 `?` passes a failure on to the caller:
 
-```krait
+```saanru
 mod std;
 use std::result::{Maybe, Result};
 
@@ -304,7 +304,7 @@ fn main() {
 `ok_or` and `map_err` make a failure fit the function it is passed on from. A
 function that only succeeds or fails returns `Result<(), E>`:
 
-```krait
+```saanru
 mod std;
 use std::result::{Maybe, Result};
 
@@ -343,7 +343,7 @@ that the function returns.
 
 `std::hash::sha256(file_read(path))` is what `shasum -a 256` prints for the file, whatever is in it. The file has to
 fit into memory. 10 MB take 0.09 s in native code on an M5 Pro (one run); the interpreter is much slower. It is written in
-Krait and does not hide by its time what it hashes. To store passwords, use a function made for that. The builtin
+Saanru and does not hide by its time what it hashes. To store passwords, use a function made for that. The builtin
 [`hash`](#builtin-functions) is quick and has 64 bits: it is for tables, and anybody can find two texts with the same.
 
 ## `std::model`
@@ -368,7 +368,7 @@ still allows `Exhausted` if no more work remains. A callback trap propagates.
 The budgets cover the walk. A callback still constructs its entire successor
 vector when a state is expanded.
 
-```krait
+```saanru
 mod std;
 use std::model::{explore_i64, Outcome};
 use std::vec::Vec;
@@ -429,7 +429,7 @@ system. The native task scheduler is a separate implementation.
 on `trials` inputs in the inclusive interval. All four parameters are `i64`.
 It requires `trials > 0` and `low <= high`. `Result::Ok(())` means every sample passed.
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 use std::testing::check_i64;
@@ -443,7 +443,7 @@ fn main() {
 }
 ```
 
-A false return or a Krait run-time error gives `Result::Err(Counterexample)`.
+A false return or a Saanru run-time error gives `Result::Err(Counterexample)`.
 Its fields are `seed`, `trial` (zero-based), `original`, `value` and `message`.
 `sample_i64(seed, trial, low, high)` reproduces the original input directly.
 Call the property on `value` to replay the smaller example. `failure_i64(value, property)`
@@ -471,7 +471,7 @@ range and reproduce the same failure.
 malformed token or changed draw shape. The token starts with `kt1`, followed by
 one comma and a signed decimal integer per draw.
 
-```krait
+```saanru
 mod std;
 use std::testing::{Tape, check_tape, replay};
 use std::result::Result;
@@ -510,7 +510,7 @@ handler in the CLI and tests.
 `Ui<M>` is what a function with a [`ui { }`](SPEC.md#elements-of-a-window) returns. `std::ui::run` shows it, on macOS and Linux,
 and `std::ui::test` opens such a window without a screen.
 
-```krait
+```saanru
 mod std;
 use std::ui::Ui;
 
@@ -583,7 +583,7 @@ useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` fo
 
 All but what is in a menu take files as well: `on_drop = |paths: Vec<String>| -> Msg { .. }`, or `on_drop = Msg::Added` for a variant with a `Vec<String>`.
 
-```krait
+```saanru
 mod std;
 use std::ui::Ui;
 use std::vec::Vec;
@@ -618,7 +618,7 @@ A `menu` that is one of the outermost elements is in the menu bar of the program
 comes to that of the system, and the others are between Edit and Window. A `menu` in any other element is its context menu: it opens with the right button, or
 with Control and a click, on that element or on something in it. The system shows all menus and dropdowns.
 
-```krait
+```saanru
 mod std;
 use std::ui::Ui;
 use std::vec::Vec;
@@ -692,7 +692,7 @@ its content send `on_close`. It takes the focus, and gives it back when it goes.
 
 A `window` is an element of `view` as others are, at the outermost level. The model says which there are:
 
-```krait
+```saanru
 mod std;
 use std::ui::Ui;
 use std::vec::Vec;
@@ -762,7 +762,7 @@ Of a `list` only the rows exist that can be seen, and up to seven more on each s
 how large it is: it lies there as in a cell of a grid. The width of a `list` does not come from its rows. A row that is scrolled away is gone, with
 the focus in it; what is in the model stays.
 
-```krait
+```saanru
 mod std;
 use std::ui::Ui;
 use std::vec::Vec;
@@ -782,7 +782,7 @@ fn main() {}
 - **Headers**: `header` takes a function that says which rows are one. Such a row stays at the top while the rows up to the next header scroll, and that one pushes it out.
 - **A header above all rows**, for a table: elements before the `for`. They stay at the top, and are as high as they want. `show` brings a row to where no header covers it.
 
-```krait
+```saanru
 mod std;
 use std::ui::Ui;
 use std::vec::Vec;
@@ -817,7 +817,7 @@ The index supplies the height and header flag of each row. Its length must match
 
 ### Icons and images
 
-```krait
+```saanru
 mod std;
 use std::ui::{Picture, Ui};
 
@@ -848,12 +848,12 @@ fn main() {
   `check-circle`, `chevron-down`, `chevron-left`, `chevron-right`, `chevron-up`, `clock`, `copy`, `download`, `edit`, `external-link`, `eye`, `eye-off`,
   `file`, `filter`, `folder`, `heart`, `home`, `image`, `info`, `lock`, `mail`, `menu`, `minus`, `moon`, `more-horizontal`, `more-vertical`, `pause`,
   `pencil`, `play`, `plus`, `refresh`, `search`, `settings`, `star`, `sun`, `trash`, `unlock`, `upload`, `user`, `users`, `x` and `x-circle`.
-- Others come from [a folder with SVG files](PACKAGES.md#what-kraittoml-can-say). A shape has the color of the text when it says `currentColor` or nothing. Other
+- Others come from [a folder with SVG files](PACKAGES.md#what-saanrutoml-can-say). A shape has the color of the text when it says `currentColor` or nothing. Other
   colors stay. Paths and all basic shapes work, with groups, `transform`, lines and `opacity`. Gradients, texts, `use`, masks, filters, dashes and CSS are errors.
 - **An image** is as large as its picture has pixels. With one of `width` and `height`, or limits such as `max_width = "100%"`, it keeps its shape. `object_fit` and
   `object_position` say what becomes of a picture that has another shape than its element. A photo is turned as its camera was.
 - **A picture behind what is in an element** is `background_image = "url(img/leaves.png)"`, with `background_size = "cover"`, `background_position` and `background_repeat` as in CSS. That is a
-  constant: the file goes into the program, from the folder with `krait.toml`, and has to be there when it is compiled. In a file of CSS the path is from where that file is.
+  constant: the file goes into the program, from the folder with `saanru.toml`, and has to be there when it is compiled. In a file of CSS the path is from where that file is.
 - In a window a file is read in the background, and until then the image has the size that its properties give it, or none. One that cannot be read shows nothing, and is
   named once on stderr. When the file changes while it is shown, the new one is shown. All formats of the system work. A GIF, APNG or WebP that moves does so from when it is
   shown for the first time, as often as the file says; if the user wants less motion, only its first picture is shown.
@@ -872,17 +872,17 @@ A `Picture` can become another one, such as a small cover from a large photo, an
 - They read all that a window can show. An error says that it is no picture, or that it is too large. Of one that moves it is the first picture.
 - A photo is turned as its camera was. What else the file says about it, such as the place where it was taken, is gone.
 - What `resized` gives is a PNG, so nothing is lost before `to_jpeg`.
-- They need no window, but the code for windows, so the [interpreter](CLI.md) refuses them, and `krait audit` calls the effect `window`. A large photo takes some time: in a program with a
+- They need no window, but the code for windows, so the [interpreter](CLI.md) refuses them, and `saanru audit` calls the effect `window`. A large photo takes some time: in a program with a
   window do it in a `spawn`, and `t.await` it.
 - In a page the browser makes them, and all tasks wait meanwhile.
 
 `std::ui::run(title, model, update, view)` shows the window until the user closes it, and then returns. It works in native code on
-macOS and [Linux](INSTALL.md#windows-of-a-program-on-linux). Screen readers such as VoiceOver, and Orca on Linux, find and use what is in it. What is missing [on macOS](UI_DESIGN.md#the-window-on-macos) and [on Linux](UI_DESIGN.md#the-window-on-linux) is in the design. Examples are in [examples/ui/tasks](../examples/ui/tasks/src/main.kr), with several windows in [examples/ui/notes](../examples/ui/notes/src/main.kr) and, with glass, icons and covers in 3D, in
-[examples/ui/covers](../examples/ui/covers/src/main.kr).
+macOS and [Linux](INSTALL.md#windows-of-a-program-on-linux). Screen readers such as VoiceOver, and Orca on Linux, find and use what is in it. What is missing [on macOS](UI_DESIGN.md#the-window-on-macos) and [on Linux](UI_DESIGN.md#the-window-on-linux) is in the design. Examples are in [examples/ui/tasks](../examples/ui/tasks/src/main.snru), with several windows in [examples/ui/notes](../examples/ui/notes/src/main.snru) and, with glass, icons and covers in 3D, in
+[examples/ui/covers](../examples/ui/covers/src/main.snru).
 
 `std::ui::run_as(options, model, inbox, update, view)` shows a window with a size and a look of its own:
 
-```krait
+```saanru
 mod std;
 use std::ui::{Glass, Inbox, Ui};
 
@@ -928,7 +928,7 @@ Every element but those of a menu can hear of these:
 Places and sizes are an `f64` of pixels, from the upper left corner of the element, before `transform`. The `button` is `Button::Left`, `Right` or `Middle`; who takes the right one
 gets no context menu there. On a Mac the left one with Control is the right one.
 
-```krait
+```saanru
 mod std;
 use std::result::Maybe;
 use std::ui::{Phase, Pointer, Ui};
@@ -971,7 +971,7 @@ fn main() {
 
 #### Sliders, tabs and tips
 
-```krait
+```saanru
 mod std;
 use std::ui::Ui;
 
@@ -1016,7 +1016,7 @@ fn main() {
 
 A `canvas` is for what has no element: a chart, a level, a waveform. Its `draw` gets a `Canvas`, and what it draws are no elements, so 512 bars cost no more than 512 calls.
 
-```krait
+```saanru
 mod std;
 use std::ui::{Canvas, Ui};
 use std::vec::Vec;
@@ -1066,7 +1066,7 @@ Places and lengths are an `f64` of pixels, from the upper left corner within the
 Work that takes time, such as asking a server, belongs into a [task](#stdtask). `std::ui::run_with(title, model, inbox, update, view)` gives
 `update` a third parameter, an `Inbox` for messages that no element sends. The window can be used while a task runs:
 
-```krait
+```saanru
 mod std;
 use std::result::Result;
 use std::ui::{Inbox, Ui};
@@ -1164,23 +1164,23 @@ model, give it to the task, and compare it with that in the message.
 A name that no element has, or a disabled one, is a run-time error that lists the names there are. After
 each event the window is compared with a new one for the same model, also all places and looks.
 Texts are measured with a font for tests, in which each letter is half as wide as the font is high: 8 pixels at first, in lines of 24. An error that starts with `wrong ui:` is
-a bug in Krait. Two rows of a `for` with the same `key` are an error too, unless `w.allow_equal_keys` is `true`.
+a bug in Saanru. Two rows of a `for` with the same `key` are an error too, unless `w.allow_equal_keys` is `true`.
 
 ### The program as users have it
 
-`krait bundle` makes an app of a program, from what `[app]` in krait.toml says ([CLI](CLI.md)). `std::ui::app` has what the program
+`saanru bundle` makes an app of a program, from what `[app]` in saanru.toml says ([CLI](CLI.md)). `std::ui::app` has what the program
 itself needs of that. It works without a window, too.
 
 | Function | Gives |
 |---|---|
 | `std::ui::app::id() -> str` | the `id`, or `""` without `[app]` |
-| `std::ui::app::resource(path: str) -> String` | the path of a file or folder that comes with the program: `resource("covers/a.png")` for `resources = ["assets/covers"]`. In a bundle that is the copy in it, with `krait run`, `build` and `test` the one in the project, and in a page the one beside it. A path that no resource begins with stops the program, and so does one with `..` in it. Whether the file is there is for whoever reads it |
+| `std::ui::app::resource(path: str) -> String` | the path of a file or folder that comes with the program: `resource("covers/a.png")` for `resources = ["assets/covers"]`. In a bundle that is the copy in it, with `saanru run`, `build` and `test` the one in the project, and in a page the one beside it. A path that no resource begins with stops the program, and so does one with `..` in it. Whether the file is there is for whoever reads it |
 
 #### What the system and the program say to each other
 
 `std::ui::app` also has what happens outside of the windows. All of it goes through the [`Inbox`](#work-that-takes-time) of the window, so a test sees it too.
 
-```krait
+```saanru
 mod std;
 use std::ui::app;
 use std::ui::{Inbox, Ui};
@@ -1231,7 +1231,7 @@ fn main() {
 | `badge(&inbox, n: i64) -> bool` | puts a number on the icon of the program, or takes it away for 0. `false` where there is none |
 | `to_front(&inbox)` | brings the main window to the front, also out of the Dock |
 | `quit(&inbox)` | ends the program as Quit in its menu does. `run_guarded` can still say no |
-| `is_bundled() -> bool` | whether it runs from where `krait bundle` puts it |
+| `is_bundled() -> bool` | whether it runs from where `saanru bundle` puts it |
 
 - **`on_open` and `on_reopen`** come before `run_with`. What the program is started with counts on both systems: links, and the paths of what is there. Other arguments,
   such as `--loud` or a file that is missing, are only in [`arg`](#os-files-process).
@@ -1244,7 +1244,7 @@ fn main() {
 - **A second start on Linux**: a program from a bundle that has `on_open` or `on_reopen` runs once for each user, as on macOS. The second one gives the first one what it was started
   with, over D-Bus (`org.freedesktop.Application`), and ends with status 0 before it opens a window. What stands before `run_with` has run then, so do nothing there
   that a second program must not do. If the first one does not answer within 5 seconds, or there is no D-Bus, the second one opens its own window. A
-  program that is not in a bundle, as with `krait run`, always opens its own.
+  program that is not in a bundle, as with `saanru run`, always opens its own.
 - **In a page** `notify` asks the user the first time and gives `false` after a no, without `https`, and where the browser has none. `badge` works where the browser has it, for pages
   that the user has installed. The others are an error of the compiler there.
 
@@ -1264,7 +1264,7 @@ Paths are a `str`:
 A `Reader` goes through a file or stdin from its start to its end. The program has the line or the chunk
 that it works on in memory, and a buffer of 64 KB, however much there is to read.
 
-```krait
+```saanru
 mod std;
 use std::io::Reader;
 use std::result::{Maybe, Result};
@@ -1316,9 +1316,9 @@ fn main() -> Result<(), String> {
 `file_read` and `stdin_read_all` have all of it in memory. That is right for a document that the program
 needs as a whole. `file_read(path, from, size)` goes back and forth in a file.
 
-`benchmarks/packages/dates_log.kr` reads times, and writes each of them in another form. This is how long it
+`benchmarks/packages/dates_log.snru` reads times, and writes each of them in another form. This is how long it
 takes, and the most memory that it has, with a log of each size
-(`python3 tests/stream_test.py target/release/krait --large 100`, best of 3 runs, Apple M5 Pro):
+(`python3 tests/stream_test.py target/release/saanru --large 100`, best of 3 runs, Apple M5 Pro):
 
 | | 1 MB | 100 MB |
 |---|---:|---:|
@@ -1346,7 +1346,7 @@ takes, and the most memory that it has, with a log of each size
 `cannot write /etc/x: Permission denied (os error 13)`.
 
 - `replace` and `copy` write a new file in the same folder and move it into place. So nobody ever reads half of it, and
-  a program that is killed meanwhile leaves the old file, and perhaps a file `.krait-PID-N` next to it. `replace` waits until all of it is on
+  a program that is killed meanwhile leaves the old file, and perhaps a file `.saanru-PID-N` next to it. `replace` waits until all of it is on
   the disk, which can take some milliseconds. `copy` does not.
 - A file that was there keeps its rights, and a link still leads to it. A copy of a file has the rights of that file, as with `cp`. Who has
   the old file open goes on reading it. What is no file on a disk, such as `/dev/null`, is refused.
@@ -1357,7 +1357,7 @@ takes, and the most memory that it has, with a log of each size
 `std::fs::watch(path: str) -> Result<Watcher, String>` has the system tell what changes in a folder and in all folders inside, from
 now on: FSEvents on macOS, inotify on Linux. Nothing asks again and again, and it costs nothing while nothing changes.
 
-```krait
+```saanru
 mod std;
 use std::fs::Change;
 use std::result::Result;
@@ -1417,7 +1417,7 @@ compiler there: it has `std::settings`.
 
 What a program remembers from one start to the next: `settings.json` in `std::dirs::config(app)`, with the rights `0600`.
 
-```krait
+```saanru
 mod std;
 
 fn main() -> std::result::Result<(), String> {
@@ -1451,7 +1451,7 @@ fn main() -> std::result::Result<(), String> {
 
 A flat-object JSON subset: strings and bare scalars (numbers, `true`, `false`,
 `null`).
-No nested objects/arrays: for these and for large files there is the package `json`, `krait install json`.
+No nested objects/arrays: for these and for large files there is the package `json`, `saanru install json`.
 
 | Function | Meaning |
 |---|---|
@@ -1471,11 +1471,11 @@ package 0.2.3 to reject repeated decoded names at any depth.
 `JsonObject` methods: `len()`, `contains(key: str)`, `get(key: str)`
 (empty string when absent), `key_at(i)`, `value_at(i)`.
 
-```krait
+```saanru
 mod std;
 
 fn main() {
-    let o = std::json::parse("{\"name\": \"krait\", \"n\": 3}");
+    let o = std::json::parse("{\"name\": \"saanru\", \"n\": 3}");
     println(o.len(), o.get("name"), o.get("n"));
 }
 ```
@@ -1506,7 +1506,7 @@ makes it stop with an error, and `tests/run.sh` checks that this stays so.
 `async { .. }` starts a task, and `.await` waits for its value. Tasks take turns on one thread, so
 they are for work that waits. For work that computes there are [threads](#concurrency).
 
-```krait
+```saanru
 mod std;
 use std::result::{Maybe, Result};
 use std::task::Channel;
@@ -1548,7 +1548,7 @@ fn main() {
 ```text
 91
 not yet
-bounds in `main`: index 2 out of bounds for array of length 2 (tasks.kr:33)
+bounds in `main`: index 2 out of bounds for array of length 2 (tasks.snru:33)
 ```
 
 | Item | Meaning |
@@ -1603,7 +1603,7 @@ The rules of the language are in [SPEC.md](SPEC.md#tasks).
 A `Port<T>` is a queue between threads. While a task waits at one, the others go on, and the thread uses no
 processor when there are none:
 
-```krait
+```saanru
 mod std;
 use std::result::Maybe;
 use std::task::{on_thread, Port};
@@ -1626,7 +1626,7 @@ fn main() {
 
 - What is sent moves to the other thread, or is copied whole if something else has a part of it, as with `spawn`. It can
   be all that a thread can be given: no task, no `Channel` and no handle of C (`E_THREAD`). A port can go through a port.
-- C sends from its own threads, with the functions of [`krait_port.h`](INTEROP.md#messages-from-other-threads).
+- C sends from its own threads, with the functions of [`saanru_port.h`](INTEROP.md#messages-from-other-threads).
 - A window gets what comes with [`inbox.send_later_all`](#stdui).
 - `receive` ends with `close`. A thread that was given a port is done as well when nobody else has it any more: its
   `receive` gives `Maybe::No` then, and `send_waiting` false. On the thread that made the port that is a deadlock, unless
@@ -1636,7 +1636,7 @@ fn main() {
   that waits at a port never ends then, as nobody serves it: give a thread that waits what it owns, such as a `clone()`.
 - After 61 values that were there at once the other tasks have a turn.
 - A port has a lock, so within one thread a `Channel` is faster: 10 to 12 ns for a number, against 62 to 74 ns through a port, also from another
-  thread (`krait run benchmarks/ports.kr` twice on an Apple M5 Pro that had much else to do, each the best of five rounds). Waking a
+  thread (`saanru run benchmarks/ports.snru` twice on an Apple M5 Pro that had much else to do, each the best of five rounds). Waking a
   thread that sleeps takes microseconds, and `on_thread` starts one each time, so it is for work of a millisecond or more.
 - The interpreter runs a thread where it starts, so what that sends always has room, and it cannot wait for something that is sent
   later (`E_RUNTIME_UNSUPPORTED`). A program does the same there if it does not depend on how fast its threads are.
@@ -1702,7 +1702,7 @@ When an error elsewhere stops the task that a scope runs in, because that task u
 variables of the function that failed, the scope ends as if it had been cancelled:
 it signals its workers and runs the cleanups of all jobs that are not done.
 
-```krait
+```saanru
 mod std;
 use std::task::{Scope, ScopeOutcome, Poll, Exit, Shared, cancel_token};
 
@@ -1743,7 +1743,7 @@ start other processes, and let several JavaScript calls use one view of a numeri
 `call` needs native code. The others start `python3` or `node` from `PATH`, and work in the interpreter
 too.
 
-```krait
+```saanru
 mod std;
 
 fn main() {

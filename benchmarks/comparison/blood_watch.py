@@ -1,4 +1,4 @@
-"""Compare two Krait watch processes on the graph used by blood_check.py."""
+"""Compare two Saanru watch processes on the graph used by blood_check.py."""
 import argparse
 from contextlib import ExitStack
 import hashlib
@@ -15,7 +15,7 @@ from blood_check import project
 
 def checked(process):
     for line in process.stderr:
-        if "[krait watch] checked" in line:
+        if "[saanru watch] checked" in line:
             match = re.search(r" in (\d+\.\d+) ms \(ok\)$", line)
             if match:
                 summary = json.loads(process.stdout.readline())
@@ -42,8 +42,8 @@ def experiment(binaries, rounds, edits, groups, leaves):
             order = list(binaries) if trial % 2 == 0 else list(reversed(binaries))
             for key in order:
                 work = Path(tmp) / key
-                bodies[key], _ = project(work, "krait", groups, leaves)
-                cmd = [binaries[key], "check", "main.kr", "--json", "--watch", "--max-checks", str(edits + 1)]
+                bodies[key], _ = project(work, "saanru", groups, leaves)
+                cmd = [binaries[key], "check", "main.snru", "--json", "--watch", "--max-checks", str(edits + 1)]
                 p = subprocess.Popen(cmd, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 stack.callback(stop, p)
                 processes[key] = p

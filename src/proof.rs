@@ -39,7 +39,7 @@ type Names = BTreeSet<String>;
 pub type Sym = usize;
 
 /// No text or buffer has more elements: processes do not have more memory to
-/// address. `krait_span` refuses a longer one from outside.
+/// address. `saanru_span` refuses a longer one from outside.
 pub const LONGEST: i128 = 1 << 47;
 
 /// The most elements `buffer_filled` makes.
