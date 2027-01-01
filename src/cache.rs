@@ -67,7 +67,7 @@ fn modified(path: &Path) -> SystemTime {
     std::fs::metadata(path).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
-fn age(path: &Path) -> Duration {
+pub fn age(path: &Path) -> Duration {
     SystemTime::now().duration_since(modified(path)).unwrap_or_default()
 }
 

@@ -234,11 +234,18 @@ fn connected(all: Vec<Phone>, wanted: Option<&str>) -> Result<Phone, String> {
 /// it hears of that by a lock, which the system gives up with the process that has it. Then it ends what was started here and still runs, and takes the folder away.
 struct Stay { folder: PathBuf, _lock: std::fs::File }
 
+const STAYS: &str = "tmp-phone-";
+
 impl Stay {
     fn new() -> Result<Stay, String> {
         let root = crate::cache::root().ok_or("there is no place for a cache; SAANRU_CACHE sets one")?;
+        // Something can end that other process as well. Then nobody has the lock, which a new one gets at once.
+        for old in std::fs::read_dir(&root).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(STAYS)).map(|e| e.path()) {
+            let is_free = || std::fs::File::open(old.join("lock")).map_or(true, |l| l.try_lock().is_ok());
+            if crate::cache::age(&old).as_secs() > 60 && is_free() { let _ = std::fs::remove_dir_all(&old); }
+        }
         let make = || {
-            let folder = root.join(format!("tmp-phone-{}", crate::cache::unique()));
+            let folder = root.join(format!("{STAYS}{}", crate::cache::unique()));
             crate::cache::private_dir(&folder)?;
             let folder = folder.canonicalize()?;
             let lock = std::fs::File::create(folder.join("lock"))?;

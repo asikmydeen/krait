@@ -324,6 +324,11 @@ def phone(at, tools):
     expect("what it is for", (True, True), ("platform IOS\n" in built, "minos 18.0\n" in built))
     expect("no path of this machine on a phone", False, str(at).encode() in (app / "player").read_bytes())
 
+    # What was killed with all that belongs to it is left until the next run.
+    old = tools / "cache/tmp-phone-old"
+    old.mkdir(parents=True)
+    (old / "lock").write_text("")
+    os.utime(old, (time.time() - 100,) * 2)
     expect("on a phone", (7, "heard one\nheard two three\n", "putting it on `Robins iPhone`\nand an error\n"), saanru("run", "--target", "ios", "--", "one", "two three"))
     said = calls.read_text()
     expect("for that phone only", (True, True), ("-destination id=0000-1" in said, " install app --device ID-1 " in said))
