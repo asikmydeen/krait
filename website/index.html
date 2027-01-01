@@ -7,8 +7,8 @@
       name="description"
       content="Saanru is a fast-compiling systems language with checkable contracts, proof evidence, and native interop with C, Rust, Python and JavaScript."
     />
-    <meta name="theme-color" content="#121411" />
-    <meta property="og:title" content="Saanru — Fast, with evidence" />
+    <meta name="theme-color" content="#f8f3e9" />
+    <meta property="og:title" content="Saanru — Make it fast. Make it hold." />
     <meta
       property="og:description"
       content="A systems language with checkable contracts. Explore the language, measured performance, and tools for coding agents."
@@ -19,13 +19,13 @@
     <link rel="icon" href="assets/mark.png" type="image/png" />
     <link
       rel="preload"
-      href="assets/instrument-sans.woff2"
+      href="assets/instrument-serif-normal.woff2"
       as="font"
       type="font/woff2"
       crossorigin
     />
     <link rel="stylesheet" href="styles.css" />
-    <title>Saanru — Fast, with evidence</title>
+    <title>Saanru — Make it fast. Make it hold.</title>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -62,10 +62,10 @@
           <a class="release-label" href="https://github.com/asikmydeen/saanru/releases/latest"
             ><span class="live-dot"></span> Saanru 0.7.1 <span aria-hidden="true">↗</span></a
           >
-          <h1 id="hero-title">Fast, with<br /><em>evidence.</em></h1>
+          <h1 id="hero-title">Make it fast.<br /><em>Make it hold.</em></h1>
           <p class="lede">
-            A systems language with checkable contracts. Compile to native code, call the libraries
-            you already use, and see exactly what the compiler proved.
+            Saanru compiles to native code and lets you write checkable contracts. Use the libraries
+            you already know and see which guarantees the compiler can prove.
           </p>
           <div class="button-row">
             <a class="button button-primary" href="#start"
@@ -75,49 +75,40 @@
             >
           </div>
         </div>
-        <div class="hero-art" aria-label="Visualization of a compiled guarantee">
-          <canvas id="proof-field" aria-hidden="true"></canvas>
-          <div class="art-corner"><span class="live-dot"></span> COMPILER EVIDENCE</div>
-          <div class="art-annotation">
-            <span class="art-plus" aria-hidden="true">+</span><span>result ≤ hi</span
-            ><span class="annotation-status">PROVED</span>
+        <figure class="hero-art" aria-labelledby="trace-title">
+          <div class="trace-head">
+            <span id="trace-title">clamp.snru</span>
+            <a href="#contracts">How contracts work ↗</a>
           </div>
-          <button class="motion-toggle" id="motion-toggle" type="button" hidden>
-            Pause motion
-          </button>
-          <div class="art-caption"><span>clamp.snru</span><span>requires → ensures</span></div>
-        </div>
+          <canvas id="proof-field" aria-hidden="true"></canvas>
+          <div class="trace-readout" aria-hidden="true">
+            <span>Input <b id="trace-x">120</b></span
+            ><span>Result <b id="trace-y">100</b></span
+            ><span id="trace-rule">Upper bound</span>
+          </div>
+          <div class="trace-controls" id="trace-controls" hidden>
+            <label for="trace-slider">Explore input</label>
+            <input type="range" id="trace-slider" min="-30" max="130" value="120" />
+            <button class="motion-toggle" id="motion-toggle" type="button">Pause</button>
+          </div>
+          <figcaption>
+            With bounds of 0 and 100, inputs above 100 return 100. The result stays in range.
+          </figcaption>
+        </figure>
       </section>
 
-      <div class="shell metrics" aria-label="Selected benchmark results">
-        <a class="stat" href="#benchmarks" data-benchmark-link="programs"
-          ><span class="stat-value">22.92<span> ms</span></span
-          ><span class="stat-label">CommonMark render</span
-          ><span class="stat-detail"
-            >3.28 MB input, prior build <i aria-hidden="true">↗</i></span
-          ></a
-        >
-        <a class="stat" href="#benchmarks" data-benchmark-link="web"
-          ><span class="stat-value">84,169<span> req/s</span></span
-          ><span class="stat-label">HTTP + SQLite row lookup</span
-          ><span class="stat-detail"
-            >64 connections, prior build <i aria-hidden="true">↗</i></span
-          ></a
-        >
-        <a class="stat" href="#benchmarks" data-benchmark-link="native-ui"
-          ><span class="stat-value">0.72<span> ms</span></span
-          ><span class="stat-label">Native UI event to draw</span
-          ><span class="stat-detail"
-            >Fieldnotes median, prior build <i aria-hidden="true">↗</i></span
-          ></a
-        >
-      </div>
+      <div
+        class="shell metrics"
+        id="featured-benchmarks"
+        aria-label="Selected benchmark results"
+        hidden
+      ></div>
 
       <section class="section shell" id="benchmarks" aria-labelledby="bench-title">
         <div class="section-head">
           <div>
             <p class="eyebrow">Performance</p>
-            <h2 id="bench-title">Fast where it counts.</h2>
+            <h2 id="bench-title">Measured on real work.</h2>
           </div>
           <p>
             Explore real inputs, native and managed hosts, and rebuilds. Every chart links to the
@@ -128,22 +119,20 @@
         <div id="bench-panel" class="bench-panel"></div>
         <noscript
           ><p class="noscript">
-            See the
-            <a href="https://github.com/asikmydeen/saanru/blob/main/docs/REAL_TASKS.md"
-              >real workload results</a
-            >
-            and
-            <a href="https://github.com/asikmydeen/saanru/blob/main/docs/PERFORMANCE.md"
-              >compiler and runtime benchmarks</a
-            >.
+            View the raw reports for <a href="data/workloads-0.7.1.json">real programs and web</a>,
+            <a href="data/compute-interop-0.7.1.json">compute and interop</a>,
+            <a href="data/build-ui-check-0.7.1.json">compiler checks</a>,
+            <a href="data/build-ui-hello-0.7.1.json">native build cache</a>,
+            <a href="data/build-ui-edits-0.7.1.json">edit and relaunch</a>, and
+            <a href="data/build-ui-window-0.7.1.json">native UI</a>.
           </p></noscript
         >
         <div class="bench-footer">
           <span
-            >Pre-rename measurements are labeled Saanru (as Krait), with original samples
-            linked.</span
-          ><a class="text-link" href="https://github.com/asikmydeen/saanru/tree/main/benchmarks"
-            >Browse benchmarks <span aria-hidden="true">↗</span></a
+            >Measured with the published Saanru 0.7.1 compiler. Each chart links to its samples and
+            the commands used.</span
+          ><a class="text-link" href="https://github.com/asikmydeen/saanru/tree/main/website/data"
+            >Get the benchmark data <span aria-hidden="true">↗</span></a
           >
         </div>
       </section>
@@ -266,7 +255,11 @@ fn percentage(text: str) -&gt; i64
         >
       </section>
 
-      <section class="section section-tint" id="agents" aria-labelledby="agents-title">
+      <section
+        class="section section-tint agent-section"
+        id="agents"
+        aria-labelledby="agents-title"
+      >
         <div class="shell">
           <div class="section-head">
             <div>

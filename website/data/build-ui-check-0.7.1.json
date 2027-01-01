@@ -1,0 +1,172 @@
+{
+  "compiler": "saanru 0.7.1",
+  "release_commit": "197cdffda540f8acac8ac1ff5ed31fb86f4f905e",
+  "archive_sha256": "985d3faf312934cabc7c04357047bac774a0acba9c4b5b20ccae5a5b0e6336c3",
+  "compiler_sha256": "4fd29ea54a728841c8fba4cb8940d668a6c6daaeab990da21130474ed15df0db",
+  "macos": "27.3",
+  "machine": "Apple M5 Pro",
+  "logical_cpus": 18,
+  "cc": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "smt": "z3",
+  "shared_host": true,
+  "recorded_utc": "2027-01-01",
+  "suite": "check",
+  "replay": "python3 -B website/data/build-ui-replay.py --archive saanru-macos-arm64.tar.gz --suite check --rounds 9 --output report.json",
+  "load_before": [
+    12.01171875,
+    10.45458984375,
+    7.30078125
+  ],
+  "command": "saanru check --json main.snru",
+  "rounds": 9,
+  "warmup": 1,
+  "groups": 32,
+  "leaf_functions_per_group": 64,
+  "source_functions": 2085,
+  "checked_summary": {
+    "contracts": {
+      "proved": 1,
+      "unproved": 0,
+      "assumed": 1
+    },
+    "functions": 2084
+  },
+  "expected_diagnostics": {
+    "fresh": [],
+    "unchanged": [],
+    "first_rejection": [
+      [
+        "main.snru",
+        "E_TYPE_MISMATCH"
+      ],
+      [
+        "part0.snru",
+        "E_TYPE_MISMATCH"
+      ]
+    ],
+    "repeated_rejection": [
+      [
+        "main.snru",
+        "E_TYPE_MISMATCH"
+      ],
+      [
+        "part0.snru",
+        "E_TYPE_MISMATCH"
+      ]
+    ],
+    "new_contract_error": [
+      [
+        "main.snru",
+        "E_TYPE_MISMATCH"
+      ],
+      [
+        "part0.snru",
+        "E_TYPE_MISMATCH"
+      ],
+      [
+        "consumer.snru",
+        "E_CONTRACT"
+      ]
+    ],
+    "signature_repaired": [
+      [
+        "consumer.snru",
+        "E_CONTRACT"
+      ]
+    ],
+    "all_repaired": []
+  },
+  "samples_ms": {
+    "fresh": [
+      39.769709,
+      33.975083,
+      39.943416,
+      37.116708,
+      31.924166,
+      34.211667,
+      32.640708,
+      32.654292,
+      32.595416
+    ],
+    "unchanged": [
+      29.454041,
+      28.469167,
+      35.798333,
+      30.665458,
+      28.763916,
+      28.337583,
+      30.46425,
+      27.88475,
+      31.587167
+    ],
+    "first_rejection": [
+      38.249333,
+      35.758542,
+      40.718708,
+      37.33075,
+      38.706167,
+      35.730125,
+      38.193416,
+      40.8675,
+      39.101625
+    ],
+    "repeated_rejection": [
+      38.022375,
+      45.67775,
+      37.467875,
+      38.685875,
+      35.106583,
+      38.998791,
+      39.179792,
+      36.15925,
+      39.439583
+    ],
+    "new_contract_error": [
+      37.882167,
+      36.805417,
+      42.946042,
+      40.523291,
+      38.259208,
+      40.982209,
+      38.418625,
+      40.541125,
+      42.947542
+    ],
+    "signature_repaired": [
+      37.637583,
+      38.671208,
+      38.352166,
+      45.197166,
+      37.363167,
+      39.7105,
+      38.172667,
+      40.300209,
+      38.20875
+    ],
+    "all_repaired": [
+      30.48475,
+      27.792875,
+      30.4045,
+      27.556625,
+      33.217583,
+      30.891959,
+      28.329166,
+      28.26325,
+      27.688
+    ]
+  },
+  "median_ms": {
+    "fresh": 33.975083,
+    "unchanged": 29.454041,
+    "first_rejection": 38.249333,
+    "repeated_rejection": 38.685875,
+    "new_contract_error": 40.523291,
+    "signature_repaired": 38.352166,
+    "all_repaired": 28.329166
+  },
+  "load_after": [
+    12.1708984375,
+    10.51318359375,
+    7.33984375
+  ]
+}

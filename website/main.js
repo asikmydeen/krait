@@ -101,9 +101,30 @@ const selectBenchmark = tabs('bench-tabs', 'bench-panel', benchmarkGroups, (pane
   if (group.description) panel.append(element('p', 'bench-description', group.description));
   panel.append(...group.charts.map(chart));
 });
-for (const stat of document.querySelectorAll('[data-benchmark-link]')) {
-  stat.addEventListener('click', () => selectBenchmark(stat.dataset.benchmarkLink));
+const featured = document.getElementById('featured-benchmarks');
+const highlights = [
+  ['programs', 'commonmark', 'CommonMark render'],
+  ['web', 'sqlite-read', 'SQLite row lookup'],
+  ['native-ui', 'fieldnotes-event', 'Fieldnotes event to draw'],
+];
+for (const [groupId, chartId, label] of highlights) {
+  const group = benchmarkGroups.find(({ id }) => id === groupId);
+  const card = group?.charts.find(({ id }) => id === chartId);
+  const measured = card?.series.find(({ primary }) => primary);
+  if (!measured) continue;
+  const stat = element('a', 'stat');
+  stat.href = '#benchmarks';
+  stat.addEventListener('click', () => selectBenchmark(groupId));
+  const value = element('span', 'stat-value', prettyNumber.format(measured.value));
+  value.append(element('span', '', ' ' + card.unit));
+  const detail = element('span', 'stat-detail', card.subtitle);
+  const arrow = element('i', '', '↗');
+  arrow.setAttribute('aria-hidden', 'true');
+  detail.append(arrow);
+  stat.append(value, element('span', 'stat-label', label), detail);
+  featured.append(stat);
 }
+featured.hidden = !featured.childElementCount;
 
 const syntax =
   /(\/\/[^\n]*|"(?:[^"\\]|\\.)*"|\b(?:fn|let|if|else|return|mod|use|requires|ensures|extern|as)\b|\b(?:i64|i32|u32|f64|str|String)\b|\b(?:\d+(?:\.\d+)?)\b)/g;

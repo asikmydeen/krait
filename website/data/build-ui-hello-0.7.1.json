@@ -1,0 +1,71 @@
+{
+  "compiler": "saanru 0.7.1",
+  "release_commit": "197cdffda540f8acac8ac1ff5ed31fb86f4f905e",
+  "archive_sha256": "985d3faf312934cabc7c04357047bac774a0acba9c4b5b20ccae5a5b0e6336c3",
+  "compiler_sha256": "4fd29ea54a728841c8fba4cb8940d668a6c6daaeab990da21130474ed15df0db",
+  "macos": "27.3",
+  "machine": "Apple M5 Pro",
+  "logical_cpus": 18,
+  "cc": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "smt": "z3",
+  "shared_host": true,
+  "recorded_utc": "2027-01-01",
+  "suite": "hello",
+  "replay": "python3 -B website/data/build-ui-replay.py --archive saanru-macos-arm64.tar.gz --suite hello --rounds 15 --output report.json",
+  "load_before": [
+    12.1708984375,
+    10.51318359375,
+    7.33984375
+  ],
+  "command": "saanru run hello.snru",
+  "fixture": "examples/hello.snru",
+  "source_sha256": "12c890e59dc3a7fa2aab699cb75cdd0c9dd5c802b2c4bfa3dfcd4f3799db22d8",
+  "rounds": 15,
+  "warmup": 1,
+  "expected_stdout": "hello, saanru\n",
+  "samples_ms": {
+    "first": [
+      143.566917,
+      133.828958,
+      126.814583,
+      129.314167,
+      132.392625,
+      127.093417,
+      119.948,
+      115.623125,
+      129.091583,
+      132.882208,
+      127.341291,
+      123.729792,
+      124.468791,
+      130.534125,
+      134.505458
+    ],
+    "cached": [
+      14.735458,
+      13.544708,
+      13.24575,
+      17.904208,
+      13.193666,
+      16.48475,
+      12.753708,
+      12.819208,
+      13.306042,
+      14.087542,
+      13.239625,
+      13.777875,
+      14.876208,
+      14.176458,
+      13.400459
+    ]
+  },
+  "median_ms": {
+    "first": 129.091583,
+    "cached": 13.544708
+  },
+  "load_after": [
+    12.1708984375,
+    10.51318359375,
+    7.33984375
+  ]
+}

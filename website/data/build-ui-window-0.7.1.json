@@ -1,0 +1,180 @@
+{
+  "compiler": "saanru 0.7.1",
+  "release_commit": "197cdffda540f8acac8ac1ff5ed31fb86f4f905e",
+  "archive_sha256": "985d3faf312934cabc7c04357047bac774a0acba9c4b5b20ccae5a5b0e6336c3",
+  "compiler_sha256": "4fd29ea54a728841c8fba4cb8940d668a6c6daaeab990da21130474ed15df0db",
+  "macos": "27.3",
+  "machine": "Apple M5 Pro",
+  "logical_cpus": 18,
+  "cc": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "smt": "z3",
+  "shared_host": true,
+  "recorded_utc": "2027-01-01",
+  "suite": "window",
+  "replay": "python3 -B website/data/build-ui-replay.py --archive saanru-macos-arm64.tar.gz --suite window --rounds 12 --output report.json",
+  "load_before": [
+    9.74755859375,
+    10.1484375,
+    7.3701171875
+  ],
+  "rounds": 12,
+  "warmup": 1,
+  "viewport_points": [
+    900,
+    560
+  ],
+  "records": 10000,
+  "events": [
+    "light",
+    "settle",
+    "read",
+    "read press Tidal inlet 2",
+    "settle",
+    "read",
+    "read focus Search recordings",
+    "type 9999",
+    "settle",
+    "read",
+    "read press Save recording",
+    "settle",
+    "read",
+    "wait 250",
+    "quit"
+  ],
+  "expected_accessibility_states": [
+    [
+      "10000 recordings",
+      "Glasshouse 1",
+      "Save recording"
+    ],
+    [
+      "10000 recordings",
+      "Tidal inlet 2",
+      "Remove from saved"
+    ],
+    [
+      "1 recording",
+      "Stone bridge 9999",
+      "Save recording"
+    ],
+    [
+      "1 recording",
+      "Stone bridge 9999",
+      "Remove from saved"
+    ]
+  ],
+  "probe_source_sha256": "8715f7f1213948bfc206995acb71c4b35aae30e1e635b7b203105afd52261beb",
+  "samples": [
+    {
+      "launch_to_first_submit_ms": 131.5388749790145,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.45,
+      "event_to_draw_p99_ms": 4.04
+    },
+    {
+      "launch_to_first_submit_ms": 148.656666642637,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.48,
+      "event_to_draw_p99_ms": 3.99
+    },
+    {
+      "launch_to_first_submit_ms": 138.34049997967668,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.46,
+      "event_to_draw_p99_ms": 4.34
+    },
+    {
+      "launch_to_first_submit_ms": 131.39191665686667,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.44,
+      "event_to_draw_p99_ms": 4.16
+    },
+    {
+      "launch_to_first_submit_ms": 129.58354165311903,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.38,
+      "event_to_draw_p99_ms": 4.18
+    },
+    {
+      "launch_to_first_submit_ms": 118.90391631459352,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.46,
+      "event_to_draw_p99_ms": 4.35
+    },
+    {
+      "launch_to_first_submit_ms": 122.31633298506495,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.41,
+      "event_to_draw_p99_ms": 3.95
+    },
+    {
+      "launch_to_first_submit_ms": 122.19866664963774,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.44,
+      "event_to_draw_p99_ms": 4.26
+    },
+    {
+      "launch_to_first_submit_ms": 126.65608331735712,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.41,
+      "event_to_draw_p99_ms": 4.18
+    },
+    {
+      "launch_to_first_submit_ms": 135.08750032633543,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.45,
+      "event_to_draw_p99_ms": 4.25
+    },
+    {
+      "launch_to_first_submit_ms": 122.59833366260864,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.53,
+      "event_to_draw_p99_ms": 4.21
+    },
+    {
+      "launch_to_first_submit_ms": 125.19904164946638,
+      "launch_to_first_present_ms": null,
+      "visible_rows": 7,
+      "frames": 7,
+      "event_to_draw_p50_ms": 0.43,
+      "event_to_draw_p99_ms": 3.0
+    }
+  ],
+  "first_submit_ms": {
+    "median": 128.11981248523807,
+    "min": 118.90391631459352,
+    "max": 148.656666642637
+  },
+  "first_present_ms": null,
+  "event_to_draw_ms": {
+    "p50": 0.445,
+    "p99": 4.18
+  },
+  "load_after": [
+    9.8291015625,
+    10.13525390625,
+    7.44482421875
+  ]
+}

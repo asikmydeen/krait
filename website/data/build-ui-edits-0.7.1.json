@@ -1,0 +1,95 @@
+{
+  "compiler": "saanru 0.7.1",
+  "release_commit": "197cdffda540f8acac8ac1ff5ed31fb86f4f905e",
+  "archive_sha256": "985d3faf312934cabc7c04357047bac774a0acba9c4b5b20ccae5a5b0e6336c3",
+  "compiler_sha256": "4fd29ea54a728841c8fba4cb8940d668a6c6daaeab990da21130474ed15df0db",
+  "macos": "27.3",
+  "machine": "Apple M5 Pro",
+  "logical_cpus": 18,
+  "cc": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "smt": "z3",
+  "shared_host": true,
+  "recorded_utc": "2027-01-01",
+  "suite": "edits",
+  "replay": "python3 -B website/data/build-ui-replay.py --archive saanru-macos-arm64.tar.gz --suite edits --rounds 6 --output report.json",
+  "load_before": [
+    9.8291015625,
+    10.13525390625,
+    7.44482421875
+  ],
+  "command": "saanru run",
+  "records": 10000,
+  "rounds": 6,
+  "order": "alternating; off before all in the first run",
+  "samples_including_initial_build": {
+    "off": [
+      {
+        "ms": 7309.971458,
+        "new_objects": 1
+      },
+      {
+        "ms": 5472.593833,
+        "new_objects": 0
+      },
+      {
+        "ms": 5612.267459,
+        "new_objects": 0
+      },
+      {
+        "ms": 5492.434375,
+        "new_objects": 0
+      },
+      {
+        "ms": 5840.964083,
+        "new_objects": 0
+      },
+      {
+        "ms": 6383.303125,
+        "new_objects": 0
+      },
+      {
+        "ms": 6396.62975,
+        "new_objects": 0
+      }
+    ],
+    "all": [
+      {
+        "ms": 3853.500583,
+        "new_objects": 18
+      },
+      {
+        "ms": 1300.460208,
+        "new_objects": 1
+      },
+      {
+        "ms": 1246.806042,
+        "new_objects": 1
+      },
+      {
+        "ms": 1312.523666,
+        "new_objects": 1
+      },
+      {
+        "ms": 1325.0245,
+        "new_objects": 1
+      },
+      {
+        "ms": 1413.154916,
+        "new_objects": 1
+      },
+      {
+        "ms": 1400.538709,
+        "new_objects": 1
+      }
+    ]
+  },
+  "median_edit_ms": {
+    "off": 5726.615771,
+    "all": 1318.774083
+  },
+  "load_after": [
+    8.02978515625,
+    9.4892578125,
+    7.36572265625
+  ]
+}

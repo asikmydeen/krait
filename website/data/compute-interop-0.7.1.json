@@ -1,0 +1,921 @@
+{
+  "released_compiler": {
+    "version": "saanru 0.7.1",
+    "commit": "197cdffda540f8acac8ac1ff5ed31fb86f4f905e",
+    "archive": "https://github.com/asikmydeen/saanru/releases/download/v0.7.1/saanru-macos-arm64.tar.gz",
+    "archive_sha256": "985d3faf312934cabc7c04357047bac774a0acba9c4b5b20ccae5a5b0e6336c3",
+    "executable_sha256": "4fd29ea54a728841c8fba4cb8940d668a6c6daaeab990da21130474ed15df0db"
+  },
+  "environment": {
+    "hardware": "Apple M5 Pro",
+    "cpu_threads": 18,
+    "gpu": "Apple M5 Pro",
+    "gpu_cores": 20,
+    "memory_bytes": 51539607552,
+    "macos": "27.3",
+    "macos_build": "26C62",
+    "arch": "arm64",
+    "python": "Python 3.12.14",
+    "cc": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+    "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "node": "v24.22.2",
+    "timing_context": "Sequential benchmark runs on an AC-powered shared developer Mac. Background OS and app work, thermal state and CPU affinity were uncontrolled. Compare paths within the same benchmark, host and workload."
+  },
+  "inputs": {
+    "benchmarks/compute/compare.py": "bd1aae64183cdc1e4ea9d6db1ef8d5ea227aaeccdc4b5eadc32194db0911d1a6",
+    "examples/compute/pixels.snru": "ea9e8701b369808d923557730a8cb061279a663214529de72b37146dc5d549dc",
+    "runtime/adapters/saanru_compute.py": "86994fbee4673142c3f88944990be1385bc686d457e1a7ec90f3d64b21a4a1d9",
+    "benchmarks/validation/foreign/batch_checked.py": "2d85ec4f29a4204dfc58d1fd129571ec30ad1ac2d0dad6f4b68ac2b417cbc2be",
+    "benchmarks/validation/foreign/batch_checked.snru": "8d3ec64345c2a75d15c5e33bca120541ab6b0f6a8b0198c75de8ae951b8839a5",
+    "benchmarks/validation/foreign/js_view_control.py": "556504bba6cb7e462697736d76733aabeecf40772bc9dd7ce2578c84097b1931"
+  },
+  "commands": {
+    "parallel_compute": "for i in 1 2 3; do python3.12 -B benchmarks/compute/compare.py \"$SAANRU\" --sizes 1048576 --rounds 30 --workers 18 --backends serial cpu metal > \"compute-$i.json\"; done",
+    "python_batch": "python3.12 -B benchmarks/validation/foreign/batch_checked.py --saanru \"$SAANRU\" --rounds 5",
+    "node_views": "python3.12 -B benchmarks/validation/foreign/js_view_control.py --saanru \"$SAANRU\" --node node --runs 3 --calls 8192"
+  },
+  "setup": "Use the v0.7.1 checkout and set SAANRU to the absolute path of the extracted published executable. Run the commands one at a time from the repository root, or run the site replay script with the release archive and a source checkout.",
+  "parallel_compute": {
+    "started_utc": "2027-01-01T18:22:39+00:00",
+    "finished_utc": "2027-01-01T18:22:57+00:00",
+    "validation": "One warmup and 30 shuffled timed library calls per configuration in each of three fresh processes. Each call checked every element against an independent Python result. Compilation and process startup are outside the timer. Calls include output delivery to host buffers and synchronization. The chart uses the median of the three process medians.",
+    "medians_ms": {
+      "intensity": {
+        "serial": 0.081479,
+        "cpu": 0.110771,
+        "metal": 1.399625
+      },
+      "tone": {
+        "serial": 27.445333,
+        "cpu": 3.191187,
+        "metal": 2.092229
+      }
+    },
+    "sessions": [
+      {
+        "machine": "arm64",
+        "os": "Darwin",
+        "workers": 18,
+        "rows": [
+          {
+            "kernel": "intensity",
+            "n": 1048576,
+            "median_ms": {
+              "serial": 0.0815,
+              "cpu": 0.1108,
+              "metal": 1.3996
+            },
+            "samples_ns": {
+              "serial": [
+                84250,
+                95167,
+                76459,
+                84917,
+                80333,
+                94958,
+                111708,
+                79542,
+                94666,
+                92167,
+                93458,
+                82583,
+                80000,
+                87500,
+                86958,
+                75167,
+                78833,
+                71792,
+                75833,
+                80125,
+                77542,
+                77667,
+                74291,
+                80375,
+                131500,
+                119833,
+                94458,
+                84791,
+                75333,
+                73583
+              ],
+              "cpu": [
+                124042,
+                97042,
+                128583,
+                112792,
+                127000,
+                116125,
+                114042,
+                147417,
+                123083,
+                91667,
+                91917,
+                115833,
+                113583,
+                79750,
+                91625,
+                122166,
+                107500,
+                105417,
+                108750,
+                78917,
+                127125,
+                115167,
+                99500,
+                126500,
+                81250,
+                89125,
+                101709,
+                101666,
+                127750,
+                99917
+              ],
+              "metal": [
+                1257583,
+                1549417,
+                1427500,
+                1404875,
+                1428375,
+                1433833,
+                1197334,
+                1617541,
+                1425791,
+                1510875,
+                1411625,
+                1307833,
+                1224209,
+                1373834,
+                1392709,
+                1424500,
+                1435000,
+                1685458,
+                1411958,
+                1391708,
+                1394375,
+                1356292,
+                1587000,
+                1178167,
+                1300583,
+                1388458,
+                1022416,
+                1011041,
+                1463458,
+                1392583
+              ]
+            }
+          },
+          {
+            "kernel": "tone",
+            "n": 1048576,
+            "median_ms": {
+              "serial": 28.1182,
+              "cpu": 3.1912,
+              "metal": 2.0935
+            },
+            "samples_ns": {
+              "serial": [
+                27827792,
+                27166500,
+                28093500,
+                26964292,
+                27423292,
+                27747958,
+                27483084,
+                28430917,
+                28263208,
+                27352209,
+                29199083,
+                28339125,
+                28143000,
+                27833500,
+                28317250,
+                30118958,
+                27571041,
+                27674333,
+                27426959,
+                29740792,
+                29234416,
+                27891750,
+                30438125,
+                33025542,
+                34079750,
+                31225625,
+                29602333,
+                28714000,
+                27799166,
+                27756917
+              ],
+              "cpu": [
+                3033459,
+                3179666,
+                3278000,
+                3232458,
+                2969875,
+                3210375,
+                3165791,
+                2767750,
+                3743083,
+                4086375,
+                4405042,
+                3808209,
+                3658334,
+                2906000,
+                2817583,
+                3544625,
+                4016333,
+                2565625,
+                2812917,
+                3202708,
+                3122958,
+                3724375,
+                3474042,
+                3886250,
+                3609666,
+                2528667,
+                2695750,
+                2803333,
+                2713917,
+                2428334
+              ],
+              "metal": [
+                1966833,
+                1590625,
+                1555292,
+                1632625,
+                2100458,
+                1732791,
+                1848458,
+                2731417,
+                2036125,
+                1914291,
+                2205875,
+                2021542,
+                2107042,
+                2236584,
+                2465583,
+                2231750,
+                1859208,
+                2240875,
+                2864417,
+                2115250,
+                2012875,
+                2347959,
+                2079541,
+                2234458,
+                2316500,
+                2202834,
+                2009542,
+                2030209,
+                2086583,
+                2163291
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "machine": "arm64",
+        "os": "Darwin",
+        "workers": 18,
+        "rows": [
+          {
+            "kernel": "intensity",
+            "n": 1048576,
+            "median_ms": {
+              "serial": 0.0804,
+              "cpu": 0.1091,
+              "metal": 1.3575
+            },
+            "samples_ns": {
+              "serial": [
+                82459,
+                123459,
+                72416,
+                89125,
+                71542,
+                87416,
+                88458,
+                80792,
+                73125,
+                80042,
+                92750,
+                146375,
+                103083,
+                85292,
+                86167,
+                69875,
+                73792,
+                67917,
+                68625,
+                72334,
+                66542,
+                73250,
+                68750,
+                65125,
+                97334,
+                107458,
+                73083,
+                90708,
+                99625,
+                70625
+              ],
+              "cpu": [
+                109250,
+                141917,
+                115583,
+                171750,
+                67791,
+                125292,
+                82625,
+                112458,
+                138458,
+                124708,
+                79458,
+                92250,
+                127500,
+                125334,
+                105667,
+                102625,
+                84333,
+                83000,
+                130458,
+                84792,
+                113167,
+                100041,
+                75916,
+                107292,
+                96500,
+                123042,
+                83500,
+                109000,
+                123042,
+                128375
+              ],
+              "metal": [
+                1359750,
+                1389292,
+                1477334,
+                1447625,
+                1337166,
+                1064125,
+                1364042,
+                1426416,
+                1420667,
+                1358375,
+                1349083,
+                1542458,
+                1334041,
+                1415625,
+                1432500,
+                1296458,
+                985375,
+                1369625,
+                1409542,
+                922500,
+                1401875,
+                1324000,
+                1356666,
+                1271792,
+                1067167,
+                1281792,
+                980125,
+                1349084,
+                1011875,
+                1389375
+              ]
+            }
+          },
+          {
+            "kernel": "tone",
+            "n": 1048576,
+            "median_ms": {
+              "serial": 27.4369,
+              "cpu": 3.236,
+              "metal": 2.0922
+            },
+            "samples_ns": {
+              "serial": [
+                28455417,
+                27645250,
+                27187209,
+                26994125,
+                27765291,
+                26860291,
+                27463500,
+                27118959,
+                27264333,
+                27132916,
+                27815333,
+                27587333,
+                27841250,
+                28055958,
+                29389292,
+                28067208,
+                27671167,
+                28020792,
+                30984000,
+                27408958,
+                30248834,
+                27637375,
+                27109875,
+                27359208,
+                27216125,
+                26930084,
+                26830000,
+                27232334,
+                27410292,
+                26963125
+              ],
+              "cpu": [
+                3295500,
+                2721625,
+                3079541,
+                2317875,
+                2591500,
+                3276000,
+                3134875,
+                3295209,
+                3090625,
+                3216709,
+                3140041,
+                3221708,
+                3489875,
+                3277375,
+                3250333,
+                4400875,
+                3570167,
+                2825958,
+                3767958,
+                3444083,
+                4259750,
+                3803458,
+                3305625,
+                2667709,
+                3343834,
+                2565292,
+                3037417,
+                3309583,
+                2402375,
+                2444084
+              ],
+              "metal": [
+                2129292,
+                2060125,
+                1980417,
+                1997125,
+                1664333,
+                1872541,
+                2490584,
+                1984459,
+                1977375,
+                2086208,
+                2271417,
+                1943459,
+                2203917,
+                1796708,
+                1664833,
+                3187833,
+                2045875,
+                2149083,
+                2405125,
+                2127167,
+                2258375,
+                2188208,
+                1947917,
+                2137875,
+                2125708,
+                1961791,
+                1885875,
+                2098250,
+                3658334,
+                3316958
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "machine": "arm64",
+        "os": "Darwin",
+        "workers": 18,
+        "rows": [
+          {
+            "kernel": "intensity",
+            "n": 1048576,
+            "median_ms": {
+              "serial": 0.0855,
+              "cpu": 0.1208,
+              "metal": 1.4475
+            },
+            "samples_ns": {
+              "serial": [
+                79916,
+                92500,
+                87250,
+                144209,
+                77083,
+                93584,
+                92500,
+                85375,
+                83125,
+                86083,
+                89125,
+                76083,
+                75666,
+                85375,
+                85334,
+                84292,
+                148917,
+                91833,
+                86208,
+                77875,
+                67917,
+                79042,
+                74375,
+                125542,
+                138375,
+                82667,
+                100833,
+                85625,
+                150833,
+                84875
+              ],
+              "cpu": [
+                144042,
+                81334,
+                123042,
+                80834,
+                74833,
+                80083,
+                116333,
+                131459,
+                86291,
+                92375,
+                83750,
+                164583,
+                107209,
+                73042,
+                140959,
+                122792,
+                107458,
+                119459,
+                152167,
+                199417,
+                138541,
+                148000,
+                109834,
+                186334,
+                107250,
+                122167,
+                90625,
+                127500,
+                143750,
+                129500
+              ],
+              "metal": [
+                1599209,
+                1507417,
+                1467000,
+                1274583,
+                1470625,
+                1013708,
+                1450042,
+                1517250,
+                1487125,
+                1296958,
+                1234750,
+                1453500,
+                1117667,
+                1444958,
+                1465000,
+                1417917,
+                998792,
+                1245458,
+                1461791,
+                1376042,
+                1646250,
+                1578708,
+                1711625,
+                1307209,
+                1223416,
+                1303084,
+                1120166,
+                1468833,
+                1561708,
+                1364917
+              ]
+            }
+          },
+          {
+            "kernel": "tone",
+            "n": 1048576,
+            "median_ms": {
+              "serial": 27.4453,
+              "cpu": 3.0481,
+              "metal": 2.058
+            },
+            "samples_ns": {
+              "serial": [
+                29530875,
+                31056875,
+                29727708,
+                29580458,
+                29153042,
+                29437667,
+                29418083,
+                27940209,
+                27759708,
+                28003458,
+                27690500,
+                27097459,
+                27432416,
+                27107000,
+                26900000,
+                27115709,
+                26969042,
+                27456000,
+                27434666,
+                27488459,
+                27011333,
+                27466708,
+                26898750,
+                29393042,
+                27387959,
+                27283334,
+                26968916,
+                27114458,
+                27356834,
+                27096791
+              ],
+              "cpu": [
+                2649166,
+                3188625,
+                2532250,
+                2812417,
+                3105209,
+                3451208,
+                3640167,
+                3085084,
+                3037959,
+                2681542,
+                3115542,
+                3157458,
+                2229416,
+                3089625,
+                3315708,
+                3310083,
+                3050459,
+                3443542,
+                3045792,
+                3044125,
+                3148917,
+                2523459,
+                3184542,
+                2931917,
+                3610792,
+                2497417,
+                2570708,
+                2453584,
+                2397625,
+                2493667
+              ],
+              "metal": [
+                2035417,
+                1719417,
+                2104792,
+                2034792,
+                1847667,
+                1909292,
+                2127041,
+                1998958,
+                2072083,
+                2929250,
+                2074166,
+                2079709,
+                2172000,
+                2071833,
+                2074583,
+                2027917,
+                2062875,
+                2015625,
+                2051792,
+                1852708,
+                1983000,
+                2037958,
+                1988459,
+                2669209,
+                2093166,
+                2040667,
+                2335042,
+                2140458,
+                2082959,
+                2053083
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "python_batch": {
+    "started_utc": "2027-01-01T18:22:57+00:00",
+    "finished_utc": "2027-01-01T18:22:59+00:00",
+    "validation": "Five fresh processes matched each scalar, batch and local result to the independently computed checksum. Timer excludes input allocation and initialization. The scalar path times the language-boundary calls and the Saanru sum. The batch path times a single call and the Python sum over a read-only memoryview.",
+    "count": 1048576,
+    "checksum_each": 134742016,
+    "rounds": 5,
+    "clock": "Rust std::time::Instant::elapsed().as_nanos() through a scalar extern rust function",
+    "minimum_adjacent_clock_delta_ns": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "work": "sum of (x + 1), x[i] = i mod 256; 1 scalar call per element or 1 batch call",
+    "saanru_local_ns": [
+      389333,
+      411375,
+      356958,
+      289167,
+      294875
+    ],
+    "median_saanru_local_ns": 356958,
+    "median_ns": {
+      "python": {
+        "scalar_ns": 113601750,
+        "batch_ns": 3674833
+      },
+      "javascript": {
+        "scalar_ns": 89522042,
+        "batch_ns": 6247333
+      },
+      "rust": {
+        "scalar_ns": 805709,
+        "batch_ns": 96875
+      }
+    },
+    "samples": [
+      {
+        "python": {
+          "scalar_ns": 115098167,
+          "batch_ns": 3674833
+        },
+        "javascript": {
+          "scalar_ns": 92055875,
+          "batch_ns": 5884458
+        },
+        "rust": {
+          "scalar_ns": 796334,
+          "batch_ns": 97000
+        }
+      },
+      {
+        "python": {
+          "scalar_ns": 118396166,
+          "batch_ns": 3930042
+        },
+        "javascript": {
+          "scalar_ns": 89522042,
+          "batch_ns": 6298875
+        },
+        "rust": {
+          "scalar_ns": 850500,
+          "batch_ns": 101583
+        }
+      },
+      {
+        "python": {
+          "scalar_ns": 113601750,
+          "batch_ns": 4676833
+        },
+        "javascript": {
+          "scalar_ns": 92479209,
+          "batch_ns": 7392625
+        },
+        "rust": {
+          "scalar_ns": 858500,
+          "batch_ns": 96875
+        }
+      },
+      {
+        "python": {
+          "scalar_ns": 112587166,
+          "batch_ns": 3193167
+        },
+        "javascript": {
+          "scalar_ns": 82366125,
+          "batch_ns": 6247333
+        },
+        "rust": {
+          "scalar_ns": 805709,
+          "batch_ns": 94541
+        }
+      },
+      {
+        "python": {
+          "scalar_ns": 111184875,
+          "batch_ns": 3170750
+        },
+        "javascript": {
+          "scalar_ns": 83751667,
+          "batch_ns": 5617792
+        },
+        "rust": {
+          "scalar_ns": 738416,
+          "batch_ns": 94417
+        }
+      }
+    ]
+  },
+  "node_views": {
+    "started_utc": "2027-01-01T18:22:59+00:00",
+    "finished_utc": "2027-01-01T18:23:05+00:00",
+    "validation": "Three fresh timing processes per configuration and another three separate GC-traced processes. All paths verified the sum of lengths for 8,192 calls. The timed loop includes length calls and accumulation, after input initialization and reusable-view creation. GC counts cover the measured loop only. Neither path intentionally copies the vector contents.",
+    "node": "v24.22.2",
+    "v8": "13.6.233.17-node.63",
+    "saanru": "saanru 0.7.1",
+    "platform": "macOS-27.3-arm64-arm-64bit",
+    "calls": 8192,
+    "runs": 3,
+    "rows": {
+      "fresh-1000": {
+        "elements": 1000,
+        "checksum": 8192000,
+        "untraced_ns_per_call": [
+          435.1,
+          454.6,
+          450.9
+        ],
+        "traced_collections": [
+          3,
+          3,
+          3
+        ],
+        "median_untraced_ns_per_call": 450.9
+      },
+      "fresh-1000000": {
+        "elements": 1000000,
+        "checksum": 8192000000,
+        "untraced_ns_per_call": [
+          33803.1,
+          40369.5,
+          40113.9
+        ],
+        "traced_collections": [
+          535,
+          532,
+          523
+        ],
+        "median_untraced_ns_per_call": 40113.9
+      },
+      "reuse-1000": {
+        "elements": 1000,
+        "checksum": 8192000,
+        "untraced_ns_per_call": [
+          101.7,
+          94.6,
+          102.9
+        ],
+        "traced_collections": [
+          0,
+          0,
+          0
+        ],
+        "median_untraced_ns_per_call": 101.7
+      },
+      "reuse-1000000": {
+        "elements": 1000000,
+        "checksum": 8192000000,
+        "untraced_ns_per_call": [
+          94.4,
+          115.2,
+          98.0
+        ],
+        "traced_collections": [
+          0,
+          0,
+          0
+        ],
+        "median_untraced_ns_per_call": 98.0
+      }
+    },
+    "external_byte_deltas_3_retained_views_of_1m_f64": [
+      [
+        8000040,
+        8000000,
+        8000000
+      ],
+      [
+        8000040,
+        8000000,
+        8000000
+      ],
+      [
+        8000040,
+        8000000,
+        8000000
+      ]
+    ]
+  }
+}
