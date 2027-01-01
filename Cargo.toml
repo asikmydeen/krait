@@ -1,6 +1,6 @@
 [package]
 name = "saanru"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "Saanru: a fast-compiling systems language with checkable contracts"

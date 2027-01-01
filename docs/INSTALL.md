@@ -56,7 +56,8 @@ zsh, `~/.bash_profile` or `~/.bashrc` for bash, `~/.config/fish/config.fish`
 for fish, `~/.profile` otherwise) unless the directory is already on `PATH`.
 The added block is marked `# Added by the Saanru installer`.
 5.
-Verifies the installed binary with `saanru version`.
+Reports the version after installing. It runs `saanru version` on the staged
+binary before replacing an existing installation.
 
 If no prebuilt binary is published for the platform (or the download fails) and
 `cargo` is installed, the script builds Saanru from source instead (cloning the
@@ -80,7 +81,7 @@ Examples:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh -s -- --dir /usr/local/bin
-curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh -s -- --version 0.7.0
+curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh -s -- --version 0.7.1
 sh install.sh --from-source --source-dir .
 ```
 
@@ -115,7 +116,8 @@ Installs `saanru.exe` to `%LOCALAPPDATA%\saanru\bin` (override with `-Dir` or
 Adds that directory to the **user** `PATH` (and to the current session)
 unless it is already there, or `-NoModifyPath` was given.
 5.
-Verifies the installed binary with `saanru version`.
+Reports the version after installing. It runs `saanru version` on the staged
+binary before replacing an existing installation.
 
 If no prebuilt binary is available (or `-FromSource` is given) and `cargo` is
 installed, it builds from source instead.
@@ -167,8 +169,8 @@ Releases are built by
 matching `v*` is pushed:
 
 ```sh
-git tag v0.7.0
-git push origin v0.7.0
+git tag v0.7.1
+git push origin v0.7.1
 ```
 
 The workflow builds every target with `cargo build --release --locked`, tries each
@@ -196,7 +198,7 @@ is all that is needed.
 ## Verify the installation
 
 ```sh
-saanru version     # prints: saanru 0.7.0
+saanru version     # prints: saanru 0.7.1
 saanru help        # lists every command
 ```
 

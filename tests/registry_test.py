@@ -1184,6 +1184,30 @@ def publish_needs():
         write(q / file, old)
 
 
+def installed_audio_projects():
+    """Build the example graph and discover tests inside an installed audio package."""
+    catalog = Path(__file__).resolve().parents[1] / "registry-saanru"
+    registry = TMP / "reg audio projects"
+    for name, version in (("audio", "0.2.1"), ("dsp", "0.2.0")):
+        shutil.copytree(catalog / name / version, registry / name / version, ignore=shutil.ignore_patterns(".saanru"))
+    local = {"SAANRU_REGISTRY": str(registry)}
+    consumer = project("audio projects", 'audio = "=0.2.1"', "fn main() {}\n")
+    expect("install audio", 0, saanru(consumer, "install", **local)[0])
+    installed = consumer / ".saanru/packages/audio-0.2.1"
+    for name in ("examples", "tests"):
+        nested = installed / name
+        before = state(nested)
+        expect(f"hydrate audio {name}", 0, saanru(nested, "install", **local)[0])
+        expect(f"preserve audio {name} manifest and lock", before, state(nested))
+    expect("check installed audio example", 0, saanru(installed, "check", "examples/play.snru")[0])
+    status, out, _ = saanru(installed, "test", "tests/audio_test.snru", "--list")
+    expect("list installed audio tests", 0, status)
+    has("list installed audio tests", "test_place_after_a_seek", out)
+    ok("preserve hydrated audio on reinstall", "nothing to do, 1 package(s) in use\n", consumer, "install", "--offline", **local)
+    for name in ("examples", "tests"):
+        expect(f"keep installed DSP for audio {name}", True, (installed / name / ".saanru/packages/dsp-0.2.0/src/lib.snru").exists())
+
+
 def missing_tools():
     """The programs that the packages of others need and this computer does not have."""
     missing = [t for t in ("npm", "node", "cargo", "rustc", "rustdoc") if not shutil.which(t)]
@@ -1226,6 +1250,7 @@ def main():
         libraries()
         sources()
         watching()
+        installed_audio_projects()
         missing = missing_tools()
         if missing:
             print(f"packages of npm, PyPI and crates.io were not tested: there is no {', '.join(missing)}")

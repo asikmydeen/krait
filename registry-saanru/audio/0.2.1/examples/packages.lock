@@ -1,0 +1,13 @@
+# `saanru install` writes this file. Commit it, and do not edit it.
+version = 2
+
+[[package]]
+name = "audio"
+version = "0.2.1"
+path = ".."
+
+[[package]]
+name = "dsp"
+version = "0.2.0"
+registry = "https://github.com/asikmydeen/saanru#registry-saanru"
+sha256 = "9bb98615219d27ffe75152e5b4f3729cdb5ebbc8b2033a6057d48febb3d6baab"

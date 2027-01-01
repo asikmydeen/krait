@@ -8,9 +8,30 @@ import zipfile
 from functools import partial
 from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+
+
+def write_checksum(archive):
+    digest = sha256(archive.read_bytes()).hexdigest()
+    archive.with_name("SHA256SUMS").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+
+
+def write_invalid_archive(archive, binary, windows):
+    if windows:
+        with zipfile.ZipFile(archive, "w") as package:
+            package.writestr(binary, b"not a Windows executable\n")
+    else:
+        # A valid shell program whose version invocation fails on every Unix runner.
+        payload = b"#!/bin/sh\nexit 13\n"
+        member = tarfile.TarInfo(binary)
+        member.mode = 0o755
+        member.size = len(payload)
+        with tarfile.open(archive, "w:gz") as package:
+            package.addfile(member, BytesIO(payload))
+    write_checksum(archive)
 
 
 def main(asset, target):
@@ -35,11 +56,13 @@ def main(asset, target):
         root = Path(work)
         stage = root / "assets"
         stage.mkdir()
-        shutil.copyfile(archive, stage / archive.name)
+        staged_archive = stage / archive.name
+        shutil.copyfile(archive, staged_archive)
         shutil.copyfile(installer, stage / installer)
-        digest = sha256(archive.read_bytes()).hexdigest()
-        (stage / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+        write_checksum(staged_archive)
         installed = root / "installed compiler"
+        installer_temps = root / "installer temps"
+        installer_temps.mkdir()
 
         with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=stage)) as server:
             thread = Thread(target=server.serve_forever)
@@ -59,11 +82,23 @@ def main(asset, target):
                 env = {key: value for key, value in os.environ.items() if not key.startswith("SAANRU_")}
                 # A missing archive must fail even when the runner has Cargo.
                 env["SAANRU_REPO_URL"] = "http://127.0.0.1:1"
+                for name in ("TMPDIR", "TMP", "TEMP"):
+                    env[name] = str(installer_temps)
                 run = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=120)
                 print(run.stdout, end="")
                 print(run.stderr, end="", file=sys.stderr)
                 run.check_returncode()
                 assert "Checksum verified" in run.stdout, run.stdout
+                assert (installed / binary).read_bytes() == built_bytes
+
+                write_invalid_archive(staged_archive, binary, windows)
+                bad = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=120)
+                assert bad.returncode != 0, bad.stdout
+                assert "Checksum verified" in bad.stdout, bad.stdout
+                assert "cannot run the staged compiler" in bad.stderr, bad.stderr
+                assert sorted(entry.name for entry in installed.iterdir()) == [binary]
+                assert not list(installer_temps.glob("saanru-install*"))
+                print("An invalid executable left the existing installation intact.")
             finally:
                 server.shutdown()
                 thread.join()

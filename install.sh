@@ -191,7 +191,15 @@ case "$TARGET" in
 esac
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/saanru-install.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+staged_binary=""
+cleanup() {
+    if [ -n "$staged_binary" ]; then
+        rm -f "$staged_binary"
+    fi
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 ARCHIVE="saanru-$PLATFORM.tar.gz"
 
@@ -244,11 +252,19 @@ install_binary() {
     src="$1"
     [ -f "$src" ] || die "no saanru binary was produced"
     mkdir -p "$INSTALL_DIR" || die "cannot create install directory $INSTALL_DIR"
-    tmp="$INSTALL_DIR/.saanru-install.$$"
-    cp "$src" "$tmp" || die "cannot write to $INSTALL_DIR"
-    chmod 755 "$tmp"
-    mv -f "$tmp" "$INSTALL_DIR/saanru" || die "cannot install into $INSTALL_DIR"
-    echo "==> Installed $("$INSTALL_DIR/saanru" version) to $INSTALL_DIR/saanru"
+    dest="$INSTALL_DIR/saanru"
+    [ ! -d "$dest" ] || die "cannot replace directory $dest"
+    staged_binary="$(mktemp "$INSTALL_DIR/.saanru-install.XXXXXX")" || die "cannot stage a binary in $INSTALL_DIR"
+    cp "$src" "$staged_binary" || die "cannot write to $INSTALL_DIR"
+    chmod 755 "$staged_binary" || die "cannot make the staged compiler executable"
+    installed_version="$("$staged_binary" version)" || die "cannot run the staged compiler for $PLATFORM"
+    case "$installed_version" in
+        "saanru "?*) ;;
+        *) die "the staged compiler for $PLATFORM did not report a Saanru version" ;;
+    esac
+    mv -f "$staged_binary" "$dest" || die "cannot install into $INSTALL_DIR"
+    staged_binary=""
+    echo "==> Installed $installed_version to $dest"
     ensure_on_path
 }
 

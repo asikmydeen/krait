@@ -150,12 +150,32 @@ function Install-SaanruBinary {
     if (-not (Test-Path -LiteralPath $SourcePath)) {
         throw "saanru install: no saanru binary was produced"
     }
-    New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-    $dest = Join-Path $Dir "saanru.exe"
-    Copy-Item -LiteralPath $SourcePath -Destination $dest -Force
-    $ver = & $dest version
-    if ($LASTEXITCODE -ne 0) {
-        throw "saanru install: installed binary failed to run: $dest"
+    $installPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dir)
+    New-Item -ItemType Directory -Force -Path $installPath | Out-Null
+    $dest = Join-Path $installPath "saanru.exe"
+    $staged = Join-Path $installPath (".saanru-install-" + [System.Guid]::NewGuid().ToString("N") + ".exe")
+    try {
+        Copy-Item -LiteralPath $SourcePath -Destination $staged
+        try {
+            $ver = & $staged version
+        } catch {
+            throw "saanru install: cannot run the staged compiler for ${Target}: $($_.Exception.Message)"
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "saanru install: cannot run the staged compiler for $Target"
+        }
+        if ($ver -cnotmatch '^saanru .+') {
+            throw "saanru install: the staged compiler for $Target did not report a Saanru version"
+        }
+        if ([IO.File]::Exists($dest)) {
+            [IO.File]::Replace($staged, $dest, [NullString]::Value)
+        } else {
+            [IO.File]::Move($staged, $dest)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $staged) {
+            Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+        }
     }
     Write-Host "==> Installed $ver to $dest"
 }

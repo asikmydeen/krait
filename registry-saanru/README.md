@@ -8,7 +8,7 @@ version has its own directory and is immutable once published.
 | Package | Use |
 |---|---|
 | [args](args/0.2.0) | Parse arguments and generate help text. |
-| [audio](audio/0.2.0) | Play sound, read tags and sample what is heard. |
+| [audio](audio/0.2.1) | Play sound, read tags and sample what is heard. |
 | [csv](csv/0.2.0) | Stream, read and write CSV. |
 | [dates](dates/0.2.0) | Use calendar dates, times and UTC formats. |
 | [dsp](dsp/0.2.0) | Compute FFTs and spectra. |
