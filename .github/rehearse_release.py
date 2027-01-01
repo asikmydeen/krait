@@ -91,6 +91,12 @@ def main(asset, target):
                 assert "Checksum verified" in run.stdout, run.stdout
                 assert (installed / binary).read_bytes() == built_bytes
 
+                # Reinstall also exercises the Windows replacement of an existing file.
+                upgrade = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=120)
+                assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
+                assert "Checksum verified" in upgrade.stdout, upgrade.stdout
+                assert (installed / binary).read_bytes() == built_bytes
+
                 write_invalid_archive(staged_archive, binary, windows)
                 bad = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=120)
                 assert bad.returncode != 0, bad.stdout
