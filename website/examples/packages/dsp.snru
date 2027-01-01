@@ -1,0 +1,20 @@
+mod std;
+mod dsp;
+use std::vec::Vec;
+
+fn main() {
+    let size = 256;
+    let rate = 8192;
+    let mut samples: Vec<f64> = Vec::new();
+    for i in 0..size {
+        let t = (i as f64) / (rate as f64);
+        samples.push(sin(2.0 * dsp::PI * 1024.0 * t));
+    }
+
+    let spectrum = dsp::Spectrum::new(size).of(&samples);
+    let mut peak = 0;
+    for i in 1..spectrum.len() {
+        if spectrum[i] > spectrum[peak] { peak = i; }
+    }
+    println("Peak:", peak * rate / size, "Hz");
+}

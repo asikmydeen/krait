@@ -1,0 +1,14 @@
+mod std;
+mod csv;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let rows = csv::table("item,units\n\"Tea, loose leaf\",3\nCoffee,4\n")?;
+    let mut units = 0;
+    for i in 0..rows.len() {
+        units += rows.get(i, "units").to_int();
+    }
+    println(rows.get(0, "item"));
+    println("Total units:", units);
+    Result::Ok(())
+}

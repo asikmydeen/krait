@@ -1,6 +1,8 @@
-import { benchmarkGroups } from './benchmarks.js';
+import { benchmarkGroups } from './benchmarks.js?rev=packages';
 import { install, interop, proposals, signal } from './demos.js';
 import { drawProofField } from './proof-field.js';
+import { packageRecipes } from './package-recipes.js';
+import { packageGroups, packages } from './packages.js';
 
 const element = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -97,10 +99,40 @@ function chart(card) {
   return figure;
 }
 
+const measuredNames = benchmarkGroups
+  .find(({ id }) => id === 'packages')
+  .charts.filter(({ id }) => id.endsWith('-time'))
+  .map(({ id }) => id.slice(0, -5));
+let measuredPackage = measuredNames[0];
 const selectBenchmark = tabs('bench-tabs', 'bench-panel', benchmarkGroups, (panel, group) => {
   if (group.description) panel.append(element('p', 'bench-description', group.description));
-  panel.append(...group.charts.map(chart));
+  if (group.id === 'packages') {
+    const selector = element('div', 'package-chart-selector');
+    selector.id = 'package-chart-tabs';
+    selector.setAttribute('aria-label', 'Measured packages');
+    const comparisons = element('div', 'package-chart-panel');
+    comparisons.id = 'package-chart-panel';
+    panel.append(selector, comparisons);
+    tabs(
+      selector.id,
+      comparisons.id,
+      measuredNames.map((id) => ({ id, label: id })),
+      (target, current) => {
+        measuredPackage = current.id;
+        target.append(
+          ...group.charts.filter((card) => card.id.startsWith(current.id + '-')).map(chart),
+        );
+      },
+      measuredPackage,
+    );
+  } else {
+    panel.append(...group.charts.map(chart));
+  }
 });
+function openPackageBenchmark(name) {
+  measuredPackage = name;
+  selectBenchmark('packages', true);
+}
 const featured = document.getElementById('featured-benchmarks');
 const highlights = [
   ['programs', 'commonmark', 'CommonMark render'],
@@ -335,6 +367,140 @@ tabs('interop-tabs', 'interop-panel', interop, (panel, example) => {
   );
   panel.append(source, output);
 });
+
+const registry = 'https://github.com/asikmydeen/saanru/tree/main/registry-saanru/';
+const packageSearch = document.getElementById('package-search');
+const packageCategory = document.getElementById('package-category');
+const packageList = document.getElementById('package-list');
+const packageEmpty = document.getElementById('package-empty');
+const packageCount = document.getElementById('package-count');
+const clipboardStatus = document.getElementById('package-clipboard-status');
+const categoryLabels = new Map(packageGroups.map(({ id, label }) => [id, label]));
+const packageDocs = (entry) => registry + (entry.path ?? `${entry.name}/${entry.version}`);
+for (const { id, label } of packageGroups) {
+  const option = element('option', '', label);
+  option.value = id;
+  packageCategory.append(option);
+}
+
+function packageItem(entry) {
+  const row = element('li', 'package-row');
+  const identity = element('div', 'package-identity');
+  const name = element('h3');
+  name.append(link(entry.name, packageDocs(entry), 'package-title'));
+  identity.append(
+    name,
+    element('p', 'package-meta', `${entry.version} · ${categoryLabels.get(entry.group)}`),
+  );
+  const summary = element('div', 'package-summary');
+  summary.append(element('p', 'package-purpose', entry.description));
+  if (entry.usage) summary.append(element('p', 'package-use', entry.usage));
+  if (entry.note) summary.append(element('p', 'package-note', entry.note));
+  const tools = element('div', 'package-tools');
+  const copy = element('button', 'package-copy', 'Copy install');
+  copy.type = 'button';
+  copy.setAttribute('aria-label', `Copy install command for ${entry.name}`);
+  const command = element('code', '', `saanru install ${entry.name}`);
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(command.textContent);
+      clipboardStatus.textContent = `Copied ${command.textContent}`;
+      copy.textContent = 'Copied ✓';
+    } catch {
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(command);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      clipboardStatus.textContent = `Selected ${entry.name}'s install command. Copy it to your clipboard.`;
+      copy.textContent = 'Selected';
+    }
+    window.setTimeout(() => {
+      copy.textContent = 'Copy install';
+    }, 2000);
+  });
+  tools.append(command, copy);
+  const recipe = packageRecipes.find(({ packages: names }) => names.includes(entry.name));
+  if (recipe) {
+    const sample = element('a', 'package-measurements', 'Example ↓');
+    sample.href = '#package-examples';
+    sample.setAttribute('aria-label', `View ${entry.name} package example`);
+    sample.addEventListener('click', () => selectPackageRecipe(recipe.id));
+    tools.append(sample);
+  }
+  if (measuredNames.includes(entry.name)) {
+    const measurements = element('a', 'package-measurements', 'Benchmarks ↗');
+    measurements.href = '#benchmarks';
+    measurements.setAttribute('aria-label', `View ${entry.name} package benchmarks`);
+    measurements.addEventListener('click', () => openPackageBenchmark(entry.name));
+    tools.append(measurements);
+  }
+  row.append(identity, summary, tools);
+  return row;
+}
+
+function filterPackages() {
+  const terms = packageSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const visible = packages.filter((entry) => {
+    const text = [
+      entry.name,
+      entry.version,
+      entry.description,
+      entry.usage,
+      entry.note,
+      categoryLabels.get(entry.group),
+    ]
+      .join(' ')
+      .toLowerCase();
+    return (
+      (!packageCategory.value || entry.group === packageCategory.value) &&
+      terms.every((term) => text.includes(term))
+    );
+  });
+  packageList.replaceChildren(...visible.map(packageItem));
+  packageCount.textContent = `${visible.length} of ${packages.length} packages`;
+  packageEmpty.hidden = visible.length > 0;
+  clipboardStatus.textContent = '';
+}
+packageSearch.addEventListener('input', filterPackages);
+packageCategory.addEventListener('change', filterPackages);
+filterPackages();
+document.getElementById('package-catalog').hidden = false;
+document
+  .getElementById('package-benchmark-link')
+  .addEventListener('click', () => openPackageBenchmark(measuredPackage));
+
+const selectPackageRecipe = tabs(
+  'package-recipe-tabs',
+  'package-recipe-panel',
+  packageRecipes,
+  (panel, example) => {
+    const source = element('div', 'lab-source');
+    const header = element('div', 'pane-head', `src/${example.file}`);
+    const download = element('a', 'mini-link', 'Download source ↓');
+    download.href = `examples/packages/${example.id}.snru`;
+    download.download = example.file;
+    header.append(download);
+    const code = element('pre');
+    decorateCode(code, example.source);
+    source.append(header, code);
+    const output = element('div', 'lab-output');
+    const content = element('div', 'action-content');
+    content.append(
+      element('h3', '', example.title),
+      element('p', '', example.description),
+      codeBlock(example.command, 'command'),
+      codeBlock(example.result, 'result-block'),
+    );
+    if (example.note) content.append(element('p', '', example.note));
+    for (const packageName of example.packages) {
+      const entry = packages.find(({ name }) => name === packageName);
+      content.append(link(`${entry.name} documentation`, packageDocs(entry)));
+    }
+    output.append(element('div', 'pane-head', 'Install and run'), content);
+    panel.append(source, output);
+  },
+);
 
 const copyButton = document.getElementById('copy-start');
 let installCommand;

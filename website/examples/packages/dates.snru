@@ -1,0 +1,11 @@
+mod std;
+mod dates;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let due = dates::parse("2028-01-31")?.add_months(1);
+    let meeting = dates::parse_time("2028-02-29T09:30:00-08:00")?;
+    println("Due date:", due.to_text());
+    println("Meeting in UTC:", meeting.to_text());
+    Result::Ok(())
+}

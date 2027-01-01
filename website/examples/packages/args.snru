@@ -1,0 +1,17 @@
+mod std;
+mod args;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let cli = args::command("greet", "Print a greeting")
+        .flag("u", "upper", "use upper case")
+        .argument("NAME", "who to greet");
+    let given = cli.parse()?;
+    if given.has("help") {
+        println(cli.help());
+        return Result::Ok(());
+    }
+    let line = format("Hello, {}!", [given.get_text("NAME")?]);
+    println(if given.has("upper") { line.upper() } else { line });
+    Result::Ok(())
+}

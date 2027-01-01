@@ -1,0 +1,19 @@
+mod std;
+mod sqlite;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let db = sqlite::open(":memory:")?;
+    db.run("create table jobs(name text, minutes integer)")?;
+    let insert = db.prepare("insert into jobs values (?, ?)")?;
+    insert.bind_text(1, "Compile");
+    insert.bind_int(2, 4);
+    insert.run()?;
+
+    let query = db.prepare("select minutes from jobs where name = ?")?;
+    query.bind_text(1, "Compile");
+    while query.next()? {
+        println("Compile:", query.get_int("minutes")?, "minutes");
+    }
+    Result::Ok(())
+}

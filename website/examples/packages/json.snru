@@ -1,0 +1,12 @@
+mod std;
+mod json;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let event = json::parse_strict("{\"sensor\":\"roof\",\"reading\":21}")?;
+    let reading = event.get_int("reading")?;
+    let output = event.with("unit", json::text("C"))
+        .with("warm", json::Value::Bool(reading >= 20));
+    println(output.to_text());
+    Result::Ok(())
+}

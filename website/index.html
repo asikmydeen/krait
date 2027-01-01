@@ -24,7 +24,7 @@
       type="font/woff2"
       crossorigin
     />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?rev=packages" />
     <title>Saanru — Make it fast. Make it hold.</title>
   </head>
   <body>
@@ -36,14 +36,16 @@
         >
         <nav aria-label="Main navigation" class="nav-links">
           <a href="#benchmarks">Benchmarks</a><a href="#contracts">Language</a
-          ><a href="#interop">Interop</a><a href="#agents">Agents</a>
+          ><a href="#packages">Packages</a><a href="#interop">Interop</a
+          ><a href="#agents">Agents</a>
         </nav>
         <div class="nav-actions">
           <details class="mobile-nav">
             <summary>Menu</summary>
             <nav aria-label="Mobile navigation">
               <a href="#benchmarks">Benchmarks</a><a href="#contracts">Language</a
-              ><a href="#interop">Interop</a><a href="#agents">Agents</a
+              ><a href="#packages">Packages</a><a href="#interop">Interop</a
+              ><a href="#agents">Agents</a
               ><a href="https://github.com/asikmydeen/saanru">GitHub ↗</a>
             </nav>
           </details>
@@ -120,6 +122,7 @@
         <noscript
           ><p class="noscript">
             View the raw reports for <a href="data/workloads-0.7.1.json">real programs and web</a>,
+            <a href="data/packages-0.7.1.json">packages</a>,
             <a href="data/compute-interop-0.7.1.json">compute and interop</a>,
             <a href="data/build-ui-check-0.7.1.json">compiler checks</a>,
             <a href="data/build-ui-hello-0.7.1.json">native build cache</a>,
@@ -220,6 +223,96 @@ fn percentage(text: str) -&gt; i64
               </p>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section class="section shell" id="packages" aria-labelledby="packages-title">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">Packages</p>
+            <h2 id="packages-title">Build from the registry.</h2>
+          </div>
+          <p>
+            Read data, build command-line tools, play audio, or add a UI. The first-party registry
+            includes pure Saanru libraries and packages that link to native system libraries.
+          </p>
+        </div>
+        <div class="package-start">
+          <div>
+            <h3>Install, then import</h3>
+            <p>
+              From a Saanru project, run <code>saanru install json</code> and add
+              <code>mod json;</code> to your source. The installer records your requirement in
+              <code>saanru.toml</code> and the resolved version in <code>packages.lock</code>.
+            </p>
+            <p>
+              Commit both files. After cloning, run <code>saanru install</code> to restore them. To
+              refresh a dependency within its version range, run <code>saanru update json</code>.
+              Use <code>saanru install json@0.3</code> to choose a version range.
+            </p>
+          </div>
+          <div class="package-commands" aria-label="Package commands">
+            <pre><code>saanru new demo
+cd demo
+saanru search
+saanru install json</code></pre>
+            <a
+              class="text-link"
+              href="https://github.com/asikmydeen/saanru/blob/main/docs/PACKAGES.md"
+              >Package guide ↗</a
+            >
+            <a class="text-link" href="#package-examples">Try a runnable example ↓</a>
+          </div>
+        </div>
+        <div class="package-catalog" id="package-catalog" hidden>
+          <div class="package-toolbar">
+            <div>
+              <label for="package-search">Find a package</label>
+              <input
+                type="search"
+                id="package-search"
+                placeholder="Search by name or use"
+                autocomplete="off"
+              />
+            </div>
+            <div>
+              <label for="package-category">Category</label>
+              <select id="package-category">
+                <option value="">All categories</option>
+              </select>
+            </div>
+            <p id="package-count" role="status"></p>
+          </div>
+          <ul class="package-list" id="package-list"></ul>
+          <p class="package-empty" id="package-empty" hidden>
+            No packages match. Try another search or category.
+          </p>
+          <p class="package-clipboard-status" id="package-clipboard-status" role="status"></p>
+        </div>
+        <noscript
+          ><p class="noscript">
+            <a href="https://github.com/asikmydeen/saanru/tree/main/registry-saanru"
+              >Browse the package registry</a
+            >.
+          </p></noscript
+        >
+        <div class="package-examples" id="package-examples">
+          <div class="package-examples-head">
+            <h3>Try a package</h3>
+            <a class="text-link" id="package-benchmark-link" href="#benchmarks"
+              >Package benchmarks ↗</a
+            >
+          </div>
+          <p>
+            Run <code>saanru new demo</code> and <code>cd demo</code>. Save the selected example as
+            <code>src/main.snru</code>, then run the commands shown.
+          </p>
+          <div
+            class="tab-list interop-tabs"
+            id="package-recipe-tabs"
+            aria-label="Package examples"
+          ></div>
+          <div class="lab interop-panel" id="package-recipe-panel"></div>
         </div>
       </section>
 
@@ -416,13 +509,13 @@ saanru run</code></pre>
         >
         <nav aria-label="Resources">
           <a href="https://github.com/asikmydeen/saanru/blob/main/docs/SPEC.md">Specification</a
-          ><a href="https://github.com/asikmydeen/saanru/tree/main/registry-saanru">Packages</a
+          ><a href="#packages">Packages</a
           ><a href="https://github.com/asikmydeen/saanru/releases">Releases</a
           ><a href="https://github.com/asikmydeen/saanru">GitHub ↗</a>
         </nav>
         <a href="https://github.com/asikmydeen/saanru/blob/main/LICENSE">Apache 2.0</a>
       </div>
     </footer>
-    <script type="module" src="main.js"></script>
+    <script type="module" src="main.js?rev=packages"></script>
   </body>
 </html>

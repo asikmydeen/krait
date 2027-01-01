@@ -1397,3 +1397,223 @@ h2 {
     }
   }
 }
+.package-start {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  border-block: 1px solid var(--line);
+  margin-bottom: 34px;
+  background: var(--plate);
+}
+.package-start > div {
+  padding: 22px 24px;
+}
+.package-start h3,
+.package-examples-head h3 {
+  font: 400 34px/1.02 var(--display);
+}
+.package-start p,
+.package-examples > p {
+  max-width: 62ch;
+  margin-top: 9px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.package-start code,
+.package-examples > p code {
+  color: var(--cobalt);
+}
+.package-commands {
+  background: #f0e5da;
+  border-left: 1px solid var(--line);
+}
+.package-commands pre {
+  margin-bottom: 8px;
+  font-size: 14px;
+  overflow: auto;
+}
+.package-commands pre code {
+  color: var(--ink);
+}
+.package-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, 0.45fr) auto;
+  align-items: end;
+  gap: 14px;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+}
+.package-toolbar label {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.package-toolbar input,
+.package-toolbar select {
+  width: 100%;
+  background: var(--plate);
+  border: 1px solid #a89b8f;
+  color: var(--ink);
+  padding: 6px 10px;
+  font: inherit;
+  min-height: 39px;
+  border-radius: 3px;
+}
+.package-toolbar p {
+  place-self: end;
+  padding-bottom: 10px;
+  color: var(--muted);
+  font: 11px/1.4 var(--mono);
+}
+.package-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.package-row {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.7fr) minmax(0, 2.15fr) minmax(150px, 0.85fr);
+  gap: 15px;
+  padding: 13px 0;
+  align-items: start;
+  border-bottom: 1px solid var(--line);
+}
+.package-row h3 {
+  font: 400 28px/1.05 var(--display);
+  letter-spacing: -0.015em;
+}
+.package-title {
+  color: var(--cobalt);
+}
+.package-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.package-meta {
+  margin-top: 4px;
+  color: var(--faint);
+  font: 10px/1.45 var(--mono);
+}
+.package-purpose {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.package-use,
+.package-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+.package-note {
+  margin-top: 3px;
+  color: var(--rust);
+}
+.package-tools {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 5px;
+}
+.package-tools code {
+  display: block;
+  padding: 2px 5px;
+  background: #eee1d6;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.package-copy,
+.package-measurements {
+  padding: 1px 0;
+  font: 11px/1.45 var(--mono);
+  color: var(--cobalt);
+  background: transparent;
+  border: 0;
+}
+.package-copy:hover,
+.package-measurements:hover {
+  text-decoration: underline;
+}
+.package-empty {
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.package-clipboard-status {
+  margin-top: 9px;
+  min-height: 1.3em;
+  color: var(--cobalt);
+  font: 11px/1.4 var(--mono);
+}
+.package-examples {
+  margin-top: 33px;
+}
+.package-examples-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.package-examples > p {
+  margin-bottom: 12px;
+}
+.package-chart-selector {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  background: var(--plate);
+}
+.package-chart-panel {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+}
+#package-recipe-panel .lab-source {
+  align-self: start;
+}
+#package-recipe-panel .lab-source pre {
+  max-height: 540px;
+}
+@media (max-width: 700px) {
+  .package-row {
+    grid-template-columns: 1fr 1.55fr;
+  }
+  .package-summary {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .package-tools {
+    align-items: end;
+  }
+  .package-start {
+    grid-template-columns: 1fr;
+  }
+  .package-start > div {
+    padding: 15px;
+  }
+  .package-commands {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .package-toolbar {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 7px;
+  }
+  .package-toolbar p {
+    grid-column: 1 / -1;
+    justify-self: start;
+    padding: 1px 0;
+  }
+}
+@media (max-width: 640px) {
+  .package-chart-panel {
+    grid-template-columns: 1fr;
+  }
+}
+.package-commands .text-link {
+  display: inline-block;
+  margin-right: 13px;
+}

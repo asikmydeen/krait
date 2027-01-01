@@ -59,7 +59,7 @@ saanru proofs clamp.snru --verify evidence.json      # replay both proofs
 - **Make a tool, server, or app.** Start with a desktop notebook, a terminal
   picker, or a browser app. Saanru has async tasks, channels, and HTTP and
   WebSocket libraries. Install native Saanru packages with `saanru install`.
-  [Examples](examples) · [Web and app targets](docs/WEB.md) · [Package registry](registry-saanru/README.md)
+  [Examples](examples) · [Web and app targets](docs/WEB.md) · [Explore packages and usage](https://asikmydeen.com/saanru/#packages)
 - **See where the time and memory go.** The benchmarks include a SQLite-backed
   HTTP API, a gzip reader, and a streaming aggregation over 50 million rows.
   See results with the workloads and measurement setup. [Benchmark dashboard](https://asikmydeen.com/saanru/#benchmarks) · [Real programs and source](docs/REAL_TASKS.md)
