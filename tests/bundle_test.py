@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """`saanru bundle`: what users install starts from another folder with an empty environment, has its
 files and libraries with it, and says to the system what `[app]` says. bundle_test.py [SAANRU] [--window]
-With --window also the example `notes`, which opens a window."""
+With --window also the example `notes`, which opens a window. On a Mac with Xcode also what is for a phone, where
+something else stands in for the signature of Apple and for the phone."""
 import json
 import os
 import plistlib
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -198,6 +200,117 @@ def linux(at, flags):
     expect("no path of this machine", False, str(at.parent).encode() in (root / "bin/player").read_bytes())
 
 
+# Of Xcode only the signature is left out, for which it wants an account of Apple.
+XCODEBUILD = r"""#!/bin/bash
+echo "xcodebuild $*" >>"$CALLS"
+if [ "$REFUSES" ]; then
+    echo "/x/p.xcodeproj: error: No Accounts: Add a new account in Accounts settings. (in target 'p' from project 'p')"
+    exit 65
+fi
+args=() export= archive= out= last=
+for a in "$@"; do
+    case "$a" in -allowProvisioning*) continue ;; id=*) a=generic/platform=iOS ;; -exportArchive) export=yes ;; esac
+    case "$last" in -archivePath) archive=$a ;; -exportPath) out=$a ;; -exportOptionsPlist) cp "$a" "$CALLS.plist" ;; esac
+    last=$a args+=("$a")
+done
+if [ "$export" ]; then
+    mkdir -p "$out/Payload" && cp -R "$archive"/Products/Applications/*.app "$out/Payload/" && cd "$out" && zip -qr app.ipa Payload && rm -r Payload
+    exit
+fi
+exec /usr/bin/xcodebuild "${args[@]}" CODE_SIGNING_ALLOWED=NO
+"""
+# A phone that says what it was started with, through a terminal as the real tool does.
+XCRUN = r"""#!/bin/bash
+[ "$1" = devicectl ] || exec /usr/bin/xcrun "$@"
+echo "xcrun $*" >>"$CALLS"
+case "$*" in
+*" list devices "*) for to in "$@"; do :; done; cp "$PHONES" "$to" ;;
+*" launch "*)
+    while [ "$1" != -- ]; do shift; done
+    shift
+    printf 'heard %s\r\n' "$@"
+    printf 'and an error\r\n' >&2
+    exit 7 ;;
+esac
+"""
+
+
+def phone(at, tools):
+    if run("xcrun", "--sdk", "iphoneos", "--show-sdk-path")[0]:
+        print("bundle: nothing for a phone was made, as there is no Xcode with its SDK")
+        return
+    project(at)
+    shutil.rmtree(at / "lib")
+    (at / "ios").mkdir()
+    (at / "ios/info.plist").write_bytes(plistlib.dumps({"NSCameraUsageDescription": "To see"}))
+    (at / "ios/privacy.plist").write_bytes(plistlib.dumps({"NSPrivacyTracking": False}))
+    section = '\n[app.ios]\nminimum = "18.0"\ninfo = "ios/info.plist"\nprivacy = "ios/privacy.plist"\n'
+    (at / "saanru.toml").write_text(MANIFEST % "" + section)
+    (at / "src/main.snru").write_text(PROGRAM % ("", "42"))
+    (at / "src/shell.snru").write_text('fn main() { println(exec("ls")); }\n')
+    tools.mkdir()
+    for name, text in (("xcodebuild", XCODEBUILD), ("xcrun", XCRUN), ("defaults", '#!/bin/bash\ncat "$TEAMS"\n')):
+        (tools / name).write_text(text)
+        (tools / name).chmod(0o755)
+    calls, teams, phones = tools / "calls", tools / "teams", tools / "phones"
+    one = "{\n    A = (\n {\n teamID = A1B2C3D4E5;\n teamName = \"My Company\";\n }%s );\n}\n"
+    phones.write_text(json.dumps({"result": {"devices": [{"identifier": "ID-1", "hardwareProperties": {"platform": "iOS", "reality": "physical", "udid": "0000-1"}, "deviceProperties": {"name": "Robins iPhone"},
+                                                          "connectionProperties": {"pairingState": "paired", "tunnelState": "disconnected"}}]}}))
+    env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "CALLS": str(calls), "TEAMS": str(teams), "PHONES": str(phones), "SAANRU_CACHE": str(tools / "cache")}
+
+    def saanru(*args, **more):
+        calls.write_text("")
+        return run(SAANRU, *args, cwd=at, env={**env, **more})
+
+    def refused(what, message, *args, **more):
+        status, out, err = saanru(*args, **more)
+        expect(what, (1, True), (status, err.startswith("error: " + message) or err))
+
+    teams.write_text("")
+    app = at / "dist/ios-simulator/Mein Spieler & Co.app"
+    expect("for the simulator", (0, "made dist/ios-simulator/Mein Spieler & Co.app\n", ""), saanru("bundle", "--target", "ios-simulator"))
+    files = ["AppIcon60x60@2x.png", "AppIcon76x76@2x~ipad.png", "Assets.car", "Info.plist", "PrivacyInfo.xcprivacy", "files/covers/deep/a.txt", "files/words.txt", "player"]
+    found = lambda root: sorted(str(f.relative_to(root)) for f in root.rglob("*") if f.is_file())
+    expect("its files", sorted([*files, "_CodeSignature/CodeResources"]), found(app))
+    expect("its signature", 0, run("codesign", "--verify", "--strict", app)[0])
+    info = plistlib.loads((app / "Info.plist").read_bytes())
+    want = {"CFBundleIdentifier": "com.example.my-player", "CFBundleName": "Mein Spieler & Co", "CFBundleExecutable": "player", "CFBundleShortVersionString": "1.2.0", "MinimumOSVersion": "18.0", "UIDeviceFamily": [1, 2],
+            "CFBundleSupportedPlatforms": ["iPhoneSimulator"], "NSCameraUsageDescription": "To see", "LSSupportsOpeningDocumentsInPlace": True}
+    expect("its Info.plist", want, {k: info.get(k) for k in want})
+    expect("its icon", "AppIcon", info["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"])
+    privacy = plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes())
+    expect("what Apple asks about", (False, ["NSPrivacyAccessedAPICategoryFileTimestamp"]), (privacy.get("NSPrivacyTracking"), [x["NSPrivacyAccessedAPIType"] for x in privacy["NSPrivacyAccessedAPITypes"]]))
+
+    refused("nobody signs", "Apple has to know who signs a program for a phone, and Xcode has no account", "bundle", "--target", "ios")
+    teams.write_text(one % ", {\n teamID = F6G7H8I9J0;\n teamName = Robin;\n }")
+    refused("several could sign", "Xcode has accounts of several teams: `A1B2C3D4E5` (My Company), `F6G7H8I9J0` (Robin); name the one that signs with `team`", "bundle", "--target", "ios")
+    teams.write_text(one % "")
+    refused("Xcode does not", "Xcode cannot sign it: No Accounts: Add a new account in Accounts settings.\nadd your Apple account", "bundle", "--target", "ios", REFUSES="1")
+    refused("a flag of macOS", "`--universal` and `--notarize` are for a Mac", "bundle", "--target", "ios", "--universal")
+    refused("a phone starts no programs", "the program uses `exec`, and a phone starts no other programs", "bundle", "src/shell.snru", "--target", "ios")
+    expect("for the store", (0, "made dist/Mein Spieler & Co.ipa\n", ""), saanru("bundle", "--target", "ios"))
+    how = plistlib.loads(Path(f"{calls}.plist").read_bytes())
+    expect("how it is signed", ("app-store-connect", "A1B2C3D4E5"), (how["method"], how["teamID"]))
+    with zipfile.ZipFile(at / "dist/Mein Spieler & Co.ipa") as pack:
+        pack.extractall(at / "ipa")
+    app = at / "ipa/Payload/Mein Spieler & Co.app"
+    expect("the files for the store", sorted([*files, "PkgInfo"]), found(app))
+    info = plistlib.loads((app / "Info.plist").read_bytes())
+    want = {**want, "CFBundleSupportedPlatforms": ["iPhoneOS"], "DTPlatformName": "iphoneos"}
+    expect("the Info.plist for the store", want, {k: info.get(k) for k in want})
+    built = run("vtool", "-show-build", app / "player")[1]
+    expect("what it is for", (True, True), ("platform IOS\n" in built, "minos 18.0\n" in built))
+    expect("no path of this machine on a phone", False, str(at).encode() in (app / "player").read_bytes())
+
+    expect("on a phone", (7, "heard one\nheard two three\n", "putting it on `Robins iPhone`\nand an error\n"), saanru("run", "--target", "ios", "--", "one", "two three"))
+    said = calls.read_text()
+    expect("for that phone only", (True, True), ("-destination id=0000-1" in said, " install app --device ID-1 " in said))
+    refused("another phone", "there is no iPhone or iPad `Ada`; this Mac knows `Robins iPhone`", "run", "--target", "ios", "--device", "Ada")
+    phones.write_text('{ "result": { "devices": [] } }')
+    refused("no phone", "no iPhone or iPad is connected; this Mac knows none yet", "run", "--target", "ios")
+    refused("an interpreter on a phone", "`--interp` runs the program here in the interpreter", "run", "--target", "ios", "--interp")
+
+
 def window(at):
     shutil.copytree(ROOT / "examples/ui/notes", at, ignore=shutil.ignore_patterns("dist", ".saanru"))
     status, out, err = run(SAANRU, "bundle", cwd=at)
@@ -212,6 +325,8 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(os.path.realpath(tmp))
     (tmp / "elsewhere").mkdir()
     (mac if MAC else linux)(tmp / "project", project(tmp / "project"))
+    if MAC:
+        phone(tmp / "phone", tmp / "tools")
     if "--window" in sys.argv:
         window(tmp / "notes")
 if failures:

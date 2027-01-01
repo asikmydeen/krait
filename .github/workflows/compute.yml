@@ -64,20 +64,14 @@ jobs:
           echo "WASI_SDK_PATH=$PWD/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"
           echo "WASMTIME=$PWD/wasmtime-v52.0.1-x86_64-linux/wasmtime" >> "$GITHUB_ENV"
       - run: python3 -B tests/wasi/commands.py target/release/saanru
+  # These tests were written for iOS 27, and `macos-latest` has 26. That one still bundles for a phone, in tests/run.sh.
   mobile-host:
-    runs-on: macos-latest
-    timeout-minutes: 20
+    runs-on: xcode-27
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --release --locked
       - run: python3 -B tests/mobile/simulator.py target/release/saanru
-      - name: Test the packaged UI on an iOS 27 simulator
-        run: |
-          if ! xcrun simctl list runtimes --json | python3 -c 'import json, sys; sys.exit(not any(r.get("platform") == "iOS" and r.get("isAvailable") and int(r["version"].split(".")[0]) >= 27 for r in json.load(sys.stdin)["runtimes"]))'; then
-            echo "::notice::Packaged WebKit apps require an iOS 27 or newer simulator"
-            exit 0
-          fi
-          arch=$(uname -m)
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/wasi-sdk.tgz" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-${arch}-macos.tar.gz"
-          tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/wasi-sdk.tgz"
-          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk-35.0-${arch}-macos" python3 -B tests/mobile/simulator.py target/release/saanru --bundle
+      - run: python3 -B tests/mobile/simulator.py target/release/saanru --bundle
+      - run: python3 -B tests/mobile/simulator.py target/release/saanru --touch
+      - run: python3 -B tests/mobile/simulator.py target/release/saanru --plays

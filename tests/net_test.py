@@ -3,12 +3,14 @@
 `ssl`, `http.client` and small servers written here. Everything is on 127.0.0.1, on ports that
 the system picks.
 
-usage: python3 -B tests/net_test.py [--short] [--runs N] [--seed S] [--cc-flags FLAGS] [part ...]
+usage: python3 -B tests/net_test.py [--short] [--runs N] [--seed S] [--cc-flags FLAGS] [--simulator DEVICE] [part ...]
 
 The parts are sockets, server, failing, limits, files, random, client, tls, websocket, meeting, workers,
 example, js and python; without one, all of them. --runs is the number of connections with random requests.
 --short leaves out most of these, and all versions of OpenSSL but one.
 `--cc-flags "-fsanitize=address,undefined"` builds the programs with these.
+With --simulator the clients run on an iPhone of Xcode's simulator, which has to be on, and the servers here. The parts
+client, tls and websocket have some.
 """
 import argparse
 import base64
@@ -59,16 +61,18 @@ def same(name, got, want):
 built = {}
 
 
-def build(path):
+def build(path, phone=False):
     """Builds a program once, and gives where it is."""
-    if path not in built:
-        out = os.path.join(TMP, os.path.basename(path)[:-3])
+    if (path, phone) not in built:
+        out = os.path.join(TMP, os.path.splitext(os.path.basename(path))[0] + ("-phone" if phone else ""))
         flags = ["--cc-flags", ARGS.cc_flags] if ARGS.cc_flags else []
+        if phone:
+            flags += ["--target", "aarch64-apple-ios-sim" if os.uname().machine == "arm64" else "x86_64-apple-ios"]
         r = subprocess.run([SAANRU, "build", path, "-o", out, *flags], cwd=ROOT, capture_output=True, text=True)
         if r.returncode:
             sys.exit(f"error: {path} does not build\n{r.stdout}{r.stderr}")
-        built[path] = out
-    return built[path]
+        built[path, phone] = out
+    return built[path, phone]
 
 
 def sane(name, said):
@@ -987,8 +991,14 @@ def read_request(s):
     return head.decode(), body
 
 
+def command(*args):
+    """What starts a client, here or on the phone."""
+    phone = ["xcrun", "simctl", "spawn", ARGS.simulator] if ARGS.simulator else []
+    return [*phone, build("tests/net/client.snru", phone=bool(phone)), *map(str, args)]
+
+
 def client(*args, env=None):
-    r = subprocess.run([build("tests/net/client.snru"), *map(str, args)], cwd=ROOT, capture_output=True, text=True, timeout=60, env={**os.environ, **(env or {})})
+    r = subprocess.run(command(*args), cwd=ROOT, capture_output=True, text=True, timeout=60, env={**os.environ, **(env or {})})
     sane("the client", r.stderr)
     return r.stdout + (f"<status {r.returncode}> {r.stderr}" if r.returncode else "")
 
@@ -1247,7 +1257,7 @@ def certificates():
 def libraries():
     """The versions of OpenSSL and LibreSSL to try: what is found by itself, and folders."""
     found = [None]
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" and not ARGS.simulator:
         found += [f"{base}/opt/openssl@{n}" for base in ("/opt/homebrew", "/usr/local") for n in (3, 4) if os.path.exists(f"{base}/opt/openssl@{n}/lib")]
         found.append("/usr/lib")
     return found
@@ -1353,7 +1363,7 @@ def with_tls(c, path, env, note, full):
         said = client("ask", "GET", f"https://127.0.0.1:{app.port}/hello", f"ca={path('ca.pem')}", env=env)
         check("the client with an address" + note, said.startswith("status 200"), said)
         said = client("ask", "GET", base + "/hello", env=env)
-        check("an authority that nobody knows is refused" + note, "its certificate was refused: " in said and "certificate" in said.split("refused: ")[1], said)
+        check("an authority that nobody knows is refused" + note, re.search("its certificate was refused: .*(certificate|nobody whom the system trusts)", said), said)
         said = client("ask", "GET", base + "/hello", f"ca={path('other.pem')}", env=env)
         check("another authority is refused" + note, "its certificate was refused: " in said, said)
         said = client("ask", "GET", base + "/hello", "trust=all", env=env)
@@ -1373,7 +1383,7 @@ def with_tls(c, path, env, note, full):
         check("and for another address" + note, "its certificate was refused: " in said and "mismatch" in said, said)
     with App() as app:
         said = client("ask", "GET", f"https://localhost:{app.port}/hello", f"ca={path('ca.pem')}", env=env)
-        check("https for a server without" + note, said.startswith("error cannot start TLS with 127.0.0.1:") or said.startswith("error cannot start TLS with [::1]:"), said)
+        check("https for a server without" + note, re.match(r"error cannot start TLS with (localhost|127\.0\.0\.1|\[::1\]):\d+: ", said), said)
 
     # Python's servers.
     server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
@@ -1947,6 +1957,7 @@ def main():
     p.add_argument("--runs", type=int)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--cc-flags", default="")
+    p.add_argument("--simulator", metavar="DEVICE", help="the clients run on this iPhone of the simulator")
     p.add_argument("--times", action="store_true", help="say how long each part took")
     ARGS = p.parse_args()
     ARGS.runs = ARGS.runs or (60 if ARGS.short else 300)

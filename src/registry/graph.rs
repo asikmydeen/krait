@@ -2,7 +2,7 @@
 //! writes nothing and needs no network: what is missing is for `saanru install`.
 
 use super::lock::{self, Locked, Source};
-use crate::link::{Link, Linked};
+use crate::link::{Link, Linked, System};
 use crate::loader::seen;
 use crate::manifest::{self, Dependency, Manifest, Origin, MANIFEST_FILE};
 use std::collections::{HashMap, HashSet};
@@ -258,12 +258,12 @@ impl Graph {
         if alias == name { name.to_owned() } else { format!("{alias} ({name})") }
     }
 
-    /// What a program is linked with on a Mac, or else on Linux: `[link]` of the project, and of the packages of
+    /// What a program is linked with on this system: `[link]` of the project, and of the packages of
     /// which the program has a file.
-    pub fn linked(&self, apple: bool) -> Linked {
+    pub fn linked(&self, system: System) -> Linked {
         let files = crate::ast::module_files();
         let used = |p: &Package| files.iter().any(|f| Path::new(f).starts_with(&p.dir));
-        let mut linked = Linked::new(apple);
+        let mut linked = Linked::new(system);
         for (at, p) in self.packages.iter().enumerate().filter(|(at, p)| *at == 0 || used(p)) {
             linked.add(&p.name, &p.dir, &p.link, at == 0);
         }

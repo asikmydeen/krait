@@ -60,6 +60,8 @@ Program + Checked
 - `fmt` and `doc` parse a single file. `lsp` runs the whole front end.
 - `saanru install rust` writes modules of Saanru for crates (`src/packages/crates.rs`, from the JSON of
   rustdoc) into `.saanru/rust`, and has rustc look at every function in them.
+- `saanru run --target ios-simulator` and `ios` are `src/phone.rs`, which starts the app that `src/bundle/ios.rs` makes. Its window is `runtime/window/ios.m` with
+  `typing`, `device`, `voice` and `steps`, and what it shares with the Mac is `apple.m` and `metal.m`.
 - Tasks, sockets, TLS, Python and JavaScript are C in `runtime/`, which a program gets when it uses
   them. Python and TLS are opened when the program runs. With JavaScript the program is an addon that
   `node` loads, and what the user starts is `runtime/launch.c`.
@@ -126,8 +128,8 @@ Program + Checked
 | Function of the C library | Its header and types in `libc.rs`, where a `long` and a size have letters of their own for WebAssembly; `tests/libc_check.py` compares them with the headers, on macOS and on Linux |
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
 | Property of CSS | `set`, `computed` and the numbers in `mod p` of `src/ui/style.rs`, with the same numbers in `std/ui/style.snru`; `PROPERTIES` in `runtime/web_ui.js` if it can be computed, and `pairs` in `src/ui/page.rs` if browsers have it in another way; what `class_compare.py` reads; UI_DESIGN "Which CSS" |
-| What a program tells the system, or hears of it, outside of the windows | `Ties` in `std/ui/app.snru`, and where `window.snru`, `web.snru` and `test.snru` fill it; `runtime/window/told.c`, `system.m` and `session.c`, or `saanru_app_is_told` for what a page does not have; STDLIB |
-| What a window knows of its user and of what covers it (dark, `rem`, a keyboard, a mouse) | `Room` in `std/ui/style.snru` and its setter in `mod.snru`; `window.snru` with `runtime/window.m` and `window/desktop.c`, a step for it in `kw_play_look`; `looksOf` and `percent` in `runtime/web_ui.js`; `test.snru`, where each window that is compared has to get it too; `tools/preview`; STDLIB "Every size" |
+| What a program tells the system, or hears of it, outside of the windows | `Ties` in `std/ui/app.snru`, and where `window.snru`, `web.snru` and `test.snru` fill it; `runtime/window/told.c`, `system.m`, `session.c` and `device.m`, or `saanru_app_is_told` for what a page does not have; STDLIB |
+| What a window knows of its user and of what covers it (dark, `rem`, a keyboard, a mouse) | `Room` in `std/ui/style.snru` and its setter in `mod.snru`; `window.snru` with `runtime/window.m`, `window/desktop.c` and `window/ios.m`, a step for it in `kw_play_look`; `looksOf` and `percent` in `runtime/web_ui.js`; `test.snru`, where each window that is compared has to get it too; `tools/preview`; STDLIB "Every size" |
 | Element or property of `ui { }` | `ELEMENTS` in `ui.rs`, `set_NAME` in `std/ui/mod.snru` with a `NEW_...` for pages, `tell` in `std/ui/web.snru` and `node` in `runtime/web_ui.js`, `shown` in `std/ui/test.snru`; SPEC "Elements of a window", STDLIB |
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/saanru/references/errors.md`; for a new code also SPEC section 22 and CLI |
@@ -144,7 +146,7 @@ Program + Checked
 | Function or method of `std` | STDLIB, and its topic in `docs/guide/` if agents will look for it |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |
-| Key of `saanru.toml` | `manifest.rs`, and `registry/edit.rs` if a command writes it; PACKAGES. Those of `[link]` are in `link.rs`, and in `lock.rs`; FFI. Those of `[app]` are in `bundle.rs`; CLI |
+| Key of `saanru.toml` | `manifest.rs`, and `registry/edit.rs` if a command writes it; PACKAGES. Those of `[link]` are in `link.rs`, and in `lock.rs`; FFI. Those of `[app]` are in `bundle.rs`; CLI, where those of `[app.ios]` are on their own |
 | Header that Saanru offers to C sources | A file in `runtime/include/` and a line in `HEADERS` of `objects.rs`; FFI |
 | New version of a package | A folder in `registry-saanru/`, which everybody gets as soon as it is on `main`, also with the last release: so it has to compile with that one. Its line in `registry-saanru/README.md` and in `website/packages.js` |
 | What a package may hold, or its hash | `registry/files.rs`. Locks in use have the old hash, so a change needs a new `FORMAT` in `registry/lock.rs` |
@@ -190,6 +192,10 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 - **`CC` names one program.** With flags in it `build` fails and `run` interprets. Use `--cc-flags`.
 - **A generic function that nobody calls is not checked.** Its test has to call it.
 - `check` wants a `main`. For a file without one, use `check f.snru --lib`.
+- **A simulator that is new** tells no program when it turns dark for the first time, also none of UIKit. XCUITest needs a while until it sees what is new on the screen, so a
+  test waits for a text and not for a time.
+- **`@available` is not enough** for what only the newest SDK of iOS has: with an older Xcode the call does not compile. Put it in `#if __IPHONE_OS_VERSION_MAX_ALLOWED` as well.
+  CI bundles with Xcode 26 and runs the simulator of 27.
 
 ## Code Conventions & Common Patterns
 
@@ -379,6 +385,10 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `libc.rs`, `extern fn` | `tests/libc_check.py`, with `CC=gcc` and `CC=clang` on Linux |
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
 | `bundle.rs`, `std/ui/app.snru`, `runtime/app.c` | `tests/bundle_test.py $K` on macOS and Linux, and with `--window` |
+| `bundle/ios.rs`, `phone.rs` | the same on a Mac with Xcode, where stand-ins sign and are the phone; `tests/mobile/simulator.py $K --bundle` |
+| `runtime/window/{ios,typing,device,voice}.m`, what is for `PHONE` in `std/ui/window.snru` | `tests/mobile/simulator.py $K --touch` (2 min): XCUITest taps, types, scrolls and turns a phone that it makes for itself |
+| `runtime/window/{apple,steps}.m` and `metal.m` on a phone | `tests/mobile/simulator.py $K --plays` (4 min, or with a name such as `edit`): what programs print and show there is the same as on a Mac |
+| `runtime/tls_phone.{c,m}` | `tests/net_test.py --short --simulator DEVICE tls client websocket` with a simulator that is on: the clients run there, and the servers here |
 | `std/ui/app.snru`, `tray`, `runtime/window/{told,session}.c`, `system.m` | `tests/pass/ui_app.snru`, `tests/fail/ui_tray.snru`; `tests/ui/window/told/` on macOS and Linux; `tests/ui/window/told.py $K` on both, which is the desktop on Linux; `tests/web/ui.py $K --only told`. A play shows no notification and no icon: look at those by hand, and at the question of macOS before the first notification |
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `parts.rs`, `Sites` in `ast.rs`, names in `codegen_c.rs` | `cargo test --release parts`; `tests/parts_test.py $K`; what a program does at all also with `--all` (4 min), on Linux with `CC=gcc` and `CC=clang` |
@@ -412,7 +422,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `std/ui/select.snru` | `tests/pass/ui_select.snru`; on a Mac `tests/ui/window/select.snru`, and look at its pictures |
 | `runtime/window/{draw,planes,film}.c`, `metal.m`, `vulkan.c`, `shaders/` | `tests/ui/picture_compare.py` and `film_compare.py` (need Chrome); `tests/ui/window/graphics.snru` on macOS and Linux, whose pictures are the same; `SAANRU_UI_TIMES=1` before and after. The shaders are in `metal.m` and in `shaders/`, which `make.py` compiles |
 | `std/ui/web.snru`, `runtime/web_ui.{js,c}`, `runtime/web.css`, `src/web.rs`, `src/ui/page.rs` | with `WASI_SDK_PATH` and Chrome: `tests/web/ui.py $K`, and with `--measure` before and after; for CSS `tests/web/ui_classes.py $K --runs 600`. What a `window` of `window.snru` offers to `mod.snru` is in `web.snru` too |
-| `runtime/window.{m,c}`, `std/ui/window.snru` | on a Mac the programs of `tests/ui/window/` as `tests/run.sh` plays them, and look at the picture; `examples/ui/tasks`; `SAANRU_UI_TIMES=1` before and after. A new function is in `window.m`, `desktop.c` or `pango.c`, `window.c` and `window.snru` |
+| `runtime/window.{m,c}`, `std/ui/window.snru` | on a Mac the programs of `tests/ui/window/` as `tests/run.sh` plays them, and look at the picture; `examples/ui/tasks`; `SAANRU_UI_TIMES=1` before and after. A new function is in `window.m`, `ios.m`, `desktop.c` or `pango.c`, `window.c` and `window.snru` |
 | `runtime/window/{desktop,input,wayland,x11,pango,atspi}.c` | the same programs on Linux: they run without a screen where there is none, and `SAANRU_UI_SYSTEM` with a desktop such as `sway` or `openbox`. gcc and clang give no warnings. `runtime/window/check_vulkan.py` |
 | `std/ui/mod.snru`, `src/ui.rs` | `tests/pass/ui_*.snru`; `tests/ui_fuzz.py`; `benchmarks/ui/bench.snru`, whose counts are in `bench.out`, and with `time` before and after |
 | `src/ui/css.rs`, `src/ui/style.rs`, `std/ui/{style,matrix,motion}.snru` | `cargo test --release style`; `tests/pass/ui_looks.snru`; `tests/ui/class_compare.py --runs 3000` (2 min, needs Chrome), and with `--page`; `tests/ui/app`; `tests/ui_fuzz.py`; `benchmarks/ui/styles` before and after |

@@ -180,7 +180,8 @@ extern bool kw_is_over(void);
 extern const char* kw_primary_text(void);
 extern void kw_select_text(const char* p, int64_t n, int64_t from, int64_t to, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t most, bool has_ellipsis);
 static void saanru_win_entry_icon(int64_t icon) { kw_entry_icon(icon); }
-/* A test can have the keys of another system. */
+/* Whose keys there are: 0 those of a Mac, 1 those of Linux, and 2 those of a phone, which shows a keyboard for a text and has all that belongs to it. A test can have the keys
+   of another system. */
 static int64_t saanru_win_kind(void) {
     const char* keys = getenv("SAANRU_UI_PLAY") ? getenv("SAANRU_UI_KEYS") : NULL;
     return keys ? !strcmp(keys, "linux") : kw_kind();
@@ -210,10 +211,26 @@ static void saanru_win_item_texts(saanru_str name, saanru_str value, saanru_str 
     kw_item_text(2, placeholder.ptr, placeholder.len);
 }
 static void saanru_win_item_row(int64_t row, int64_t rows) { kw_item_row(row, rows); }
-extern void kw_item_range(double now, double least, double most, double step, bool is_upright), kw_finger(int64_t what);
+extern void kw_item_range(double now, double least, double most, double step, bool is_upright);
+/* What a finger is for, and the text that a phone has a keyboard for: see `meet_finger` and `tell_typing` in window.snru. */
+extern void kw_way(int64_t i, int64_t node, int64_t at, int64_t most), kw_finger(int64_t what, int64_t x, int64_t y), kw_glided(int64_t aside, int64_t down);
+extern void kw_typing(int64_t node, int64_t id, int64_t how, const char* p, int64_t n, int64_t anchor, int64_t caret, const int64_t box[4]);
+extern int64_t kw_edit(void);
+static int64_t saanru_win_edit(void) { return kw_edit(); }
 static void saanru_win_item_tip(saanru_str text) { kw_item_text(3, text.ptr, text.len); }
 static void saanru_win_item_range(double now, double least, double most, double step, bool is_upright) { kw_item_range(now, least, most, step, is_upright); }
-static void saanru_win_finger(int64_t what) { kw_finger(what); }
+static void saanru_win_way(int64_t i, int64_t node, int64_t at, int64_t most) { kw_way(i, node, at, most); }
+static void saanru_win_finger(int64_t what, int64_t x, int64_t y) { kw_finger(what, x, y); }
+static void saanru_win_glided(int64_t aside, int64_t down) { kw_glided(aside, down); }
+extern void kw_reading(int64_t node, int64_t id, const char* p, int64_t n, int64_t at, const int64_t box[4]);
+static void saanru_win_reading(int64_t node, int64_t id, saanru_str text, int64_t at, int64_t x, int64_t y, int64_t w, int64_t h) {
+    int64_t box[4] = { x, y, w, h };
+    kw_reading(node, id, text.ptr ? text.ptr : "", text.len, at, box);
+}
+static void saanru_win_typing(int64_t node, int64_t id, int64_t how, saanru_str text, int64_t anchor, int64_t caret, int64_t x, int64_t y, int64_t w, int64_t h) {
+    int64_t box[4] = { x, y, w, h };
+    kw_typing(node, id, how, text.ptr ? text.ptr : "", text.len, anchor, caret, box);
+}
 static void saanru_win_item_marks(int64_t anchor, int64_t caret) { kw_item_marks(anchor, caret); }
 static void saanru_win_items_end(int64_t anchor, int64_t caret) { kw_items_end(anchor, caret); }
 static void saanru_win_where(bool is_known, int64_t a, int64_t b, int64_t c, int64_t d) { kw_where(is_known, a, b, c, d); }

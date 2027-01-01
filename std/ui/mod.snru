@@ -680,6 +680,8 @@ struct Frame<M> {
     dialogs: Vec<i64>,
     /// Those that are scrolled, and those that were.
     scrolled: Vec<i64>,
+    /// The one that a finger pulls, and that its push still moves, or -1. It can be beyond its ends.
+    pulled: i64,
     /// The elements that one can scroll, and how far in each direction.
     scrollers: Vec<i64>,
     reaches: Vec<[i64; 2]>,
@@ -749,7 +751,7 @@ fn frame<M>() -> Frame<M> {
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0, rem: std::ui::style::USUAL, has_mouse: true, covered: [0; 5], containers: Vec::new(), held_widths: Vec::new(),
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), many_styles: MANY_STYLES, now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false, has_blends: false,
-        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), talls: Vec::new(), is_same_model: false, sticky: Vec::new(), moved: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), canvases: Vec::new(), gauges: Vec::new(), sliding: -1, sliding_id: 0, tips: Map::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
+        pulled: -1, style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), talls: Vec::new(), is_same_model: false, sticky: Vec::new(), moved: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), canvases: Vec::new(), gauges: Vec::new(), sliding: -1, sliding_id: 0, tips: Map::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, slid: 0.0, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No, takers: Vec::new(), carried: -1, ears: std::ui::pointer::ears(),
     }
 }
@@ -900,6 +902,7 @@ impl<M> Frame<M> {
             }
             if std::ui::pointer::is_used() { std::ui::pointer::forget(self, n); }
             self.top[n] = 0;
+            if self.pulled == n { self.pulled = -1; }
             self.left[n] = 0;
             if self.movers.len() > 0 { let i = std::ui::moving::mover_of(self, n); if i >= 0 { std::ui::moving::drop(self, i); } }
             if n < self.look_of.len() { self.look_of[n] = -1; }
@@ -1166,6 +1169,25 @@ impl<M> Frame<M> {
         self.left[n] = to;
         self.stick();
         self.look_for_rows();
+    }
+
+    /// A finger has brought it to this place. That can be beyond its ends, for as long as it is pulled there and until it is back.
+    fn pull_to(&mut self, n: i64, axis: i64, to: i64) {
+        self.pulled = n;
+        if to == (if axis == 0 { self.left[n] } else { self.top[n] }) { return; }
+        if self.top[n] == 0 && self.left[n] == 0 { self.scrolled.push(n); }
+        if axis == 0 { self.left[n] = to; } else { self.top[n] = to; }
+        self.stick();
+        self.look_for_rows();
+    }
+
+    /// And then nobody does any more.
+    fn let_go(&mut self) {
+        let n = self.pulled;
+        self.pulled = -1;
+        if n < 0 || n >= self.top.len() { return; }
+        self.scroll_to(n, self.top[n]);
+        self.scroll_aside(n, self.left[n]);
     }
 
     /// Whether what does not fit in `n` can be scrolled to.
@@ -1597,9 +1619,11 @@ impl<M> Frame<M> {
         let mut kept = 0;
         for i in 0..self.scrolled.len() {
             let n = self.scrolled[i];
-            self.top[n] = min(self.top[n], self.most_top(n));
-            self.left[n] = min(self.left[n], self.most_left(n));
-            if self.top[n] > 0 || self.left[n] > 0 { self.scrolled[kept] = n; kept += 1; }
+            if n != self.pulled {
+                self.top[n] = min(self.top[n], self.most_top(n));
+                self.left[n] = min(self.left[n], self.most_left(n));
+            }
+            if self.top[n] != 0 || self.left[n] != 0 { self.scrolled[kept] = n; kept += 1; }
         }
         while self.scrolled.len() > kept { self.scrolled.pop(); }
         if std::ui::stuck::is_used() { std::ui::stuck::arrange(self); }

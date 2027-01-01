@@ -286,18 +286,18 @@ static const gpu_texture* mt_photo;
 /* The main thread does this next. What it lets go of there goes at once, and not only with the next event of the user. */
 static void kw_later(void (^what)(void)) { dispatch_async(dispatch_get_main_queue(), ^{ @autoreleasepool { what(); } }); }
 
-/* ---- For window.m, on the main thread. */
-static gpu_screen* mt_open(int64_t number) {
+/* ---- For window.m and ios.m, on the main thread. A view has its `layer` already, or gets this one. */
+static gpu_screen* mt_open(int64_t number, CAMetalLayer* layer) {
     if (!mt_device) {
         mt_device = MTLCreateSystemDefaultDevice();
-        if (!mt_device) { fprintf(stderr, "error: the window needs Metal, which this computer does not have\n"); exit(2); }
+        if (!mt_device) { fprintf(stderr, "error: the window needs Metal, which this device does not have\n"); exit(2); }
         mt_queue = [mt_device newCommandQueue];
     }
     gpu_screen* s = calloc(1, sizeof *s);
     if (!s) abort();
     s->it = [MTScreen new];
     s->it->number = number;
-    CAMetalLayer* layer = s->it->layer = [CAMetalLayer layer];
+    s->it->layer = layer;
     layer.device = mt_device;
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     layer.presentsWithTransaction = YES;
@@ -356,7 +356,12 @@ static void mt_goes(MTScreen* s, id<CAMetalDrawable> d) {
     pthread_mutex_unlock(&kw_lock);
     if (!has_others) return;
     if (is_much) kw_hold(s->number, true);
+#if TARGET_OS_SIMULATOR
+    /* It does not say when. */
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 60), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ mt_seen(s, 0); });
+#else
     [d addPresentedHandler:^(id<MTLDrawable> x) { mt_seen(s, 0); }];
+#endif
     if (is_much) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ mt_seen(s, given); });
 }
 
@@ -372,7 +377,8 @@ static id<MTLFunction> mt_shape_function(bool has_rare) {
 static void mt_prepare(void) {
     NSError* why = nil;
     MTLCompileOptions* how = [MTLCompileOptions new];
-    mt_can_fetch = [mt_device supportsFamily:MTLGPUFamilyApple1];
+    /* The simulator of a phone says that it can, and then refuses the shader. */
+    mt_can_fetch = [mt_device supportsFamily:MTLGPUFamilyApple1] && !TARGET_OS_SIMULATOR;
     if (mt_can_fetch) how.preprocessorMacros = @{ @"KW_FETCH": @1 };
     id<MTLLibrary> lib = mt_library = [mt_device newLibraryWithSource:mt_shader options:how error:&why];
     if (!lib) { fprintf(stderr, "error: the window cannot draw: %s\n", why.localizedDescription.UTF8String); exit(2); }

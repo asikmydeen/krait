@@ -1,0 +1,12 @@
+:root { --ink: #0f172a; --paper: #f8fafc; --rule: #cbd5e1; --deep: #1d4ed8; }
+@media (prefers-color-scheme: dark) { :root { --ink: #e2e8f0; --paper: #0f172a; --rule: #475569; --deep: #2563eb; } }
+.all { height: 100%; padding: 12px; gap: 10px; color: var(--ink); background: var(--paper); }
+.line { flex-wrap: wrap; gap: 8px; align-items: center; }
+.press { padding: 11px 14px; border-radius: 8px; color: #fff; background: var(--deep); }
+.field { padding: 10px; min-height: 44px; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); }
+.lines { height: 88px; }
+.card { padding: 12px; border: 1px solid var(--rule); border-radius: 8px; }
+.list { flex: 1 0 9rem; border: 1px solid var(--rule); border-radius: 8px; }
+.row { width: 100%; height: 100%; padding: 0 12px; flex-direction: row; justify-content: flex-start; align-items: center; border-bottom: 1px solid var(--rule); }
+.sideways { display: none; }
+@media (orientation: landscape) { .sideways { display: block; } }

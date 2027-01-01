@@ -179,6 +179,7 @@ static struct {
     double now_x, now_y;
     int on, clicks;
     int64_t asked;                              /* how many were asked about: an answer is for one of them */
+    double to_x, to_y;                          /* where a click is meant to be: a finger can miss something small */
 } in_finger = { .of = &kw_first };
 static void in_finger_stays(void* of) {
     (void)of;
@@ -186,8 +187,8 @@ static void in_finger_stays(void* of) {
     in_finger.means = FINGER_FREE;
     in_at.of = kw_on;
     in_at.on = in_finger.on;
-    in_at.x = in_finger.x;
-    in_at.y = in_finger.y;
+    in_at.x = in_finger.to_x;
+    in_at.y = in_finger.to_y;
     in_press(1, true);
     in_press(1, false);
 }
@@ -199,8 +200,8 @@ static void in_finger_down(int32_t id, int on, double x, double y) {
     in_finger.id = id;
     in_finger.is_down = true;
     in_finger.scrolls = in_finger.is_held = in_finger.is_up = false;
-    in_finger.x = in_finger.now_x = x;
-    in_finger.y = in_finger.now_y = y;
+    in_finger.x = in_finger.now_x = in_finger.to_x = x;
+    in_finger.y = in_finger.now_y = in_finger.to_y = y;
     in_finger.means = FINGER_FREE;
     ds_glide_stop();
     if (on == ON_WINDOW) {
@@ -238,8 +239,8 @@ static void in_finger_up(int32_t id) {
     in_at.of = kw_on;
     in_at.on = in_finger.on;
     if (in_finger.on == ON_WINDOW) {
-        in_at.x = in_finger.x;
-        in_at.y = in_finger.y;
+        in_at.x = in_finger.to_x;
+        in_at.y = in_finger.to_y;
         in_pointed();
         in_finger_clicks = in_finger.clicks;
         in_press(0, true);
@@ -286,7 +287,7 @@ static void in_finger_gone(void) {
     in_finger.means = FINGER_FREE;
 }
 /* The answer is there. Now the finger does what it did meanwhile. */
-typedef struct { int64_t asked; int means; } in_answer;
+typedef struct { int64_t asked; int means; double x, y; } in_answer;
 static void in_finger_means(void* of) {
     in_answer a = *(in_answer*)of;
     free(of);
@@ -296,6 +297,8 @@ static void in_finger_means(void* of) {
         return;
     }
     in_finger.means = a.means;
+    in_finger.to_x = a.x;
+    in_finger.to_y = a.y;
     bool is_up = in_finger.is_up;
     in_finger.is_up = false;
     if (a.means == FINGER_TAKEN) ds_stop(in_finger_stays);
@@ -303,12 +306,18 @@ static void in_finger_means(void* of) {
     if (fabs(x - in_finger.x) + fabs(y - in_finger.y) > 0) in_finger_moves(in_finger.id, x, y);
     if (is_up) in_finger_up(in_finger.id);
 }
-void kw_finger(int64_t what) {
+void kw_finger(int64_t what, int64_t x, int64_t y) {
     in_answer* a = malloc(sizeof *a);
     if (!a) abort();
-    *a = (in_answer){ kw_e.key, (int)what };
+    /* The rest is for phones. */
+    *a = (in_answer){ kw_e.key, (int)(what & 15), (double)x / 64, (double)y / 64 };
     ds_do(in_finger_means, a);
 }
+
+void kw_way(int64_t i, int64_t node, int64_t at, int64_t most) { (void)i, (void)node, (void)at, (void)most; }
+void kw_glided(int64_t aside, int64_t down) { (void)aside, (void)down; }
+void kw_reading(int64_t node, int64_t ident, const char* p, int64_t n, int64_t at, const int64_t box[4]) { (void)node, (void)ident, (void)p, (void)n, (void)at, (void)box; }
+void kw_typing(int64_t node, int64_t ident, int64_t how, const char* p, int64_t n, int64_t anchor, int64_t caret, const int64_t box[4]) { (void)node, (void)ident, (void)how, (void)p, (void)n, (void)anchor, (void)caret, (void)box; }
 
 /* ---- Keys. */
 /* Which `KeyCode` of `std::ui` it is, from 1 on in their order, or 0. */

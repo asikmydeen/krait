@@ -1,11 +1,14 @@
+/* The colors by what they are for, and others for who has a dark system. */
+:root { --ink: #20382e; --paper: #f5f6ec; --field: #fff; --line: #8ca592; --rule: #d3decf; --deep: #315342; }
+@media (prefers-color-scheme: dark) { :root { --ink: #e4ebdf; --paper: #16211b; --field: #203028; --line: #64806e; --rule: #33463b; --deep: #41735a; } }
 /* Nothing here has a height of its own, and what does not fit beside something else goes below it: so the app is right at every size, also with large letters. */
-.notebook { height: 100%; padding: 16px; gap: 16px; color: #20382e; background: #f5f6ec; }
+.notebook { height: 100%; padding: 16px; gap: 16px; color: var(--ink); background: var(--paper); }
 /* Larger letters than that would have no room for the word in a narrow window. */
 .title { font-size: min(30px, 15vw); font-weight: 700; }
 .composer { flex-wrap: wrap; gap: 8px; }
-.field { flex: 1 1 10rem; min-width: 0; padding: 10px; background: #fff; border: 1px solid #8ca592; border-radius: 6px; }
-.add { padding: 10px 15px; background: #315342; color: #fff; border-radius: 6px; }
+.field { flex: 1 1 10rem; min-width: 0; padding: 10px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
+.add { padding: 10px 15px; background: var(--deep); color: #fff; border-radius: 6px; }
 .add:disabled { opacity: 0.5; }
-.note { padding: 10px 0; border-bottom: 1px solid #d3decf; }
+.note { padding: 10px 0; border-bottom: 1px solid var(--rule); }
 /* In `rem`, so that a window with large letters counts as a narrow one. */
 @media (width >= 40rem) { .notebook { padding: 24px; } }

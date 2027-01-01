@@ -213,7 +213,7 @@ pub fn effect_of(name: &str) -> Option<&'static str> {
         | "saanru_net_files" | "saanru_net_free" | "saanru_net_function_free" | "saanru_net_function_get" | "saanru_net_function_new" | "saanru_net_function_share"
         | "saanru_net_is_utf8" | "saanru_net_is_utf8_text" | "saanru_net_log" | "saanru_net_move" | "saanru_net_room" | "saanru_net_share" | "saanru_net_text"
         | "saanru_net_unmask" | "saanru_net_view" | "saanru_net_went_well" | "saanru_net_why" | "saanru_net_ws_accept" | "saanru_net_ws_code"
-        | "saanru_net_ws_head" | "saanru_net_ws_key" | "saanru_net_ws_masked" | "saanru_tls_context_free" | "saanru_tls_context_share" | "saanru_tls_missing" => return None,
+        | "saanru_net_ws_head" | "saanru_net_ws_key" | "saanru_net_ws_masked" | "saanru_tls_context_free" | "saanru_tls_context_share" | "saanru_tls_missing" | "saanru_tls_dials" => return None,
         n if n.starts_with("saanru_net_") || n.starts_with("saanru_tls_") => "network",
         n if n.starts_with("__builtin_") || n.starts_with("__atomic_") || n.starts_with("SAANRU_") || n == "__attribute__" => return None,
         _ => "extern",

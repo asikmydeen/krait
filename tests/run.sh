@@ -1529,9 +1529,16 @@ if [ "$windows" != no ]; then
     # Headings, a bar at the bottom and a table with `position: sticky`.
     window "sticky elements in a window" sticky sticky
     # Several windows: each with its own size, focus, dialog, menu and question, and closed while something is open in it.
-    if LANE=screen on "several windows" "pictures of several windows"; then
+    if LANE=screen on "several windows" "pictures of several windows" "new size of a second window"; then
         window "several windows" windows windows
         seen "pictures of several windows" python3 -B "$W/windows.py" "$TMP/shot1.png" "$TMP/shot2.png" "$TMP/shot3.png"
+        # It has to be drawn for each new size by itself, and not only with the next thing that happens.
+        sizes=""
+        for size in "400 260" "300 200" "420 280" "310 190" "400 260"; do sizes="${sizes}size $size;wait 100;"; done
+        for new in "" "$sizes"; do
+            SAANRU_UI_TIMES=1 SAANRU_UI_PLAY="click 100 20;wait 200;window 1;${new}wait 200;quit" on_screen "$TMP/window" 2>&1 >/dev/null | sed -n 's/ frames.*//p' >"$TMP/frames${new:+ more}"
+        done
+        seen "new size of a second window" sh -c "test \"\$(cat '$TMP/frames more')\" -ge \$((\$(cat '$TMP/frames') + 3))"
     fi
     # A window that ends while the first frame is drawn, by an error and by itself. Mesa then compiles shaders in a thread
     # of its own, with libraries that `exit` takes down, and `stop.c` gives it time to notice.

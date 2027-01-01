@@ -2349,6 +2349,7 @@ static void sys_title(kw_win* w, const char* title) {
 
 /* The program ends, with `exit` right after this. */
 void kw_rest(void) { vk_end(); }
+void kw_ends(int code) {}
 
 typedef struct { int (*run)(void); } ds_program_of;
 static void* ds_program(void* of) {

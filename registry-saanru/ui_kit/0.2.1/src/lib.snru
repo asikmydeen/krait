@@ -40,21 +40,23 @@ fn palette<M>(title: str, query: str, names: &Vec<String>, shown: &Vec<i64>, cur
 
 fn palette_with<M>(row_height: i64, title: str, query: str, names: &Vec<String>, shown: &Vec<i64>, cursor: i64, send: fn(Command) -> M) -> Ui<M> {
     ui {
-        dialog(label = title, on_close = send(Command::Close), class = "kit-dialog",
+        dialog(label = title, on_close = send(Command::Close),
             on_key = |k: Key| -> Maybe<M> { match palette_key(k) { Maybe::Yes(action) => Maybe::Yes(send(action)), Maybe::No => Maybe::No } }) {
-            text(title, class = "kit-heading")
-            input(label = "Find a command", placeholder = "Find a command", value = query,
-                on_key = |k: Key| -> Maybe<M> { match palette_key(k) { Maybe::Yes(action) => Maybe::Yes(send(action)), Maybe::No => Maybe::No } },
-                on_input = |s: String| -> M { send(Command::Search(s)) }, on_submit = send(Command::Activate), class = "kit-field")
-            if shown.len() == 0 { text("No matching commands", class = "kit-empty") }
-            else {
-                list(label = "Commands", row_height = row_height, show = cursor, class = "kit-choices") {
-                    for i in 0..shown.len() {
-                        button(on_click = send(Command::Choose(shown[i])), class = if i == cursor { "kit-choice kit-current" } else { "kit-choice" }) { text(names[shown[i]]) }
+            column(class = "kit-dialog") {
+                text(title, class = "kit-heading")
+                input(label = "Find a command", placeholder = "Find a command", value = query,
+                    on_key = |k: Key| -> Maybe<M> { match palette_key(k) { Maybe::Yes(action) => Maybe::Yes(send(action)), Maybe::No => Maybe::No } },
+                    on_input = |s: String| -> M { send(Command::Search(s)) }, on_submit = send(Command::Activate), class = "kit-field")
+                if shown.len() == 0 { text("No matching commands", class = "kit-empty") }
+                else {
+                    list(label = "Commands", row_height = row_height, show = cursor, class = "kit-choices") {
+                        for i in 0..shown.len() {
+                            button(on_click = send(Command::Choose(shown[i])), class = if i == cursor { "kit-choice kit-current" } else { "kit-choice" }) { text(names[shown[i]], class = "kit-command") }
+                        }
                     }
                 }
+                button(on_click = send(Command::Close), class = "kit-close") { text("Close") }
             }
-            button(on_click = send(Command::Close), class = "kit-close") { text("Close") }
         }
     }
 }

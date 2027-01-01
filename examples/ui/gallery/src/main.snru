@@ -131,6 +131,8 @@ fn test_filter_select_and_save() {
 fn test_palette_routes_keyboard_and_clicks() {
     let mut w = std::ui::test::open(start(20), update, view);
     w.click("Commands");
+    let misfits = w.misfits_at_any_size();
+    assert(misfits == "" && w.place("Show library").width > 200, misfits);
     w.type_into("Find a command", "show");
     w.press("Find a command", std::ui::key(KeyCode::Down));
     w.submit("Find a command");

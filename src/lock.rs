@@ -135,7 +135,7 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
             .collect::<Vec<_>>()
             .join("\n")
     })?;
-    let linked = graph.linked(["apple", "macos", "darwin"].iter().any(|w| target.contains(w)));
+    let linked = graph.linked(crate::link::System::of(Some(&target)));
     links.splice(0..0, linked.libs);
     files.extend(linked.sources.iter().map(|s| ("source", s.package.as_str(), s.manifest.with_file_name(&s.name))));
     // What classes of `ui { }` come to depends on these.

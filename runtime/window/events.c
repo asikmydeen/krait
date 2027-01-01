@@ -19,6 +19,7 @@ static void (*kw_waits)(void);                  /* what to call for a program th
 static double kw_stopped_at;
 /* Only for the program: */
 static kw_event kw_e;
+static int64_t kw_last_edit;                    /* which change by the keyboard of a phone was the last that the program has heard of */
 static kw_options_of kw_next_how;               /* of the window that opens next */
 
 static void* kw_grown(void* all, size_t count, size_t* room, size_t each) {
@@ -46,7 +47,7 @@ static void kw_push(kw_event e) {
     pthread_mutex_lock(&kw_lock);
     /* Of many moves in a row only the last one counts. */
     kw_event* last = kw_count ? kw_queued(kw_count - 1) : NULL;
-    if (last && last->kind == e.kind && last->window == e.window && (e.kind == EV_MOVE || e.kind == EV_SCROLL || e.kind == EV_CARRY)) {
+    if (last && last->kind == e.kind && last->window == e.window && (e.kind == EV_MOVE || e.kind == EV_SCROLL || e.kind == EV_CARRY || (e.kind == EV_GLIDE && last->key == e.key && last->mods == e.mods && last->clicks == e.clicks))) {
         if (e.kind == EV_SCROLL) { e.key += last->key; e.mods += last->mods; }
         free(last->text);
         *last = e;
@@ -117,6 +118,8 @@ static struct timespec kw_until(double seconds) {
 /* ---- Places in texts for screen readers. Nothing of this is known before somebody asks, and then only for what is asked. */
 static int64_t kw_where_asked, kw_where_told;   /* how many questions there were, and answers: with the lock, as the next one */
 static struct { bool is_known; int64_t is[4]; } kw_where_is;
+typedef struct { int64_t (*all)[4]; size_t count, room; } kw_boxes_of;
+static kw_boxes_of kw_where_boxes;              /* of the last answer to WHERE_BOXES: with the lock */
 static bool kw_ask_where(int64_t window, int64_t node, int64_t ident, int what, int64_t a, int64_t b, int64_t out[4]) {
     pthread_mutex_lock(&kw_lock);
     /* Who did not answer the last question in time is not waited for again. */
@@ -133,18 +136,18 @@ static bool kw_ask_where(int64_t window, int64_t node, int64_t ident, int what, 
     pthread_mutex_unlock(&kw_lock);
     return is_known;
 }
-void kw_where(bool is_known, int64_t a, int64_t b, int64_t c, int64_t d) {
-    pthread_mutex_lock(&kw_lock);
-    kw_where_is.is_known = is_known;
-    memcpy(kw_where_is.is, (int64_t[4]){ a, b, c, d }, sizeof kw_where_is.is);
-    kw_where_told++;
-    pthread_cond_broadcast(&kw_drawn);
-    pthread_mutex_unlock(&kw_lock);
-}
-/* Only for the program: what `kw_select_text` would fill, all of it together. */
+/* Only for the program: what `kw_select_text` would fill, all of it together, and the single ones. */
 static int64_t kw_noted_is[4];
+static kw_boxes_of kw_boxes;
 static void kw_note_box(int64_t x, int64_t y, int64_t w, int64_t h) {
     if (w <= 0 || h <= 0) return;
+    kw_boxes_of* l = &kw_boxes;
+    if (l->count == l->room) {
+        l->room = l->room ? l->room * 2 : 16;
+        l->all = realloc(l->all, l->room * sizeof *l->all);
+        if (!l->all) abort();
+    }
+    memcpy(l->all[l->count++], (int64_t[4]){ x, y, w, h }, sizeof *l->all);
     int64_t *e = kw_noted_is, all[4] = { x, y, x + w, y + h };
     bool is_first = e[2] <= e[0];
     for (int i = 0; i < 4; i++) if (is_first || (i < 2 ? all[i] < e[i] : all[i] > e[i])) e[i] = all[i];
@@ -160,9 +163,19 @@ void kw_note(bool on) {
     kw_px = 1;
     kw_clip = (kw_v4){ -1e9f, -1e9f, 1e9f, 1e9f };
     memset(kw_noted_is, 0, sizeof kw_noted_is);
+    kw_boxes.count = 0;
 }
 int64_t kw_noted(int64_t i) { return kw_noted_is[i & 3]; }
 
+void kw_where(bool is_known, int64_t a, int64_t b, int64_t c, int64_t d) {
+    pthread_mutex_lock(&kw_lock);
+    kw_where_is.is_known = is_known;
+    memcpy(kw_where_is.is, (int64_t[4]){ a, b, c, d }, sizeof kw_where_is.is);
+    if (kw_e.clicks == WHERE_BOXES) { kw_boxes_of o = kw_where_boxes; kw_where_boxes = kw_boxes; kw_boxes = o; }
+    kw_where_told++;
+    pthread_cond_broadcast(&kw_drawn);
+    pthread_mutex_unlock(&kw_lock);
+}
 /* In microseconds, for what moves. */
 int64_t kw_now_is(void) { return (int64_t)(kw_clock() * 1e6); }
 
@@ -335,6 +348,7 @@ int64_t kw_next(void) {
         if (kw_e.kind >= EV_OWN) sys_own(&kw_e);
     } while (kw_e.kind >= EV_OWN);
     kw_time_from(kw_e.kind);
+    if (kw_e.edit) kw_last_edit = kw_e.edit;
     if (kw_e.kind == EV_SHOT) {
         pthread_mutex_lock(&kw_lock);
         kw_win* w = kw_win_of(kw_e.window);
@@ -343,6 +357,7 @@ int64_t kw_next(void) {
     }
     return kw_e.kind;
 }
+int64_t kw_edit(void) { return kw_last_edit; }
 int64_t kw_event_x(void) { return (int64_t)llround(kw_e.x * 64); }
 int64_t kw_event_y(void) { return (int64_t)llround(kw_e.y * 64); }
 int64_t kw_event_key(void) { return kw_e.key; }
@@ -432,15 +447,17 @@ void kw_window(int64_t number) {
 }
 int64_t kw_event_window(void) { return kw_e.window; }
 static void kw_again_at(kw_win* w, double at);  /* draw.c */
-/* Whether it can be drawn now. If not, an event says when it can. Nobody sees what a hidden one shows. */
+/* Whether it can be drawn now, and then the program does that. If not, an event says when it can. Nobody sees what a hidden one shows. */
 bool kw_is_free(void) {
     pthread_mutex_lock(&kw_lock);
-    bool is_free = kw_all_count == 1 || kw_on->shot || (!kw_on->is_held && !kw_on->is_hidden);
+    bool is_free = !kw_is_asleep && (kw_all_count == 1 || kw_on->shot || (!kw_on->is_held && !kw_on->is_hidden));
+    kw_is_drawing = is_free;
     kw_on->is_wanted = !is_free;
     if (kw_on->is_hidden && !is_free) kw_on->frames_drawn++;
     bool asks = is_free && kw_all_count > 1 && !kw_on->shot;
     pthread_mutex_unlock(&kw_lock);
     if (!asks || gpu_is_free(kw_on->screen)) return is_free;
+    kw_is_drawing = false;
     /* Nobody says when, so it is asked again soon. */
     kw_again_at(kw_on, kw_real_clock() + 0.002);
     return false;

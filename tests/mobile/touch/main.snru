@@ -1,0 +1,67 @@
+// What fingers do with a program on a phone. `BundleUI.swift` taps, holds, types, scrolls and turns it, and
+// `simulator.py` compares what this prints with `expected.txt`.
+mod std;
+use std::result::Maybe;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Model { taps: i64, name: String, notes: String, sizes: Vec<String>, size: i64, has_more: bool, seconds: i64, row: i64 }
+enum Msg { Tap, Name(String), Done, Notes(String), Size(i64), Row(i64), Ask, Sure(bool), Delete, More, NoMore, Second }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Tap => { m.taps += 1; println("tap", m.taps); }
+        Msg::Name(s) => { println("name", s); m.name = s; }
+        Msg::Done => println("done", m.name),
+        // The keyboard may say more than one change at once.
+        Msg::Notes(s) => { m.notes = s; }
+        Msg::Size(i) => { println("size", m.sizes[i]); m.size = i; }
+        Msg::Row(i) => { m.row = i; }
+        Msg::Ask => inbox.confirm("Delete everything?", "It cannot be undone.", "Delete", "Keep", |yes: bool| -> Msg { Msg::Sure(yes) }),
+        Msg::Sure(yes) => println("sure", yes),
+        Msg::Delete => println("delete"),
+        Msg::More => { println("more"); m.has_more = true; }
+        Msg::NoMore => { println("no more"); m.has_more = false; }
+        Msg::Second => { m.seconds += 1; println("second", m.seconds); }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        scroll(label = "All", class = "all") {
+            row(class = "line") {
+                button(on_click = Msg::Tap, class = "press") { text("Tap me") }
+                text(f"{m.taps} taps")
+                text("Sideways", class = "sideways")
+                if std::ui::is_dark() { text("Dark") }
+                if m.row >= 0 { text(f"Row {m.row} pressed") }
+            }
+            input(label = "Name", placeholder = "Name", value = m.name, on_input = Msg::Name, on_submit = Msg::Done, class = "field")
+            textarea(label = "Notes", placeholder = "Notes", value = m.notes, on_input = Msg::Notes, class = "field lines")
+            row(class = "line") {
+                select(label = "Size", class = "field") { for i in 0..m.sizes.len() { item(m.sizes[i], checked = i == m.size, on_click = Msg::Size(i)) } }
+                button(on_click = Msg::Ask, class = "press") { text("Ask") }
+                button(on_click = Msg::More, class = "press") { text("More") }
+                row(class = "card") { text("Hold me") menu("Card") { item("Delete card", on_click = Msg::Delete) item("Nothing", disabled = true) } }
+            }
+            list(label = "Rows", row_height = 48, class = "list") { for i in 0..1000 { button(on_click = Msg::Row(i), class = "row") { text(f"Row {i}") } } }
+        }
+        if m.has_more {
+            window("More", on_close = Msg::NoMore) { column(class = "all") { text("In a sheet") button(on_click = Msg::Second, class = "press") { text("Again") } } }
+        }
+    }
+}
+
+fn start() -> Model {
+    let mut sizes = std::vec::empty<String>();
+    for s in ["Small", "Large"] { sizes.push(str_from(s)); }
+    Model { taps: 0, name: str_new(), notes: str_new(), sizes: sizes, size: 0, has_more: false, seconds: 0, row: -1 }
+}
+
+fn main() { std::ui::run_as(std::ui::options("Touch"), start(), Inbox::new<Msg>(), update, view); }
+
+fn test_any_size() {
+    let w = std::ui::test::open_with(start(), Inbox::new<Msg>(), update, view);
+    let misfits = w.misfits_at_any_size();
+    assert(misfits == "", misfits);
+}

@@ -46,10 +46,11 @@ fn test_add() { // `saanru test`
 ```
 
 - Elements: `column row grid stack scroll list text button input textarea checkbox select image icon
-  dialog window menu item slider progress tabs tab`. `list` takes one `for` with `row_height` (pixels or fn) or `row_index` (`rows::Index`). `canvas(height = 9, draw = |c: &mut Canvas| { c.rect(0, 0, 9, 9, "red"); })`.
-- All have `tip on_key on_drop on_pointer on_hover on_focus on_scroll on_frame`. `inbox` has `every(ms, || -> Msg {..})`, `copy`, `paste`.
+  dialog window menu item slider progress tabs tab`. `list`: one `for`, `row_height` (px or fn) or `row_index` (`rows::Index`). `canvas(height = 9, draw = |c: &mut Canvas| { c.rect(0, 0, 9, 9, "red"); })`.
+- All: `tip on_key on_drop on_pointer on_hover on_focus on_scroll on_frame`. `inbox`: `every(ms, || -> Msg {..})`, `copy`, `paste`.
 - CSS with `_`: `padding = "8px"`. `class = "p-4"`: CSS files or
   Tailwind in `saanru.toml`: `[ui]`, `styles = ["app.css"]`.
 - Page: `saanru build f.snru --target web -o out`, with `WASI_SDK_PATH`.
-- Every size: `flex_wrap = "wrap"`; `saanru sizes f.snru` checks.
-- Use `spawn` for blocking C calls (guide `async`). See `docs/STDLIB.md`.
+  iPhone (Xcode): `saanru run f.snru --target ios-simulator`.
+- Every size: `flex_wrap = "wrap"`, `saanru sizes f.snru`.
+- `spawn` C that blocks (guide `async`).

@@ -149,7 +149,7 @@ pub fn fingerprint_anywhere(cc: &Path) -> Option<String> {
 /// The settings that compilers look at, without some of them.
 fn variables(but: &[&str]) -> Vec<(OsString, OsString)> {
     let names = ["CC", "PATH", "CFLAGS", "CPPFLAGS", "CXXFLAGS", "LDFLAGS", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH",
-        "COMPILER_PATH", "GCC_EXEC_PREFIX", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET",
+        "COMPILER_PATH", "GCC_EXEC_PREFIX", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "IPHONEOS_DEPLOYMENT_TARGET",
         "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "SAANRU_CC_ID"];
     let mut vars: Vec<_> = std::env::vars_os().filter(|(n, _)| n.to_str().is_some_and(|n|
         !but.contains(&n) && (names.contains(&n) || n.starts_with("NIX_")))).collect();

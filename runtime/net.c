@@ -12,7 +12,10 @@
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/un.h>
-#ifndef __linux__
+#ifdef __APPLE__
+/* A phone has no header for the other one. */
+#define getentropy(to, n) (arc4random_buf(to, n), 0)
+#elif !defined(__linux__)
 #include <sys/random.h>
 #else
 #include <sys/sendfile.h>

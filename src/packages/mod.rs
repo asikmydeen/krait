@@ -194,7 +194,7 @@ pub struct Native {
     pub defines: String,
     /// Whether Node.js loads the program: see `runtime/launch.c`.
     pub addon: bool,
-    /// Those of a window. They are among the flags, and may be there for this build only.
+    /// Those of a window, and of what a phone does by itself. They are among the flags, and may be there for this build only.
     window: Vec<crate::objects::Object>,
 }
 
@@ -277,6 +277,13 @@ pub fn native(file: &str, program: &Program, checked: &Checked, c: &str, roots: 
             native.inputs.push(object.path.clone());
             native.window.push(object);
         }
+    }
+    if c.contains(crate::codegen_c::TLS_PHONE) {
+        let (object, flags) = window::wire(target)?;
+        native.flags.push(object.path.display().to_string());
+        native.flags.extend(flags);
+        native.inputs.push(object.path.clone());
+        native.window.push(object);
     }
     if c.contains(crate::codegen_c::FOLLOW) && cfg!(target_os = "macos") && target.is_none_or(|t| t.ends_with("-darwin")) {
         native.flags.extend(["-framework".to_string(), "CoreServices".to_string()]);

@@ -147,7 +147,8 @@ saanru/
     registry_test.py    packages: versions, the lock, git, publishing, what is refused
     cli_test.py         flags, arguments of the program, and notes about the interpreter
     parts_test.py       programs whose C is compiled in parts, and what an edit compiles again
-    bundle_test.py      what users install: its files, libraries, signature, and how it starts
+    bundle_test.py      what users install: its files, libraries, signature, and how it starts; also for a phone
+    mobile/             programs on an iPhone of Xcode's simulator, used by XCUITest, and with the plays of ui/window
     link_fuzz.py        random changes of the files that a program with `[link]` is made of
     names_test.py       what wrong names and uses that disagree are answered with
     net_test.py net/    sockets, TLS, web server and clients against those of Python
@@ -318,8 +319,11 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
   gives a row for each combination of states and widths, and `lower` puts the table into
   `std::ui::style::table_text`. An error of the checker about a computed property is named by its
   place (`names`), since `set_pixels` is for many of them.
-- The window: `std/ui/window.snru` has the loop and draws, `runtime/window.m` is the system on macOS and `runtime/window/linux.c` on Linux. `runtime/window/shared.h` says which part does what. A program that mentions `saanru_win_`
+- The window: `std/ui/window.snru` has the loop and draws, `runtime/window.m` is the system on macOS and `runtime/window/desktop.c` on Linux. `runtime/window/shared.h` says which part does what. A program that mentions `saanru_win_`
   gets `window.c`, starts through `kw_main`, and is linked with the object of `src/packages/window.rs`, which `src/objects.rs` keeps in the cache.
+- The window on a phone: `runtime/window/ios.m` is `window.m` for UIKit, and [UI_DESIGN](UI_DESIGN.md#the-window-on-a-phone) says how it works. `kw_kind()` is 2 there, which is `PHONE` in `window.snru`: then the program does not paint the caret, answers what a finger
+  means (`meet_finger`), and says with each change what the text with the focus is (`tell_typing`). `src/packages/window.rs` compiles it for the target, as it does `tls_phone.m`. `src/phone.rs` finds the simulator or the phone, starts the
+  program, and hands on what it prints: `kw_ends` writes its status into a file, since `simctl` does not say it.
 - Several windows: what is about one of them is in a `Pane` of the `Frame`, a `Pane` of `window.snru`, and a `kw_win` of `shared.h` with a `KWOwn` or `sys_window` of the system. In all four one is chosen, and what follows is
   about that. Code that goes through all elements has to ask `is_here`, or it lays them out for a window that is not theirs.
 - What every element can hear of (`HEARD` in `ui.rs`) goes through `std/ui/pointer.snru`. A window, a page and a test put what happened into the `Frame` (`hovered`, `focused`, `top`, the pointer), and

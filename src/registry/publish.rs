@@ -73,7 +73,7 @@ fn check_sources(dir: &Path, name: &str, link: &Link, packed: &HashSet<&str>) ->
     if let Some((file, line)) = link.sources().find(|(f, _)| !packed.contains(f.as_str())) {
         return Err(format!("saanru.toml:{line}: `{file}` {WHERE}"));
     }
-    let mut own = Linked::new(cfg!(target_os = "macos"));
+    let mut own = Linked::new(crate::link::System::HERE);
     own.add(name, dir, link, true);
     // The paths in flags that lead into this folder.
     for flag in &own.flags {

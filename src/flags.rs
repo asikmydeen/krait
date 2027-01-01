@@ -23,7 +23,7 @@ const CC_FLAGS: (&str, &str) = ("--cc-flags", "\"<flags>\"");
 const EFFECTS: (&str, &str) = ("--allow-effects", "<none|print,files,...>");
 
 const COMMANDS: &[Command] = &[
-    Command { name: "run", flags: &["--no-check", "--json", "--interp", "--stats"], values: &[LINK, CC_FLAGS], files: PROGRAM },
+    Command { name: "run", flags: &["--no-check", "--json", "--interp", "--stats"], values: &[LINK, CC_FLAGS, ("--target", "<ios-simulator|ios>"), ("--device", "<name>")], files: PROGRAM },
     Command { name: "test", flags: &["--json", "--interp", "--list", "--exact", "--reuse"], values: &[LINK, CC_FLAGS, ("--filter", "<text>")], files: PROGRAM },
     Command {
         name: "build",
@@ -86,6 +86,7 @@ const NEEDS: &[(&str, &str, &str)] = &[
     ("--strict-exports", "--lib", "--lib"),
     ("--max-checks", "--watch", "--watch"),
     ("--static", "--target", "--target x86_64-unknown-linux-musl"),
+    ("--device", "--target", "--target ios-simulator"),
 ];
 
 /// The arguments of a command, taken apart.

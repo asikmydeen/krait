@@ -9,7 +9,29 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
-/// One table: `[link]`, `[link.macos]` or `[link.linux]`.
+/// A system with a table of its own in `[link]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum System { #[default] Linux, Mac, Ios }
+
+impl System {
+    pub const HERE: System = if cfg!(target_os = "macos") { System::Mac } else { System::Linux };
+
+    /// That of a `--target`, or this one.
+    pub fn of(target: Option<&str>) -> System {
+        match target {
+            None => System::HERE,
+            Some(t) if t.contains("apple-ios") => System::Ios,
+            Some(t) if ["apple", "macos", "darwin"].iter().any(|w| t.contains(w)) => System::Mac,
+            Some(_) => System::Linux,
+        }
+    }
+
+    pub fn is_apple(self) -> bool { self != System::Linux }
+
+    fn key(self) -> &'static str { match self { System::Linux => "linux", System::Mac => "macos", System::Ios => "ios" } }
+}
+
+/// One table: `[link]`, `[link.macos]`, `[link.ios]` or `[link.linux]`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Part {
     pub libs: Vec<String>,
@@ -24,10 +46,12 @@ pub struct Part {
 pub struct Link {
     all: Part,
     macos: Part,
+    ios: Part,
     linux: Part,
 }
 
-const KEYS: [&str; 6] = ["libs", "frameworks", "sources", "flags", "macos", "linux"];
+const SYSTEMS: [&str; 3] = ["macos", "ios", "linux"];
+const KEYS: [&str; 7] = ["libs", "frameworks", "sources", "flags", "macos", "ios", "linux"];
 /// Which files are compiled. The last three are C++, whose library the program then gets too.
 const SOURCES: [&str; 5] = ["c", "m", "mm", "cpp", "cc"];
 
@@ -46,23 +70,24 @@ impl Link {
         let mut link = Link { all: table(entry, "link")?, ..Link::default() };
         let inner = |key: &str| entry.value.table().and_then(|t| t.get(key));
         if let Some(e) = inner("macos") { link.macos = table(e, "link.macos")?; }
+        if let Some(e) = inner("ios") { link.ios = table(e, "link.ios")?; }
         if let Some(e) = inner("linux") { link.linux = table(e, "link.linux")?; }
         Ok(link)
     }
 
-    /// What counts on a Mac, or else on Linux.
-    pub fn on(&self, apple: bool) -> [&Part; 2] {
-        [&self.all, if apple { &self.macos } else { &self.linux }]
+    /// What counts on this system.
+    pub fn on(&self, system: System) -> [&Part; 2] {
+        [&self.all, match system { System::Mac => &self.macos, System::Ios => &self.ios, System::Linux => &self.linux }]
     }
 
     /// The sources for any system.
     pub fn sources(&self) -> impl Iterator<Item = &(String, usize)> {
-        [&self.all, &self.macos, &self.linux].into_iter().flat_map(|p| &p.sources)
+        [&self.all, &self.macos, &self.ios, &self.linux].into_iter().flat_map(|p| &p.sources)
     }
 
     /// A line for each system about what a package brings into a program.
     pub fn told(&self) -> Vec<String> {
-        [(&self.all, ""), (&self.macos, " on macOS"), (&self.linux, " on Linux")].into_iter().filter(|(p, _)| **p != Part::default()).map(|(p, on)| {
+        [(&self.all, ""), (&self.macos, " on macOS"), (&self.ios, " on iOS"), (&self.linux, " on Linux")].into_iter().filter(|(p, _)| **p != Part::default()).map(|(p, on)| {
             let mut said = Vec::new();
             if !p.sources.is_empty() {
                 let files: Vec<&str> = p.sources.iter().map(|(f, _)| f.as_str()).collect();
@@ -110,9 +135,9 @@ fn part(table: &Table, name: &str) -> Result<Part, Error> {
                 allowed(&flags).map_err(at)?;
                 part.flags = flags;
             }
-            "macos" | "linux" if name == "link" => {}
+            system if name == "link" && SYSTEMS.contains(&system) => {}
             key => {
-                let known = || KEYS.into_iter().filter(|k| name == "link" || !["macos", "linux"].contains(k));
+                let known = || KEYS.into_iter().filter(|k| name == "link" || !SYSTEMS.contains(k));
                 let fix = match crate::suggest::closest(key, known()).first() {
                     Some(k) => format!("did you mean `{k}`?"),
                     None => format!("there are {}", known().collect::<Vec<_>>().join(", ")),
@@ -272,23 +297,23 @@ pub struct Linked {
     pub flags: Vec<String>,
     /// The flags as the packages write them, for `saanru.lock`: they are the same in every folder.
     pub written: Vec<String>,
-    apple: bool,
+    system: System,
 }
 
 impl Linked {
-    pub fn new(apple: bool) -> Linked {
-        Linked { apple, ..Linked::default() }
+    pub fn new(system: System) -> Linked {
+        Linked { system, ..Linked::default() }
     }
 
     /// Adds what the package in `dir` says. The project itself comes `first`: what it repeats, stays.
     pub fn add(&mut self, name: &str, dir: &Path, link: &Link, first: bool) {
-        let parts = link.on(self.apple);
+        let parts = link.on(self.system);
         let flags: Vec<String> = parts.iter().flat_map(|p| at_home(dir, &p.flags)).collect();
         self.written.extend(parts.iter().flat_map(|p| p.flags.clone()));
         for part in parts {
             self.libs.extend(part.libs.iter().filter(|l| first || !self.libs.contains(l)).cloned().collect::<Vec<_>>());
             for f in &part.frameworks {
-                if self.apple && !self.frameworks.contains(f) { self.frameworks.push(f.clone()); }
+                if self.system.is_apple() && !self.frameworks.contains(f) { self.frameworks.push(f.clone()); }
             }
             self.sources.extend(part.sources.iter().map(|(file, line)| Source {
                 path: near(&dir.join(file)),
@@ -324,7 +349,7 @@ impl Linked {
         let mut out: Vec<String> = self.libs.iter().map(|l| format!("-l{l}")).collect();
         out.extend(self.frameworks.iter().flat_map(|f| ["-framework".to_string(), f.clone()]));
         if self.sources.iter().any(|s| ends_in(&s.name, &SOURCES[2..])) {
-            let theirs = self.apple || self.flags.iter().any(|f| f == "-stdlib=libc++");
+            let theirs = self.system.is_apple() || self.flags.iter().any(|f| f == "-stdlib=libc++");
             out.push(if theirs { "-lc++" } else { "-lstdc++" }.to_string());
         }
         out
@@ -429,7 +454,7 @@ impl Make<'_> {
             if !done.success() { return Ok(done); }
         }
         let mut last = last.expect("one of them links");
-        if self.objects.is_empty() || !self.linked.apple {
+        if self.objects.is_empty() || !self.linked.system.is_apple() {
             return last.status();
         }
         let out = last.stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::piped()).spawn()?.wait_with_output()?;
@@ -540,7 +565,7 @@ pub fn watched(arguments: &[String], read: &[PathBuf], apple: bool) -> Vec<PathB
 /// What a link that failed on a Mac is missing: frameworks that the sources import and nobody names. Clang links
 /// some by itself, so only one that has what is undefined is meant.
 pub fn missing_frameworks(said: &str, linked: &Linked, objects: &[Object]) -> Option<String> {
-    if !linked.apple { return None; }
+    if !linked.system.is_apple() { return None; }
     let symbols: Vec<&str> = said.lines().filter_map(|l| l.trim_start().strip_prefix('"')?.split_once("\", referenced from:")).map(|(s, _)| s).collect();
     if symbols.is_empty() { return None; }
     // Those that a source imports itself come before the ones that these bring along. The sources of packages are
@@ -561,7 +586,7 @@ pub fn missing_frameworks(said: &str, linked: &Linked, objects: &[Object]) -> Op
     let manifest = found.first()?.2.map_or("saanru.toml".to_string(), |s| near(&s.manifest).display().to_string());
     let what: Vec<String> = found.iter().map(|(f, name, _)| format!("`{f}`, which has `{name}`")).collect();
     let names: Vec<String> = found.iter().map(|(f, ..)| format!("\"{f}\"")).collect();
-    Some(format!("the program is not linked with {}; write {} to `frameworks` under `[link.macos]` in {manifest}", what.join(", and "), names.join(", ")))
+    Some(format!("the program is not linked with {}; write {} to `frameworks` under `[link.{}]` in {manifest}", what.join(", and "), names.join(", "), linked.system.key()))
 }
 
 /// Whether a framework has the symbol, or passes on another one that has it.
@@ -597,18 +622,24 @@ mod tests {
     #[test]
     fn link_tables() {
         let l = link("[link]\nlibs = \"sqlite3 m\"\n[link.macos]\nframeworks = [\"A\", \"B\"]\nsources = [\"interop/a b.m\"]\nflags = [\"-fobjc-arc\"]\n[link.linux]\nlibs = [\"pulse\"]\n").unwrap();
-        let mut mac = Linked::new(true);
+        let mut mac = Linked::new(System::Mac);
         mac.add("p", Path::new("/p"), &l, true);
         assert_eq!((mac.libs, mac.frameworks, mac.flags), (list(&["sqlite3", "m"]), list(&["A", "B"]), list(&["-fobjc-arc"])));
         assert_eq!((mac.sources[0].path.as_path(), mac.sources[0].line), (Path::new("/p/interop/a b.m"), 5));
-        let mut linux = Linked::new(false);
+        let mut linux = Linked::new(System::Linux);
         linux.add("p", Path::new("/p"), &l, true);
         linux.add("q", Path::new("/q"), &l, false);
         assert_eq!((linux.libs, linux.frameworks.len(), linux.sources.len()), (list(&["sqlite3", "m", "pulse"]), 0, 0));
         assert_eq!(l.told(), ["links sqlite3, m", "compiles interop/a b.m, links A, B, gives the C compiler -fobjc-arc on macOS (effect `extern`)", "links pulse on Linux"]);
+        // What is for a Mac is not for a phone.
+        let l = link("[link]\nlibs = \"m\"\n[link.macos]\nframeworks = \"AppKit\"\n[link.ios]\nframeworks = \"UIKit\"\n").unwrap();
+        let mut phone = Linked::new(System::of(Some("aarch64-apple-ios-sim")));
+        phone.add("p", Path::new("/p"), &l, true);
+        assert_eq!((phone.libs, phone.frameworks), (list(&["m"]), list(&["UIKit"])));
+        assert_eq!(l.told()[2], "links UIKit on iOS");
         for (text, want) in [
             ("[link]\nlib = \"m\"", "saanru.toml:2: unknown key `lib` in `[link]`; did you mean `libs`?"),
-            ("[link]\nzzz = 1", "saanru.toml:2: unknown key `zzz` in `[link]`; there are libs, frameworks, sources, flags, macos, linux"),
+            ("[link]\nzzz = 1", "saanru.toml:2: unknown key `zzz` in `[link]`; there are libs, frameworks, sources, flags, macos, ios, linux"),
             ("[link.windows]\nlibs = \"m\"", "saanru.toml:1: unknown key `windows` in `[link]`"),
             ("[link.macos.linux]\nlibs = \"m\"", "saanru.toml:1: unknown key `linux` in `[link.macos]`"),
             ("link = \"m\"", "saanru.toml:1: `link` is a section"),

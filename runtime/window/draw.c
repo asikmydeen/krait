@@ -1768,6 +1768,12 @@ static void kw_wait_for_change(void) {
 
 /* Allow one retry with empty, possibly larger sheets. If the visible frame alone exceeds their capacity,
    present its other shapes and the glyphs that fit, as kw_draw_into does for an offscreen target. */
+static void kw_has_drawn(void) {
+    pthread_mutex_lock(&kw_lock);
+    kw_is_drawing = false;
+    pthread_cond_broadcast(&kw_drawn);
+    pthread_mutex_unlock(&kw_lock);
+}
 bool kw_end(int64_t background, bool last_attempt) {
     if (!kw_on->shot) sys_over();
     if (kw_is_full && !last_attempt) return false;
@@ -1786,6 +1792,7 @@ bool kw_end(int64_t background, bool last_attempt) {
     bool shows = target && !is_shot;
     if (shows) sys_shows(kw_frame_size);
     gpu_end(kw_frame_size);
+    kw_has_drawn();
     if (shows) sys_shown();
     if (!target && !is_shot) {
         /* The screen gave nothing to draw into, so nobody saw this. A hidden window is drawn again when it is seen. */

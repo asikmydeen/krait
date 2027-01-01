@@ -32,7 +32,7 @@ saanru search [<text>] [--json] [--offline]
 saanru why <package> [--json]           explain a dependency in the local Saanru package graph
 saanru publish [--dry-run] [--registry <location>] [--offline]
 saanru run [<file.snru>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]
-                  [<argument>...] [-- <argument>...]
+                  [--target <ios-simulator|ios>] [--device <name>] [<argument>...] [-- <argument>...]
 saanru build [<file.snru>] [-o <output>] [--no-check] [--emit-c <path>]
                   [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"]
                   [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>]
@@ -191,7 +191,7 @@ the files under `interop/` are as they were.
 `--offline` uses only what is in the cache. The first three print one line for each package
 that is not as it was, and one for each of npm, PyPI and crates.io.
 
-### `saanru run [<file.snru>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]`
+### `saanru run [<file.snru>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"] [--target <ios-simulator|ios>] [--device <name>]`
 
 Runs the program as native code. The first run compiles it with `$CC` (default
 `cc`, `-O2`), which costs roughly 0.1 s for a small program; later runs reuse the
@@ -252,6 +252,25 @@ and with `--cc-flags` that make the compiler do something else (`-x`, `-M`, `-sa
 on every run. An SDK of Apple counts as one file, its `SDKSettings.json`. Not noticed is a header that `__has_include` looked for in
 vain and that is there now.
 
+#### On an iPhone or iPad
+
+`saanru run --target ios-simulator` starts the program in the simulator of Xcode, and `--target ios` on an iPhone or iPad that is connected with this Mac. Both need a Mac with Xcode 27, and the
+first one a system for its simulator, from the settings of Xcode under Components. A program with a window draws it there by itself, as it does on a desktop; what is different is in
+[STDLIB](STDLIB.md#on-an-iphone-or-ipad).
+
+- **What it prints** is printed here. The arguments go to the program, and so do all variables whose name begins with `SAANRU_`. The command ends with the program, with its exit status. If something else ends the program, that is 1.
+  A second start ends the one that runs.
+- **`--device`** takes the name of a simulator or of a phone, such as `"iPad Air"`. Without it that is the simulator that is on, or else the newest iPhone of Xcode, which is turned on.
+- **Nobody has to write `[app]`** for that. Without an `id` a program is `org.saanrulang.run.NAME`, and two with the same name replace each other.
+- **A program without a window** runs in the simulator as in a terminal.
+- **A coding agent** can use a program there: `SAANRU_UI_PLAY='click 200 90;type tea;shot tea.png;quit' saanru run --target ios-simulator` presses, types and makes a picture, as on a desktop. The window has the size that the program asks for then, and there is a
+  mouse. Without it, `xcrun simctl io booted screenshot all.png` makes one of the whole screen.
+- **On a phone** Apple lets only signed programs run. Xcode makes the signature: add your Apple account in its settings under Apple Accounts. One that costs nothing is enough for your own phone. On the phone, turn on Developer Mode in its settings under Privacy & Security.
+  If Xcode knows several teams, `team` in [`[app.ios]`](#on-the-phones-of-others) says which one signs.
+- **What no phone has** is refused: `exec`, Python and JavaScript. `--interp` and `--stats` are for here.
+
+Everything up to the signature is tested with the simulator and with stand-ins for the tools that talk with a phone. We have not run it on a real one yet.
+
 ### `saanru build [<file.snru>] [-o <output>] [--emit-c <path>] [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"] [--no-check] [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>] [--target <triple>] [--static] [--json]`
 
 Generates C11, compiles it with the C compiler and links a native executable.
@@ -299,6 +318,9 @@ resources = ["assets/covers"]      # files and folders that come with it
 minimum = "14.0"                   # the oldest macOS; 14.0 without it, and windows need no older one
 info = "macos/info.plist"          # more keys for Info.plist, such as why it needs the microphone
 entitlements = "macos/entitlements.plist"
+
+[app.ios]                          # see below
+team = "A1B2C3D4E5"
 ```
 
 - **A key that is not listed here is an error.** Categories are `business`, `development`, `education`, `entertainment`, `finance`, `game`,
@@ -342,11 +364,29 @@ platform 24 or newer and build-tools. It packages the Saanru page in an Android 
 under `dist/android` as a debug-signed APK. The device needs Android 7.0 or newer and a
 Chromium WebView with Wasm JSPI (137+). Install the resulting file with `adb install -r FILE.apk`.
 
-On a Mac with Xcode, an iOS 27 simulator runtime and the WASI SDK, use
-`saanru bundle --target ios-simulator` in a UI project. It puts the Wasm application and its
-assets in `dist/ios-simulator/Name.app`. UIKit hosts the page in WebKit with a local origin.
-Install it with `xcrun simctl install booted dist/ios-simulator/Name.app`, then launch its
-`[app].id` with `xcrun simctl launch booted ID`. The simulator uses an ad hoc signature.
+#### On the phones of others
+
+On a Mac with Xcode, `saanru bundle --target ios` makes `dist/Name.ipa`, which TestFlight and the App Store take. In it is the program itself, without a browser: that of `saanru new --ui` has 1.6 MB.
+
+```toml
+[app.ios]
+team = "A1B2C3D4E5"                # who signs: at developer.apple.com under Membership. Not needed if Xcode knows only one team
+icon = "assets/phone.png"          # one that fills its square, if `icon` does not: the phone cuts the corners itself
+minimum = "17.4"                   # the oldest iOS. This is the default, and nothing older works
+info = "ios/info.plist"            # more keys for Info.plist, such as why it needs the camera
+entitlements = "ios/entitlements.plist"
+privacy = "ios/privacy.plist"      # what it does with what it learns of its user: keys of PrivacyInfo.xcprivacy
+```
+
+- **Who can do that**: a member of the Apple Developer Program, whose account is in the settings of Xcode. Xcode makes the certificates and profiles that are missing.
+- **To put it on TestFlight**, make the app once at App Store Connect, with the `id` of `[app]`, and then hand the file to Transporter, a program of Apple. Each upload needs a new `version` in `[package]`.
+- **Apple asks** whether the program encrypts. `https://` is done by the system, which counts as no. `ITSAppUsesNonExemptEncryption` in `info` answers once for all.
+- **`PrivacyInfo.xcprivacy`** says by itself why a program of Saanru looks at the size and the time of files. What a program collects about its user, only `privacy` can say.
+- **The local network**: the system asks the user before the program gets to other devices there. `NSLocalNetworkUsageDescription` in `info` says why it wants to.
+- **`--sign`** takes another team than the one in saanru.toml. `--universal` and `--notarize` are for a Mac.
+
+`saanru bundle --target ios-simulator` makes `dist/ios-simulator/Name.app` for somebody else's simulator, or for tests: `xcrun simctl install booted dist/ios-simulator/Name.app`, and then
+`xcrun simctl launch booted ID`. It needs no account.
 
 An older bundle stays until the new one is whole. With `--json` it prints `{"event":"bundle","made":["dist/Player.app"]}`, and errors as other
 commands do. Installers such as `.dmg`, `.deb`, AppImage and Flatpak are not made.

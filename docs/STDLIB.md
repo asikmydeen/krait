@@ -936,7 +936,33 @@ Put a `scroll` around what can have no room in a low window. The app that `saanr
   and `std::ui::app::set_text_size(inbox, 120)` in `update` makes them larger than the system says.
 - **`std::ui::has_mouse()`** says in a view whether there is a mouse, for what CSS does not do, such as the `row_height` of a `list`.
 - **What covers a window**, such as the camera of a phone, the bar at its lower edge or a keyboard, leaves the program the part between them, and what ends at the edge of that part is drawn up to the edge of the window. A program that wants all of it writes
-  `env(safe-area-inset-top)` in its CSS, `-right`, `-bottom`, `-left`, or `env(keyboard-inset-height)`: then it gets out of the way itself, as with `padding-top: max(1rem, env(safe-area-inset-top))`. Today that happens in pages and in a preview.
+  `env(safe-area-inset-top)` in its CSS, `-right`, `-bottom`, `-left`, or `env(keyboard-inset-height)`: then it gets out of the way itself, as with `padding-top: max(1rem, env(safe-area-inset-top))`. That happens on phones, in pages and in a preview.
+
+#### On an iPhone or iPad
+
+A program with a window runs there as it is: `saanru run --target ios-simulator` shows it on a Mac with Xcode ([CLI](CLI.md#on-an-iphone-or-ipad)). It draws its window by itself, as on a desktop, and its text, keyboard, menus and questions are those of the system.
+
+| | On a phone |
+|---|---|
+| The main window | is the whole screen, or the part of it that an iPad gives the program. `width`, `height` and the title do nothing. It follows when the phone is turned, and when its user wants dark colors or larger letters |
+| The clock and the camera | the view stays clear of them, as of everything that covers a window. Its background goes on behind them, and the clock is dark or light, as it can be read there |
+| A tap | is a click. A finger that moves scrolls what is under it, which goes on by itself and springs back at its ends. What takes the `Down` of `on_pointer` has the finger for itself |
+| Holding | opens the `menu` of what is there. On a `text` without one it selects the word, with the handles and the menu of the system, if [it can be selected](#selecting-texts) |
+| Another `window` | comes up as a sheet. Pulling it down sends `on_close` |
+| `select`, `menu`, `inbox.confirm`, `open_file`, `save_file` | are those of the system. The path of a file is good until the program ends |
+| A menu in the bar | is above the window on an iPad. Its shortcuts work with every keyboard |
+| `input`, `textarea` | have the keyboard with all its languages, corrections and dictation. Two taps select a word, and then come the handles and the menu of the system. The field stays in sight above the keyboard. Return is `on_submit`, or a new line in a `textarea` |
+| `notify`, `badge` | ask the user the first time, and give `true` whatever the answer is |
+| `tray`, `to_front` | do nothing |
+| VoiceOver | finds what a screen reader finds on a desktop, and reads the text of a field letter by letter |
+| `std::dirs`, `std::settings` | have their folders in the program. Nobody else sees them, and they go with it |
+| `https://`, `std::tls` | are done by the system, [only for clients](WEB.md#tls-without-http) |
+
+- **While another program is in front** the system stops this one, and can end it without a word. So save in `update` what has to stay, and not at the end. Timers and tasks go on when it is back, and connections may be gone.
+- **What is selected** of texts is within one `text` there, and the program does not hear of it. For more than that give the element around them a `menu` with an `item` that calls `inbox.copy`.
+- **Something to press** needs 44 px. `saanru sizes --touch` finds what is too small ([CLI](CLI.md)).
+- **A program does not end itself** on a phone, as its users expect none that does: so show nothing that calls `quit` there.
+- **Not there**: `exec`, Python, JavaScript and servers with TLS. A program with one of the first three is refused when it is built.
 
 #### The pointer, the screen and time
 

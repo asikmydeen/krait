@@ -8,8 +8,8 @@
      caret.c    the way of a caret through a line: every system
      canvas.c   what a program draws in a `canvas`: every system
      a GPU      `gpu_*` below: metal.m or vulkan.c
-     letters    `kw_measure` and the like, and `sys_*` below: window.m or pango.c
-     a system   the window, its events, menus and questions: window.m, or on Linux desktop.c and input.c with wayland.c or x11.c
+     letters    `kw_measure` and the like, and `sys_*` below: apple.m or pango.c
+     a system   the window, its events, menus and questions: window.m, ios.m, or on Linux desktop.c and input.c with wayland.c or x11.c
 
    All of it is compiled as one file. Nothing in here is of one system. Lengths that a program gives
    are in 1/64 of a point, and those of shapes are pixels. */
@@ -36,13 +36,14 @@ typedef struct { kw_m4 matrix; kw_v4 box, uv, view, clip, clip_radius, more, rad
 enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL, SH_LINE, SH_CONIC, SH_DRAWN, SH_PHOTO = 20, SH_TILES, SH_MASK };
 
 /* ---- The queue of events (events.c). */
-enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_PICTURE, EV_BLINK = 17, EV_TICK, EV_MENU, EV_ANSWER, EV_AGAIN, EV_WHERE, EV_QUIT, EV_CARRY, EV_DROP, EV_OPEN, EV_REOPEN, EV_FINGER = 40 };   /* EV_AGAIN: draw again, nothing else is new. EV_CARRY, EV_DROP: see drop.c. EV_OPEN, EV_REOPEN: see told.c. EV_FINGER: see input.c */
+enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_PICTURE, EV_BLINK = 17, EV_TICK, EV_MENU, EV_ANSWER, EV_AGAIN, EV_WHERE, EV_QUIT, EV_CARRY, EV_DROP, EV_OPEN, EV_REOPEN, EV_FINGER = 40, EV_GLIDE, EV_HELD };   /* EV_AGAIN: draw again, nothing else is new. EV_CARRY, EV_DROP: see drop.c. EV_OPEN, EV_REOPEN: see told.c. EV_FINGER: see input.c. EV_GLIDE, EV_HELD: see ios.m */
 typedef struct {
     int kind;
     int64_t window;                     /* where it comes from, by its number: 0 is the main one */
     double x, y;                        /* of the pointer, or how far to scroll, or a size */
     int64_t key, mods, clicks;
     char* text;                         /* from malloc; who takes the event frees it */
+    int64_t edit;                       /* of a phone: which change of the text by its keyboard this is, from 1 on (ios.m) */
 } kw_event;
 static void kw_push(kw_event e);                /* from any thread */
 static bool kw_has_event(int kind, int64_t window);    /* whether one of this kind waits for this window, or for any with -1 */
@@ -53,7 +54,10 @@ static struct timespec kw_until(double seconds);        /* so long from now, for
 /* For screen readers, from any thread but that of the program, which answers: where something is in the text of an item.
    WHERE_LINE and WHERE_LINE_NUMBER: from which byte to which one that line goes, and its number. WHERE_BOX: what is around the letters
    between two bytes, and WHERE_LETTER: the byte of the one at a place, both in 1/64 of a point. False if there is none, or if the program is too slow. */
-enum { WHERE_LINE = 1, WHERE_BOX, WHERE_LETTER, WHERE_LINE_NUMBER };
+enum { WHERE_LINE = 1, WHERE_BOX, WHERE_LETTER, WHERE_LINE_NUMBER,
+   /* The same for what a phone has over the text with the focus (ios.m), with places in the window: WHERE_BOXES: a box for each line of what is between two bytes, as `kw_where_box` gives them.
+      WHERE_CARET: what is around a caret. WHERE_NEAR: the byte next to a place. WHERE_MINE: nothing, but whether that place is the text, with nothing above it. */
+   WHERE_BOXES, WHERE_CARET, WHERE_NEAR, WHERE_MINE };
 static bool kw_ask_where(int64_t window, int64_t node, int64_t ident, int what, int64_t a, int64_t b, int64_t out[4]);
 static bool kw_notes;                           /* `kw_select_text` fills nothing now, but says to `kw_note_box` where it would */
 static void kw_note_box(int64_t x, int64_t y, int64_t w, int64_t h);
@@ -114,6 +118,8 @@ static double kw_scale_now(void);               /* the scale of the window that 
 static bool kw_is_dark, kw_less_motion;         /* the system tells the program with EV_LOOK */
 static double kw_letters = 100;                 /* and so this: how large the user wants letters, in percent of the usual size */
 static bool kw_has_fingers;                     /* and this: there is no mouse, but a screen that one touches */
+static bool kw_is_asleep;                       /* the system wants no frame from the program now, as on a phone that shows another one */
+static bool kw_is_drawing;                      /* the program may be making one. When it is done `kw_drawn` says so */
 
 /* The system calls the first one in `kw_open`, on the thread of the program, once the GPU can make textures.
    The other one says at the end how long frames took, if somebody wants to know. */
@@ -181,12 +187,12 @@ static void gpu_end(int64_t size_number);
 /* What the GPU calls, from any thread, when a frame that is no shot is done: how long it took (events.c). */
 static void kw_gpu_took(double seconds);
 
-/* ---- What draws letters, icons and pictures into memory (window.m, pango.c). Gray is one byte for a pixel, color is
+/* ---- What draws letters, icons and pictures into memory (apple.m, pango.c). Gray is one byte for a pixel, color is
    BGRA times its alpha. The first row is the top one. */
 typedef struct { int x, y, w, h; bool has_color; uint8_t* pixels; } sys_bitmap;    /* where it is, seen from the pixel of its base; from malloc */
 /* A letter, `scale` pixels for a point, and `quarter` quarters of a pixel to the right. No pixels for a space. */
 static sys_bitmap sys_glyph(uint64_t font, uint32_t glyph, double scale, int quarter);
-/* `v` has the numbers of the icon, as `kw_draw_icon` in window.m reads them. It fills `w` x `h`. */
+/* `v` has the numbers of the icon, as `kw_draw_icon` in apple.m reads them. It fills `w` x `h`. */
 static void sys_icon(uint8_t* pixels, int w, int h, bool has_color, const int64_t* v, int64_t color);
 /* The file, which can be opened, or the bytes, on any thread. `w` and `h` are how large the picture is, as it has to be shown. With a `side` also its
    pixels, whose longer side is at most that; `pw` and `ph` say how many. Of a picture that moves it is the first one: film.c takes such a file

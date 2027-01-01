@@ -4,7 +4,7 @@
 //   s.write("GET / HTTP/1.0\r\nHost: example.com\r\n\r\n")?;
 //
 // It uses the OpenSSL or LibreSSL of the machine that the program runs on, and says how to
-// install one if there is none. A client only talks to a server whose certificate is good for
+// install one if there is none. On an iPhone it is the system that encrypts. A client only talks to a server whose certificate is good for
 // its name, by the authorities that the system trusts. TLS 1.2 and newer.
 
 use std::net::Socket;
@@ -21,6 +21,8 @@ extern fn saanru_tls_trust(c: &Context, path: str) -> bool;
 extern fn saanru_tls_trust_all(c: &Context);
 extern fn saanru_tls_protocol(c: &Context, name: str);
 extern fn saanru_tls_start(s: &Socket, c: &Context, host: str) -> bool;
+extern fn saanru_tls_dials() -> bool;
+extern fn saanru_tls_dial(c: &Context, address: str, ms: i64) -> Socket;
 extern fn saanru_tls_version(s: &Socket) -> String;
 
 /// How long a handshake may take, in milliseconds, unless the stream has less time.
@@ -79,6 +81,7 @@ impl Client {
     }
 
     fn connect(&self, address: str) -> Result<Stream, String> {
+        if saanru_tls_dials() { return self.dial(address, HANDSHAKE_MS); }
         let stream = std::net::connect(address)?;
         stream.set_deadline(HANDSHAKE_MS);
         self.start(stream.clone(), host_of(address))?;
@@ -86,7 +89,17 @@ impl Client {
         Result::Ok(stream)
     }
 
+    /// Only for where `saanru_tls_dials`: connects and encrypts in one, in so many milliseconds.
+    fn dial(&self, address: str, ms: i64) -> Result<Stream, String> {
+        let socket = saanru_tls_dial(&self.context, address, ms);
+        if std::net::saanru_net_failed(&socket) {
+            return Result::Err(std::net::saanru_net_why());
+        }
+        Result::Ok(Stream { socket: socket })
+    }
+
     /// Encrypts a connection that is there already. The certificate has to be good for `host`.
+    /// A phone cannot do that, only `connect`.
     fn start(&self, stream: Stream, host: str) -> Result<Stream, String> {
         if !saanru_tls_start(&stream.socket, &self.context, host) {
             let why = std::net::saanru_net_why();

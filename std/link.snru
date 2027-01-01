@@ -321,23 +321,27 @@ impl Way {
     }
 
     fn connect(&self, url: &Url, end: i64) -> Result<Stream, String> {
+        if url.secure && std::tls::saanru_tls_dials() {
+            let stream = self.trusted()?.dial(url.address, max(end - monotonic_ms(), 1))?;
+            stream.set_deadline(max(end - monotonic_ms(), 1));
+            return Result::Ok(stream);
+        }
         let stream = std::net::connect_within(url.address, max(end - monotonic_ms(), 1))?;
         if !url.secure {
             return Result::Ok(stream);
         }
         stream.set_deadline(max(end - monotonic_ms(), 1));
-        let config = match self.config {
-            Maybe::Yes(own) => own,
-            Maybe::No => {
-                let context = std::tls::saanru_tls_usual(true);
-                if std::tls::saanru_tls_missing(&context) {
-                    return Result::Err(saanru_net_why());
-                }
-                std::tls::Client { context: context }
-            }
-        };
-        let safe = config.start(stream, std::tls::host_of(url.address));
+        let safe = self.trusted()?.start(stream, std::tls::host_of(url.address));
         std::result::map_err(safe, |e: String| -> String { e })
+    }
+
+    fn trusted(&self) -> Result<std::tls::Client, String> {
+        if let Maybe::Yes(own) = self.config { return Result::Ok(own); }
+        let context = std::tls::saanru_tls_usual(true);
+        if std::tls::saanru_tls_missing(&context) {
+            return Result::Err(saanru_net_why());
+        }
+        Result::Ok(std::tls::Client { context: context })
     }
 
     /// Sends the request on a connection, and reads the head of the answer. An error that

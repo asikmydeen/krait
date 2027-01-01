@@ -633,6 +633,9 @@ fn main() -> Result<(), String> {
 `std::tls::Server::new(chain, key)?.start(stream)` is the other side of it, for a connection from
 `accept`.
 
+On an iPhone it is the system that encrypts, with TLS 1.2 or 1.3, and no OpenSSL is needed. It trusts whom the user trusts, and
+goes through a VPN. There `connect` and `https://` do the same as elsewhere, also with `add_ca`. `start` gives an error: a phone encrypts a connection only from its beginning, and is no server.
+
 `config.danger_accept_any_certificate()` turns the check off. Everybody on the way can then read and
 change what is sent. It is for tests on one machine, and `add_ca` with a certificate of your own is
 better there too.

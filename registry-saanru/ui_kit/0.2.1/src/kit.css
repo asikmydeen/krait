@@ -11,6 +11,7 @@
 .kit-field { padding: 9px 12px; border: 1px solid #738a80; border-radius: 6px; background: white; }
 .kit-choices { flex: 1 0 auto; height: 11.25rem; }
 .kit-choice { width: 100%; height: 100%; }
+.kit-command { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kit-close { align-self: flex-end; border: 1px solid #738a80; }
 .kit-table { flex: 1 0 auto; }
 .kit-list { flex: 1 0 auto; height: 9rem; }

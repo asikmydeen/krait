@@ -598,7 +598,7 @@ libs = "counted"
     # Mistakes are said where they are, by `check` as well.
     for what, old, new, line, code, message in (
         ("a wrong key", "\nsources", "\nsource", 11, "E_SYNTAX", "unknown key `source` in `[link.macos]`; did you mean `sources`?"),
-        ("a wrong system", "[link.linux]", "[link.windows]", 14, "E_SYNTAX", "unknown key `windows` in `[link]`; there are libs, frameworks, sources, flags, macos, linux"),
+        ("a wrong system", "[link.linux]", "[link.windows]", 14, "E_SYNTAX", "unknown key `windows` in `[link]`; there are libs, frameworks, sources, flags, macos, ios, linux"),
         ("a source file that is not there", "interop/length.c", "interop/len.c", 15, "E_LOAD", "cannot find `interop/len.c`, which `sources` in `[link]` names"),
     ):
         manifest.write_text(text.replace(old, new))

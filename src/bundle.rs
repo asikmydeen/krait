@@ -25,10 +25,22 @@ pub struct App {
     pub schemes: Vec<String>,
     /// Files and folders that come with it, relative to the manifest.
     pub resources: Vec<String>,
-    /// `[app.macos]`: the oldest system, and files with more keys for Info.plist and with entitlements.
+    pub macos: Own,
+    pub ios: Own,
+}
+
+/// `[app.macos]` or `[app.ios]`, which only that system reads.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Own {
+    /// The oldest system.
     pub minimum: Option<String>,
+    /// Files with more keys for Info.plist and with entitlements.
     pub info: Option<String>,
     pub entitlements: Option<String>,
+    /// Only for phones: a picture without see-through parts, who signs it, and a file with what it does with what it learns of its user.
+    pub icon: Option<String>,
+    pub team: Option<String>,
+    pub privacy: Option<String>,
 }
 
 /// One word for what both systems call it.
@@ -84,7 +96,7 @@ const BUNDLING: &str = "SAANRU_BUNDLING";
 /// Reads `[app]`. A key that is not known is an error: a typing mistake would only show on the
 /// machine of a user.
 pub fn app(table: &Table, line: usize) -> Result<App, Error> {
-    let known = ["id", "name", "icon", "category", "opens", "schemes", "resources", "macos"];
+    let known = ["id", "name", "icon", "category", "opens", "schemes", "resources", "macos", "ios"];
     only(table, &known, "app")?;
     let at = |key: &str| table.get(key).map_or(line, |e| e.line);
     let wrong = |key: &str, msg: String| Error { line: at(key), msg };
@@ -131,22 +143,45 @@ pub fn app(table: &Table, line: usize) -> Result<App, Error> {
         resources,
         ..App::default()
     };
-    if let Some(e) = table.get("macos") {
-        let mac = e.value.table().ok_or_else(|| wrong("macos", "`macos` is a section; write `[app.macos]`".into()))?;
-        only(mac, &["minimum", "info", "entitlements"], "app.macos")?;
-        found.minimum = string(mac, "minimum")?;
-        let version = |v: &str| v.split('.').count() <= 3 && v.split('.').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-        if found.minimum.as_deref().is_some_and(|v| !version(v)) {
-            return Err(Error { line: mac.get("minimum").map_or(0, |e| e.line), msg: "`minimum` takes a version of macOS, as in `minimum = \"14.0\"`".into() });
-        }
-        for (key, to) in [("info", &mut found.info), ("entitlements", &mut found.entitlements)] {
-            *to = string(mac, key)?;
-            if to.as_deref().is_some_and(|f| !inside(f)) {
-                return Err(Error { line: mac.get(key).map_or(0, |e| e.line), msg: format!("`{key}` takes a file in this folder, as in `{key} = \"macos/{key}.plist\"`") });
+    for (system, title, oldest, to) in [("macos", "macOS", OLDEST_MAC, &mut found.macos), ("ios", "iOS", crate::phone::OLDEST, &mut found.ios)] {
+        let Some(e) = table.get(system) else { continue };
+        let own = e.value.table().ok_or_else(|| wrong(system, format!("`{system}` is a section; write `[app.{system}]`")))?;
+        let is_phone = system == "ios";
+        only(own, if is_phone { &["team", "icon", "minimum", "info", "entitlements", "privacy"] } else { &["minimum", "info", "entitlements"] }, &format!("app.{system}"))?;
+        let wrong = |key: &str, msg: String| Error { line: own.get(key).map_or(0, |e| e.line), msg };
+        to.minimum = string(own, "minimum")?;
+        if let Some(v) = &to.minimum {
+            let Some(version) = version(v) else { return Err(wrong("minimum", format!("`minimum` takes a version of {title}, as in `minimum = \"{oldest}\"`"))) };
+            if is_phone && Some(version) < self::version(oldest) {
+                return Err(wrong("minimum", format!("a program needs iOS {oldest} at least, so `minimum` cannot be {v}")));
             }
+        }
+        for (key, to) in [("info", &mut to.info), ("entitlements", &mut to.entitlements), ("privacy", &mut to.privacy)] {
+            *to = string(own, key)?;
+            if to.as_deref().is_some_and(|f| !inside(f)) {
+                return Err(wrong(key, format!("`{key}` takes a file in this folder, as in `{key} = \"{system}/{key}.plist\"`")));
+            }
+        }
+        to.icon = string(own, "icon")?;
+        if to.icon.as_deref().is_some_and(|i| !inside(i)) {
+            return Err(wrong("icon", "`icon` takes a file in this folder, as in `icon = \"assets/phone.png\"`".into()));
+        }
+        to.team = string(own, "team")?;
+        if to.team.as_deref().is_some_and(|t| t.len() != 10 || !t.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())) {
+            return Err(wrong("team", "`team` takes the ten letters and numbers that Apple has for who signs the program, as in `team = \"A1B2C3D4E5\"`; they are at developer.apple.com under Membership".into()));
         }
     }
     Ok(found)
+}
+
+/// Up to three numbers with dots between them.
+pub fn version(text: &str) -> Option<[u32; 3]> {
+    let mut found = [0; 3];
+    if text.split('.').count() > 3 { return None; }
+    for (to, n) in found.iter_mut().zip(text.split('.')) {
+        *to = n.parse().ok().filter(|_| n.chars().all(|c| c.is_ascii_digit()))?;
+    }
+    Some(found)
 }
 
 fn only(table: &Table, known: &[&str], section: &str) -> Result<(), Error> {
@@ -219,30 +254,67 @@ struct Wish<'a> {
     cc_flags: Option<&'a str>,
 }
 
+impl<'a> Wish<'a> {
+    fn new(line: &'a crate::flags::Line, manifest: &'a Manifest, app: &'a App, entry: &Path) -> Result<Wish<'a>, String> {
+        let stem = || entry.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let program = manifest.name.clone().unwrap_or_else(stem);
+        let wish = Wish {
+            name: app.name.clone().unwrap_or_else(|| program.clone()),
+            program,
+            version: manifest.version.clone().unwrap_or_else(|| "0.1.0".into()),
+            sign: line.value("--sign"),
+            notarize: line.value("--notarize"),
+            is_universal: line.has("--universal"),
+            is_json: line.has("--json"),
+            cc_flags: line.value("--cc-flags"),
+            app,
+            manifest,
+        };
+        if !can_be_a_file(&wish.name) || !can_be_a_file(&wish.program) {
+            return Err(format!("`{}` cannot be the name of a file; give the program another one with `name` in `[app]`", wish.name));
+        }
+        Ok(wish)
+    }
+}
+
+fn entry(line: &crate::flags::Line, manifest: &Manifest) -> PathBuf {
+    line.files.first().filter(|f| !Path::new(f.as_str()).is_dir()).map_or_else(|| manifest.entry_path(), PathBuf::from)
+}
+
+/// An app for a phone that `saanru run` starts: its folder, the program in there, and its identifier.
+pub struct ToRun { pub app: PathBuf, pub program: PathBuf, pub id: String }
+
+/// Makes one, which stays in the cache, for the simulator or for the phone with this identifier. Nobody has to have written `[app]` for that.
+pub fn to_run(line: &crate::flags::Line, phone: Option<&str>) -> Result<ToRun, String> {
+    let from = line.files.first().map_or(Path::new("."), Path::new);
+    let manifest = match crate::manifest::find(from) {
+        Some(path) => crate::manifest::load_own(&path).map_err(|e| e.to_string())?,
+        None if line.files.is_empty() => return Err("no input file and no saanru.toml found".into()),
+        None => crate::manifest::parse("", &from.with_file_name(crate::manifest::MANIFEST_FILE)).map_err(|e| e.to_string())?,
+    };
+    let entry = entry(line, &manifest);
+    let plain: String = entry.file_stem().unwrap_or_default().to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let app = manifest.app.clone().unwrap_or_else(|| App { id: format!("org.saanrulang.run.{plain}"), ..App::default() });
+    let wish = Wish::new(line, &manifest, &app, &entry)?;
+    let root = crate::cache::root().ok_or("there is no place for a cache; SAANRU_CACHE sets one")?;
+    let whole = entry.canonicalize().map_err(|e| format!("cannot read {}: {e}", entry.display()))?;
+    let to = root.join("apps").join(&crate::lock::sha256(whole.to_string_lossy().as_bytes())[..16]).join(if phone.is_none() { "simulator" } else { "device" });
+    let work = to.join(format!("work-{}", crate::cache::unique()));
+    crate::cache::private_dir(&work).map_err(|e| crate::cache::denied(&root, &e))?;
+    let made = phone.map_or_else(|| ios::simulator(&wish, &entry, &work, &to), |p| ios::device(&wish, &entry, &work, &to, p));
+    let _ = std::fs::remove_dir_all(&work);
+    let app_folder = made?.pop().ok_or("there is no app")?;
+    Ok(ToRun { program: app_folder.join(&wish.program), app: app_folder, id: app.id.clone() })
+}
+
 /// Makes the bundle and gives its paths: the last one is what to hand out.
 pub fn run(line: &crate::flags::Line) -> Result<Vec<PathBuf>, String> {
     let from = line.files.first().map_or(Path::new("."), Path::new);
     let path = crate::manifest::find(from).ok_or("there is no saanru.toml in this folder or above it; `saanru bundle` needs one with `[app]`")?;
     let manifest = crate::manifest::load_own(&path).map_err(|e| e.to_string())?;
     let app = manifest.app.as_ref().ok_or("saanru.toml says nothing about the program; add `[app]` with an `id`, as in `id = \"com.example.player\"`")?;
-    let entry = line.files.first().filter(|f| !Path::new(f.as_str()).is_dir()).map_or_else(|| manifest.entry_path(), PathBuf::from);
-    let stem = || entry.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let program = manifest.name.clone().unwrap_or_else(stem);
-    let wish = Wish {
-        name: app.name.clone().unwrap_or_else(|| program.clone()),
-        program,
-        version: manifest.version.clone().unwrap_or_else(|| "0.1.0".into()),
-        sign: line.value("--sign"),
-        notarize: line.value("--notarize"),
-        is_universal: line.has("--universal"),
-        is_json: line.has("--json"),
-        cc_flags: line.value("--cc-flags"),
-        app,
-        manifest: &manifest,
-    };
-    if !can_be_a_file(&wish.name) || !can_be_a_file(&wish.program) {
-        return Err(format!("`{}` cannot be the name of a file; give the program another one with `name` in `[app]`", wish.name));
-    }
+    let entry = entry(line, &manifest);
+    let wish = Wish::new(line, &manifest, app, &entry)?;
     let to = Path::new(line.value("-o").unwrap_or("dist"));
     std::fs::create_dir_all(to).map_err(|e| format!("cannot make the folder {}: {e}", to.display()))?;
     // Until it is whole it is in a folder of its own, so a bundle from before stays when something fails.
@@ -254,8 +326,9 @@ pub fn run(line: &crate::flags::Line) -> Result<Vec<PathBuf>, String> {
             "windows-x64" => windows::desktop(&wish, &entry, &work, to),
             "android" => android::apk(&wish, &entry, &work, to),
             "web" => page::make(&wish, &entry, &work, to),
-            "ios-simulator" => ios::simulator(&wish, &entry, &work, to),
-            _ => Err(format!("unknown bundle target `{target}`; use `android`, `web`, `windows-x64`, `ios-simulator` or omit `--target` for this desktop")),
+            "ios-simulator" => ios::simulator(&wish, &entry, &work, &to.join("ios-simulator")),
+            "ios" => ios::store(&wish, &entry, &work, to),
+            _ => Err(format!("unknown bundle target `{target}`; use `ios`, `ios-simulator`, `android`, `web`, `windows-x64` or omit `--target` for this desktop")),
         }
     } else if cfg!(target_os = "macos") {
         mac(&wish, &entry, &work, to)
@@ -286,8 +359,14 @@ fn build(wish: &Wish, entry: &Path, to: &Path, target: Option<&str>, link: &str)
     if !flags.trim().is_empty() {
         saanru.args(["--cc-flags", flags.trim()]);
     }
-    if cfg!(target_os = "macos") && std::env::var_os("MACOSX_DEPLOYMENT_TARGET").is_none() {
-        saanru.env("MACOSX_DEPLOYMENT_TARGET", wish.app.minimum.as_deref().unwrap_or(OLDEST_MAC));
+    // Clang takes one of them alone.
+    let is_phone = target.is_some_and(crate::phone::is_target);
+    let (variable, minimum) = if is_phone { ("IPHONEOS_DEPLOYMENT_TARGET", ios::minimum(wish)) } else { ("MACOSX_DEPLOYMENT_TARGET", wish.app.macos.minimum.as_deref().unwrap_or(OLDEST_MAC)) };
+    if is_phone {
+        saanru.env_remove("MACOSX_DEPLOYMENT_TARGET");
+    }
+    if cfg!(target_os = "macos") && std::env::var_os(variable).is_none() {
+        saanru.env(variable, minimum);
     }
     let out = saanru.output().map_err(|e| format!("cannot run this compiler again: {e}"))?;
     if out.status.success() {
@@ -383,10 +462,11 @@ fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// What Info.plist says.
-fn info(wish: &Wish, minimum: &str, icon: bool) -> String {
-    let app = wish.app;
-    let string = |t: &str| format!("<string>{}</string>", escaped(t));
+fn string_of(text: &str) -> String { format!("<string>{}</string>", escaped(text)) }
+
+/// What Info.plist says: what both systems ask for, and `more`.
+fn info(wish: &Wish, more: Vec<(&str, String)>) -> String {
+    let (app, string) = (wish.app, string_of);
     let list = |all: &[String]| format!("<array>{}</array>", all.iter().map(|t| string(t)).collect::<String>());
     // Apple takes up to three numbers here; `1.2.0-beta` is 1.2.0.
     let numbers = wish.version.split(['-', '+']).next().unwrap_or_default().to_string();
@@ -400,14 +480,8 @@ fn info(wish: &Wish, minimum: &str, icon: bool) -> String {
         ("CFBundlePackageType", string("APPL")),
         ("CFBundleShortVersionString", string(&numbers)),
         ("CFBundleVersion", string(&numbers)),
-        ("LSMinimumSystemVersion", string(minimum)),
-        ("NSHighResolutionCapable", "<true/>".into()),
-        ("NSPrincipalClass", string("NSApplication")),
-        ("NSSupportsAutomaticGraphicsSwitching", "<true/>".into()),
     ];
-    if icon {
-        keys.push(("CFBundleIconFile", string("AppIcon")));
-    }
+    keys.extend(more);
     if let Some(c) = app.category {
         keys.push(("LSApplicationCategoryType", string(&format!("public.app-category.{}", c.apple))));
     }
@@ -451,17 +525,16 @@ fn mac(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result<Vec<PathBuf>
     if let Some(icon) = &wish.app.icon {
         icns(&wish.manifest.dir.join(icon), work, &own.join("AppIcon.icns"))?;
     }
-    let plist = inside.join("Info.plist");
-    write(&plist, info(wish, wish.app.minimum.as_deref().unwrap_or(OLDEST_MAC), wish.app.icon.is_some()))?;
-    if let Some(more) = &wish.app.info {
-        // What the project says comes first: merging leaves the keys that are there.
-        let own = work.join("own.plist");
-        copy_file(&plist, &own)?;
-        copy_file(&wish.manifest.dir.join(more), &plist)?;
-        tool("plutil", |c| { c.args(["-convert", "xml1"]).arg(&plist); })?;
-        tool("/usr/libexec/PlistBuddy", |c| { c.arg("-c").arg(format!("Merge {}", own.display())).arg(&plist); })?;
+    let mut keys = vec![
+        ("LSMinimumSystemVersion", string_of(wish.app.macos.minimum.as_deref().unwrap_or(OLDEST_MAC))),
+        ("NSHighResolutionCapable", "<true/>".into()),
+        ("NSPrincipalClass", string_of("NSApplication")),
+        ("NSSupportsAutomaticGraphicsSwitching", "<true/>".into()),
+    ];
+    if wish.app.icon.is_some() {
+        keys.push(("CFBundleIconFile", string_of("AppIcon")));
     }
-    tool("plutil", |c| { c.arg("-lint").arg(&plist); })?;
+    plist(wish, info(wish, keys), wish.app.macos.info.as_deref(), work, &inside.join("Info.plist"))?;
     // From the inside out, since a signature covers those of what is in it.
     let who = wish.sign.unwrap_or("-");
     let sign = |path: &Path, whole: bool| {
@@ -470,7 +543,7 @@ fn mac(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result<Vec<PathBuf>
             if who != "-" {
                 c.args(["--options", "runtime", "--timestamp"]);
             }
-            if let Some(e) = wish.app.entitlements.as_ref().filter(|_| whole) {
+            if let Some(e) = wish.app.macos.entitlements.as_ref().filter(|_| whole) {
                 c.arg("--entitlements").arg(wish.manifest.dir.join(e));
             }
             c.arg(path);
@@ -492,6 +565,25 @@ fn mac(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result<Vec<PathBuf>
         tool("xcrun", |c| { c.args(["stapler", "staple"]).arg(&app); })?;
     }
     Ok(vec![replace(&app, &to.join(app.file_name().unwrap_or_default()))?])
+}
+
+/// Writes Info.plist, with the keys of the project in `more`.
+fn plist(wish: &Wish, text: String, more: Option<&str>, work: &Path, to: &Path) -> Result<(), String> {
+    write(to, text)?;
+    if let Some(more) = more {
+        // What the project says comes first: merging leaves the keys that are there.
+        let own = work.join("own.plist");
+        copy_file(to, &own)?;
+        copy_file(&wish.manifest.dir.join(more), to)?;
+        tool("plutil", |c| { c.args(["-convert", "xml1"]).arg(to); })?;
+        merge(&own, to)?;
+    }
+    tool("plutil", |c| { c.arg("-lint").arg(to); }).map(drop)
+}
+
+/// Adds the keys of one file that the other one does not have.
+fn merge(from: &Path, to: &Path) -> Result<(), String> {
+    tool("/usr/libexec/PlistBuddy", |c| { c.arg("-c").arg(format!("Merge {}", from.display())).arg(to); }).map(drop)
 }
 
 /// Makes an icon of all sizes that the Finder and the Dock ask for.
@@ -710,7 +802,7 @@ mod tests {
     #[test]
     fn app_of_a_manifest() {
         let app = read("[app]\nid = \"com.example.a-b\"\nname = \"Ä & B\"\ncategory = \"music\"\nopens = [\"mp3\"]\nschemes = [\"a+b\"]\nresources = [\"assets/covers\", \"LICENSE\"]\n[app.macos]\nminimum = \"15\"\n").unwrap();
-        assert_eq!((app.id.as_str(), app.name.as_deref(), app.category.unwrap().apple, app.minimum.as_deref()), ("com.example.a-b", Some("Ä & B"), "music", Some("15")));
+        assert_eq!((app.id.as_str(), app.name.as_deref(), app.category.unwrap().apple, app.macos.minimum.as_deref()), ("com.example.a-b", Some("Ä & B"), "music", Some("15")));
         for (text, line, wrong) in [
             ("[app]\nname = \"A\"", 1, "`[app]` needs an `id`"),
             ("[app]\nid = \"player\"", 2, "`[app]` needs an `id`"),
@@ -723,6 +815,9 @@ mod tests {
             ("[app]\nid = \"a.b\"\nresources = [\"a/x\", \"b/x\"]", 3, "`a/x` and `b/x` would both be `x`"),
             ("[app]\nid = \"a.b\"\n[app.macos]\nminimum = \"new\"", 4, "`minimum` takes a version"),
             ("[app]\nid = \"a.b\"\n[app.macos]\nplist = \"a\"", 4, "`[app.macos]` has no `plist`"),
+            ("[app]\nid = \"a.b\"\n[app.ios]\nminimum = \"16.0\"", 4, "a program needs iOS 17.4 at least"),
+            ("[app]\nid = \"a.b\"\n[app.ios]\nteam = \"me\"", 4, "`team` takes the ten letters and numbers"),
+            ("[app]\nid = \"a.b\"\n[app.macos]\nteam = \"A1B2C3D4E5\"", 4, "`[app.macos]` has no `team`"),
         ] {
             let got = read(text).unwrap_err();
             assert!(got.starts_with(&format!("saanru.toml:{line}: {wrong}")), "{text}\n{got}");

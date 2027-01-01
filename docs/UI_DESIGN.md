@@ -734,6 +734,29 @@ the dialogs for files of a real desktop, blur behind the window, and touch.
 Missing are: files dropped on the window, an icon of the window on X11, color profiles in pictures, and headings and links for
 screen readers. The keys of Orca itself were only tried on sway.
 
+## The window on a phone
+
+`std/ui/window.snru` is the same program as on a desktop. Under it is `runtime/window/ios.m`: UIKit for the view and its fingers, and for all that draws the files of the Mac (`apple.m` for letters and icons, `metal.m` for the GPU). So a
+program looks the same: `tests/mobile/simulator.py --plays` plays the tests of the Mac there, and compares what they print and their pictures.
+
+- **The program has a thread of its own**, as on macOS. The system ends a program whose main thread does not answer, so it waits for the other one for 3 seconds at most when it starts, and for 0.2 s when it asks where something is.
+- **All is one `UIView`** with a layer of Metal. Nothing in it is a view of the system but the field with the focus, and that draws only the caret and what is selected.
+- **What a finger means** only the program knows: whether an element takes it as the pointer, what it would scroll, and how far that can go. So a finger that goes down is a question (`EV_FINGER`), which `meet_finger` in `window.snru` answers. What it does meanwhile is remembered, and done when the
+  answer is there. After 80 ms, or when it goes up, it presses. When it moves before that, it scrolls.
+- **Scrolling** is done by a `UIScrollView` that nobody sees and that has nothing in it. It has the push, the slowing down and the springs of the system, and says with each frame how far it is. The program moves the element there (`EV_GLIDE`). Copies of these formulas would
+  feel a little wrong, and would stay as they are when Apple changes them.
+- **The keyboard reads and writes by itself**: it corrects the word before the caret, and dictation replaces whole sentences. It asks on the main thread and waits for no other one. So `KWField` (`typing.m`) has a copy of the text. What the keyboard does goes into the copy, and to the program as an event
+  with a number. After each run of `view`, `tell_typing` says what the text is now, and which event was the last that it knew. Only what knows all of them counts, so a fast hand never sees an older text come back. An `on_input` that refuses something, as one for digits does, is right again after one frame.
+- **Where letters are** the program is asked too, as by a screen reader on the Mac (`WHERE_BOXES`, `WHERE_CARET`, `WHERE_NEAR`): handles, the magnifier and the menu are then those of `UITextInteraction`.
+  A `text` that somebody reads is the same without a keyboard: when a finger rests on a word, `read_text` gives the phone this one text, and a `KWReader` lies over it until the next tap. So one cannot select from one `text` into the next.
+- **The keyboard comes up in steps**: a view that nobody sees grows with the animation of the system, and its height is that of `env(keyboard-inset-height)` in each frame.
+- **VoiceOver** (`voice.m`) gets the items of `std/ui/reader.snru` as `UIAccessibilityElement`s. The field with the focus is the `KWField` itself, so the caret can be moved and heard.
+- **The clock** of the system is over what the program paints. `sys_over` looks at the shapes of the frame that are behind it and asks for dark or light signs, so nobody has to say that in the program.
+- **Encrypted connections** (`runtime/tls_phone.c` and `tls_phone.m`): Apple wants them made with its own library, which has no socket. So the program has one end of a pair of sockets, which it reads and writes as any other, and the other end goes to an `nw_connection_t`.
+  That library does not say whether the other side has said goodbye or the connection was only cut. A framer below TLS looks at the kind and the size of the last record for that, so an answer that is cut off is an error as elsewhere.
+- **`SAANRU_UI_PLAY`** (`steps.m`): nobody can touch a phone from outside, so there is a mouse then, and the window has the size that the program asks for. What fingers do is tested by XCUITest (`tests/mobile/touch`).
+- **Apps of others**: the view needs nothing of the app around it but a place. To put one into an app in Swift is a next step.
+
 ## In a page
 
 `saanru build --target web` makes a page of a program with `ui { }`. `std/ui/web.snru` takes the place of `window.snru`: the names of its functions are

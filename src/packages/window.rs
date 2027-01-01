@@ -1,4 +1,4 @@
-//! The half of `std::ui::run` that is of the system. It is the same for every program, so it is
+//! The half of `std::ui::run` that is of the system, and what else is Objective-C. It is the same for every program, so it is
 //! compiled once and kept with the programs in the cache.
 
 use crate::objects::{self, Code, Object};
@@ -6,7 +6,7 @@ use crate::ui::files::File;
 use std::path::Path;
 
 /// The first one includes the others, by these names.
-const MAC: [(&str, &str); 14] = [
+const MAC: [(&str, &str); 15] = [
     ("window.m", include_str!("../../runtime/window.m")),
     ("window/shared.h", include_str!("../../runtime/window/shared.h")),
     ("window/events.c", include_str!("../../runtime/window/events.c")),
@@ -18,7 +18,29 @@ const MAC: [(&str, &str); 14] = [
     ("window/canvas.c", include_str!("../../runtime/window/canvas.c")),
     ("window/metal.m", include_str!("../../runtime/window/metal.m")),
     ("window/remake.c", include_str!("../../runtime/window/remake.c")),
+    ("window/apple.m", include_str!("../../runtime/window/apple.m")),
     ("window/system.m", include_str!("../../runtime/window/system.m")),
+    ("window/drop.c", include_str!("../../runtime/window/drop.c")),
+    ("window/told.c", include_str!("../../runtime/window/told.c")),
+];
+/// The same for the iPhone and the iPad.
+const IOS: [(&str, &str); 18] = [
+    ("window/ios.m", include_str!("../../runtime/window/ios.m")),
+    ("window/typing.m", include_str!("../../runtime/window/typing.m")),
+    ("window/device.m", include_str!("../../runtime/window/device.m")),
+    ("window/voice.m", include_str!("../../runtime/window/voice.m")),
+    ("window/steps.m", include_str!("../../runtime/window/steps.m")),
+    ("window/shared.h", include_str!("../../runtime/window/shared.h")),
+    ("window/events.c", include_str!("../../runtime/window/events.c")),
+    ("window/film.c", include_str!("../../runtime/window/film.c")),
+    ("window/planes.c", include_str!("../../runtime/window/planes.c")),
+    ("window/draw.c", include_str!("../../runtime/window/draw.c")),
+    ("window/fonts.c", include_str!("../../runtime/window/fonts.c")),
+    ("window/caret.c", include_str!("../../runtime/window/caret.c")),
+    ("window/canvas.c", include_str!("../../runtime/window/canvas.c")),
+    ("window/metal.m", include_str!("../../runtime/window/metal.m")),
+    ("window/remake.c", include_str!("../../runtime/window/remake.c")),
+    ("window/apple.m", include_str!("../../runtime/window/apple.m")),
     ("window/drop.c", include_str!("../../runtime/window/drop.c")),
     ("window/told.c", include_str!("../../runtime/window/told.c")),
 ];
@@ -49,9 +71,17 @@ const LINUX: [(&str, &str); 23] = [
     ("window/wayland/protocols.h", include_str!("../../runtime/window/wayland/protocols.h")),
 ];
 const FRAMEWORKS: [&str; 7] = ["AppKit", "CoreText", "Metal", "QuartzCore", "CoreGraphics", "UniformTypeIdentifiers", "ImageIO"];
+const IOS_FRAMEWORKS: [&str; 9] = ["UIKit", "Foundation", "CoreText", "Metal", "QuartzCore", "CoreGraphics", "UniformTypeIdentifiers", "ImageIO", "UserNotifications"];
 
 /// The object file, and what has to be linked with it.
 pub fn build(target: Option<&str>, static_link: bool) -> Result<(Object, Vec<String>), String> {
+    let all_of = |names: &[&str]| names.iter().flat_map(|f| ["-framework".to_string(), f.to_string()]).collect();
+    if target.is_some_and(crate::phone::is_target) {
+        let machine = flags_of(target)?;
+        let machine: Vec<&str> = machine.iter().map(String::as_str).collect();
+        let object = compile(&IOS, &[], &clang()?, &[&["-fobjc-arc", "-O2", "-w"], machine.as_slice()].concat())?;
+        return Ok((object, all_of(&IOS_FRAMEWORKS)));
+    }
     if cfg!(target_os = "macos") {
         let arch = match target {
             None => None,
@@ -60,7 +90,7 @@ pub fn build(target: Option<&str>, static_link: bool) -> Result<(Object, Vec<Str
             Some(t) => return Err(format!("a program with a window is built on the system that it is for, and `{t}` is not this one")),
         };
         let object = compile(&MAC, &[], &clang()?, &[&["-fobjc-arc", "-O2", "-w"], arch_flags(arch).as_slice()].concat())?;
-        return Ok((object, FRAMEWORKS.iter().flat_map(|f| ["-framework".to_string(), f.to_string()]).collect()));
+        return Ok((object, all_of(&FRAMEWORKS)));
     }
     if !cfg!(target_os = "linux") {
         return Err("`std::ui::run` works on macOS and Linux only so far; `std::ui::test` works everywhere".to_string());
@@ -76,6 +106,14 @@ pub fn build(target: Option<&str>, static_link: bool) -> Result<(Object, Vec<Str
     Ok((compile(&LINUX, &[], &crate::cc::compiler()?, &flags)?, vec!["-ldl".to_string()]))
 }
 
+/// What a phone encrypts connections with, and what has to be linked with it.
+pub fn wire(target: Option<&str>) -> Result<(Object, Vec<String>), String> {
+    let machine = flags_of(target)?;
+    let machine: Vec<&str> = machine.iter().map(String::as_str).collect();
+    let object = compile(&[("tls_phone.m", include_str!("../../runtime/tls_phone.m"))], &[], &clang()?, &[&["-fobjc-arc", "-O2", "-w"], machine.as_slice()].concat())?;
+    Ok((object, ["Foundation", "Network", "Security"].iter().flat_map(|f| ["-framework".to_string(), f.to_string()]).collect()))
+}
+
 fn clang() -> Result<std::path::PathBuf, String> {
     crate::cc::on_path("clang".as_ref()).ok_or("there is no `clang` on the PATH, which a window needs; install it with `xcode-select --install`".to_string())
 }
@@ -84,10 +122,18 @@ fn arch_flags(arch: Option<&'static str>) -> Vec<&'static str> {
     arch.iter().flat_map(|a| ["-arch", a]).collect()
 }
 
+/// What clang on a Mac needs for this target.
+fn flags_of(target: Option<&str>) -> Result<Vec<String>, String> {
+    match target {
+        Some(t) if crate::phone::is_target(t) => crate::phone::flags(t),
+        _ => Ok(arch_flags(target.map(|t| if t.starts_with("x86_64") { "x86_64" } else { "arm64" })).into_iter().map(str::to_string).collect()),
+    }
+}
+
 /// An object with the bytes of these files, which `kw_file` in it gives by their numbers. The assembler takes them as they are.
 pub fn files(all: &[File], target: Option<&str>) -> Result<Object, String> {
     let is_mac = cfg!(target_os = "macos");
-    let arch = target.filter(|_| is_mac).map(|t| if t.starts_with("x86_64") { "x86_64" } else { "arm64" });
+    let machine = if is_mac { flags_of(target)? } else { Vec::new() };
     let mut text = String::from(
         "#include <stdint.h>\n#ifdef __APPLE__\n#define FILE_OF(n) __asm__(\".section __TEXT,__const\\n.globl _kw_file_\" #n \"\\n.p2align 4\\n_kw_file_\" #n \":\\n.incbin \\\"\" #n \"\\\"\\n.byte 0\\n.text\\n\"); extern const char kw_file_##n[];\n\
          #else\n#define FILE_OF(n) __asm__(\".pushsection .rodata\\n.globl kw_file_\" #n \"\\n.p2align 4\\nkw_file_\" #n \":\\n.incbin \\\"\" #n \"\\\"\\n.byte 0\\n.popsection\\n\"); extern const char kw_file_##n[];\n#endif\n",
@@ -98,7 +144,7 @@ pub fn files(all: &[File], target: Option<&str>) -> Result<Object, String> {
     text += "const char* kw_file(int64_t i, int64_t* n) { *n = sizes[i]; return starts[i]; }\n";
     let bytes: Vec<&[u8]> = all.iter().map(|f| f.bytes.as_slice()).collect();
     let cc = if is_mac { clang()? } else { crate::cc::compiler()? };
-    compile(&[("files.c", &text)], &bytes, &cc, &arch_flags(arch))
+    compile(&[("files.c", &text)], &bytes, &cc, &machine.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// Compiles these files as one with `cc`, unless the cache has what comes out. It finds `bytes` under their numbers.

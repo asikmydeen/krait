@@ -48,6 +48,7 @@ mod parts;
 mod raw;
 mod glue;
 mod packages;
+mod phone;
 mod preview;
 mod proof;
 mod range;
@@ -103,6 +104,7 @@ usage:
                     add this package to a registry: a folder or a git repository
   saanru run [<file.snru>] [--no-check] [--json] [--link <lib>] [--cc-flags \"<flags>\"]
                     [--interp] [--stats]   (either one uses the interpreter)
+                    [--target <ios-simulator|ios>] [--device <name>]   (on an iPhone or iPad)
                     [<argument>...] [-- <argument>...]   (for the program; after -- also flags)
   saanru build <file.snru> [-o <output>] [--no-check] [--emit-c <path>]
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
@@ -201,10 +203,7 @@ fn main() -> ExitCode {
                 made.iter().for_each(|p| println!("made {}", p.display()));
                 ExitCode::SUCCESS
             }
-            // What the compiler says of the program has its places already.
-            Err(e) if e.starts_with("error[") => { eprintln!("{}", e); ExitCode::FAILURE }
-            Err(e) if e.starts_with('{') => { println!("{}", e); ExitCode::FAILURE }
-            Err(e) => refuse(line.has("--json"), &e),
+            Err(e) => said(line.has("--json"), &e),
         };
     }
     let json = line.has("--json");
@@ -220,6 +219,9 @@ fn main() -> ExitCode {
             }
             Err(msg) => refuse(json, &msg),
         };
+    }
+    if cmd == "run" && line.has("--target") {
+        return phone::run(&line).unwrap_or_else(|e| said(json, &e));
     }
     if cmd == "preview" {
         return preview::run(&line).unwrap_or_else(|e| refuse(json, &e));
@@ -688,6 +690,9 @@ fn main() -> ExitCode {
             if apple && line.has("--static") {
                 return refuse(json, "`--static` is for Linux targets; leave it out for macOS");
             }
+            if library && line.value("--target").is_some_and(phone::is_target) {
+                return refuse(json, "`--lib` makes a library that a phone does not load; `saanru bundle --target ios` makes an app");
+            }
             let own_name = || package.as_ref().and_then(|m| m.name.clone());
             let stem = || std::path::Path::new(&file).file_stem().map(|s| s.to_string_lossy().to_string());
             let mut out_path =
@@ -748,6 +753,7 @@ fn main() -> ExitCode {
                 test_records: Vec::new(),
                 tests_linked: false,
                 wasm: wasi,
+                for_phone: line.value("--target").is_some_and(phone::is_target),
                 wasm_imports,
                 only: for_page.then(|| effects::reached(&program, &checked)),
                 guard_ids: (emit_c_path.is_some() && !no_check).then(|| evidence::lowering_ids(&program, &checked)),
@@ -773,6 +779,9 @@ fn main() -> ExitCode {
                     Ok(()) => { println!("built {out_path}"); ExitCode::SUCCESS }
                     Err(msg) => refuse(json, &msg),
                 };
+            }
+            if let Some(why) = line.value("--target").filter(|t| phone::is_target(t)).and_then(|_| phone::lacks(&c_src)) {
+                return refuse(json, why);
             }
             let packages = match packages::native(&file, &program, &checked, &c_src, &roots, line.value("--target"), line.has("--static")) {
                 Ok(p) => p,
@@ -805,7 +814,7 @@ fn main() -> ExitCode {
             let opt_level = line.value("--opt-level").unwrap_or("2");
             let extra: Vec<String> = line.value("--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect();
             let linux = line.value("--target").map_or(cfg!(target_os = "linux"), |t| t.contains("linux"));
-            let linked = linked(&file, &line, apple);
+            let linked = linked(&file, &line, link::System::of(line.value("--target")));
             // What the C of the program and the sources of packages have in common. pthreads back --parallel and
             // spawn(); harmless on macOS.
             let mut machine: Vec<String> = vec![format!("-O{}", opt_level), "-pthread".to_string()];
@@ -829,11 +838,15 @@ fn main() -> ExitCode {
                         }
                         machine.extend(["-arch", "x86_64"].map(str::to_string));
                     }
+                    _ if phone::is_target(target) => match phone::flags(target) {
+                        Ok(flags) => machine.extend(flags),
+                        Err(why) => return refuse(json, &why),
+                    },
                     "x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu" | "x86_64-unknown-linux-musl" | "aarch64-unknown-linux-musl" => {
                         machine.push(format!("--target={}", target));
                     }
                     other => {
-                        eprintln!("error: unsupported target `{}` (known: aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl, wasm32-wasip1)", other);
+                        eprintln!("error: unsupported target `{}` (known: aarch64-apple-darwin, x86_64-apple-darwin, aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl, wasm32-wasip1)", other);
                         return ExitCode::from(1);
                     }
                 }
@@ -1008,6 +1021,16 @@ fn main() -> ExitCode {
 }
 
 /// Refuses a command line, of which nothing was done.
+/// What another run of this compiler says of the program has its places already.
+fn said(json: bool, msg: &str) -> ExitCode {
+    match msg.chars().next() {
+        Some('{') => println!("{}", msg),
+        _ if msg.starts_with("error[") => eprintln!("{}", msg),
+        _ => return refuse(json, msg),
+    }
+    ExitCode::FAILURE
+}
+
 fn refuse(json: bool, msg: &str) -> ExitCode {
     if json {
         emit_as("E_USAGE", true, "", 0, 0, "usage", msg);
@@ -1109,9 +1132,9 @@ impl Drop for Scratch {
 }
 
 /// `[link]` of the project and of the packages that the program uses, and `--link`.
-fn linked(file: &str, line: &flags::Line, apple: bool) -> link::Linked {
+fn linked(file: &str, line: &flags::Line, system: link::System) -> link::Linked {
     // The program was loaded with the same packages before.
-    let mut linked = registry::graph::of(std::path::Path::new(file)).map_or_else(|_| link::Linked::new(apple), |g| g.linked(apple));
+    let mut linked = registry::graph::of(std::path::Path::new(file)).map_or_else(|_| link::Linked::new(system), |g| g.linked(system));
     linked.libs.extend(line.values("--link").map(str::to_string));
     linked
 }
@@ -1161,7 +1184,7 @@ fn run_native(
         checked.proved_bounds.clear();
         checked.proved_arith.clear();
     }
-    let linked = linked(file, line, cfg!(target_os = "macos"));
+    let linked = linked(file, line, link::System::HERE);
     let opts = codegen_c::COptions {
         check_contracts: !no_check,
         source_name: file.to_string(),
@@ -1309,8 +1332,7 @@ fn audit_program(file: &str, program: &ast::Program, checked: &check::Checked, t
     let mut found = audit::audit(program, &checked.reports, &c);
     // WebAssembly gets nothing of `[link]`.
     if !matches!(target, Some("wasm32-wasip1" | "web")) {
-        let apple = target.map_or(cfg!(target_os = "macos"), |t| t.contains("apple"));
-        let sources = registry::graph::of(std::path::Path::new(file)).map(|g| g.linked(apple).sources).unwrap_or_default();
+        let sources = registry::graph::of(std::path::Path::new(file)).map(|g| g.linked(link::System::of(target)).sources).unwrap_or_default();
         // C can run code before `main`, so a source file counts also if nobody calls it.
         found.effects.extend(sources.into_iter().map(|s| audit::Effect {
             effect: "extern",

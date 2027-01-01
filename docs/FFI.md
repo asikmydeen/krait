@@ -102,16 +102,21 @@ flags = ["-fobjc-arc"]
 [link.linux]
 libs = ["pulse"]
 sources = ["interop/playback.c"]
+
+[link.ios]
+frameworks = ["AVFoundation"]
+sources = ["interop/playback.m"]
+flags = ["-fobjc-arc"]
 ```
 
 | Key | What it is |
 |---|---|
 | `libs` | libraries, each as `-l<lib>`. `"sqlite3 m"` is a list too |
-| `frameworks` | frameworks of macOS. On Linux those in `[link]` do nothing |
+| `frameworks` | frameworks of macOS and iOS. On Linux those in `[link]` do nothing |
 | `sources` | files of C (`.c`), C++ (`.cpp`, `.cc`), Objective-C (`.m`) and Objective-C++ (`.mm`) |
 | `flags` | flags for these sources and for the linker. Each word is one string: `["-I", "include"]` or `["-Iinclude"]` |
 
-What stands in `[link]` counts on every system, and `[link.macos]` and `[link.linux]` come on top. With `--target` it is
+What stands in `[link]` counts on every system, and `[link.macos]`, `[link.linux]` and `[link.ios]` come on top. The last one is for a phone and for its simulator. With `--target` it is
 the system of the target. Any other key is an error, and so is a source file that is not there, also one for the other system.
 WebAssembly and pages get nothing of `[link]`.
 

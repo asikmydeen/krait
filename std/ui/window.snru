@@ -65,7 +65,12 @@ extern fn saanru_win_step(text: str, byte: i64, by: i64, is_word: bool) -> i64;
 extern fn saanru_win_text(text: str, x: i64, y: i64, w: i64, line_height: i64, color: i64, align: i64, under: i64, most: i64, has_ellipsis: bool);
 extern fn saanru_win_caret_is(x: i64, y: i64, w: i64, h: i64);
 extern fn saanru_win_cursor(c: i64);
-extern fn saanru_win_finger(what: i64);
+extern fn saanru_win_way(i: i64, node: i64, at: i64, most: i64);
+extern fn saanru_win_finger(what: i64, x: i64, y: i64);
+extern fn saanru_win_glided(aside: i64, down: i64);
+extern fn saanru_win_typing(node: i64, id: i64, how: i64, text: str, anchor: i64, caret: i64, x: i64, y: i64, w: i64, h: i64);
+extern fn saanru_win_reading(node: i64, id: i64, text: str, at: i64, x: i64, y: i64, w: i64, h: i64);
+extern fn saanru_win_edit() -> i64;
 extern fn saanru_win_copy(text: str);
 extern fn saanru_win_is_read() -> bool;
 extern fn saanru_win_item(node: i64, id: i64, around: i64, kind: i64, state: i64);
@@ -158,6 +163,15 @@ const CARRY: i64 = 24;
 const DROP: i64 = 25;
 /// A finger went down. The system waits for `saanru_win_finger` to know whether moving it scrolls.
 const FINGER: i64 = 40;
+/// On a phone: it has scrolled something, or its push has.
+const GLIDE: i64 = 41;
+/// A finger rests on a text that can be selected, or the phone is done with that text: see `read_text`.
+const HELD: i64 = 42;
+/// What `saanru_win_kind` says of a phone.
+const PHONE: i64 = 2;
+/// So far around a control a finger still means that, and how long a bar stays after something was scrolled, in microseconds.
+const NEAR: i64 = 22 * PIXEL;
+const BAR_STAYS: i64 = 900000;
 /// Files and links that the user opens with the program, and the program itself once more.
 const OPEN: i64 = 26;
 const REOPEN: i64 = 27;
@@ -212,6 +226,11 @@ impl Piece {
 /// The first byte of a line, whichever way it is read. Behind the last line that is the start of the last one.
 fn start_of_line(p: &Piece, line: i64) -> i64 { min(saanru_win_byte_in(p.text, line, -PIXEL, p.room), saanru_win_byte_in(p.text, line, 1000000000, p.room)) }
 
+/// What a phone was told the last time of the text with the focus: see `tell_typing`.
+struct Typing { id: i64, text: String, how: i64, anchor: i64, caret: i64, place: [i64; 4], edit: i64 }
+
+fn no_typing() -> Typing { Typing { id: -1, text: str_from(""), how: 0, anchor: 0, caret: 0, place: [0; 4], edit: 0 } }
+
 /// What the user does with one window, as far as no element says it.
 struct Pane {
     /// As the system and the `Frame` have it: 0 is the main one.
@@ -220,6 +239,10 @@ struct Pane {
     /// Whether the system shows it: not before its first frame.
     is_open: bool,
     edit: Editing,
+    typing: Typing,
+    /// The text that the user of a phone reads, and may select something of: its node, and what the phone knows of it.
+    reads: i64,
+    reading: Typing,
     /// The same of those that had the focus before.
     kept: Vec<Editing>,
     /// Whether the caret can be seen now, as it blinks, and whether it has just moved.
@@ -228,6 +251,11 @@ struct Pane {
     /// Whether keys go to this window.
     is_active: bool,
     bar: Bar,
+    /// What a finger on a phone can scroll to the left, to the right, up and down from where it is, each with its number, or -1. And what was scrolled last, and when.
+    ways: [i64; 4],
+    way_ids: [i64; 4],
+    glided: i64,
+    glided_at: i64,
     /// The element whose bar the pointer is on, twice, and one more for the lower one, or -1.
     bar_under: i64,
     /// The `dialog` that was open the last time, and what had the focus before it, by their numbers.
@@ -268,7 +296,7 @@ struct Pane {
 
 fn new_pane(number: i64, title: str, has_glass: bool, has_bar: bool) -> Pane {
     Pane {
-        number: number, title: str_from(title), is_open: false, edit: std::ui::edit::editing(-1, ""), kept: Vec::new(), is_lit: true, has_moved: false, is_active: number == 0, bar: no_bar(), bar_under: -1, dialog: -1, before: Vec::new(), has_glass: has_glass, has_bar: has_bar,
+        number: number, title: str_from(title), is_open: false, edit: std::ui::edit::editing(-1, ""), typing: no_typing(), reads: -1, reading: no_typing(), kept: Vec::new(), is_lit: true, has_moved: false, is_active: number == 0, bar: no_bar(), ways: [-1; 4], way_ids: [-1; 4], glided: -1, glided_at: 0, bar_under: -1, dialog: -1, before: Vec::new(), has_glass: has_glass, has_bar: has_bar,
         x: -1, y: -1, held: -1, is_selecting: false, picked: std::ui::select::selection(), marks: 0, puller: -1, puller_id: -1, is_pulling: false, pulled_at: 0, tip: -1, tip_id: -1, is_tip: false, is_tip_over: false, tip_at: 0, tip_x: -1, tip_y: -1, is_by_key: false, was_focused: -1, is_dirty: true,
     }
 }
@@ -299,6 +327,8 @@ struct App<S, M> {
     waits_for_tip: bool,
     /// What `saanru preview` was told the last time.
     told: String,
+    /// Whether this is a phone: it has a keyboard, a caret and a selection of its own for the text that is typed in.
+    is_phone: bool,
     tip_bell: std::task::Shared<bool>,
 }
 
@@ -336,7 +366,7 @@ fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mu
     if what.len() > 0 { std::ui::app::opened(&inbox, what); }
     let mut a = App<S, M> {
         model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, before_quit: before_quit, pane: new_pane(0, options.title, glass > 0, options.has_title_bar), others: Vec::new(), front: 0,
-        asked: Vec::new(), numbers: Vec::new(), count: 0, menus: str_from(""), tray: str_from(""), has_own_all: false, waits_for_tip: false, told: str_from(""), tip_bell: std::task::Shared::new(false),
+        asked: Vec::new(), numbers: Vec::new(), count: 0, menus: str_from(""), tray: str_from(""), has_own_all: false, waits_for_tip: false, told: str_from(""), is_phone: false, tip_bell: std::task::Shared::new(false),
     };
     a.frame.boxes.is_measured = true;
     if std::ui::sizes::is_asked() {
@@ -349,6 +379,7 @@ fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mu
     }
     a.frame.is_timed = true;
     a.frame.is_linux = saanru_win_kind() == 1;
+    a.is_phone = saanru_win_kind() == PHONE;
     a.frame.now = saanru_win_now();
     a.frame.then = a.frame.now;
     saanru_win_icons(std::ui::pictures::icon_shapes());
@@ -485,7 +516,7 @@ impl<S, M> App<S, M> {
     /// Draws all windows with something new that can be drawn now. Returns whether there was one.
     fn draw_all(&mut self) -> bool {
         if self.others.len() == 0 {
-            if self.pane.is_dirty { self.draw(); return true; }
+            if self.pane.is_dirty && saanru_win_is_free() { self.draw(); return true; }
             return false;
         }
         let mut has_drawn = false;
@@ -697,6 +728,8 @@ impl<S, M> App<S, M> {
             }
             4 => { self.end_tip(); self.scroll(saanru_win_event_x(), saanru_win_event_y(), saanru_win_event_key(), saanru_win_event_mods()); if self.pane.marks > 0 { self.mark(); } }
             5 => { self.type_key(); self.key(saanru_win_event_key(), saanru_win_event_mods(), saanru_win_event_text()); }
+            // What the keyboard of a phone still has for a text that has lost the focus is for nobody.
+            6 | 7 if self.is_phone && self.is_typing() && saanru_win_event_mods() != 0 && saanru_win_event_mods() != self.frame.id_of(self.frame.focused) => {}
             6 => { self.type_key(); self.typed(saanru_win_event_text()); }
             7 => {
                 self.pane.edit.marked = saanru_win_event_text();
@@ -705,7 +738,8 @@ impl<S, M> App<S, M> {
                 if self.is_area() { self.update_area_text(); }
                 self.move_caret();
             }
-            8 => { self.bring(); }
+            // Of several windows only those are drawn in which something has changed, and this one has changed.
+            8 => { self.bring(); self.pane.is_dirty = true; }
             13 => { self.pane.is_active = saanru_win_event_key() == 1; self.move_caret(); }
             22 => { self.tell_where(saanru_win_event_key(), saanru_win_event_mods(), saanru_win_event_clicks()); }
             20 => { self.take_answer(saanru_win_event_key(), saanru_win_event_mods() == 1, saanru_win_event_text()); }
@@ -719,7 +753,21 @@ impl<S, M> App<S, M> {
                 self.pane.x = saanru_win_event_x();
                 self.pane.y = saanru_win_event_y();
                 self.end_tip();
-                saanru_win_finger(self.meet_finger(saanru_win_event_mods(), saanru_win_event_clicks()));
+                let what = self.meet_finger(saanru_win_event_mods(), saanru_win_event_clicks());
+                saanru_win_finger(what, self.pane.x, self.pane.y);
+                // So far it only asks: nothing looks as if a pointer were on it.
+                if self.is_phone && what != 1 { self.pane.x = -1; self.pane.y = -1; self.point(); }
+            }
+            41 => { self.glide(saanru_win_event_mods(), saanru_win_event_clicks()); }
+            42 => {
+                if saanru_win_event_key() == 1 { if self.pane.reading.id == saanru_win_event_mods() { self.pane.reads = -1; } } else {
+                    self.pane.x = saanru_win_event_x();
+                    self.pane.y = saanru_win_event_y();
+                    self.read_text();
+                    self.pane.x = -1;
+                    self.pane.y = -1;
+                    self.point();
+                }
             }
             11 => { if self.pane.marks == 0 && !self.has_pointer() && !std::ui::gauge::is_held(&self.frame) { self.pane.x = -1; self.pane.y = -1; self.point(); } }
             16 => { self.look_at_pictures(true); self.dirty_all(); }
@@ -734,6 +782,7 @@ impl<S, M> App<S, M> {
         self.settle();
         self.tell_news();
         self.mind_tip();
+        self.tell_typing();
     }
 
     // A slider: see `gauge.snru`.
@@ -864,14 +913,95 @@ impl<S, M> App<S, M> {
     }
 
     /// What a finger is for that went down here: 1 if an element has taken it as the pointer, 2 if moving it to the side is for a slider, 3 if that is so up and down,
-    /// and 0 if it scrolls, or stands for a click when it goes up again.
+    /// and 0 if it scrolls, or stands for a click when it goes up again. 16 more if what is there shows that it is pressed, and 32 if something happens when the finger stays.
     fn meet_finger(&mut self, mods: i64, clicks: i64) -> i64 {
         if self.offer_pointer(0, mods, clicks) { return 1; }
         self.point();
-        let c = self.control(self.frame.hovered);
-        if c < 0 || self.frame.kind[c] != std::ui::SLIDER { return 0; }
-        let (x, y, w, h) = self.content(c);
-        if h > w { 3 } else { 2 }
+        if self.is_phone { self.find_ways(); }
+        self.aim();
+        let n = self.frame.hovered;
+        let c = self.control(n);
+        if c >= 0 && self.frame.kind[c] == std::ui::SLIDER {
+            let (x, y, w, h) = self.content(c);
+            return if h > w { 3 } else { 2 };
+        }
+        let shows = c >= 0 && (self.frame.kind[c] == std::ui::BUTTON || self.frame.kind[c] == std::ui::TAB || self.frame.kind[c] == std::ui::CHECKBOX);
+        if n < 0 { return if shows { 16 } else { 0 }; }
+        let has_menu = std::ui::menu::owner(&self.frame, n) >= 0;
+        let reads = self.is_phone && !has_menu && self.is_on_letters(n);
+        let stays = has_menu || !self.is_phone && std::ui::select::can_select(&self.frame, n);
+        (if shows { 16 } else { 0 }) + (if stays { 32 } else { 0 }) + (if reads { 128 } else { 0 })
+    }
+
+    /// A finger covers more than a point, so beside a control it means that one, if there is nothing else that it could mean.
+    fn aim(&mut self) {
+        let n = self.frame.hovered;
+        if self.control(n) >= 0 || n >= 0 && std::ui::select::can_select(&self.frame, n) && self.is_on_letters(n) { return; }
+        let mut all: Vec<i64> = Vec::new();
+        let modal = self.frame.modal();
+        if modal >= 0 { self.controls(modal, &mut all); } else { for r in self.frame.roots() { self.controls(r, &mut all); } }
+        let mut best = NEAR * NEAR;
+        let mut to = (self.pane.x, self.pane.y);
+        for c in all {
+            let e = std::ui::space::seen(&self.frame, c);
+            let x = in_between(self.pane.x, e[0], max(e[2] - 1, e[0]));
+            let y = in_between(self.pane.y, e[1], max(e[3] - 1, e[1]));
+            let far = (x - self.pane.x) * (x - self.pane.x) + (y - self.pane.y) * (y - self.pane.y);
+            if far < best && self.control(self.at(x, y)) == c { best = far; to = (x, y); }
+        }
+        let (x, y) = to;
+        if x == self.pane.x && y == self.pane.y { return; }
+        self.pane.x = x;
+        self.pane.y = y;
+        self.point();
+    }
+
+    /// For each way the innermost thing under the finger that can still go there, or else the innermost one that can go at all.
+    fn find_ways(&mut self) {
+        for i in 0..4 {
+            let mut n = self.frame.hovered;
+            let mut found = -1;
+            while n >= 0 {
+                if self.frame.can_scroll(n) {
+                    let (is, most) = self.reach(n, i / 2);
+                    if most > 0 {
+                        if found < 0 { found = n; }
+                        if i % 2 == 0 && is > 0 || i % 2 == 1 && is < most { found = n; break; }
+                    }
+                }
+                n = self.frame.around(n);
+            }
+            self.pane.ways[i] = found;
+            self.pane.way_ids[i] = if found < 0 { -1 } else { self.frame.id_of(found) };
+            let (is, most) = if found < 0 { (0, 0) } else { self.reach(found, i / 2) };
+            saanru_win_way(i, found, is, most);
+        }
+    }
+
+    /// How far `n` is scrolled, and how far it can be.
+    fn reach(&self, n: i64, axis: i64) -> (i64, i64) { if axis == 0 { (self.frame.left[n], self.frame.most_left(n)) } else { (self.frame.top[n], self.frame.most_top(n)) } }
+
+    /// The finger on a phone has brought what is `aside` and `down` of its `ways` to a place. The system counts the way, also after the finger is up, and how far things go
+    /// beyond their ends. It has to know how far they can go by now. With -1 for both that is over.
+    fn glide(&mut self, aside: i64, down: i64) {
+        self.pane.glided_at = self.frame.now;
+        if aside < 0 && down < 0 { self.frame.let_go(); self.pane.is_dirty = true; return; }
+        let to = [saanru_win_event_x(), saanru_win_event_y()];
+        let ways = [aside, down];
+        let mut most = [-1, -1];
+        for axis in 0..2 {
+            let i = ways[axis];
+            if i < 0 || i > 3 { continue; }
+            let n = self.pane.ways[i];
+            if n < 0 || n >= self.frame.kind.len() || self.frame.id_of(n) != self.pane.way_ids[i] || !self.frame.can_scroll(n) { continue; }
+            self.frame.pull_to(n, axis, to[axis]);
+            self.pane.glided = n;
+            let (is, far) = self.reach(n, axis);
+            most[axis] = far;
+        }
+        saanru_win_glided(most[0], most[1]);
+        self.end_tip();
+        self.after_scroll();
     }
 
     // What elements hear of: see `pointer.snru`.
@@ -1154,8 +1284,10 @@ impl<S, M> App<S, M> {
         if is_handle { saanru_win_drag(); }
         let is_input = c >= 0 && std::ui::is_typed_in(self.frame.kind[c]);
         let was = self.frame.focused;
-        if c != was { self.focus(c, is_input); }
-        if c >= 0 && self.frame.kind[c] == std::ui::SELECT { self.activate(c); return; }
+        // A finger gives the focus only to what one types in, so one goes on typing after a press of a button. What opens a menu waits until the finger is up, as it may scroll.
+        let is_finger = !self.frame.has_mouse;
+        if c != was && !(is_finger && c >= 0 && !is_input) { self.focus(c, is_input); }
+        if c >= 0 && self.frame.kind[c] == std::ui::SELECT && !is_finger { self.activate(c); return; }
         if std::ui::gauge::is_used() && c >= 0 && self.frame.kind[c] == std::ui::SLIDER {
             self.pane.held = -1;
             self.frame.sliding = c;
@@ -1534,6 +1666,8 @@ impl<S, M> App<S, M> {
 
     // The bars at the side and below of what can be scrolled.
 
+    fn shows_bars(&self) -> bool { self.pane.glided >= 0 && self.frame.now - self.pane.glided_at < BAR_STAYS }
+
     /// The part of the bar that moves, for `n` with these edges: `x y width height`, or nothing.
     fn thumb(&self, n: i64, axis: i64, e: [i64; 4]) -> [i64; 4] {
         let most = if axis == 0 { self.frame.most_left(n) } else { self.frame.most_top(n) };
@@ -1548,12 +1682,13 @@ impl<S, M> App<S, M> {
         let corner = if (if axis == 0 { self.frame.most_top(n) } else { self.frame.most_left(n) }) > 0 { BAR } else { 0 };
         let room = length - 2 * BAR_GAP - corner;
         let size = min(max(room * length / (length + most), 24 * PIXEL), room);
-        let at = (room - size) * (if axis == 0 { self.frame.left[n] } else { self.frame.top[n] }) / most;
+        let at = (room - size) * in_between(if axis == 0 { self.frame.left[n] } else { self.frame.top[n] }, 0, most) / most;
         if axis == 0 { [x + BAR_GAP + at, y + h - BAR - BAR_GAP, size, BAR] } else { [x + w - BAR - BAR_GAP, y + BAR_GAP + at, BAR, size] }
     }
 
     /// The bar under the pointer.
     fn bar_at(&self) -> Bar {
+        if !self.frame.has_mouse { return no_bar(); }
         let mut n = self.frame.hovered;
         while n >= 0 {
             if self.frame.can_scroll(n) {
@@ -1777,6 +1912,7 @@ impl<S, M> App<S, M> {
     fn tell_where(&mut self, n: i64, id: i64, what: i64) {
         let a = saanru_win_event_x();
         let b = saanru_win_event_y();
+        if what >= 5 { self.tell_hand(n, id, what, a, b); return; }
         if n < 0 || n >= self.frame.kind.len() || self.frame.id_of(n) != id || !self.frame.is_shown(n) || self.frame.kind[n] != std::ui::TEXT && !std::ui::is_typed_in(self.frame.kind[n]) { saanru_win_where(false, 0, 0, 0, 0); return; }
         self.set_font(n);
         if what == 1 || what == 4 {
@@ -1805,6 +1941,165 @@ impl<S, M> App<S, M> {
         }
         let s = std::ui::space::upto(&self.frame, n);
         if !s.is_same { e = std::ui::space::moved(&s, &e); }
+        saanru_win_where(true, e[0], e[1], e[2] - e[0], e[3] - e[1]);
+    }
+
+    // What a phone has for the text with the focus: the keyboard, the caret, and the handles at what is selected. All of that wants to know the text, and changes it, without waiting for
+    // this program. So the system has it too, and says what it has changed.
+
+    /// Tells the system which text has the focus, what is selected in it and where it can be seen, if that is new, or if the keyboard has changed something since the last time: what comes
+    /// of that is up to the program.
+    fn tell_typing(&mut self) {
+        if !self.is_phone { return; }
+        self.tell_reading(-1);
+        if !self.is_typing() {
+            if self.pane.typing.id >= 0 { self.pane.typing = no_typing(); saanru_win_typing(-1, -1, 0, "", 0, 0, 0, 0, 0, 0); }
+            return;
+        }
+        let n = self.frame.focused;
+        let has_mark = self.pane.edit.marked != "";
+        let caret = self.pane.edit.caret + self.pane.edit.marked.len();
+        let now = Typing { id: self.frame.id_of(n), text: self.shown_text(n), how: (if self.is_area() { 1 } else { 0 }) + (if has_mark { 2 } else { 0 }), anchor: if has_mark { caret } else { self.pane.edit.anchor }, caret: caret, place: self.in_sight(n), edit: saanru_win_edit() };
+        let was = &self.pane.typing;
+        let mut is_same = now.id == was.id && now.how == was.how && now.anchor == was.anchor && now.caret == was.caret && now.edit == was.edit && now.text == was.text;
+        for i in 0..4 { is_same = is_same && now.place[i] == was.place[i]; }
+        if is_same { return; }
+        saanru_win_typing(n, now.id, now.how, now.text, now.anchor, now.caret, now.place[0], now.place[1], now.place[2], now.place[3]);
+        self.pane.typing = now;
+    }
+
+    /// The phone selects the words of one `text` at a time, with the handles and the menu that it has for all texts. So it gets the text, and asks where its letters are as it does for one with the
+    /// focus. It starts with the word under the finger, or with all of it for `user-select: all`.
+    fn read_text(&mut self) {
+        self.point();
+        let n = self.frame.hovered;
+        if n < 0 || !self.is_on_letters(n) { return; }
+        self.pane.reads = n;
+        self.pane.reading = no_typing();
+        self.pane.reading.id = self.frame.id_of(n);
+        self.pane.reading.text = std::ui::select::shown(&self.frame, n);
+        self.tell_reading(if std::ui::select::unit_of(&self.frame, n) >= 0 { -2 } else { self.byte_of(n) });
+    }
+
+    /// Whether the text is still there and the same.
+    fn is_read(&self) -> bool {
+        let n = self.pane.reads;
+        n >= 0 && n < self.frame.kind.len() && self.frame.id_of(n) == self.pane.reading.id && self.frame.kind[n] == std::ui::TEXT && self.frame.is_shown(n) && std::ui::select::shown(&self.frame, n) == self.pane.reading.text
+    }
+
+    /// Says where it can be seen, if that is new, or that it is gone. `at` is the byte to begin with, or -2 for all of them, and -1 if it has begun.
+    fn tell_reading(&mut self, at: i64) {
+        let n = self.pane.reads;
+        if n < 0 { return; }
+        if !self.is_read() { self.pane.reads = -1; saanru_win_reading(-1, -1, "", -1, 0, 0, 0, 0); return; }
+        let place = self.in_sight(n);
+        if at == -1 && place == self.pane.reading.place { return; }
+        self.pane.reading.place = place;
+        saanru_win_reading(n, self.pane.reading.id, self.pane.reading.text, at, place[0], place[1], place[2], place[3]);
+    }
+
+    /// Answers the same questions as `tell_hand` for that text.
+    fn tell_read(&mut self, n: i64, what: i64, a: i64, b: i64) {
+        if what == 8 { saanru_win_where(self.at(a, b) == n, 0, 0, 0, 0); return; }
+        self.set_font(n);
+        let p = self.piece(n, 0);
+        if what == 7 {
+            let (x, y) = std::ui::space::back(&self.frame, n, a, b);
+            saanru_win_where(true, saanru_win_byte_under(p.text, if y < p.y { -1 } else { (y - p.y) / max(p.high, 1) }, x - p.x, p.room, p.align, p.most, p.has_ellipsis), 0, 0, 0);
+            return;
+        }
+        let s = std::ui::space::upto(&self.frame, n);
+        let mut e = [0; 4];
+        if what == 6 { e = p.around(a, a); } else {
+            let (is_there, letters) = p.letters(a, b);
+            // It has them line by line already. Turned or larger, they are one box.
+            if s.is_same || !is_there { saanru_win_where(is_there, 0, 0, 0, 0); return; }
+            e = letters;
+            saanru_win_note(true);
+            saanru_win_note(false);
+        }
+        if !s.is_same { e = std::ui::space::moved(&s, &e); }
+        saanru_win_where(true, e[0], e[1], e[2] - e[0], e[3] - e[1]);
+    }
+
+    /// The text of what has the focus as it is drawn, with what an input method has not made a text yet.
+    fn shown_text(&self, n: i64) -> String {
+        if self.pane.edit.marked == "" { return self.frame.text[n].clone(); }
+        let at = min(self.pane.edit.caret, self.frame.text[n].len());
+        std::ui::edit::joined(self.frame.text[n].slice(0, at), self.pane.edit.marked, self.frame.text[n].slice(at, self.frame.text[n].len()))
+    }
+
+    /// Where the text of `n` can be seen: how far from the left and from above, how wide, and how high. What something around it hides is not in there.
+    fn in_sight(&self, n: i64) -> [i64; 4] {
+        let (x, y, w, h) = self.content(n);
+        let mut e = [x - PIXEL, y, x + w + PIXEL, y + h];
+        let s = std::ui::space::upto(&self.frame, n);
+        if !s.is_same { e = std::ui::space::moved(&s, &e); }
+        let mut at = self.frame.around(n);
+        while at >= 0 {
+            if self.frame.boxes.styles[self.frame.boxes.style[at + 1]].clips {
+                let o = std::ui::space::seen(&self.frame, at);
+                e = [max(e[0], o[0]), max(e[1], o[1]), min(e[2], o[2]), min(e[3], o[3])];
+            }
+            at = if self.frame.kind[at] == std::ui::DIALOG { -1 } else { self.frame.around(at) };
+        }
+        [e[0], e[1], max(e[2] - e[0], 0), max(e[3] - e[1], 0)]
+    }
+
+    /// Answers what such a thing asks of the text with the focus: the boxes around what is between two bytes (5), that of a caret (6), the byte next to a place in the window (7), and whether that
+    /// place belongs to the text, with nothing above it (8).
+    fn tell_hand(&mut self, n: i64, id: i64, what: i64, a: i64, b: i64) {
+        if n >= 0 && n == self.pane.reads && id == self.pane.reading.id && self.is_read() { self.tell_read(n, what, a, b); return; }
+        if !self.is_typing() || n != self.frame.focused || self.frame.id_of(n) != id { saanru_win_where(false, 0, 0, 0, 0); return; }
+        if what == 8 { saanru_win_where(self.control(self.at(a, b)) == n, 0, 0, 0, 0); return; }
+        self.set_font(n);
+        let (left, top, w, h) = self.content(n);
+        let high = self.frame.fonts[self.frame.font_of[n]].line_height();
+        let is_area = self.is_area();
+        let text = self.shown_text(n);
+        // Where the first line begins.
+        let x = if is_area { left } else { left - self.pane.edit.shift };
+        let y = if is_area { top - self.frame.top[n] } else { top + (h - high) / 2 };
+        let i = if is_area { self.frame.paper_of(n) } else { -1 };
+        if what == 7 {
+            let (px, py) = std::ui::space::back(&self.frame, n, a, b);
+            if !is_area { saanru_win_where(true, saanru_win_byte_at(text, px - x), 0, 0, 0); return; }
+            let row = in_between((py - y) / max(high, 1), 0, self.frame.papers[i].lines() - 1);
+            let p = self.frame.papers[i].of_row(row);
+            let start = self.frame.papers[i].starts[p];
+            saanru_win_where(true, start + saanru_win_byte_in(self.frame.papers[i].text.slice(start, self.frame.papers[i].end(p)), row - self.frame.papers[i].rows[p], px - x, self.frame.papers[i].room), 0, 0, 0);
+            return;
+        }
+        let s = std::ui::space::upto(&self.frame, n);
+        if what == 6 {
+            let mut o = (saanru_win_caret_at(text, min(a, text.len())), 0);
+            if is_area { o = self.place_of_byte(a, self.pane.edit.leans && a == self.pane.edit.caret); }
+            let (cx, row) = o;
+            let at = x + (if is_area { min(cx, w) } else { cx });
+            let mut e = [at, y + row * high, at + PIXEL, y + (row + 1) * high];
+            let is_in = e[0] >= left - PIXEL && e[0] <= left + w + PIXEL && e[3] > top && e[1] < top + h;
+            if !s.is_same { e = std::ui::space::moved(&s, &e); }
+            saanru_win_where(is_in, e[0], e[1], e[2] - e[0], e[3] - e[1]);
+            return;
+        }
+        saanru_win_note(true);
+        if is_area {
+            for p in self.frame.papers[i].of_row(in_between((top - y) / max(high, 1), 0, self.frame.papers[i].lines() - 1))..self.frame.papers[i].count() {
+                let at = y + self.frame.papers[i].rows[p] * high;
+                let from = self.frame.papers[i].starts[p];
+                let to = self.frame.papers[i].end(p);
+                if at >= top + h || from > b { break; }
+                if a <= to && b > from { saanru_win_select(self.frame.papers[i].text.slice(from, to), max(a - from, 0), min(b, to) - from, b > to, false, x, at, w, high, 0); }
+            }
+        } else if b > a {
+            saanru_win_select(text, a, b, false, false, x, y, w + 1000000 * PIXEL, high, 0);
+        }
+        saanru_win_note(false);
+        if s.is_same { saanru_win_where(true, 0, 0, 0, 0); return; }
+        // Turned or larger, they are one box.
+        let e = std::ui::space::moved(&s, &[saanru_win_noted(0), saanru_win_noted(1), saanru_win_noted(2), saanru_win_noted(3)]);
+        saanru_win_note(true);
+        saanru_win_note(false);
         saanru_win_where(true, e[0], e[1], e[2] - e[0], e[3] - e[1]);
     }
 
@@ -1860,7 +2155,7 @@ impl<S, M> App<S, M> {
         self.pane.is_lit = true;
         self.pane.has_moved = true;
         self.pane.is_dirty = true;
-        saanru_win_blink(self.is_typing() && self.pane.is_active);
+        saanru_win_blink(self.is_typing() && self.pane.is_active && !self.is_phone);
     }
 
     fn is_area(&self) -> bool { self.is_typing() && self.frame.kind[self.frame.focused] == std::ui::AREA }
@@ -2196,7 +2491,8 @@ impl<S, M> App<S, M> {
             if said != self.told { std::ui::preview::report(said); self.told = said; }
         }
         let sees_frames = self.frame.ears.any & std::ui::FRAME != 0 && std::ui::pointer::watch(&mut self.frame, false);
-        saanru_win_tick(self.frame.is_moving || self.pane.is_pulling || sees_frames || std::ui::gauge::is_used() && std::ui::gauge::is_moving(&self.frame));
+        self.tell_typing();
+        saanru_win_tick(self.frame.is_moving || self.pane.is_pulling || sees_frames || self.shows_bars() || std::ui::gauge::is_used() && std::ui::gauge::is_moving(&self.frame));
         if saanru_win_is_read() { self.hand_out(); }
     }
 
@@ -2476,7 +2772,7 @@ impl<S, M> App<S, M> {
         let start = x - (if has_focus { self.pane.edit.shift } else { 0 });
         let wide = w + 1000000 * PIXEL;
         if text.len() == 0 && !has_mark { saanru_win_text(self.frame.placeholder[n], x, y, wide, high, color / 256 * 256 + color % 256 / 2, 1, 0, 1, false); }
-        if has_focus && self.pane.edit.caret != self.pane.edit.anchor && !has_mark {
+        if has_focus && self.pane.edit.caret != self.pane.edit.anchor && !has_mark && !self.is_phone {
             saanru_win_select(text, self.pane.edit.from(), self.pane.edit.to(), false, false, start, y, wide, high, self.selection());
         }
         if has_mark {
@@ -2485,7 +2781,7 @@ impl<S, M> App<S, M> {
             saanru_win_text(shown, start, y, wide, high, color, 1, 0, 1, false);
             let b = saanru_win_caret_at(shown, at + self.pane.edit.marked.len());
             saanru_win_select(shown, at, at + self.pane.edit.marked.len(), false, true, start, y, wide, high, color);
-            paint_caret(start + b, y, high, color);
+            if !self.is_phone { paint_caret(start + b, y, high, color); }
         } else {
             saanru_win_text(text, start, y, wide, high, color, 1, 0, 1, false);
             if has_focus && self.shows_caret() { paint_caret(start + saanru_win_caret_at(text, self.pane.edit.caret), y, high, color); }
@@ -2495,7 +2791,7 @@ impl<S, M> App<S, M> {
 
     fn selection(&self) -> i64 { if self.pane.is_active { 0x3b82f666 } else { 0x94a3b84d } }
 
-    fn shows_caret(&self) -> bool { self.pane.is_lit && self.pane.is_active && !self.pane.edit.has_selection() }
+    fn shows_caret(&self) -> bool { self.pane.is_lit && self.pane.is_active && !self.pane.edit.has_selection() && !self.is_phone }
 
     /// The lines of a `textarea` between `above` and `below`.
     fn paint_area(&self, n: i64, left: i64, top: i64, above: i64, below: i64, tint: (i64, i64)) {
@@ -2522,12 +2818,12 @@ impl<S, M> App<S, M> {
                 let a = self.pane.edit.caret;
                 let b = a + self.pane.edit.marked.len();
                 if a <= to && b > from { saanru_win_select(text, max(a - from, 0), min(b, to) - from, false, true, x, y, w, high, color); }
-            } else if has_focus && self.pane.edit.from() <= to && self.pane.edit.to() > from {
+            } else if has_focus && self.pane.edit.from() <= to && self.pane.edit.to() > from && !self.is_phone {
                 saanru_win_select(text, max(self.pane.edit.from() - from, 0), min(self.pane.edit.to(), to) - from, self.pane.edit.to() > to, false, x, y, w, high, self.selection());
             }
             saanru_win_text(text, x, y, w, high, color, 1, 0, 0, false);
         }
-        if has_focus && (has_mark || self.shows_caret()) {
+        if has_focus && (has_mark && !self.is_phone || self.shows_caret()) {
             let (left, row) = self.place();
             paint_caret(x + min(left, w), start + row * high, high, color);
         }
@@ -2584,6 +2880,8 @@ impl<S, M> App<S, M> {
 
     /// How far it is scrolled, if there is more than can be seen.
     fn paint_bars(&self, n: i64, x: i64, y: i64, w: i64, h: i64) {
+        // Nobody can take them with a finger, so they are there only while something moves.
+        if !self.frame.has_mouse && (self.pane.glided != n || !self.shows_bars()) { return; }
         for axis in 0..2 {
             let mut t = self.thumb(n, axis, [x, y, x + w, y + h]);
             if t[2] == 0 { continue; }

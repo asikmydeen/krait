@@ -1,0 +1,17 @@
+tap 1
+tap 2
+name A
+name Ad
+name Ada
+name Ad
+name Adé
+name Adé👋🏽
+done Adé👋🏽
+name Adé👋🏽2 taps
+size Large
+sure false
+sure true
+delete
+more
+second 1
+no more

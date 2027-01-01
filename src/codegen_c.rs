@@ -47,6 +47,8 @@ pub struct COptions {
     pub gpu: Vec<String>,
     /// For WebAssembly, whose addresses have 32 bits.
     pub wasm: bool,
+    /// For an iPhone or iPad, which encrypts connections by itself.
+    pub for_phone: bool,
     /// Selected scalar C declarations that must be imports from the WebAssembly host.
     pub wasm_imports: Vec<String>,
     /// The functions that the program can get to, if the others are left out.
@@ -69,6 +71,7 @@ impl Default for COptions {
             tests_linked: false,
             gpu: Vec::new(),
             wasm: false,
+            for_phone: false,
             wasm_imports: Vec::new(),
             only: None,
             guard_ids: None,
@@ -834,7 +837,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         }
     }
     if tls {
-        out.push_str(TLS);
+        out.push_str(if gen.opts.for_phone { TLS_PHONE } else { TLS });
         out.push('\n');
     }
     if mentions("saanru_store_") {
@@ -1089,7 +1092,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
     s.push_str(if langs.contains(&Lang::Js) {
         "static void saanru_js_exit(int code);\n#define SAANRU_EXIT(code) saanru_js_exit(code)\n"
     } else if has_window {
-        "extern void kw_rest(void);\n#define SAANRU_EXIT(code) kw_rest()\n"
+        "extern void kw_rest(void);\nextern void kw_ends(int code);\n#define SAANRU_EXIT(code) (kw_ends(code), kw_rest())\n#define SAANRU_ENDS(code) kw_ends(code)\n"
     } else {
         "#define SAANRU_EXIT(code) ((void)0)\n"
     });
@@ -2551,6 +2554,9 @@ static void saanru_on_fault(int sig, siginfo_t* info, void* ctx) {
     if ((saanru_fault_in_task && saanru_fault_in_task(at)) || (at < saanru_stack_top && saanru_stack_top - at < saanru_stack_size + ((uintptr_t)1 << 30))) {
         SAANRU_IN_ORDER();
         saanru_report("stack", NULL, "stack overflow: recursion is too deep or a local array is too large", 0);
+#ifdef SAANRU_ENDS
+        SAANRU_ENDS(SAANRU_ERROR_EXIT);
+#endif
         _exit(SAANRU_ERROR_EXIT);
     }
     signal(sig, SIG_DFL);
@@ -3135,6 +3141,7 @@ const LOOPS: &str = include_str!("../runtime/cpu/loop.c");
 const LOOP_FAIL: &str = "/* The error of a part, which nothing before it had. */\n__attribute__((noreturn)) static void saanru_loop_fail(saanru_loop_error* e) { if (!e->message) saanru_no_memory(); saanru_fail_with(e->kind, e->fn, e->message, e->line); }\n";
 const NET: &str = include_str!("../runtime/net.c");
 const TLS: &str = include_str!("../runtime/tls.c");
+pub const TLS_PHONE: &str = include_str!("../runtime/tls_phone.c");
 /// What `NET` does not have for a page. Its other half is `runtime/web_net.js`.
 const PAGE_NET: &str = include_str!("../runtime/web_net.c");
 /// Of a page, for `std::settings`. Its other half is `runtime/web_store.js`.
@@ -3147,7 +3154,7 @@ pub const WINDOW: &str = include_str!("../runtime/window.c");
 
 /// `c` without the parts of the runtime of which `audit` knows what they do.
 pub fn without_runtimes(c: &str) -> String {
-    [TASKS, LOOPS, LOOP_FAIL, port::HEADER, port::RUNTIME, INPUT, DIRECTORY, DISK, FOLLOW, NET, PAGE_NET, PAGE_STORE, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
+    [TASKS, LOOPS, LOOP_FAIL, port::HEADER, port::RUNTIME, INPUT, DIRECTORY, DISK, FOLLOW, NET, PAGE_NET, PAGE_STORE, TLS, TLS_PHONE, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
 }
 
 /// Whether a C function comes with the runtime, in the file that calls it. Such a function

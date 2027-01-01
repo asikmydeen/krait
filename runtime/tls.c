@@ -399,6 +399,10 @@ static void saanru_tls_free(saanru_net* s) {
 }
 static const saanru_net_layer saanru_tls_layer = { saanru_tls_read, saanru_tls_write, saanru_tls_holds, saanru_tls_finish, saanru_tls_free };
 
+/* Only a phone makes a connection and encrypts it in one: see `tls_phone.c`. */
+static bool saanru_tls_dials(void) { return false; }
+static void* saanru_tls_dial(void* context, saanru_str address, int64_t ms) { (void)context; (void)address; (void)ms; return NULL; }
+
 /* Encrypts a connection from here on. `host` is whom a client wants to talk to. */
 static bool saanru_tls_start(void* socket, void* context, saanru_str host) {
     saanru_net* s = (saanru_net*)socket;

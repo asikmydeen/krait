@@ -68,9 +68,10 @@ at C, Rust, Python, and JavaScript boundaries. [See the workflow on the site](ht
   or call Python and npm packages from Saanru. Export a C ABI for other hosts,
   or load a compiled Saanru module from Python. [Interop](docs/INTEROP.md) · [C bindings](docs/FFI.md)
 - **Make a tool, server, or app.** Start with a desktop notebook, a terminal
-  picker, or a browser app. Saanru has async tasks, channels, and HTTP and
-  WebSocket libraries. Install native Saanru packages with `saanru install`.
-  [Examples](examples) · [Web and app targets](docs/WEB.md) · [Explore packages and usage](https://asikmydeen.com/saanru/#packages)
+  picker, or a browser app. On a Mac with Xcode, `saanru run --target ios-simulator`
+  opens the same notebook as a native iPhone app. Saanru has async tasks, channels,
+  and HTTP and WebSocket libraries. Install native Saanru packages with `saanru install`.
+  [Examples](examples) · [iPhone and iPad](docs/CLI.md#on-an-iphone-or-ipad) · [Web and app targets](docs/WEB.md) · [Explore packages and usage](https://asikmydeen.com/saanru/#packages)
 - **See where the time and memory go.** The benchmarks include a SQLite-backed
   HTTP API, a gzip reader, and a streaming aggregation over 50 million rows.
   See results with the workloads and measurement setup. [Benchmark dashboard](https://asikmydeen.com/saanru/#benchmarks) · [Real programs and source](docs/REAL_TASKS.md)
