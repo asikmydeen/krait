@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert list(map(int,run(compiler,'run',path,'--interp').split())) == list(map(tree,samples[:7]))
     path.write_text(program(samples[:12]))
     run(compiler, 'build', path, '--parallel', '--emit-c', c, '-o', exe)
-    assert 'saanru_compute_task_saanru_f_tree' in c.read_text()
+    assert 'saanru_cpu_task_saanru_f_tree' in c.read_text()
     for workers in [1, 2, 8]:
         assert list(map(int,run(exe,workers=workers).split())) == list(map(tree,samples[:12]))
     for old, new in [('n / 2', 'n / 1'), ('n / 3', 'n'), ('result <= n', 'result < n'),

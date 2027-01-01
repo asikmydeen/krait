@@ -4,7 +4,7 @@ version = "0.1.0"
 entry = "src/main.snru"
 
 [app]
-id = "com.example.saanru.fieldnotes"
+id = "com.example.krait.fieldnotes"
 name = "Fieldnotes"
 category = "productivity"
 

@@ -4,7 +4,7 @@ version = "0.1.0"
 entry = "src/main.snru"
 
 [app]
-id = "com.example.saanru.split-editor"
+id = "com.example.krait.split-editor"
 name = "Split editor"
 category = "productivity"
 

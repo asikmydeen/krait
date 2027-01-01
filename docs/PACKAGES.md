@@ -151,7 +151,7 @@ manifest and lock. The root may also be a package and can list `"."` as a member
 members = ["app", "reporting"]
 
 [toolchain]
-version = "0.3.0"
+version = "0.7.0"
 ```
 
 From the root or a member directory, `saanru workspace install --offline` restores each

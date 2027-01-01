@@ -3,7 +3,7 @@ name = "notes"
 description = "A list of notes, each of which can be opened in a window of its own"
 
 [app]
-id = "com.example.saanru.notes"
+id = "com.example.krait.notes"
 name = "Notes of Saanru"
 icon = "assets/icon.png"
 category = "productivity"
