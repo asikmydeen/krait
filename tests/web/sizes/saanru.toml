@@ -1,0 +1,5 @@
+[package]
+name = "sizes"
+
+[ui]
+styles = ["src/app.css"]

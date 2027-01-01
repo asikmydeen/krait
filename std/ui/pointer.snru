@@ -316,7 +316,7 @@ fn next_frame<M>(f: &mut Frame<M>) -> i64 {
 fn can_be_seen<M>(f: &Frame<M>, n: i64) -> bool {
     if n + 1 >= f.boxes.placed.len() || !f.boxes.placed[n + 1].is_known || f.fonts[f.font_of[n]].is_invisible || !is_there(f, n) { return false; }
     let e = std::ui::space::seen(f, n);
-    let mut room = [0, 0, f.width * std::ui::layout::PIXEL, f.height * std::ui::layout::PIXEL];
+    let mut room = f.sight();
     let mut at = n;
     while at >= 0 && f.kind[at] != std::ui::DIALOG {
         at = f.around(at);
@@ -382,8 +382,8 @@ fn follow<M>(f: &mut Frame<M>) -> bool {
         let old = (f.top[n], f.left[n]);
         if f.kind[n] == std::ui::ROLL {
             let (left, top, width, height) = inner(f, n);
-            let high = std::ui::rows::high(f, n, what) * std::ui::layout::PIXEL;
-            let from = f.boxes.edge(n + 1, 1, 0) + f.boxes.header_high(n + 1) + std::ui::rows::top(f, n, what) * std::ui::layout::PIXEL - f.top[n];
+            let high = std::ui::rows::high(f, n, what) * f.row_pixel();
+            let from = f.boxes.edge(n + 1, 1, 0) + f.boxes.header_high(n + 1) + std::ui::rows::top(f, n, what) * f.row_pixel() - f.top[n];
             f.scroll_to(n, f.top[n] + into_sight(from, from + high, top + std::ui::stuck::cover(f, n, what), top + height));
         } else {
             let mut at = what;

@@ -21,7 +21,7 @@ version has its own directory and is immutable once published.
 | [pty](pty/0.2.0) | Run a child process with a pseudoterminal. |
 | [sqlite](sqlite/0.2.0) | Use SQLite with typed queries and transactions. |
 | [terminal](terminal/0.2.0) | Read terminal events and paint an interactive screen. |
-| [ui_kit](ui_kit/0.2.0) | Compose a navigation shell, command palette and virtualized table. |
+| [ui_kit](ui_kit/0.2.1) | Compose a navigation shell, command palette and virtualized table. |
 | [vt](vt/0.2.0) | Translate terminal output into graphical cells and scrollback. |
 
 Existing Krait projects can continue to install locked versions from the Krait

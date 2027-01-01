@@ -67,6 +67,8 @@ const COMMANDS: &[Command] = &[
         values: &[("-o", "<folder>"), ("--sign", "<identity>"), ("--notarize", "<profile>"), ("--target", "<platform>"), CC_FLAGS],
         files: 1,
     },
+    Command { name: "preview", flags: &["--camera", "--keyboard", "--dark", "--touch"], values: &[("--size", "<w>x<h>"), ("--text", "<percent>"), ("--picture", "<file.png>")], files: PROGRAM },
+    Command { name: "sizes", flags: &["--touch", "--json"], values: &[("--from", "<px>"), ("--to", "<px>"), ("--height", "<px,px>"), ("--text", "<percent,percent>")], files: PROGRAM },
     Command { name: "ui", flags: &["--watch"], values: &[], files: 1 },
     Command { name: "guide", flags: &[], values: &[], files: crate::guide::COUNT },
     // Editors name the way they talk to a server; there is only this one.

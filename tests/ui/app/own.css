@@ -34,3 +34,26 @@
 .in-local { font-family: Local, sans-serif }
 .in-none { font-family: Papyrus }
 .in-inter { font-family: "Inter Display", "Inter", serif; font-weight: 600 }
+
+/* What goes by the room that something has, by the letters of the user, by what covers the window, and by fingers. */
+.pair { width: 100%; height: 100%; flex-direction: row }
+.side { width: 40%; container-type: inline-size; container-name: side }
+.main { flex: 1; container: main / inline-size }
+.entry { display: flex; flex-direction: column; gap: 4px; padding: 4px }
+@container (min-width: 200px) { .entry { flex-direction: row } }
+@container main (width >= 30rem) { .entry { padding: 20px } }
+@container side (max-width: 150px) { .entry { background-color: red } }
+@container not (width > 300px) { .entry { border-bottom: 1px solid blue } }
+@media (min-width: 50rem) { .entry { gap: 10px } }
+@media (orientation: portrait) { .entry { flex-direction: column } }
+@media (height < 20rem) and (orientation: landscape) { .entry { margin-top: 1px } }
+.edges { padding: env(safe-area-inset-top) env(safe-area-inset-right, 0px) max(env(safe-area-inset-bottom), 8px) calc(1rem + env(safe-area-inset-left)) }
+.above-keys { position: absolute; bottom: env(keyboard-inset-height); width: clamp(5rem, 50vw, 200px); height: 20px }
+.target { height: 24px }
+@media (pointer: coarse) { .target { height: 44px } }
+@media (hover: hover) and (pointer: fine) { .target { width: 50px } }
+@media (hover: hover) { .target:hover { background: red } }
+.both-ways { container-type: size }
+.odd-width { width: min(50%, 10px) }
+.fold { width: env(fold-width) }
+@container (height > 10px) { .by-height { color: red } }

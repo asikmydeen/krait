@@ -1,0 +1,39 @@
+.panel { height: 100%; padding: 16px; gap: 14px; color: #1e293b; background: #f8fafc; font-size: 0.875rem; line-height: 1.25rem }
+.line { align-items: center; gap: 8px; flex-wrap: wrap }
+.size { font-size: 1.25rem; line-height: 1.75rem; font-weight: 600; flex-grow: 1 }
+.grow { flex: 1 1 8rem; min-width: 0 }
+.name { width: 4rem; color: #64748b }
+.value { width: 4rem; text-align: right }
+.title { font-weight: 600 }
+.quiet { padding: 4px 12px; border-radius: 6px; background: #e2e8f0 }
+.quiet:hover { background: #cbd5e1 }
+.quiet:focus-visible, .part:focus-visible, .finding:focus-visible { outline: 2px solid #3b82f6 }
+.switch { align-items: center; gap: 6px }
+.good { color: #15803d }
+.bad { color: #b91c1c }
+.dim { color: #64748b }
+.card { padding: 8px 10px; gap: 4px; border-radius: 8px; border: 1px solid #e2e8f0; background: #fff }
+.finding { align-items: stretch; padding: 8px 10px; gap: 2px; border-radius: 8px; border: 1px solid #e2e8f0; background: #fff }
+.finding:hover { border-color: #94a3b8 }
+.where { font-size: 0.75rem; line-height: 1rem; color: #64748b }
+.bar { height: 1rem; border-radius: 4px; overflow: hidden }
+.part { background: #bbf7d0; min-width: 1px }
+.part:hover { background: #86efac }
+.wrong { background: #fca5a5 }
+.wrong:hover { background: #f87171 }
+.now { position: absolute; top: 0; bottom: 0; width: 2px; background: #0f172a; pointer-events: none }
+.track { position: relative; flex: 1 1 8rem; min-width: 0 }
+@media (prefers-color-scheme: dark) {
+  .panel { color: #e2e8f0; background: #0f172a }
+  .name, .dim, .where { color: #94a3b8 }
+  .quiet { background: #334155 }
+  .quiet:hover { background: #475569 }
+  .card, .finding { background: #1e293b; border-color: #334155 }
+  .good { color: #4ade80 }
+  .bad { color: #f87171 }
+  .part { background: #166534 }
+  .part:hover { background: #15803d }
+  .wrong { background: #b91c1c }
+  .wrong:hover { background: #dc2626 }
+  .now { background: #f8fafc }
+}

@@ -404,6 +404,7 @@ static void x_read_look(void) {
     if (!(dpi > 0)) dpi = x_read_resources();
     pthread_mutex_lock(&ds_lock);
     x.scale = dpi > 0 ? fmin(fmax(dpi / 96, 0.5), 8) : 1;
+    ds_set.has_dense = dpi > 0;
     pthread_mutex_lock(&kw_lock);
     ds_set_look();
     pthread_mutex_unlock(&kw_lock);

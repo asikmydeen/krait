@@ -144,7 +144,7 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
     }
     // So do the icons, of which only those count that the program uses, and the files that the CSS of it names.
     if graph.packages.iter().any(|p| p.icons.is_some() || !p.styles.is_empty()) {
-        let said = crate::ui::lower(&mut program.clone(), &graph).map_err(|errors| {
+        let said = crate::ui::lower(&mut program.clone(), &root.display().to_string(), &graph).map_err(|errors| {
             errors
                 .into_iter()
                 .map(|e| match e.at {

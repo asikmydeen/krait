@@ -1,8 +1,9 @@
 .brand { font-size: 19px; font-weight: 700; letter-spacing: -0.5px; }
-.title { font-size: 30px; font-weight: 700; color: #243e36; letter-spacing: -1px; }
-.toolbar { align-items: center; justify-content: space-between; gap: 12px; }
+.title { font-size: min(30px, 12vw); font-weight: 700; color: #243e36; letter-spacing: -1px; }
+.toolbar { flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .action { padding: 8px 13px; background: #315342; color: #ffffff; border-radius: 6px; }
 .action:hover { background: #48765c; }
 .search { padding: 9px 12px; background: #fff; border: 1px solid #a1b6a8; border-radius: 7px; }
 .muted { color: #52645e; }
-.inspector { padding: 10px 12px; border-radius: 8px; align-items: center; justify-content: space-between; background: #ebefe7; gap: 10px; }
+.inspector { flex-wrap: wrap; padding: 10px 12px; border-radius: 8px; align-items: center; justify-content: space-between; background: #ebefe7; gap: 10px; }
+@media (width < 37.5rem) { .action { padding: 8px; } }

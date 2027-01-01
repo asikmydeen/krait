@@ -19,14 +19,14 @@ fn update(m: &mut Model, msg: Msg) {
 
 fn view(m: &Model) -> Ui<Msg> {
     ui {
-        column(class = "notebook") {
+        scroll(label = "Notebook", class = "notebook") {
             text("Notebook", class = "title")
             row(class = "composer") {
                 input(label = "New note", placeholder = "Write a note", value = m.draft, on_input = Msg::Draft, on_submit = Msg::Add, class = "field")
                 button(disabled = m.draft.trim() == "", on_click = Msg::Add, class = "add") { text("Add note") }
             }
-            list(label = "Notes", row_height = 42, class = "notes") {
-                for note in m.notes { row(class = "note") { text(note) } }
+            column(label = "Notes") {
+                for note in m.notes { text(note, class = "note") }
             }
         }
     }
@@ -39,4 +39,12 @@ fn test_add_a_note() {
     w.type_into("New note", "Buy coffee");
     w.submit("New note");
     assert(w.has_text("Buy coffee") && w.value("New note") == "", "the note is saved and the input clears");
+}
+
+fn test_any_size() {
+    let mut w = std::ui::test::open(start(), update, view);
+    w.type_into("New note", "Ask Robin whether the large table still fits through the door of the new kitchen");
+    w.click("Add note");
+    let misfits = w.misfits_at_any_size();
+    assert(misfits == "", misfits);
 }

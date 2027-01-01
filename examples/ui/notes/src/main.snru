@@ -56,13 +56,13 @@ fn view(m: &Model) -> Ui<Msg> {
             item("New Note", icon = "plus", shortcut = "cmd+n", on_click = Msg::New)
             item("Close All Notes", disabled = m.open() == 0, on_click = Msg::CloseAll)
         }
-        column(class = "page") {
+        scroll(label = "All notes", class = "page") {
             row(class = "bar") {
                 text("Notes", class = "title")
                 button(on_click = Msg::New, class = "action") { text("New note") }
             }
             text(format("{} notes, {} open", [int_to_str(m.notes.len()), int_to_str(m.open())]), class = "quiet")
-            scroll(label = "All notes", gap = 8) { for n in m.notes key n.id { card(&n) } }
+            column(gap = 8) { for n in m.notes key n.id { card(&n) } }
         }
         // Each open note has a window, as long as `is_open` says so.
         for n in m.notes key n.id { if n.is_open { paper(&n) } }
@@ -85,7 +85,7 @@ fn card(n: &Note) -> Ui<Msg> {
 fn paper(n: &Note) -> Ui<Msg> {
     ui {
         window(name(n), width = 360, height = 300, min_width = 200, min_height = 120, on_close = Msg::Close(n.id)) {
-            column(class = "paper") {
+            scroll(label = "Note", class = "paper") {
                 input(label = "Title", placeholder = "Title", value = n.title, on_input = |s: String| -> Msg { Msg::Title(n.id, s) }, class = "heading")
                 textarea(label = "Text", placeholder = "Write something", value = n.text, on_input = |s: String| -> Msg { Msg::Text(n.id, s) }, class = "text")
                 text(format("{} letters", [int_to_str(n.text.len())]), class = "count")
@@ -149,4 +149,14 @@ fn test_a_narrow_window_has_no_count() {
     assert(w.has_text("44 letters"), "there is room for it");
     w.resize(250, 300);
     assert(!w.has_text("44 letters"), "and here is none");
+}
+
+fn test_any_size() {
+    let mut w = std::ui::test::open_with(start(), Inbox::new<Msg>(), update, view);
+    w.click("Open Tea");
+    w.in_window("Tea");
+    w.type_into("Title", "Everything about green tea, black tea and the other ones");
+    w.in_window("");
+    let misfits = w.misfits_at_any_size();
+    assert(misfits == "", misfits);
 }

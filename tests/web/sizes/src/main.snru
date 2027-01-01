@@ -1,0 +1,47 @@
+// What goes by the room that something has, by the letters of the user, by what covers the page, and by fingers: `tests/web/ui.py` compares the page with what `std::ui::test` says.
+mod std;
+use std::ui::{Inbox, Ui};
+
+struct Model { n: i64 }
+enum Msg { Larger, Smaller, Slide(i64), Write(String), Check }
+
+fn start() -> Model { Model { n: 0 } }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Larger => { m.n += 1; }
+        Msg::Smaller => { m.n -= 1; }
+        _ => {}
+    }
+    std::ui::app::set_text_size(inbox, 100 + 25 * m.n);
+}
+
+fn entry() -> Ui<Msg> { ui { row(class = "entry") { text("one", class = "small") text("two", class = "large") text("three") } } }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        row(class = "pair edges") {
+            column(class = "side") {
+                entry()
+                text("grown", class = "larger")
+                text("fluid", class = "fluid")
+                text("em", class = "em")
+                text(f"{std::ui::text_size()} {std::ui::has_mouse()}")
+                row(gap = 4) {
+                    button(on_click = Msg::Larger) { text("Larger") }
+                    button(on_click = Msg::Smaller) { text("Smaller") }
+                }
+            }
+            scroll(class = "main") {
+                entry()
+                list(label = "Table", height = "8rem", row_height = 24) { for i in 0..5 { text(int_to_str(i), font_size = 12 + i * 3, line_height = 20) } }
+                input(label = "Name", value = "", on_input = Msg::Write)
+                checkbox(label = "Check", on_change = Msg::Check)
+                button(label = "target", class = "target", on_click = Msg::Smaller) {}
+                column(class = "lead") { text("of the window") }
+            }
+        }
+    }
+}
+
+fn main() { std::ui::run_with("Sizes", start(), Inbox::new<Msg>(), update, view); }

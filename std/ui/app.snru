@@ -60,18 +60,22 @@ struct Ties<M> {
     badge: Shared<fn(i64) -> bool>,
     /// `TO_FRONT` or `QUIT`.
     act: Shared<fn(i64)>,
+    /// How large the program wants letters, in percent of what the system says, and what is called when that is another number.
+    text: Shared<i64>,
+    retell: Shared<fn()>,
 }
 
 fn ties<M>() -> Ties<M> {
     Ties<M> {
         opens: Shared::new(Maybe::No<fn(Vec<String>) -> M>()), reopens: Shared::new(Maybe::No<fn() -> M>()), early: Shared::new(std::vec::empty<String>()),
         notify: Shared::new(|title: String, text: String| -> bool { false }), badge: Shared::new(|n: i64| -> bool { false }), act: Shared::new(|what: i64| {}),
+        text: Shared::new(100), retell: Shared::new(|| {}),
     }
 }
 
 impl<M> Ties<M> {
     fn clone(&self) -> Ties<M> {
-        Ties<M> { opens: self.opens.clone(), reopens: self.reopens.clone(), early: self.early.clone(), notify: self.notify.clone(), badge: self.badge.clone(), act: self.act.clone() }
+        Ties<M> { opens: self.opens.clone(), reopens: self.reopens.clone(), early: self.early.clone(), notify: self.notify.clone(), badge: self.badge.clone(), act: self.act.clone(), text: self.text.clone(), retell: self.retell.clone() }
     }
 }
 
@@ -159,5 +163,14 @@ fn to_front<M>(inbox: &Inbox<M>) { act(inbox, TO_FRONT); }
 
 /// Ends the program as Quit in its menu does, for an `item` of the `tray`: `run_guarded` can still say no.
 fn quit<M>(inbox: &Inbox<M>) { act(inbox, QUIT); }
+
+/// Makes all letters `percent` as large as the system says, from 50 to 400, and with them the rows of each `list` and all that is measured in `rem`: for a setting of the
+/// program, or for an `item` with the shortcut `cmd+plus`. `std::ui::text_size()` says in a view what both come to.
+fn set_text_size<M>(inbox: &Inbox<M>, percent: i64) {
+    let to = max(min(percent, 400), 50);
+    if to == inbox.ties.text.get() { return; }
+    inbox.ties.text.set(to);
+    inbox.ties.retell.get()();
+}
 
 fn act<M>(inbox: &Inbox<M>, what: i64) { if saanru_app_is_told() { inbox.ties.act.get()(what); } }

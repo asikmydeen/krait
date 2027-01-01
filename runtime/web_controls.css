@@ -3,22 +3,22 @@
    Classes: `z` what has parts, with `zp` for a progress, `zv` for one that goes up and `zb` for one that is busy. Its parts are `z1` the track, `z2` the fill and `z3` the thumb, and `z0` is the `<input>` that the
    user moves. `t` is a tab with a look of the system, and `y` a tip. How large a part is, the CSS of a program says as `--kw` and `--kh`, `--fw` and `--fh`, `--tw` and `--th`. `--v` is how much of the way it is,
    and `--zt` how thick a track is that nobody says something about. */
-.z { --zt: 4px; display: grid; grid-template: 100%/100%; contain: size; contain-intrinsic-size: 128px 16px }
-.zp { --zt: 100%; contain-intrinsic-size: 128px 8px }
+.z { --zt: .25rem; display: grid; grid-template: 100%/100%; contain: size; contain-intrinsic-size: 8rem 1rem }
+.zp { --zt: 100%; contain-intrinsic-size: 8rem .5rem }
 .z:where(:has(>.z0:disabled)) { opacity: .5 }
 .z > * { grid-area: 1/1; position: relative; place-self: center; border-radius: 9999px }
 .z > .z1 { width: var(--kw,100%); height: var(--kh,var(--zt)); background-color: #cbd5e1 }
-.z > .z2 { place-self: center start; width: calc(var(--tw,16px)/2 + (100% - var(--tw,16px))*var(--v)); height: var(--fh,var(--kh,var(--zt))); background-color: #2563eb }
-.z > .z3 { place-self: center start; left: calc((100% - var(--tw,16px))*var(--v)); width: var(--tw,16px); height: var(--th,16px); background-color: #fff; box-shadow: 0 0 0 1px #0f172a33, 0 1px 3px #0f172a4d }
+.z > .z2 { place-self: center start; width: calc(var(--tw,1rem)/2 + (100% - var(--tw,1rem))*var(--v)); height: var(--fh,var(--kh,var(--zt))); background-color: #2563eb }
+.z > .z3 { place-self: center start; left: calc((100% - var(--tw,1rem))*var(--v)); width: var(--tw,1rem); height: var(--th,1rem); background-color: #fff; box-shadow: 0 0 0 1px #0f172a33, 0 1px 3px #0f172a4d }
 .z:where(:active) > .z3 { background-color: #e2e8f0 }
 .z:where(:has(>.z0:focus)) > .z3 { outline: 2px solid #3b82f6; outline-offset: 1px }
 .z > .z0 { width: 100%; height: 100%; opacity: 0; border-radius: 0; touch-action: pan-y }
-.z0::-webkit-slider-thumb { appearance: none; width: var(--tw,16px); height: var(--th,16px) }
-.z0::-moz-range-thumb { border: 0; width: var(--tw,16px); height: var(--th,16px) }
+.z0::-webkit-slider-thumb { appearance: none; width: var(--tw,1rem); height: var(--th,1rem) }
+.z0::-moz-range-thumb { border: 0; width: var(--tw,1rem); height: var(--th,1rem) }
 .z.zv > .z0 { writing-mode: vertical-lr; direction: rtl; touch-action: pan-x }
 .z.zv > .z1 { width: var(--kw,var(--zt)); height: var(--kh,100%) }
-.z.zv > .z2 { place-self: end center; width: var(--fw,var(--kw,var(--zt))); height: calc(var(--th,16px)/2 + (100% - var(--th,16px))*var(--v)) }
-.z.zv > .z3 { place-self: start center; left: 0; top: calc((100% - var(--th,16px))*(1 - var(--v))) }
+.z.zv > .z2 { place-self: end center; width: var(--fw,var(--kw,var(--zt))); height: calc(var(--th,1rem)/2 + (100% - var(--th,1rem))*var(--v)) }
+.z.zv > .z3 { place-self: start center; left: 0; top: calc((100% - var(--th,1rem))*(1 - var(--v))) }
 .z.zp > .z2 { --v0: calc((100% - var(--kw,100%))/2); left: var(--v0); width: calc(var(--kw,100%)*var(--v)) }
 .z.zp.zv > .z2 { --v0: calc((100% - var(--kh,100%))/2); left: 0; bottom: var(--v0); width: var(--fw,var(--kw,var(--zt))); height: calc(var(--kh,100%)*var(--v)) }
 .z.zb > .z2 { --v: .4; left: calc(var(--v0) + var(--kw,100%)*.3); animation: zb 1.6s ease-in-out infinite alternate }
@@ -31,7 +31,7 @@
 .t:where([aria-selected=true]) { background-color: #e2e8f0 }
 .t:where(:focus) { outline: 2px solid #3b82f6 }
 .t:where(:disabled) { opacity: .5 }
-.y { position: fixed; inset: auto; display: block; max-width: 316px; padding: 4px 8px; border-radius: 6px; background: #1e293b; color: #f8fafc; box-shadow: 0 2px 8px #00000040; font: 13px/18px system-ui, sans-serif; text-align: start; white-space: pre-wrap; pointer-events: none }
+.y { position: fixed; inset: auto; display: block; max-width: calc(18.75rem + 16px); padding: 4px 8px; border-radius: 6px; background: #1e293b; color: #f8fafc; box-shadow: 0 2px 8px #00000040; font: .8125rem/1.125rem system-ui, sans-serif; text-align: start; white-space: pre-wrap; pointer-events: none }
 @media (prefers-color-scheme: dark) {
   .z > .z1 { background-color: #475569 }
   .t:where(:hover,:active) { background-color: #334155 }

@@ -626,6 +626,15 @@ void kw_cancel_quit(void) {
 @interface KWDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
 @end
 @implementation KWDelegate
+/* After a change the program starts anew, and its window opens where this one was. */
+- (void)windowDidMove:(NSNotification*)n {
+    NSWindow* window = n.object;
+    if (!kw_is_previewed || window != kw_owns.firstObject->window) return;
+    char said[64];
+    NSRect all = NSScreen.mainScreen.visibleFrame;
+    int count = snprintf(said, sizeof said, "at %g %g\n", NSMinX(window.frame) - NSMinX(all), NSMaxY(all) - NSMaxY(window.frame));
+    kw_preview_say(said, count);
+}
 - (void)chose:(NSMenuItem*)i { KWEntry* e = i.representedObject; kw_push((kw_event){ .kind = EV_MENU, .window = e->window, .key = e->node, .mods = e->ident }); }
 - (BOOL)validateMenuItem:(NSMenuItem*)i { KWEntry* e = i.representedObject; return !e || !e->disabled; }
 - (BOOL)windowShouldClose:(NSWindow*)w { KWOwn* o = kw_own_of(w); if (o) kw_push((kw_event){ .kind = EV_CLOSE, .window = o->number }); return NO; }
@@ -1055,7 +1064,8 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     static int kw_last_button;
     if ([@[ @"click", @"clicks", @"down", @"right", @"middle" ] containsObject:what]) kw_last_button = [what isEqualToString:@"right"] ? 1 : [what isEqualToString:@"middle"] ? 2 : 0;
     double wait = 0.03;
-    if (kw_play_app([steps[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].UTF8String)) {
+    const char* step = [steps[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].UTF8String;
+    if (kw_play_app(step) || kw_play_look(step, number)) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ kw_play(steps, i + 1); });
         return;
     }
@@ -1107,7 +1117,13 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
         close.target = window;
         if (!(held & 8) || ![window performKeyEquivalent:e]) [view keyDown:e];
         close.target = nil;
-    } else if ([what isEqualToString:@"size"]) { [window setContentSize:NSMakeSize(w[1].doubleValue, w[2].doubleValue)];
+    } else if ([what isEqualToString:@"at"]) {
+        NSRect all = NSScreen.mainScreen.visibleFrame;
+        [window setFrameTopLeftPoint:NSMakePoint(NSMinX(all) + w[1].doubleValue, NSMaxY(all) - w[2].doubleValue)];
+    } else if ([what isEqualToString:@"size"]) {
+        /* The corner with the title stays. */
+        NSRect old = window.frame, now = [window frameRectForContentRect:NSMakeRect(0, 0, w[1].doubleValue, w[2].doubleValue)];
+        [window setFrame:NSMakeRect(old.origin.x, NSMaxY(old) - now.size.height, now.size.width, now.size.height) display:YES];
     } else if ([what isEqualToString:@"dark"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     } else if ([what isEqualToString:@"light"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     } else if ([what isEqualToString:@"calm"]) {
@@ -2132,6 +2148,16 @@ void kw_show(void) {
     });
 }
 
+static void sys_play(char* step) {
+    kw_later(^{
+        NSString* one = @(step);
+        free(step);
+        if (!kw_owns.count || !one) return;
+        kw_chosen = kw_owns[0];
+        kw_play(@[ one ], 0);
+    });
+}
+
 /* On the main thread: makes a window, which is not shown yet. */
 static void kw_make(kw_win* w, const char* title, NSSize size) {
     KWOwn* o = [KWOwn new];
@@ -2189,7 +2215,14 @@ static void kw_make(kw_win* w, const char* title, NSSize size) {
     } else window.contentView = view;
     [view measure];
     /* Each a little below and beside the one that was in front. */
-    if (!kw_owns.count) [window center];
+    if (!kw_owns.count) {
+        [window center];
+        /* `saanru preview` puts two programs beside each other. */
+        double x, y;
+        const char* at = getenv("SAANRU_UI_AT");
+        NSRect all = NSScreen.mainScreen.visibleFrame;
+        if (at && sscanf(at, "%lf %lf", &x, &y) == 2) [window setFrameTopLeftPoint:NSMakePoint(NSMinX(all) + x, NSMaxY(all) - y)];
+    }
     else {
         NSWindow* last = kw_own_of(NSApp.keyWindow) ? NSApp.keyWindow : kw_owns.lastObject->window;
         [window setFrameTopLeftPoint:[last cascadeTopLeftFromPoint:NSMakePoint(NSMinX(last.frame) + 1, NSMaxY(last.frame) - 1)]];

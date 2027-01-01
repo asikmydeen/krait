@@ -65,7 +65,8 @@ def few(classes):
     asked, out = set(), []
     for c in classes:
         more = asked | set(re.findall(r"((?:[^:\[\]]|\[[^\]]*\])+):", c))
-        if len(more) <= 10:
+        # There can also be no container.
+        if sum(2 if s.startswith("@") else 1 for s in more) <= 10:
             asked = more
             out.append(c)
     return out
@@ -131,6 +132,8 @@ def make(r, classes, depth, is_top=False):
     own = pick(r, classes, BOX, 5) + pick(r, classes, INHERITED, 2) + pick(r, classes, DRAWN, 4) + pick(r, classes, MOVED, 4) + pick(r, classes, TIMED, 3)
     if is_top:
         own = [c for c in own if not re.search(r"(^|:)!?(hidden|absolute|m\w?-.*|-m.*|(w|h|min-w|min-h|max-w|max-h|size)-.*)$", c)]
+    if r.random() < 0.3:
+        own.append(r.choice(["@container", "@container", "@container/main", "@container-normal"]))
     children = [make(r, classes, depth - 1) for _ in range(r.randrange(1, 4))]
     # Here `absolute` is always about the box around it.
     if any("absolute" in c.split(":")[-1] for k in children for c in k.classes) and not any("absolute" in c for c in own):
@@ -164,7 +167,7 @@ fn moves(f: &std::ui::Frame<i64>, level: Vec<i64>) {
             let a = l.animations[0].clone();
             let (is_on, t) = std::ui::motion::phase(&a, a.delay + a.time * 3 / 10);
             let color = f.fonts[f.font_of[n]].color;
-            let (now, c) = std::ui::motion::at_frame(&l, color, &f.table, &a, t, 0, 0);
+            let (now, c) = std::ui::motion::at_frame(&l, color, &f.table, &a, t, &f.room());
             let mut only = now.clone();
             for i in 0..3 { only.set_moves(i, &Vec::new()); }
             only.origin = [std::ui::layout::length(0), std::ui::layout::length(0)];

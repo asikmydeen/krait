@@ -1,10 +1,11 @@
 .page { height: 100%; padding: 16px; gap: 12px; background: #f8fafc; color: #0f172a }
-.bar { align-items: center; justify-content: space-between }
+.bar { flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px }
 .title { font-size: 24px; font-weight: 700 }
 .quiet { font-size: 13px; color: #64748b }
-.card { align-items: center; gap: 12px; padding: 12px; border-radius: 10px; background: white; border: 1px solid #e2e8f0 }
+/* With large letters in a narrow window the buttons go below. */
+.card { flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 12px; border-radius: 10px; background: white; border: 1px solid #e2e8f0 }
 .card:hover { border-color: #818cf8 }
-.words { flex: 1; min-width: 0 }
+.words { flex: 1 1 8rem; min-width: 0 }
 .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .action { padding: 6px 12px; border-radius: 8px; background: #4f46e5; color: white }
 .action:hover { background: #6366f1 }
@@ -12,10 +13,10 @@
 .plain:hover { background: #fee2e2; color: #dc2626 }
 .paper { height: 100%; padding: 12px; gap: 8px; background: #fffbeb; color: #422006 }
 .heading { font-size: 20px; font-weight: 700; padding: 4px }
-.text { flex: 1; min-height: 0; padding: 4px; line-height: 1.5 }
+.text { flex: 1 0 4.5rem; padding: 4px; line-height: 1.5 }
 /* Only a window with room for it has the line at the end. */
 .count { display: none; font-size: 12px; color: #92400e }
-@media (width >= 320px) { .count { display: flex } }
+@media (width >= 20rem) { .count { display: flex } }
 @media (prefers-color-scheme: dark) {
   .page { background: #020617; color: #e2e8f0 }
   .card { background: #0f172a; border-color: #1e293b }

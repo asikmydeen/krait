@@ -1,0 +1,90 @@
+mod std;
+use std::result::Maybe;
+use std::ui::{Key, KeyCode, Ui};
+use std::vec::Vec;
+
+fn shell<M>(navigation: Ui<M>, content: Ui<M>) -> Ui<M> {
+    ui {
+        row(class = "kit-shell") {
+            column(class = "kit-rail") { navigation }
+            column(class = "kit-content") { content }
+        }
+    }
+}
+
+fn navigation<M>(label: str, names: &Vec<String>, current: i64, choose: fn(i64) -> M) -> Ui<M> {
+    ui {
+        tabs(label = label, class = "kit-navigation") {
+            for i in 0..names.len() {
+                tab(selected = current == i, on_click = choose(i), class = if i == current { "kit-tab kit-current" } else { "kit-tab" }) { text(names[i]) }
+            }
+        }
+    }
+}
+
+enum Command { Search(String), Move(i64), Activate, Choose(i64), Close }
+
+fn palette_key(k: Key) -> Maybe<Command> {
+    match k.code {
+        KeyCode::Up => Maybe::Yes(Command::Move(-1)),
+        KeyCode::Down => Maybe::Yes(Command::Move(1)),
+        KeyCode::Escape => Maybe::Yes(Command::Close),
+        _ => Maybe::No,
+    }
+}
+
+// The application ranks commands when the query changes. A click returns the original index.
+fn palette<M>(title: str, query: str, names: &Vec<String>, shown: &Vec<i64>, cursor: i64, send: fn(Command) -> M) -> Ui<M> {
+    palette_with(38, title, query, names, shown, cursor, send)
+}
+
+fn palette_with<M>(row_height: i64, title: str, query: str, names: &Vec<String>, shown: &Vec<i64>, cursor: i64, send: fn(Command) -> M) -> Ui<M> {
+    ui {
+        dialog(label = title, on_close = send(Command::Close), class = "kit-dialog",
+            on_key = |k: Key| -> Maybe<M> { match palette_key(k) { Maybe::Yes(action) => Maybe::Yes(send(action)), Maybe::No => Maybe::No } }) {
+            text(title, class = "kit-heading")
+            input(label = "Find a command", placeholder = "Find a command", value = query,
+                on_key = |k: Key| -> Maybe<M> { match palette_key(k) { Maybe::Yes(action) => Maybe::Yes(send(action)), Maybe::No => Maybe::No } },
+                on_input = |s: String| -> M { send(Command::Search(s)) }, on_submit = send(Command::Activate), class = "kit-field")
+            if shown.len() == 0 { text("No matching commands", class = "kit-empty") }
+            else {
+                list(label = "Commands", row_height = row_height, show = cursor, class = "kit-choices") {
+                    for i in 0..shown.len() {
+                        button(on_click = send(Command::Choose(shown[i])), class = if i == cursor { "kit-choice kit-current" } else { "kit-choice" }) { text(names[shown[i]]) }
+                    }
+                }
+            }
+            button(on_click = send(Command::Close), class = "kit-close") { text("Close") }
+        }
+    }
+}
+
+struct Row { name: String, detail: String }
+
+// Filter results and selection are original indices into records. Only visible rows are built.
+fn table<M>(label: str, first: str, second: str, records: &Vec<Row>, shown: &Vec<i64>, selected: i64, choose: fn(i64) -> M) -> Ui<M> {
+    table_with(38, label, first, second, records, shown, selected, choose)
+}
+
+fn table_with<M>(row_height: i64, label: str, first: str, second: str, records: &Vec<Row>, shown: &Vec<i64>, selected: i64, choose: fn(i64) -> M) -> Ui<M> {
+    ui {
+        column(class = "kit-table") {
+            row(class = "kit-table-head") {
+                text(first, class = "kit-name")
+                text(second, class = "kit-detail")
+            }
+            if shown.len() == 0 { text("No matching records", class = "kit-empty") }
+            else {
+                list(label = label, row_height = row_height, class = "kit-list") {
+                    for id in shown {
+                        button(label = records[id].name, on_click = choose(id),
+                            class = if id == selected { "kit-table-row kit-selected" } else { "kit-table-row" }) {
+                            text(records[id].name, class = "kit-name")
+                            text(records[id].detail, class = "kit-detail")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

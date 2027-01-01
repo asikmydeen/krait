@@ -366,7 +366,7 @@ impl Selection {
     /// innermost element that has any: first by how far up or down it is, then to the side. -1 for none.
     fn near<M>(&self, f: &Frame<M>, under: i64, x: i64, y: i64) -> i64 {
         if under >= 0 && self.rank[under] >= 0 && self.can(f, self.rank[under]) { return self.rank[under]; }
-        let window = [0, 0, f.width * std::ui::layout::PIXEL, f.height * std::ui::layout::PIXEL];
+        let window = f.sight();
         let mut best = Near { rank: -1, down: FAR, aside: FAR };
         let mut at = under;
         while at >= 0 {
@@ -376,7 +376,12 @@ impl Selection {
             at = f.around(at);
         }
         let m = f.modal();
-        if m >= 0 { self.look(f, m, 0, 0, &window, x, y, &mut best); } else { for n in f.roots() { self.look(f, n, 0, 0, &window, x, y, &mut best); } }
+        let mut all = f.roots();
+        if m >= 0 { all = Vec::new(); all.push(m); }
+        for n in all {
+            let (left, top) = f.corner(n);
+            self.look(f, n, left, top, &window, x, y, &mut best);
+        }
         best.rank
     }
 
@@ -443,6 +448,7 @@ fn copied<M>(f: &Frame<M>, s: &Selection, fill: fn(&mut Frame<M>)) -> String {
     if !is_missing { gather(f, s, s, &low, &high, &mut all); return joined(f, &all); }
     let mut again: Frame<M> = std::ui::frame();
     again.settings = f.settings;
+    again.rem = f.rem;
     again.table = f.table.clone();
     let mut page = least / PAGE;
     let mut is_first = true;
@@ -451,6 +457,7 @@ fn copied<M>(f: &Frame<M>, s: &Selection, fill: fn(&mut Frame<M>)) -> String {
         fill(&mut again);
         // The same window, by its place in the program.
         if f.window >= 0 { again.choose(again.windows()[f.windows().index_of(f.pane)]); }
+        again.covered = f.covered;
         again.arrange(f.width, f.height);
         again.settled();
         let mut there = selection();

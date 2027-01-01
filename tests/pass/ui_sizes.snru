@@ -1,0 +1,123 @@
+// Windows of every size, with letters as large as the user wants them, and with a camera and a keyboard over them: what follows, and what does not fit.
+// `tests/ui/app` has the same with CSS files.
+mod std;
+use std::result::Maybe;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Model { more: i64, notes: Vec<String>, is_open: bool }
+enum Msg { Larger, Smaller, Open }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Larger => { m.more += 50; }
+        Msg::Smaller => { m.more -= 50; }
+        Msg::Open => { m.is_open = true; }
+    }
+    std::ui::app::set_text_size(inbox, 100 + m.more);
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(label = "all", height = "100%", background_color = "#ffffff") {
+            row(label = "bar", padding = "8px 1rem", gap = 8, background_color = "#2b7fff") {
+                text(f"{std::ui::text_size()} %", font_size = "1.5rem", line_height = "2rem", flex_grow = 1)
+                button(on_click = Msg::Larger) { text("Larger") }
+                button(on_click = Msg::Smaller) { text(if std::ui::has_mouse() { "Smaller" } else { "-" }) }
+            }
+            list(label = "notes", row_height = 24, flex_grow = 1, height = 0) {
+                for note in m.notes { text(note) }
+            }
+            input(label = "new", flex_shrink = 0)
+            checkbox(label = "done", flex_shrink = 0)
+        }
+        if m.is_open { dialog(label = "sheet", align_items = "stretch", justify_content = "flex-end") { text("below", background_color = "#eeeeee") } }
+    }
+}
+
+fn open(notes: str) -> std::ui::test::Window<Model, Msg> { std::ui::test::open_with(Model { more: 0, notes: notes.split("|"), is_open: false }, Inbox::new<Msg>(), update, view) }
+
+fn show(name: str, w: &std::ui::test::Window<Model, Msg>) { println("---", name); print(w.places()); }
+
+/// Letters grow up to 16 pixels by as much as the user says, and larger ones by as many pixels. So do their lines, and rows by as much as the smallest letters.
+fn letters() {
+    let mut w = open("one|two|three");
+    w.resize(320, 240);
+    show("as most have it", &w);
+    w.set_text_size(200);
+    show("twice as large", &w);
+    w.set_text_size(50);
+    show("half as large", &w);
+    w.set_text_size(100);
+    w.click("Larger");
+    w.click("Larger");
+    show("the program says so", &w);
+    w.set_text_size(150);
+    assert(w.has_text("300 %"), "both count");
+    w.click("Smaller");
+    w.click("Smaller");
+    assert(w.has_text("150 %"), w.show());
+    println(w.look("150 %"));
+}
+
+/// The program is where nothing covers the window, and its rows are also there behind what is below it.
+fn covered() {
+    let mut w = open("one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve");
+    w.resize(300, 400);
+    w.set_covered(0, 59, 0, 34);
+    show("upright", &w);
+    w.set_keyboard(200);
+    println("with a keyboard", w.place("new").y, w.place("notes").height);
+    w.click("Larger");
+    println("and larger letters", w.place("new").y, w.place("notes").height);
+    w.click("Smaller");
+    w.set_keyboard(0);
+    w.resize(600, 300);
+    w.set_covered(59, 0, 59, 21);
+    println("on its side", w.place("all").x, w.place("all").width, w.place("new").y);
+    w.model.is_open = true;
+    w.refresh();
+    println("a dialog", w.place("sheet").x, w.place("sheet").y, w.place("sheet").width, w.place("sheet").height);
+    println("what is in it", w.place("below").x, w.place("below").y);
+}
+
+/// Without the places in this file, which are other ones once it is formatted.
+fn said(text: str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() { out.push(if line.find(".snru:") > 0 { line.slice(line.find(" ") + 1, line.len()) } else { line }); }
+    out.join("\n")
+}
+
+fn fits() {
+    let mut w = open("one|a longer note that wants to have several lines here");
+    w.resize(640, 400);
+    println("--- at 640", w.misfits() == "");
+    w.resize(200, 100);
+    println("--- at 200");
+    println(said(w.misfits()));
+    println("--- at any size");
+    println(said(w.misfits_at_any_size()));
+    w.resize(640, 400);
+    w.set_touch(true);
+    println("--- with fingers");
+    println(said(w.misfits()));
+    assert(w.misfits().find("ui_sizes.snru:") > 0 || w.misfits().find(".snru:") > 0, "it says where that is");
+}
+
+/// Each size of a window can have styles of its own, of which only the last ones stay.
+fn many() {
+    let view = |m: &i64| -> Ui<i64> { ui { column(width = "50vw", padding = "1vh") { for i in 0..20 { text("x", font_size = "3vw", width = "calc(10vw + 1rem)") } } } };
+    let mut w = std::ui::test::open(0, |m: &mut i64, n: i64| { m = n; }, view);
+    let mut most = 0;
+    for i in 0..1200 { w.frame.arrange(300 + i, 600); most = max(most, w.frame.boxes.styles.len() + w.frame.fonts.len() + w.frame.looks.len()); }
+    println("--- many", most > 2000, most < 12000);
+    w.resize(500, 400);
+    println(w.places().lines().slice(0, 3).join("\n"));
+}
+
+fn main() {
+    letters();
+    covered();
+    fits();
+    many();
+}

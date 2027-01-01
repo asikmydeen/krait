@@ -1639,7 +1639,11 @@ if [ "$windows" != no ]; then
             leave_out "split editor with an X11 screen reader (needs Xvfb and xauth)"
         fi
     fi
+    # A program as a phone has it, what does not fit at any size, and the small window in which one chooses.
+    LANE=screen SLOW=1 seen "preview of a program" on_screen python3 -B tests/preview_test.py "$FULL"
     # These open none.
+    LANE=short seen "starter at every size" sh -c "cd examples/ui/starter && '$FULL' test && '$FULL' sizes --touch"
+    LANE=short seen "gallery at every size" sh -c "cd examples/ui/gallery && '$FULL' sizes --touch"
     LANE=short seen "example with a window" sh -c "cd examples/ui/tasks && '$FULL' test"
     LANE=short seen "virtual table and command palette example" sh -c "cd examples/ui/gallery && '$FULL' test"
     LANE=short seen "shared document in two panes" sh -c "cd examples/ui/split_editor && '$FULL' test"

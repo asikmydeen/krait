@@ -1,1 +1,3 @@
 @import "tailwindcss";
+/* Gaps stay as they are when someone wants larger letters. A cover grows with these, as far as all of them have room beside each other. */
+@theme { --spacing: 4px; --spacing-cover: min(16rem, 49vw, 60vh); }

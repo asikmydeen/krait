@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::css::{self, closing, trim, Condition, Declaration, Sheet, Token};
+use super::css::{self, closing, trim, Axis, Condition, Declaration, Sheet, Token};
 use super::files::Files;
 use super::style::{self, words};
 
@@ -152,7 +152,8 @@ impl Page {
 
     fn properties(&mut self, sheet: &Sheet, files: &Files, package: usize, properties: &[(String, String)]) -> Vec<Block> {
         let all: Vec<Declaration> = properties.iter().filter_map(|(name, value)| Some(Declaration { name: name.clone(), value: css::value(value).ok()?, is_important: false, spot: css::Spot::default() })).collect();
-        self.blocks(sheet, files, package, all.iter().map(|d| (&Condition::ALWAYS, d)).collect())
+        static ALWAYS: Condition = Condition::ALWAYS;
+        self.blocks(sheet, files, package, all.iter().map(|d| (&ALWAYS, d)).collect())
     }
 
     fn blocks<'s>(&mut self, sheet: &'s Sheet, files: &Files, package: usize, all: Vec<(&'s Condition, &'s Declaration)>) -> Vec<Block> {
@@ -398,6 +399,7 @@ fn pairs(name: &str, tokens: &[Token], package: usize) -> Vec<(String, String)> 
         ("align-items", _) => vec![one(name, &value), one(ALIGNED, &value)],
         ("place-items", _) => vec![one(name, &value), one(ALIGNED, value.split(' ').next().unwrap_or_default())],
         ("background" | "background-color", _) => vec![one(name, &value), one(MARK, if matches!(value.as_str(), "transparent" | "none" | "#0000") { "var(--cd)" } else { "var(--cw)" })],
+        ("font-size" | "line-height", _) => vec![one(name, &style::letters(tokens).map(grown).or_else(|| style::letters_in_window(tokens).filter(|_| name == "font-size")).unwrap_or(value.clone()))],
         ("padding", _) => { let v = words(trim(tokens)); vec![one(name, &value), one(BEHIND, &written(v.get(1).unwrap_or(&v[0]), package))] }
         ("padding-right" | "padding-inline-end", _) => vec![one(name, &value), one(BEHIND, &value)],
         ("padding-inline", _) => { let v = words(trim(tokens)); vec![one(name, &value), one(BEHIND, &written(v.get(1).unwrap_or(&v[0]), package))] }
@@ -437,19 +439,35 @@ fn all_ways(states: &str, has_slider: bool, has_tab: bool) -> String {
     out.replace('\u{1}', ":")
 }
 
-/// `rules` in the `@media` that `when` needs.
+/// `rules` in the `@media` and the `@container` that `when` needs.
 fn within(when: &Condition, rules: &str) -> String {
-    let mut all = Vec::new();
+    let mut out = rules.to_string();
+    let mut window = Vec::new();
     for (bit, yes, no) in [
         (css::DARK, "(prefers-color-scheme:dark)", "(prefers-color-scheme:light)"), (css::LESS_MOTION, "(prefers-reduced-motion:reduce)", "(prefers-reduced-motion:no-preference)"),
-        (css::MOUSE, "(hover:hover)", "(hover:none)"),
+        (css::MOUSE, "(hover:hover)", "(hover:none)"), (css::PORTRAIT, "(orientation:portrait)", "(orientation:landscape)"),
     ] {
-        if when.is & bit != 0 { all.push(yes.to_string()); }
-        if when.is_not & bit != 0 { all.push(no.to_string()); }
+        if when.is & bit != 0 { window.push(yes.to_string()); }
+        if when.is_not & bit != 0 { window.push(no.to_string()); }
     }
-    if when.from > 0.0 { all.push(format!("(width>={}px)", when.from)); }
-    if when.to.is_finite() { all.push(format!("(width<{}px)", when.to)); }
-    if all.is_empty() { rules.to_string() } else { format!("@media {}{{{}}}", all.join(" and "), rules) }
+    for s in &when.spans {
+        let length = |x: f64| if s.is_rem { format!("{}rem", x / 16.0) } else { format!("{}px", x) };
+        let what = if s.of == Axis::Height { "height" } else { "width" };
+        let mut all = Vec::new();
+        if s.from > 0.0 || !s.to.is_finite() { all.push(format!("({}>={})", what, length(s.from))); }
+        if s.to.is_finite() { all.push(format!("({}<{})", what, length(s.to))); }
+        match &s.of {
+            Axis::Container(name) => out = format!("@container {}{}{}{{{}}}", name, if name.is_empty() { "" } else { " " }, all.join(" and "), out),
+            _ => window.extend(all),
+        }
+    }
+    if window.is_empty() { out } else { format!("@media {}{{{}}}", window.join(" and "), out) }
+}
+
+/// The size of letters or of a line as `grown` in `std/ui/style.snru` has it: up to 16 pixels it is as many times larger as the user wants letters, and
+/// what is larger than that grows by as many pixels.
+fn grown(px: f64) -> String {
+    if px <= 16.0 { format!("{}rem", px / 16.0) } else { format!("calc({}px + 1rem)", px - 16.0) }
 }
 
 #[cfg(test)]
@@ -474,7 +492,7 @@ mod tests {
         // What wins comes last, whatever made it win.
         assert_eq!(css("@layer a, b; @layer b { .x { color: red } } @layer a { .y { color: blue; opacity: 0.5 } }", "x y"), ".c1{opacity:.5;color:red}");
         assert_eq!(css(".x { width: 1px !important } .y { width: 2px }", "x y"), ".c1{width:1px}");
-        assert_eq!(css(".x { color: red } .x:hover { color: blue } @media (min-width: 40rem) { .x { gap: 4px } }", "x"), ".c1{color:red}@media (width>=640px){.c1{gap:4px}}.c1:where(:hover){color:blue}");
+        assert_eq!(css(".x { color: red } .x:hover { color: blue } @media (min-width: 40rem) { .x { gap: 4px } }", "x"), ".c1{color:red}@media (width>=40rem){.c1{gap:4px}}.c1:where(:hover){color:blue}");
         assert_eq!(css(".x { color: red } .z { color: blue }", "x"), ".c1{color:red}");
     }
 
@@ -495,6 +513,14 @@ mod tests {
         assert_eq!(css(".x { animation: spin 1s linear infinite } @keyframes spin { to { rotate: 360deg } }", "x"), ".c1{animation:a0 1s linear infinite}@keyframes a0{100%{rotate:360deg}}");
         assert!(css(".x { position: absolute; left: 0 }", "x").starts_with(":where(.c1){grid-area:auto}"));
         assert_eq!(css(".x { left: 0; color: red }", "x"), ".c1{color:red}.c1:where(.f){left:0}");
+    }
+
+    #[test]
+    fn letters_grow() {
+        assert_eq!(css(".x { font-size: 12px; line-height: 20px }", "x"), ".c1{font-size:0.75rem;line-height:calc(4px + 1rem)}");
+        // What goes with the window does not.
+        assert_eq!(css(".x { font-size: min(30px, 15vw) }", "x"), ".c1{font-size:min(calc(14px + 1rem), 15vw)}");
+        assert_eq!(css(".x { font-size: clamp(8px, 1rem + 2vw, 2rem) }", "x"), ".c1{font-size:max(0.5rem, min(calc(1rem + 2vw), calc(16px + 1rem)))}");
     }
 
     #[test]

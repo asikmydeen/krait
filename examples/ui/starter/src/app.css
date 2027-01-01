@@ -1,8 +1,11 @@
-.notebook { height: 100%; padding: 24px; gap: 16px; color: #20382e; background: #f5f6ec; }
-.title { font-size: 30px; font-weight: 700; }
-.composer { gap: 8px; }
-.field { flex: 1; min-width: 0; padding: 10px; background: #fff; border: 1px solid #8ca592; border-radius: 6px; }
+/* Nothing here has a height of its own, and what does not fit beside something else goes below it: so the app is right at every size, also with large letters. */
+.notebook { height: 100%; padding: 16px; gap: 16px; color: #20382e; background: #f5f6ec; }
+/* Larger letters than that would have no room for the word in a narrow window. */
+.title { font-size: min(30px, 15vw); font-weight: 700; }
+.composer { flex-wrap: wrap; gap: 8px; }
+.field { flex: 1 1 10rem; min-width: 0; padding: 10px; background: #fff; border: 1px solid #8ca592; border-radius: 6px; }
 .add { padding: 10px 15px; background: #315342; color: #fff; border-radius: 6px; }
 .add:disabled { opacity: 0.5; }
-.notes { flex: 1; min-height: 0; }
-.note { height: 42px; align-items: center; border-bottom: 1px solid #d3decf; }
+.note { padding: 10px 0; border-bottom: 1px solid #d3decf; }
+/* In `rem`, so that a window with large letters counts as a narrow one. */
+@media (width >= 40rem) { .notebook { padding: 24px; } }

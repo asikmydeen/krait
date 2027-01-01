@@ -663,11 +663,11 @@ open one in a [test](STDLIB.md#stdui).
   since the last frame, as long as some of the element can be seen. Each takes a message, a variant with one value, or a function, as `on_input` does. A `menu`, `item`, `separator` and `tray` have none of these.
 - `show` of a `list` is the place of a row, and of a `scroll` the `label` of an element in it. When that is another one than before, the `list` or `scroll` moves as far as it needs until one can see it. A row
   that is not there, or `""`, shows nothing.
-- `row_height` of a `list` is a number of pixels for all rows, or a function `fn(i64) -> i64` that says it for the row with this place, from 0 on. A height that is not more than 0 stops the program.
+- `row_height` of a `list` is a number of pixels for all rows, or a function `fn(i64) -> i64` that says it for the row with this place, from 0 on. It is that for letters of the usual size, and grows with them. A height that is not more than 0 stops the program.
   `header` takes a function `fn(i64) -> bool`: such a row stays at the top of the `list` while a row of its part can be seen, which ends at the next header. The functions are asked for all rows after
   each message, and see what the view sees. A `list` may instead take `row_index`, a `std::ui::rows::Index` that holds both values. Its length must equal the number of rows in the `for`. Giving it together with `row_height` or `header` is an error.
   What stands before the `for` of a `list` is above all rows, and stays there.
-- `std::ui::is_dark()` and `std::ui::less_motion()` say what the system wants. Only a function or closure that gives a `Ui` can ask, also in the closures in it. It runs again when the answer changes.
+- `std::ui::is_dark()` and `std::ui::less_motion()` say what the system wants, `std::ui::text_size()` how large letters are, in percent, and `std::ui::has_mouse()` whether there is a mouse. Only a function or closure that gives a `Ui` can ask, also in the closures in it. It runs again when the answer changes.
 - `on_drop` takes files that the user drops on the element or on what is in it, unless something in there takes them itself. A variant with one value
   or a function gets their paths, a `Vec<String>`. An element that is disabled takes none.
 - In a `menu`, a `select` and a `tray` are only `item`, `menu` and `separator`, also from `if`, `match`, `for` and components, and `item` and `separator` are
@@ -712,7 +712,7 @@ fn card<M>(title: str, look: std::ui::Style, inside: Ui<M>) -> Ui<M> {
   `rgb(0xRRGGBB)` or `rgba(0xRRGGBBAA)` for colors. `percent(n)` is a length too, and `rem(1.5)` one if it is constant. What is no text can be computed.
 - Single properties win over `style`, and that over `class`. Among classes it is as in CSS: `!important`, layers, specificity,
   and then the order in the files, not that in the text.
-- `:hover` and other states, the width of the window and whether it is dark choose another look without a run of the function.
+- `:hover` and other states, the size of the window or of an element, the size of letters and whether it is dark choose another look without a run of the function.
 - Texts inherit the color, the font and what belongs to it from the elements around them.
 - `button`, `input`, `checkbox` and `select` have a look of their own as long as they have neither `class` nor `style`.
 - `font-family` takes the first of its names that an `@font-face` in the same CSS files has, those after it for signs that this font does not have, and the font of the system for `sans-serif`, `serif` or `monospace`. The

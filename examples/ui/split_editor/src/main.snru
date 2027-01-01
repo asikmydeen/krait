@@ -30,7 +30,7 @@ fn pane(id: i64, title: str, doc: &Document) -> Ui<Msg> {
 
 fn view(m: &Model) -> Ui<Msg> {
     ui {
-        column(class = "editor") {
+        scroll(label = "Editor", class = "editor") {
             menu("Edit") {
                 item("Undo document change", shortcut = "cmd+alt+z", on_click = Msg::Undo)
                 item("Redo document change", shortcut = "cmd+alt+shift+z", on_click = Msg::Redo)
@@ -86,4 +86,10 @@ fn test_textarea_unicode_difference_and_branch() {
     doc.preedit(1, "y");
     doc.replace(0, doc.revision, 1, 3, "😀");
     assert(doc.panes[1].marked == "" && doc.panes[1].caret == 5, "overlapping peer edit cancels composition");
+}
+
+fn test_any_size() {
+    let mut w = std::ui::test::open(start(), update, view);
+    let misfits = w.misfits_at_any_size();
+    assert(misfits == "", misfits);
 }

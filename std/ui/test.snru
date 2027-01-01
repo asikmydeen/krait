@@ -40,6 +40,8 @@ struct Window<S, M> {
     count: Shared<i64>,
     /// `std::ui::app::quit` was called.
     is_over: Shared<bool>,
+    /// How large the system says that letters should be, in percent.
+    letters: i64,
 }
 
 const EVERYWHERE: i64 = -1;
@@ -53,7 +55,7 @@ fn open<S, M>(model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) -> Window<
 
 /// The same for `std::ui::run_with`.
 fn open_with<S, M>(model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) -> Window<S, M> {
-    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, inside: EVERYWHERE, allow_equal_keys: false, width: 800, height: 600, picked: std::ui::select::selection(), clipboard: str_from(""), notes: Shared::new(std::vec::empty<(String, String)>()), count: Shared::new(0), is_over: Shared::new(false) };
+    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, inside: EVERYWHERE, allow_equal_keys: false, width: 800, height: 600, picked: std::ui::select::selection(), clipboard: str_from(""), notes: Shared::new(std::vec::empty<(String, String)>()), count: Shared::new(0), is_over: Shared::new(false), letters: 100 };
     let notes = w.notes.clone();
     let count = w.count.clone();
     w.inbox.ties.notify.set(|title: String, text: String| -> bool {
@@ -520,12 +522,13 @@ impl<S, M> Window<S, M> {
         give_up();
     }
 
-    /// How large each window is, in the order of the program.
-    fn sizes(&self) -> Vec<(i64, i64)> {
-        let mut out: Vec<(i64, i64)> = Vec::new();
+    /// How large each window is, and what covers it, in the order of the program.
+    fn sizes(&self) -> Vec<(i64, i64, [i64; 5])> {
+        let mut out: Vec<(i64, i64, [i64; 5])> = Vec::new();
         for i in self.frame.windows() {
             let is_new = self.frame.panes[i].width == 0;
-            out.push(if i == 0 { (self.width, self.height) } else if is_new { (self.frame.panes[i].size[0], self.frame.panes[i].size[1]) } else { (self.frame.panes[i].width, self.frame.panes[i].height) });
+            let (w, h) = if i == 0 { (self.width, self.height) } else if is_new { (self.frame.panes[i].size[0], self.frame.panes[i].size[1]) } else { (self.frame.panes[i].width, self.frame.panes[i].height) };
+            out.push((w, h, if i == self.frame.pane { self.frame.covered } else { self.frame.panes[i].covered }));
         }
         out
     }
@@ -533,14 +536,12 @@ impl<S, M> Window<S, M> {
     /// Brings the elements up to date after a change of `model` that no message made.
     fn refresh(&mut self) {
         self.frame.changed.clear();
+        self.frame.set_text_size(self.letters * self.inbox.ties.text.get() / 100);
         self.picked.is_known = false;
         // A file can be another one by now.
         look_at_pictures(&mut self.frame, true);
         self.bring();
-        let mut again: Frame<M> = std::ui::frame();
-        again.settings = self.frame.settings;
-        again.is_linux = self.frame.is_linux;
-        again.table = self.frame.table.clone();
+        let mut again = self.copy();
         self.fill(&mut again);
         // The new window is scrolled as this one is. What is in a row that was not there
         // before comes after that.
@@ -683,6 +684,79 @@ impl<S, M> Window<S, M> {
         let i = self.pane();
         self.frame.choose(i);
         if i == 0 { self.width = width; self.height = height; } else { self.frame.arrange(width, height); }
+        self.frame.choose(0);
+        self.refresh();
+        self.hear();
+    }
+
+    /// What does not fit at the size that the windows have now: a line for each text and control that is cut off, sticks out of what it is in, or has no room, with
+    /// its place in the program. All rows of a `list` are looked at, up to 500 of them.
+    fn misfits(&self) -> String {
+        let mut f = self.copy();
+        std::ui::sizes::filled(&mut f, |g: &mut Frame<M>| { (self.view)(g, 0, &self.model); });
+        arrange_all(&mut f, &self.sizes());
+        let mut out: Vec<String> = Vec::new();
+        for i in f.windows() {
+            f.choose(i);
+            let all = std::ui::sizes::misfits(&mut f);
+            let said = std::ui::sizes::listed(&f, &all);
+            if said != "" { out.push(said); }
+        }
+        out.join("\n")
+    }
+
+    /// The same for main windows from 320 to 2200 pixels wide, high ones and low ones, with letters of 100, 130, 200 and 300 percent: behind each of these is for which
+    /// of them it is so.
+    fn misfits_at_any_size(&self) -> String {
+        let asked = std::ui::sizes::sweep();
+        let mut f = self.copy();
+        std::ui::sizes::written(&std::ui::sizes::swept(&mut f, &asked, |g: &mut Frame<M>| { (self.view)(g, 0, &self.model); }), &asked)
+    }
+
+    /// New windows as these are, still without elements.
+    fn copy(&self) -> Frame<M> {
+        let mut f: Frame<M> = std::ui::frame();
+        f.settings = self.frame.settings;
+        f.is_linux = self.frame.is_linux;
+        f.rem = self.frame.rem;
+        f.has_mouse = self.frame.has_mouse;
+        f.table = self.frame.table.clone();
+        f
+    }
+
+    /// How large the user wants letters, in percent of what they are for most people: 200 makes `1rem` 32 pixels. The rows of a `list` grow with that.
+    fn set_text_size(&mut self, percent: i64) {
+        self.letters = percent;
+        self.refresh();
+        self.hear();
+    }
+
+    /// So many pixels at the edges of the window are covered: on the left, above, on the right and below, as by the camera of a phone.
+    fn set_covered(&mut self, left: i64, top: i64, right: i64, bottom: i64) { self.cover([left, top, right, bottom, self.keyboard()]); }
+
+    /// A keyboard of this height covers the lower part of the window, or none does for 0.
+    fn set_keyboard(&mut self, height: i64) {
+        self.frame.choose(self.pane());
+        let mut all = [0; 5];
+        for i in 0..4 { all[i] = self.frame.covered[i] / std::ui::layout::PIXEL; }
+        all[4] = height;
+        self.cover(all);
+    }
+
+    /// Whether there is a screen that one touches, and no mouse: `(pointer: coarse)` and `(hover: none)` in CSS. Then `misfits` also says what is too small for a finger.
+    fn set_touch(&mut self, is_touched: bool) {
+        self.frame.set_mouse(!is_touched);
+        self.refresh();
+    }
+
+    fn keyboard(&self) -> i64 {
+        let i = self.pane();
+        (if i == self.frame.pane { self.frame.covered[4] } else { self.frame.panes[i].covered[4] }) / std::ui::layout::PIXEL
+    }
+
+    fn cover(&mut self, all: [i64; 5]) {
+        self.frame.choose(self.pane());
+        self.frame.set_covered(all);
         self.frame.choose(0);
         self.refresh();
         self.hear();
@@ -988,11 +1062,12 @@ fn look_at_pictures<M>(f: &mut Frame<M>, all: bool) {
 }
 
 /// Lays out all windows, which have these sizes in the order of the program.
-fn arrange_all<M>(f: &mut Frame<M>, sizes: &Vec<(i64, i64)>) {
+fn arrange_all<M>(f: &mut Frame<M>, sizes: &Vec<(i64, i64, [i64; 5])>) {
     let all = f.windows();
     for i in 0..all.len() {
         f.choose(all[i]);
-        let (w, h) = sizes[i];
+        let (w, h, covered) = sizes[i];
+        f.covered = covered;
         f.arrange(w, h);
     }
     f.relinked.clear();

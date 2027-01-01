@@ -3,7 +3,6 @@
 //! there, so all that asks where something is finds them where one sees them.
 
 use std::ui::Frame;
-use std::ui::layout::PIXEL;
 use std::vec::Vec;
 
 /// How far a box is from its place.
@@ -69,14 +68,15 @@ fn stick_rows<M>(f: &mut Frame<M>, n: i64) {
     let gone = f.top[n] - (f.boxes.edge(b, 1, 0) - f.boxes.styles[f.boxes.style[b]].border_before[1]);
     if gone <= 0 { return; }
     let room = f.boxes.rows_high[b];
+    let pixel = f.row_pixel();
     let mut c = f.boxes.first[b];
     while c >= 0 {
         if f.boxes.rank[c] == std::ui::layout::HEADER { move_by(f, c, 0, min(gone, room)); }
         if f.boxes.rank[c] == std::ui::layout::HEAD {
             let at = f.boxes.row[c];
-            let row = std::ui::rows::row_at(f, n, at / PIXEL);
+            let row = std::ui::rows::row_at(f, n, at / pixel);
             let next = std::ui::rows::end_of(f, n, row);
-            let end = std::ui::rows::top(f, n, next) * PIXEL;
+            let end = std::ui::rows::top(f, n, next) * pixel;
             let by = max(min(gone - at, end - at - f.boxes.row_high[c]), 0);
             move_by(f, c, 0, by);
         }
@@ -88,7 +88,7 @@ fn stick_rows<M>(f: &mut Frame<M>, n: i64) {
 fn cover<M>(f: &Frame<M>, n: i64, row: i64) -> i64 {
     if !is_used() { return 0; }
     let head = std::ui::rows::head_before(f, n, row);
-    f.boxes.header_high(n + 1) + (if head < 0 || head == row { 0 } else { std::ui::rows::high(f, n, head) * PIXEL })
+    f.boxes.header_high(n + 1) + (if head < 0 || head == row { 0 } else { std::ui::rows::high(f, n, head) * f.row_pixel() })
 }
 
 /// The same for `n` in what scrolls around it, which is `at`: only a `list` has something there.
@@ -98,7 +98,7 @@ fn cover_for<M>(f: &Frame<M>, at: i64, n: i64) -> i64 {
     while f.around(c) != at { c = f.around(c); }
     // Headers are in sight already.
     if f.boxes.rank[c + 1] != std::ui::layout::PLAIN { return 0; }
-    cover(f, at, std::ui::rows::row_at(f, at, f.boxes.row[c + 1] / PIXEL))
+    cover(f, at, std::ui::rows::row_at(f, at, f.boxes.row[c + 1] / f.row_pixel()))
 }
 
 /// How far box `b` is moved along `a` to be as far as it says from the edges of what cuts off or scrolls around it, but not out of the

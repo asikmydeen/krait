@@ -39,6 +39,10 @@ extern fn saanru_win_width() -> i64;
 extern fn saanru_win_height() -> i64;
 extern fn saanru_win_dark() -> bool;
 extern fn saanru_win_calm() -> bool;
+extern fn saanru_win_text_size() -> i64;
+extern fn saanru_win_covered(side: i64) -> i64;
+extern fn saanru_win_touched() -> bool;
+extern fn saanru_win_retell();
 extern fn saanru_win_was_hidden() -> bool;
 extern fn saanru_win_begin();
 extern fn saanru_win_end(background: i64, last_attempt: bool) -> bool;
@@ -293,6 +297,8 @@ struct App<S, M> {
     has_own_all: bool,
     /// Whether a task waits until a `tip` is due, and whether it is done with that.
     waits_for_tip: bool,
+    /// What `saanru preview` was told the last time.
+    told: String,
     tip_bell: std::task::Shared<bool>,
 }
 
@@ -315,6 +321,8 @@ fn run_guarded<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mu
 fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>, before_quit: Maybe<fn(&mut S) -> bool>) {
     let glass = std::ui::glass_number(&options.glass);
     saanru_win_options(options.least_width, options.least_height, glass, options.has_title_bar);
+    // One can look at it as a phone has it, which does not ask how small it may be.
+    if std::ui::preview::is_on() { saanru_win_options(1, 1, glass, options.has_title_bar); }
     saanru_win_fonts(std::ui::fonts::table());
     let what = if let Maybe::Yes(_) = inbox.ties.opens.get() { std::ui::app::given() } else { Vec::new() };
     let id = std::ui::app::id();
@@ -323,19 +331,31 @@ fn run_windows<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mu
     inbox.call.set(|| { saanru_win_call(); });
     inbox.ties.notify.set(|title: String, text: String| -> bool { saanru_win_notify(title, text) });
     inbox.ties.badge.set(|n: i64| -> bool { saanru_win_badge(n) });
+    inbox.ties.retell.set(|| { saanru_win_retell(); });
     inbox.ties.act.set(|what: i64| { if what == std::ui::app::QUIT { saanru_win_quit(); } else { saanru_win_to_front(); } });
     if what.len() > 0 { std::ui::app::opened(&inbox, what); }
     let mut a = App<S, M> {
         model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, before_quit: before_quit, pane: new_pane(0, options.title, glass > 0, options.has_title_bar), others: Vec::new(), front: 0,
-        asked: Vec::new(), numbers: Vec::new(), count: 0, menus: str_from(""), tray: str_from(""), has_own_all: false, waits_for_tip: false, tip_bell: std::task::Shared::new(false),
+        asked: Vec::new(), numbers: Vec::new(), count: 0, menus: str_from(""), tray: str_from(""), has_own_all: false, waits_for_tip: false, told: str_from(""), tip_bell: std::task::Shared::new(false),
     };
     a.frame.boxes.is_measured = true;
+    if std::ui::sizes::is_asked() {
+        a.frame.is_linux = saanru_win_kind() == 1;
+        let mut f = std::ui::frame();
+        f.boxes.is_measured = true;
+        f.is_linux = a.frame.is_linux;
+        std::ui::sizes::report(&mut f, [options.least_width, options.least_height], |g: &mut Frame<M>| { (a.view)(g, 0, &a.model); });
+        return;
+    }
     a.frame.is_timed = true;
     a.frame.is_linux = saanru_win_kind() == 1;
     a.frame.now = saanru_win_now();
     a.frame.then = a.frame.now;
     saanru_win_icons(std::ui::pictures::icon_shapes());
     a.frame.set_settings(system());
+    a.frame.set_text_size(saanru_win_text_size() * a.inbox.ties.text.get() / 100);
+    a.frame.set_mouse(!saanru_win_touched());
+    if std::ui::preview::is_on() { std::ui::preview::listen(); }
     a.bring();
     a.draw_all();
     loop {
@@ -541,7 +561,7 @@ impl<S, M> App<S, M> {
     fn arrange_in(&mut self, all: bool) {
         self.look_at_pictures(false);
         if self.others.len() == 0 {
-            self.frame.arrange(saanru_win_width(), saanru_win_height());
+            self.fit();
             self.frame.changed.clear();
             return;
         }
@@ -551,11 +571,17 @@ impl<S, M> App<S, M> {
             let id = self.frame.panes[k].id;
             if !touched[k] && !all && id != now { continue; }
             self.turn_to(id);
-            self.frame.arrange(saanru_win_width(), saanru_win_height());
+            self.fit();
             if touched[k] { self.pane.is_dirty = true; }
         }
         self.turn_to(now);
         self.frame.settled();
+    }
+
+    /// The same in this window alone, as large as it is now and with what covers it.
+    fn fit(&mut self) {
+        self.frame.set_covered([saanru_win_covered(0), saanru_win_covered(1), saanru_win_covered(2), saanru_win_covered(3), saanru_win_covered(4)]);
+        self.frame.arrange(saanru_win_width(), saanru_win_height());
     }
 
     /// After something that only the window knows of, such as what the pointer is on.
@@ -814,16 +840,16 @@ impl<S, M> App<S, M> {
         let wide = saanru_win_width() * PIXEL;
         let high = saanru_win_height() * PIXEL;
         let mut s = std::ui::layout::style();
-        s.font_size = std::ui::tip::LETTERS;
+        s.font_size = std::ui::tip::letters(&self.frame);
         s.weight = 400;
         s.white_space = std::ui::layout::KEEP_SPACES;
-        let most = max(min(std::ui::tip::WIDEST, wide - 2 * std::ui::tip::EDGE - 2 * std::ui::tip::BESIDE), PIXEL);
+        let most = max(min(std::ui::tip::widest(&self.frame), wide - 2 * std::ui::tip::EDGE - 2 * std::ui::tip::BESIDE), PIXEL);
         let (count, narrow, whole) = std::ui::layout::measured(text, &s, true, -1);
         let lines = if whole <= most { count } else { let (broken, a, b) = std::ui::layout::measured(text, &s, true, most); broken };
         // Whole pixels, so that its edges are sharp.
         let room = min((whole + PIXEL - 1) / PIXEL * PIXEL, most);
         let w = room + 2 * std::ui::tip::BESIDE;
-        let h = lines * std::ui::tip::LINE + 2 * std::ui::tip::ABOVE;
+        let h = lines * std::ui::tip::line(&self.frame) + 2 * std::ui::tip::ABOVE;
         let (left, top) = std::ui::tip::place(&std::ui::space::seen(&self.frame, n), self.pane.tip_x, self.pane.tip_y, w, h, wide, high);
         let x = left / PIXEL * PIXEL;
         let y = top / PIXEL * PIXEL;
@@ -833,8 +859,8 @@ impl<S, M> App<S, M> {
         saanru_win_shadow(x, y, w, h, 0, 2 * PIXEL, 8 * PIXEL, 0, 0x00000040, false);
         saanru_win_radius(round, round, round, round);
         saanru_win_fill(x, y, w, h, if self.frame.is_dark() { 0x475569ff } else { 0x1e293bff }, 0.0);
-        saanru_win_font(std::ui::tip::LETTERS, 400, 0, 0, 0, std::ui::layout::KEEP_SPACES);
-        saanru_win_text(text, x + std::ui::tip::BESIDE, y + std::ui::tip::ABOVE, room, std::ui::tip::LINE, 0xf8fafcff, 1, 0, 0, false);
+        saanru_win_font(std::ui::tip::letters(&self.frame), 400, 0, 0, 0, std::ui::layout::KEEP_SPACES);
+        saanru_win_text(text, x + std::ui::tip::BESIDE, y + std::ui::tip::ABOVE, room, std::ui::tip::line(&self.frame), 0xf8fafcff, 1, 0, 0, false);
     }
 
     /// What a finger is for that went down here: 1 if an element has taken it as the pointer, 2 if moving it to the side is for a slider, 3 if that is so up and down,
@@ -975,9 +1001,11 @@ impl<S, M> App<S, M> {
         for i in 0..self.others.len() { self.others[i].is_dirty = true; }
     }
 
-    /// The system is dark now, or wants less motion, or no more.
+    /// The system is dark now, or wants less motion or other letters, or no more.
     fn look(&mut self) {
         self.frame.set_settings(system());
+        self.frame.set_text_size(saanru_win_text_size() * self.inbox.ties.text.get() / 100);
+        self.frame.set_mouse(!saanru_win_touched());
         self.arrange_in(true);
         // It can ask this.
         self.bring();
@@ -1010,10 +1038,12 @@ impl<S, M> App<S, M> {
         let modal = self.frame.modal();
         let mut visits = 0;
         if modal >= 0 {
-            found = self.inside_at(modal, 0, 0, x, y, &std::ui::space::same(), &mut visits);
+            let (left, top) = self.frame.corner(modal);
+            found = self.inside_at(modal, left, top, x, y, &std::ui::space::same(), &mut visits);
         } else {
             for n in self.frame.on_top() {
-                let m = self.inside_at(n, 0, 0, x, y, &std::ui::space::same(), &mut visits);
+                let (left, top) = self.frame.corner(n);
+                let m = self.inside_at(n, left, top, x, y, &std::ui::space::same(), &mut visits);
                 if m >= 0 { found = m; }
             }
         }
@@ -1216,7 +1246,8 @@ impl<S, M> App<S, M> {
         self.pane.picked.learn(&self.frame);
         let (n, axis, by) = self.pulled();
         // What scrolls keeps the end in it. Outside of the window it is the nearest place in there.
-        let under = if n >= 0 { n } else { self.at(in_between(self.pane.x, 0, saanru_win_width() * PIXEL - 1), in_between(self.pane.y, 0, saanru_win_height() * PIXEL - 1)) };
+        let e = self.frame.sight();
+        let under = if n >= 0 { n } else { self.at(in_between(self.pane.x, e[0], e[2] - 1), in_between(self.pane.y, e[1], e[3] - 1)) };
         let r = self.pane.picked.near(&self.frame, under, self.pane.x, self.pane.y);
         if r >= 0 { let byte = self.byte_of(self.pane.picked.texts[r].node); self.pick(r, byte, true); }
         self.pane.is_dirty = true;
@@ -2151,11 +2182,19 @@ impl<S, M> App<S, M> {
         for i in 0..2 {
             saanru_win_begin();
             let high = saanru_win_height() * PIXEL;
-            for n in self.frame.on_top() { self.paint(n, 0, 0, 0, high, 1.0, &std::ui::space::same(), (-1, 0)); }
+            for n in self.frame.on_top() {
+                let (left, top) = self.frame.corner(n);
+                self.paint(n, left, top, 0, high, 1.0, &std::ui::space::same(), (-1, 0));
+            }
             if std::ui::tip::is_used() && self.pane.is_tip && self.frame.tips.contains(self.pane.tip) { self.paint_tip(); }
+            if std::ui::preview::is_on() && self.pane.number == 0 { std::ui::preview::paint(&self.frame); }
             if saanru_win_end(if self.pane.has_glass { 0 } else if saanru_win_dark() { 0x0f172aff } else { 0xffffffff }, i == 1) { break; }
         }
         if !self.pane.is_open { self.pane.is_open = true; saanru_win_show(); }
+        if std::ui::preview::is_on() && self.pane.number == 0 {
+            let said = std::ui::preview::said(&mut self.frame);
+            if said != self.told { std::ui::preview::report(said); self.told = said; }
+        }
         let sees_frames = self.frame.ears.any & std::ui::FRAME != 0 && std::ui::pointer::watch(&mut self.frame, false);
         saanru_win_tick(self.frame.is_moving || self.pane.is_pulling || sees_frames || std::ui::gauge::is_used() && std::ui::gauge::is_moving(&self.frame));
         if saanru_win_is_read() { self.hand_out(); }
@@ -2224,6 +2263,9 @@ impl<S, M> App<S, M> {
             own = std::ui::space::same();
         }
         let is_turned = !own.is_same;
+        // The edges that are drawn.
+        let mut e = [x, y, x + w, y + h];
+        if self.frame.is_covered() && !is_turned && around.is_same { e = self.frame.spread(n, &e); }
         // What is far away cannot be seen, with its shadow either.
         if !is_turned && (y > below + 200 * PIXEL || y + h < above - 200 * PIXEL) { return; }
         let opacity = self.frame.looks[l].opacity as f64 / 1000.0;
@@ -2240,12 +2282,12 @@ impl<S, M> App<S, M> {
         let begins = has_space && !std::ui::space::is_in_space(&self.frame, n);
         if begins { saanru_win_space(1); }
         if has_space { saanru_win_space(if is_turned { 2 } else { 3 }); }
-        if is_seen && (self.frame.looks[l].backdrop.len() > 0 || self.frame.looks[l].refraction > 0) { self.paint_glass(n, x, y, faded * opacity, &own); }
+        if is_seen && (self.frame.looks[l].backdrop.len() > 0 || self.frame.looks[l].refraction > 0) { self.paint_glass(n, &e, faded * opacity, &own); }
         if has_space {
             let inside = std::ui::space::then(&own, &std::ui::space::depth_in(&self.frame, n, x, y));
             if is_turned { self.start_layer(n, x, y, &own, faded); }
             saanru_win_fade(if is_turned { 1.0 } else { faded });
-            self.paint_own(n, x, y, is_seen, paints);
+            self.paint_own(n, x, y, &e, is_seen, paints);
             if is_seen { paint_outline(&self.frame.looks[l], x, y, w, h); }
             if is_turned { saanru_win_layer_end(); }
             let mut level = std::ui::space::next_level(&self.frame, n, -std::ui::space::NO_LEVEL);
@@ -2267,7 +2309,7 @@ impl<S, M> App<S, M> {
         if is_group { self.start_layer(n, x, y, &own, faded * opacity); }
         if std::ui::clip::has_clip(&self.frame.looks[l]) { self.say_mask(n, x, y, true); }
         saanru_win_fade(shown);
-        self.paint_own(n, x, y, is_seen, paints);
+        self.paint_own(n, x, y, &e, is_seen, paints);
         if is_seen && std::ui::gauge::is_gauge(self.frame.kind[n]) { self.paint_gauge(n, x, y, shown); }
         let s = self.frame.boxes.style[b];
         let clips = self.frame.boxes.styles[s].clips;
@@ -2277,7 +2319,9 @@ impl<S, M> App<S, M> {
             if is_seen { self.paint_area(n, x, y, from, to, paints); self.paint_bars(n, x, y, w, h); }
         } else if self.frame.boxes.first[b] >= 0 {
             if clips {
-                let (y0, high) = clip_box(&self.frame.looks[l], &self.frame.boxes.styles[s], x, y, w, h);
+                // What scrolls up is gone before it gets behind a camera or a clock.
+                let y1 = if self.frame.boxes.styles[s].over[1] == 2 { y } else { e[1] };
+                let (y0, high) = clip_box(&self.frame.looks[l], &self.frame.boxes.styles[s], e[0], y1, e[2] - e[0], e[3] - y1);
                 from = max(from, y0);
                 to = min(to, y0 + high);
             }
@@ -2323,29 +2367,29 @@ impl<S, M> App<S, M> {
     }
 
     /// What is behind `n`, as one sees it through it.
-    fn paint_glass(&self, n: i64, x: i64, y: i64, opacity: f64, own: &Space) {
+    fn paint_glass(&self, n: i64, e: &[i64; 4], opacity: f64, own: &Space) {
         let l = self.frame.shown[n];
-        let w = self.frame.boxes.w[n + 1];
+        let w = e[2] - e[0];
         if !own.is_same { for i in 0..16 { saanru_win_matrix(i, own.m[i]); } }
         for i in 0..self.frame.looks[l].backdrop.len() { say_filter(&self.frame.looks[l].backdrop[i]); }
         if opacity < 1.0 { saanru_win_filter(std::ui::style::SEE_THROUGH, opacity, 0, 0, 0); }
         set_corners(&self.frame.looks[l], w, 0, 0, 0, 0);
-        if std::ui::clip::has_clip(&self.frame.looks[l]) { self.say_mask(n, x, y, false); }
-        saanru_win_glass(x, y, w, self.frame.boxes.h[n + 1], self.frame.looks[l].refraction);
+        if std::ui::clip::has_clip(&self.frame.looks[l]) { self.say_mask(n, e[0], e[1], false); }
+        saanru_win_glass(e[0], e[1], w, e[3] - e[1], self.frame.looks[l].refraction);
     }
 
-    /// The box of `n`, and its text if it has one.
-    fn paint_own(&self, n: i64, x: i64, y: i64, is_seen: bool, tint: (i64, i64)) {
+    /// The box of `n`, which has the edges `e`, and its text if it has one.
+    fn paint_own(&self, n: i64, x: i64, y: i64, e: &[i64; 4], is_seen: bool, tint: (i64, i64)) {
         if !is_seen { return; }
         let b = n + 1;
         let w = self.frame.boxes.w[b];
         let h = self.frame.boxes.h[b];
         let l = self.frame.shown[n];
-        paint_box(&self.frame.looks[l], &self.frame.boxes.styles[self.frame.boxes.style[b]], x, y, w, h);
+        paint_box(&self.frame.looks[l], &self.frame.boxes.styles[self.frame.boxes.style[b]], e[0], e[1], e[2] - e[0], e[3] - e[1]);
         let kind = self.frame.kind[n];
         if kind == std::ui::TEXT { self.paint_text(n, x, y, w, self.frame.looks[l].has_ellipsis, tint); }
         if kind == std::ui::INPUT { self.paint_input(n, x, y, tint); }
-        if kind == std::ui::ICON || kind == std::ui::IMAGE { self.paint_picture(n, x, y, w, h, tint); }
+        if kind == std::ui::IMAGE && self.frame.looks[l].fit == std::ui::pictures::COVER { self.paint_picture(n, e[0], e[1], e[2] - e[0], e[3] - e[1], tint); } else if kind == std::ui::ICON || kind == std::ui::IMAGE { self.paint_picture(n, x, y, w, h, tint); }
         if kind == std::ui::SELECT { self.paint_select(n, x, y, tint); }
         if std::ui::canvas::is_used() && kind == std::ui::CANVAS { self.paint_canvas(n, x, y, w); }
         if kind == std::ui::CHECKBOX && self.frame.is_checked[n] {

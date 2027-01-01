@@ -20,9 +20,7 @@ const FILL: i64 = 1;
 const THUMB: i64 = 2;
 
 const PIXEL: i64 = 64;
-/// How large a thumb is that no CSS says something about, how thick the track of a slider, and how long a `progress` takes from one side to the other, in microseconds.
-const ROUND: i64 = 16 * PIXEL;
-const THIN: i64 = 4 * PIXEL;
+/// How long a `progress` takes from one side to the other, in microseconds.
 const SWING: i64 = 1600000;
 
 struct Gauge {
@@ -45,6 +43,10 @@ struct Gauge {
 
 /// For a program that has neither, `src/ui.rs` puts `false` here and into `is_gauge` and `is_held`, and leaves out what is only done then.
 fn is_used() -> bool { true }
+
+/// How large a thumb is that no CSS says something about, and how thick the track of a slider: `1rem` and a quarter of that.
+fn round<M>(f: &Frame<M>) -> i64 { f.rem }
+fn thin<M>(f: &Frame<M>) -> i64 { f.rem / 4 }
 
 /// Whether the pointer has a slider of this window until the button goes up.
 fn is_held<M>(f: &Frame<M>) -> bool { f.sliding >= 0 && f.is_here(f.sliding) }
@@ -189,7 +191,7 @@ fn is_lost<M>(f: &Frame<M>) -> bool { let n = f.sliding; n >= 0 && (!is_there(f,
 fn number_at<M>(f: &Frame<M>, n: i64, x: i64, y: i64, w: i64, h: i64) -> f64 {
     let i = f.total[n];
     let is_upright = h > w;
-    let thumb = across(f, i, THUMB, if is_upright { 1 } else { 0 }, if is_upright { h } else { w }, ROUND);
+    let thumb = across(f, i, THUMB, if is_upright { 1 } else { 0 }, if is_upright { h } else { w }, round(f));
     let room = max((if is_upright { h } else { w }) - thumb, 0);
     let at = max(min((if is_upright { h - y } else { x }) - thumb / 2, room), 0);
     f.gauges[i].least + (if room > 0 { at as f64 / room as f64 } else { 0.0 }) * (f.gauges[i].top() - f.gauges[i].least)
@@ -220,10 +222,10 @@ fn places<M>(f: &Frame<M>, n: i64, w: i64, h: i64) -> [[i64; 4]; 3] {
     // The track first: `[place, size]` for each direction.
     let mut track = [0; 2];
     track[along] = across(f, i, TRACK, along, size[along], size[along]);
-    track[thick] = across(f, i, TRACK, thick, size[thick], if is_slider { THIN } else { size[thick] });
+    track[thick] = across(f, i, TRACK, thick, size[thick], if is_slider { thin(f) } else { size[thick] });
     for k in 0..2 { out[TRACK][k] = (size[k] - track[k]) / 2; out[TRACK][k + 2] = track[k]; }
     let mut thumb = [0; 2];
-    if is_slider { for k in 0..2 { thumb[k] = across(f, i, THUMB, k, size[k], ROUND); } }
+    if is_slider { for k in 0..2 { thumb[k] = across(f, i, THUMB, k, size[k], round(f)); } }
     let room = max((if is_slider { size[along] } else { track[along] }) - thumb[along], 0);
     let mut from = 0;
     let mut long = (room as f64 * f.gauges[i].part() + 0.5) as i64;
@@ -265,8 +267,7 @@ fn dress<M>(f: &mut Frame<M>, n: i64) {
     let i = f.total[n];
     if i >= f.gauges.len() || f.gauges[i].node != n { return; }
     let states = f.states_of(n);
-    let width = f.width * PIXEL;
-    let height = f.height * PIXEL;
+    let room = f.room();
     let color = f.fonts[f.font_of[n]].color;
     for part in 0..(if f.kind[n] == std::ui::SLIDER { 3 } else { 2 }) {
         // First that of `class`, then that of `style`: a row for layout, and one for drawing.
@@ -274,7 +275,7 @@ fn dress<M>(f: &mut Frame<M>, n: i64) {
         let ids = [f.table.part_of(f.class[n], part), f.table.part_of(f.style[n], part)];
         for k in 0..2 {
             if ids[k] == 0 { continue; }
-            let at = f.table.at(ids[k], states, width);
+            let at = f.rows_of(ids[k], n, states);
             rows[k] = f.table.classes[ids[k]].rows[at];
             rows[k + 2] = f.table.classes[ids[k]].rows[at + 2];
         }
@@ -283,8 +284,8 @@ fn dress<M>(f: &mut Frame<M>, n: i64) {
         let mut look = f.look_ids.get_or(look_key, -1);
         if look < 0 {
             let mut l = start_look(part, start, color);
-            l.apply(&f.table.look[rows[2]], color, width, height);
-            l.apply(&f.table.look[rows[3]], color, width, height);
+            l.apply(&f.table.look[rows[2]], color, &room);
+            l.apply(&f.table.look[rows[3]], color, &room);
             look = f.looks.len();
             f.looks.push(l);
             f.look_ids.insert(look_key, look);
@@ -294,8 +295,8 @@ fn dress<M>(f: &mut Frame<M>, n: i64) {
         let mut style = f.style_ids.get_or(style_key, -1);
         if style < 0 {
             let mut z = std::ui::layout::style();
-            let is_there = std::ui::style::apply_layout(&mut z, &f.table.layout[rows[0]], width, height, true);
-            f.is_there.push(std::ui::style::apply_layout(&mut z, &f.table.layout[rows[1]], width, height, is_there));
+            let is_there = std::ui::style::apply_layout(&mut z, &f.table.layout[rows[0]], &room, true);
+            f.is_there.push(std::ui::style::apply_layout(&mut z, &f.table.layout[rows[1]], &room, is_there));
             style = f.boxes.styles.len();
             f.boxes.styles.push(z);
             f.style_ids.insert(style_key, style);

@@ -25,6 +25,8 @@ const ROWS_AT_ONCE = 8
 
 // Computed properties by their numbers in `src/ui/style.rs`, and how their values are written.
 const px = (kind, a, b) => kind == 5 ? b / 1e6 + "%" : a / 64 + "px"
+// How large letters are and how high their lines: as `grown` in `std/ui/style.snru`.
+const letter = (kind, a, b) => kind == 5 ? px(kind, a, b) : a <= 1024 ? a / 1024 + "rem" : `calc(${a / 64 - 16}px + 1rem)`
 const color = (kind, a) => "#" + (a >>> 0).toString(16).padStart(8, "0")
 const part = (kind, a) => a / 1000 + ""
 const whole = (kind, a) => a + ""
@@ -32,7 +34,7 @@ const PROPERTIES = {
   6: ["flex-grow", part], 7: ["flex-shrink", part], 8: ["flex-basis", px], 9: ["order", whole], 10: ["width", px], 11: ["height", px], 12: ["min-width", px], 13: ["min-height", px], 14: ["max-width", px], 15: ["max-height", px],
   17: ["padding-left", px], 18: ["padding-top", px], 19: ["padding-right", px], 20: ["padding-bottom", px], 21: ["margin-left", px], 22: ["margin-top", px], 23: ["margin-right", px], 24: ["margin-bottom", px],
   25: ["border-left-width", px], 26: ["border-top-width", px], 27: ["border-right-width", px], 28: ["border-bottom-width", px], 29: ["left", px], 30: ["top", px], 31: ["right", px], 32: ["bottom", px], 33: ["column-gap", px], 34: ["row-gap", px],
-  56: ["-webkit-line-clamp", whole], 60: ["font-size", px], 61: ["line-height", px], 62: ["letter-spacing", px], 64: ["color", color], 65: ["font-weight", whole], 80: ["background-color", color],
+  56: ["-webkit-line-clamp", whole], 60: ["font-size", letter], 61: ["line-height", letter], 62: ["letter-spacing", px], 64: ["color", color], 65: ["font-weight", whole], 80: ["background-color", color],
   81: ["border-left-color", color], 82: ["border-top-color", color], 83: ["border-right-color", color], 84: ["border-bottom-color", color], 85: ["border-top-left-radius", px], 86: ["border-top-right-radius", px], 87: ["border-bottom-right-radius", px], 88: ["border-bottom-left-radius", px],
   90: ["opacity", part], 93: ["outline-width", px], 94: ["outline-color", color], 109: ["z-index", whole], 111: ["rotate", (kind, a) => a / 1000 + "deg"], 112: ["scale", part], 119: ["perspective", px],
 }
@@ -63,6 +65,37 @@ export function page(tables) {
       box.textContent = message
       doc.body.append(box)
     }
+
+    // ---- How large letters are, and what is left of the page.
+
+    // `1rem` is what the user has set in the browser. On a phone of Apple that is in its settings, and only this font has it.
+    const html = doc.documentElement, isPhone = CSS.supports("-webkit-touch-callout", "none") && CSS.supports("font", "-apple-system-body")
+    const ruler = doc.createElement("i")
+    ruler.style.cssText = "position:fixed;visibility:hidden;height:0;" + (isPhone ? "font:-apple-system-body;width:1em" : "width:1rem")
+    // How large the program wants them, in percent of that, and how much larger than usual they are. The rows of a list go with that.
+    let wish = 100, letters = 1
+    function size_letters() {
+      const wanted = isPhone ? ruler.getBoundingClientRect().width / 17 * wish : wish
+      html.style.fontSize = wanted == 100 ? "" : wanted + "%"
+      const now = parseFloat(getComputedStyle(html).fontSize) / 16
+      if (now == letters) return
+      letters = now
+      for (const el of lists) if (el.$usual) { scale(el); size(el) }
+      if (isOpen) { send(LOOK, looksOf(), [percent()]); measure() }
+    }
+    const percent = () => Math.round(letters * 100)
+    new ResizeObserver(size_letters).observe(doc.body.appendChild(ruler))
+
+    // A keyboard on a screen lies over the page. Chrome makes the page lower then, as the page asks for. Safari says it only here, and moves the page to show what is typed in, which is not
+    // needed any more. A program whose CSS asks how high the keyboard is has all of the page.
+    const view = window.visualViewport
+    if (tables.keyboard && navigator.virtualKeyboard) navigator.virtualKeyboard.overlaysContent = true
+    else if (view) view.addEventListener("resize", () => {
+      const is = Math.abs(view.scale - 1) < 0.01 && innerHeight - view.height > 1
+      root.style.height = is ? view.height + "px" : ""
+      if (is) scrollTo(0, 0)
+      measure()
+    })
 
     // ---- What the user does.
 
@@ -101,7 +134,7 @@ export function page(tables) {
       on("dragleave", e => carry(taker(e.relatedTarget)))
       on("drop", drop)
       addEventListener("resize", () => { send(SIZE, innerHeight); measure() })
-      for (const q of asks) q.addEventListener("change", () => send(LOOK, looksOf()))
+      for (const q of asks) q.addEventListener("change", () => send(LOOK, looksOf(), [percent()]))
       // Of a mouse, `mousedown` knows how many clicks it was, and keeps the browser from selecting. It does not come for what is disabled.
       on("pointerdown", e => { last = e; if (!grabbed) swallows = false; if (e.pointerType != "mouse" || e.target.closest(":disabled")) press(e, 1) })
       on("mousedown", e => { if (swallows) e.preventDefault(); else if (last && last.pointerType == "mouse") press(e, e.detail) })
@@ -120,8 +153,8 @@ export function page(tables) {
       on("visibilitychange", () => { for (const el of films) el.$since = null })
     }
 
-    const asks = [matchMedia("(prefers-color-scheme: dark)"), matchMedia("(prefers-reduced-motion: reduce)")]
-    const looksOf = () => (asks[0].matches ? 256 : 0) + (asks[1].matches ? 512 : 0)
+    const asks = [matchMedia("(prefers-color-scheme: dark)"), matchMedia("(prefers-reduced-motion: reduce)"), matchMedia("(hover: hover)")]
+    const looksOf = () => (asks[0].matches ? 256 : 0) + (asks[1].matches ? 512 : 0) + (asks[2].matches ? 2048 : 0)
     const modsOf = e => (e.shiftKey ? 1 : 0) + ((isMac ? e.ctrlKey : e.metaKey) ? 2 : 0) + (e.altKey ? 4 : 0) + ((isMac ? e.metaKey : e.ctrlKey) ? 8 : 0)
 
     // ---- What elements hear of: `std/ui/pointer.snru` says who is told. Here is only where they are.
@@ -223,7 +256,7 @@ export function page(tables) {
 
     function show(i) {
       const el = els[words[i]], isList = el.$k == ROLL
-      shows.push([el, words[i + 1], isList ? [large(i + 2), words[i + 4], words[i + 5]] : null])
+      shows.push([el, words[i + 1], isList ? [large(i + 2), words[i + 4], words[i + 5]].map(x => x * letters) : null])
       return i + (isList ? 6 : 2)
     }
     const large = i => words[i] * 16777216 + words[i + 1]
@@ -438,15 +471,16 @@ export function page(tables) {
       if (what & NEW_ROWS) {
         el.$total = large(i)
         el.$from = words[i + 2]
-        el.$high = words[i + 3]
+        const high = words[i + 3], each = []
         i += 4
-        el.$all = el.$total * el.$high
-        if (!el.$high) {
+        let all = el.$total * high
+        if (!high) {
           // Of each row its number, where it begins, how high it is, and where the part of a header ends.
-          el.$all = large(i)
-          el.$each = []
-          for (let count = words[i + 2], k = (i += 3); count--; k = i += 8) el.$each.push([large(k), large(k + 2), large(k + 4), large(k + 6)])
+          all = large(i)
+          for (let count = words[i + 2], k = (i += 3); count--; k = i += 8) each.push([large(k), large(k + 2), large(k + 4), large(k + 6)])
         }
+        el.$usual = [all, high, each]
+        scale(el)
         size(el)
       }
       if (what & NEW_RANGE) i = more.range(el, words, i)
@@ -659,6 +693,14 @@ export function page(tables) {
       place(el.$b, kids)
     }
 
+    // The program says heights for letters of the usual size.
+    function scale(el) {
+      const [all, high, each] = el.$usual
+      el.$all = all * letters
+      el.$high = high * letters
+      el.$each = each.map(([n, ...at]) => [n, ...at.map(x => x * letters)])
+    }
+
     function size(el) {
       const high = Math.min(el.$all, HIGHEST)
       if (el.$size != high) { el.$size = high; el.$b.style.height = high + "px" }
@@ -706,7 +748,8 @@ export function page(tables) {
         const first = el.$high ? Math.floor(from / el.$high / ROWS_AT_ONCE) : from, last = el.$high ? Math.ceil((from + high) / el.$high / ROWS_AT_ONCE) : from + high
         if (el.$rowsSeen && el.$rowsSeen[0] == first && el.$rowsSeen[1] == last) continue
         el.$rowsSeen = [first, last]
-        send(SIGHT, el, [from, high, el.$high ? 0 : Math.floor(own.top + el.clientTop + headerOf(el) - el.$b.getBoundingClientRect().top + el.$shift)])
+        const line = el.$high ? 0 : Math.floor((own.top + el.clientTop + headerOf(el) - el.$b.getBoundingClientRect().top + el.$shift) / letters)
+        send(SIGHT, el, [Math.floor(from / letters), Math.ceil(high / letters), line])
       }
     }
 
@@ -878,7 +921,7 @@ export function page(tables) {
     const encoder = new TextEncoder()
     let encoded = null
     return {
-      ui_open(at, n) { bytes = new Uint8Array(host.memory().buffer); doc.title = host.text(at, n); if (!isOpen) { isOpen = true; listen() } event = { numbers: [innerHeight, looksOf()], text: "" } },
+      ui_open(at, n) { bytes = new Uint8Array(host.memory().buffer); doc.title = host.text(at, n); if (!isOpen) { isOpen = true; listen() } size_letters(); event = { numbers: [innerHeight, looksOf(), percent()], text: "" } },
       ui_is_mac: () => isMac ? 1 : 0,
       ui_next() { event = queue.shift() || {}; encoded = null; return event.kind || 0 },
       ui_number: i => event.numbers[i] | 0,
@@ -901,6 +944,7 @@ export function page(tables) {
         Promise.resolve(all.requestPermission()).then(is => { if (is == "granted") show() }, () => {})
         return 1
       },
+      ui_letters(percent) { wish = percent; size_letters() },
       ui_badge(n) {
         if (!navigator.setAppBadge) return 0
         const done = n ? navigator.setAppBadge(n) : navigator.clearAppBadge()

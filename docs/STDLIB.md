@@ -913,6 +913,31 @@ It is a TTF or OTF file, also one that can have many weights. Each file says whi
 With Tailwind, `@theme { --font-sans: "Inter", sans-serif }` makes it the font of all, and `font-[Inter,sans-serif]` that of one element. For signs that no font of the program has the system finds one. WOFF and WOFF2 are for
 browsers only, and an error that says how to make a TTF of them. Look at the license of a font before you give it away in a program. `std::ui::test` measures texts with the font of the tests, so its places stay the same.
 
+#### Every size
+
+A window can be a phone, half a screen or a wide monitor, and some people want letters three times as large as others. A view does not ask which device that is. Its CSS says how it uses the room that there is:
+
+| In CSS | What it does |
+|---|---|
+| `flex-wrap: wrap` on a row, `flex: 1 1 10rem` on what is in it | what has no room beside something goes below it |
+| `rem` for what has text in it, `px` for gaps and borders | a length in `rem` grows with the letters. Nothing with text in it gets a height in `px` |
+| `@media (width >= 40rem)` | another arrangement for wide windows. In `rem`, so that one with large letters counts as narrow |
+| `container-type: inline-size` on an element, and `@container (width >= 30rem)` | the same by the room that this element has, for what is in it |
+| `font-size: min(40px, 12vw)` | a title whose longest word fits into a narrow window |
+| `@media (pointer: coarse)` | there is a screen to touch and no mouse: a control needs 44 px there |
+
+Put a `scroll` around what can have no room in a low window. The app that `saanru new --ui` makes, [the starter](../examples/ui/starter/src/app.css), does all it needs with the first two and a `scroll`.
+
+- **`saanru sizes`** lays a program out at every width from 320 to 2,200 px, high and low, with letters of 100, 130, 200 and 300 %, and says what is cut off, sticks out or has no room, with its place in the program ([CLI](CLI.md#saanru-sizes-filesnru---from-px---to-px---height-pxpx---text-percentpercent---touch---json)).
+  A test asks the same of the model that it has made: `assert(w.misfits_at_any_size() == "", w.misfits_at_any_size())`.
+- **`saanru preview`** opens the program beside a small window, in which one chooses its size, what covers it, and how large letters are.
+- **Letters are as large as the user wants them**: what the browser says for a page, and GNOME for a window. macOS says nothing about that to a program. Up to 16 px they get as many times larger, and larger ones by as many pixels, so a title of 30 px
+  has 62 and not 90 with 300 %. `rem`, checkboxes and the rows of a `list` grow as the small ones do: `row_height` is that for letters of the usual size. `std::ui::text_size()` says in a view how large they are, in percent,
+  and `std::ui::app::set_text_size(inbox, 120)` in `update` makes them larger than the system says.
+- **`std::ui::has_mouse()`** says in a view whether there is a mouse, for what CSS does not do, such as the `row_height` of a `list`.
+- **What covers a window**, such as the camera of a phone, the bar at its lower edge or a keyboard, leaves the program the part between them, and what ends at the edge of that part is drawn up to the edge of the window. A program that wants all of it writes
+  `env(safe-area-inset-top)` in its CSS, `-right`, `-bottom`, `-left`, or `env(keyboard-inset-height)`: then it gets out of the way itself, as with `padding-top: max(1rem, env(safe-area-inset-top))`. Today that happens in pages and in a preview.
+
 #### The pointer, the screen and time
 
 Every element but those of a menu can hear of these:
@@ -1141,6 +1166,11 @@ model, give it to the task, and compare it with that in the message.
 | `w.places() -> String` | a line for each element that is not hidden, with its `x y width height` in the window, in pixels |
 | `w.place(name) -> Place` | the same for the one element or text with this name, in `x`, `y`, `width` and `height` |
 | `w.resize(width, height)` | another size for the window. The main one has 800 x 600 at first, a `window` what it says |
+| `w.misfits() -> String` | a line for each text and control that is cut off, sticks out of what it is in or has no room, with its place in the program, or `""`. Up to 500 rows of a `list` are looked at, also those out of sight |
+| `w.misfits_at_any_size() -> String` | the same for main windows from 320 to 2,200 px wide, 700 and 360 px high, with letters of 100, 130, 200 and 300 %, and for which of them it is so |
+| `w.set_text_size(percent)` | how large the system says that letters should be, 100 at first |
+| `w.set_covered(left, top, right, bottom)`, `w.set_keyboard(height)` | so many pixels of the window are covered, as by the camera of a phone, or by a keyboard |
+| `w.set_touch(is_touched)` | there is a screen that one touches, and no mouse. Then `misfits` also says what is too small for a finger: less than 44 px, with another control right beside it |
 | `w.look(name) -> String` | how the one element or text with this name looks in the end, in the words of CSS: `background-color: #2b7fff; color: #ffffff` |
 | `w.looks() -> String` | a line for each element that is not hidden, with its look |
 | `w.hover(name)`, `w.hold(name)`, `w.focus(name)` | moves the pointer over a button, tab, checkbox, slider or input, or for `hover` over any element or text, presses it without letting go, or gives it the focus; `""` ends that. `view` does not run, unless one there has `on_hover` or `on_focus` |
@@ -1230,6 +1260,7 @@ fn main() {
 | `notify(&inbox, title: str, text: str) -> bool` | shows a notification. `false` where there is none, and before the window is open |
 | `badge(&inbox, n: i64) -> bool` | puts a number on the icon of the program, or takes it away for 0. `false` where there is none |
 | `to_front(&inbox)` | brings the main window to the front, also out of the Dock |
+| `set_text_size(&inbox, percent: i64)` | makes all letters so much larger or smaller than the system says, from 50 to 400, and with them what is measured in `rem` and the rows of a `list` |
 | `quit(&inbox)` | ends the program as Quit in its menu does. `run_guarded` can still say no |
 | `is_bundled() -> bool` | whether it runs from where `saanru bundle` puts it |
 

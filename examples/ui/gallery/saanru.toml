@@ -12,5 +12,5 @@ category = "productivity"
 styles = ["src/app.css"]
 
 [dependencies]
-ui_kit = "../../../registry-saanru/ui_kit/0.2.0"
+ui_kit = "../../../registry-saanru/ui_kit/0.2.1"
 fuzzy = "../../../registry-saanru/fuzzy/0.2.0"

@@ -1,11 +1,11 @@
-//! What the classes of an element come to: for each combination of states and widths of the
-//! window that makes a difference, a row of properties with numbers. `std/ui/style.snru` reads
+//! What the classes of an element come to: for each combination of states and of widths of the window or
+//! of what is around it that makes a difference, a row of properties with numbers. `std/ui/style.snru` reads
 //! them with the same numbers (`Property`). No CSS is left when a program runs.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::css::{self, closing, split, trim, Condition, Declaration, Rule, Sheet, Spot, Token};
+use super::css::{self, closing, split, trim, Axis, Condition, Declaration, Rule, Sheet, Spot, Token};
 use super::files::Files;
 use super::fonts;
 
@@ -23,6 +23,19 @@ const TIMES: i64 = 8;
 const SHARE: i64 = 9;
 /// The same, but what is inside inherits the length and not the factor.
 const TIMES_HERE: i64 = 10;
+/// Pixels, and a part of `1rem`, which is as large as the user wants letters.
+const OF_ROOT: i64 = 11;
+/// What only comes out when the program runs, such as `max(1rem, env(safe-area-inset-left))`: so many of the next entries compute it,
+/// each with what is there already. The last number is the part that is in percent.
+const COMPUTED: i64 = 12;
+// What these do: put a length on the others, or add it to the last one. Behind that is which one it is, as `Sum::terms` has them.
+const PUSH: i64 = 30;
+const ADD: i64 = 40;
+// And with the last two, or with the last one and a factor in 1/1000000.
+const LARGER: i64 = 50;
+const SMALLER: i64 = 51;
+const TOGETHER: i64 = 52;
+const SCALED: i64 = 53;
 /// 100 percent.
 const WHOLE: f64 = 1e8;
 /// A color that is the one of the text.
@@ -42,6 +55,7 @@ mod p {
     pub const JUSTIFY_SELF: i64 = 40; pub const COLUMNS: i64 = 41; pub const ROWS: i64 = 44;
     pub const MORE_COLUMNS: i64 = 47; pub const MORE_ROWS: i64 = 50; pub const CELL: i64 = 53;
     pub const WAY: i64 = 55; pub const CLAMP: i64 = 56; pub const CLIPS_BELOW: i64 = 57;
+    pub const CONTAINER: i64 = 58; pub const CONTAINER_NAME: i64 = 59;
     pub const FONT_SIZE: i64 = 60; pub const LINE_HEIGHT: i64 = 61; pub const SPACING: i64 = 62;
     pub const WHITE_SPACE: i64 = 63; pub const COLOR: i64 = 64; pub const WEIGHT: i64 = 65; pub const ITALIC: i64 = 66;
     pub const TEXT_ALIGN: i64 = 67; pub const LINES: i64 = 68; pub const FAMILY: i64 = 69; pub const ELLIPSIS: i64 = 70;
@@ -137,16 +151,33 @@ struct Step {
     ease: Option<Vec<Entry>>,
 }
 
+/// The lengths, in 1/64 of a pixel, from which on something is different. As in [`css::Span`] they are of something, and in `rem` or not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Marks {
+    pub of: Axis,
+    pub is_rem: bool,
+    pub at: Vec<i64>,
+}
+
+impl Marks {
+    /// What they are about, as `std/ui/style.snru` has it.
+    fn code(&self) -> i64 {
+        i64::from(self.is_rem) + 2 * match &self.of { Axis::Width => 0, Axis::Height => 1, Axis::Container(name) => 2 + css::container(name) }
+    }
+}
+
 /// All that an element with some classes can be. `rows[i]` holds for the `i`-th combination.
 pub struct Look {
     /// The bits of states that make a difference, from the lowest.
     pub states: u32,
-    /// The widths of the window at which something changes, in 1/64 of a pixel.
-    pub widths: Vec<i64>,
-    /// For each part between the widths, for each combination of the states.
+    /// The lengths at which something changes.
+    pub marks: Vec<Marks>,
+    /// For each part between those of the first, for each part between those of the second, and so on, for each combination of the states.
     pub rows: Vec<Vec<Entry>>,
     /// Those that the rows name by number.
     frames: Vec<Keyframes>,
+    /// The same for what is `COMPUTED`.
+    programs: Vec<Program>,
     /// What the classes say about each of [`css::PARTS`], or nothing if that is nothing.
     parts: Vec<Look>,
     /// Fonts of `@font-face`: names, and the family of the system behind them. A row has their place here plus `fonts::GENERIC`, until `name_fonts`.
@@ -171,6 +202,9 @@ impl Look {
     }
 }
 
+/// What computes a length: each of `PUSH` and so on, and its number.
+pub type Program = Vec<[i64; 2]>;
+
 /// What is wrong with the use of a class, and where in the CSS.
 #[derive(Debug, PartialEq)]
 pub struct Wrong {
@@ -186,16 +220,17 @@ fn wrong(message: String, spot: Spot) -> Wrong {
 /// no classes, and the first row of each kind is empty.
 pub struct Table {
     /// The last three are the numbers of the looks of the parts, or 0.
-    looks: Vec<(u32, Vec<i64>, Vec<[usize; 3]>, [i64; 3])>,
+    looks: Vec<(u32, Vec<Marks>, Vec<[usize; 3]>, [i64; 3])>,
     /// What decides about places, what goes on to the texts inside, and what is only drawn.
     rows: [Vec<Vec<Entry>>; 3],
     /// For each step of an animation: when, its rows for drawing and for texts, and its easing.
     frames: Vec<Vec<Vec<i64>>>,
+    programs: Vec<Program>,
 }
 
 impl Table {
     pub fn new() -> Table {
-        Table { looks: vec![(0, Vec::new(), vec![[0; 3]], [0; 3])], rows: std::array::from_fn(|_| vec![Vec::new()]), frames: Vec::new() }
+        Table { looks: vec![(0, Vec::new(), vec![[0; 3]], [0; 3])], rows: std::array::from_fn(|_| vec![Vec::new()]), frames: Vec::new(), programs: Vec::new() }
     }
 
     /// The number of the row with those of `entries` that are of a kind.
@@ -216,6 +251,17 @@ impl Table {
     /// Whether something has a `clip-path`.
     pub fn has_clips(&self) -> bool {
         self.rows[2].iter().flatten().any(|e| e[0] == p::CLIP && e[1] != 0)
+    }
+
+    /// Whether something goes by what covers the edges of the window, and whether something goes by a keyboard. Then the program itself keeps out of the way.
+    pub fn asks_covered(&self) -> [bool; 2] {
+        let of = |which: std::ops::Range<i64>| self.programs.iter().flatten().any(|o| o[0] < LARGER && which.contains(&(o[0] % 10)));
+        [of(COVERED..KEYBOARD), of(KEYBOARD..KEYBOARD + 1)]
+    }
+
+    /// Whether something is a container, or goes by the width of one.
+    pub fn has_containers(&self) -> bool {
+        self.rows[0].iter().flatten().any(|e| e[0] == p::CONTAINER && e[2] != 0) || self.looks.iter().any(|l| l.1.iter().any(|m| matches!(m.of, Axis::Container(_))))
     }
 
     /// Whether something that the program uses is `sticky`.
@@ -246,8 +292,19 @@ impl Table {
         for (part, l) in parts.iter_mut().zip(look.parts) {
             *part = self.add(l);
         }
-        let frames: Vec<i64> = look.frames.into_iter().map(|k| self.keyframes(k)).collect();
+        let programs: Vec<i64> = look.programs.into_iter().map(|new| {
+            self.programs.iter().position(|p| *p == new).unwrap_or_else(|| {
+                self.programs.push(new);
+                self.programs.len() - 1
+            }) as i64
+        }).collect();
+        let name = |row: &mut Vec<Entry>| row.iter_mut().filter(|e| e[1] == COMPUTED && is_length(e[0])).for_each(|e| e[2] = programs[e[2] as usize]);
+        let frames: Vec<i64> = look.frames.into_iter().map(|mut k| {
+            k.steps.iter_mut().for_each(|s| name(&mut s.entries));
+            self.keyframes(k)
+        }).collect();
         let rows = look.rows.into_iter().map(|mut row| {
+            name(&mut row);
             let mut list = 0;
             for e in &mut row {
                 if e[0] != p::ITEM {
@@ -258,7 +315,7 @@ impl Table {
             }
             std::array::from_fn(|kind| self.row(kind, &row))
         }).collect();
-        let new = (look.states, look.widths, rows, parts);
+        let new = (look.states, look.marks, rows, parts);
         let at = self.looks.iter().position(|l| *l == new).unwrap_or_else(|| {
             self.looks.push(new);
             self.looks.len() - 1
@@ -269,9 +326,12 @@ impl Table {
     /// Numbers with a space between them.
     pub fn text(&self) -> String {
         let mut out: Vec<i64> = vec![self.looks.len() as i64];
-        for (states, widths, rows, _) in &self.looks {
-            out.extend([i64::from(*states), widths.len() as i64]);
-            out.extend(widths);
+        for (states, marks, rows, _) in &self.looks {
+            out.extend([i64::from(*states), marks.len() as i64]);
+            for m in marks {
+                out.extend([m.code(), m.at.len() as i64]);
+                out.extend(&m.at);
+            }
             out.extend(rows.iter().flatten().map(|r| *r as i64));
         }
         for rows in &self.rows {
@@ -292,8 +352,18 @@ impl Table {
             out.push(i as i64);
             out.extend(p);
         }
+        out.push(self.programs.len() as i64);
+        for p in &self.programs {
+            out.push(p.len() as i64);
+            out.extend(p.iter().flatten());
+        }
         out.iter().map(i64::to_string).collect::<Vec<_>>().join(" ")
     }
+}
+
+/// Whether the kind of this entry is one of a length.
+fn is_length(id: i64) -> bool {
+    matches!(id, 8 | 10..=15 | 17..=24 | 29..=34 | 41..=52 | 60 | 85..=88 | 102..=105 | 107 | 108 | 115..=118 | 120 | 121 | 153 | 154 | 161 | 162 | 164 | 165 | 171)
 }
 
 fn group(id: i64) -> usize {
@@ -385,11 +455,11 @@ pub fn is_property(name: &str) -> bool {
 }
 
 /// Those that `computed` does not have.
-const PROPERTIES: [&str; 90] = [
+const PROPERTIES: [&str; 91] = [
     "display", "flex-direction", "flex-wrap", "flex-flow", "flex", "aspect-ratio", "align-items", "align-self", "align-content", "justify-content",
     "justify-items", "justify-self", "place-items", "place-self", "place-content", "grid-template-columns", "grid-template-rows", "grid-auto-columns",
     "grid-auto-rows", "grid-auto-flow", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end", "position",
-    "overflow", "overflow-x", "overflow-y", "box-sizing", "visibility", "white-space", "font-style", "text-align", "text-decoration", "text-decoration-line",
+    "overflow", "overflow-x", "overflow-y", "box-sizing", "visibility", "white-space", "overflow-wrap", "font-style", "text-align", "text-decoration", "text-decoration-line",
     "text-overflow", "font-family", "background-image", "background-size", "background-position", "background-repeat", "border", "border-style", "border-top-left-radius", "border-top-right-radius",
     "border-bottom-right-radius", "border-bottom-left-radius", "box-shadow", "cursor", "outline-offset", "outline-style", "outline", "inline-size",
     "block-size", "min-inline-size", "max-inline-size", "border-start-start-radius", "translate", "transform", "transform-origin", "transform-style",
@@ -517,36 +587,56 @@ fn rows(sheet: &Sheet, files: &RefCell<Files>, rules: Vec<&Rule>, part: usize, t
         shared.iter().filter(|r| r.declarations.iter().any(|d| d.name.starts_with("--"))).for_each(|r| f(&r.when));
     };
     let mut states = 0;
-    let mut widths = BTreeSet::new();
+    // Most of what is for a mouse is about what the pointer is over, which nothing is without one. Only the rest needs to know whether there is a mouse.
+    let mut mouse = css::MOUSE;
     used(&mut |c| {
-        states |= (c.is | c.is_not) & !css::MOUSE;
-        for x in [c.from, c.to] {
-            if x > 0.0 && x.is_finite() {
-                widths.insert((x * 64.0).round() as i64);
+        if c.is_not & css::MOUSE != 0 || c.is & css::MOUSE != 0 && c.is & css::HOVER == 0 { mouse = 0; }
+    });
+    let mut all: BTreeMap<(Axis, bool), BTreeSet<i64>> = BTreeMap::new();
+    used(&mut |c| {
+        states |= (c.is | c.is_not) & !mouse;
+        for s in &c.spans {
+            let marks = all.entry((s.of.clone(), s.is_rem)).or_default();
+            // Below the first mark of a container is that there is none.
+            if matches!(s.of, Axis::Container(_)) {
+                marks.insert(0);
             }
+            marks.extend([s.from, s.to].iter().filter(|x| **x > 0.0 && x.is_finite()).map(|x| (x * 64.0).round() as i64));
         }
     });
+    let marks: Vec<Marks> = all.into_iter().filter(|(_, at)| !at.is_empty()).map(|((of, is_rem), at)| Marks { of, is_rem, at: at.into_iter().collect() }).collect();
     let bits: Vec<u32> = (0..32).map(|b| 1 << b).filter(|b| states & b != 0).collect();
-    let count = (widths.len() + 1) << bits.len();
+    let places = marks.iter().fold(1usize, |n, m| n.saturating_mul(m.at.len() + 1));
+    let count = places.saturating_mul(1 << bits.len());
     if count > 1024 {
         return Err(Wrong { message: format!("`{}` has {} combinations of states and widths, and there may be 1024", text, count), spot: None });
     }
-    let widths: Vec<i64> = widths.into_iter().collect();
     let mut rows = Vec::new();
-    let mut frames = Vec::new();
+    let (mut frames, mut programs) = (Vec::new(), Vec::new());
     let (mut families, mut notes) = (Vec::new(), Vec::new());
-    for w in 0..=widths.len() {
-        let width = if w == 0 { 0.0 } else { widths[w - 1] as f64 / 64.0 };
+    for place in 0..places {
+        // How long each of these is there: the last one changes first.
+        let mut left = place;
+        let mut lengths = vec![0.0; marks.len()];
+        for (m, x) in marks.iter().zip(&mut lengths).rev() {
+            let i = left % (m.at.len() + 1);
+            left /= m.at.len() + 1;
+            *x = if i == 0 { -1.0 } else { m.at[i - 1] as f64 / 64.0 };
+        }
+        let length = |of: &Axis, is_rem: bool| {
+            let found = marks.iter().position(|m| m.of == *of && m.is_rem == is_rem).map_or(0.0, |i| lengths[i]);
+            if matches!(of, Axis::Container(_)) { found } else { found.max(0.0) }
+        };
         for combination in 0..1u32 << bits.len() {
             let now = bits.iter().enumerate().filter(|(i, _)| combination >> i & 1 == 1).fold(0, |a, (_, b)| a | b);
-            let holds = |r: &&&Rule| r.when.holds(now, width);
-            let mut out = Row { sheet, files, custom: HashMap::new(), values: HashMap::new(), font: None, names: None, frames: std::mem::take(&mut frames), families: std::mem::take(&mut families), note: None, notes: std::mem::take(&mut notes) };
+            let holds = |r: &&&Rule| r.when.holds(now | mouse, length);
+            let mut out = Row { sheet, files, custom: HashMap::new(), values: HashMap::new(), font: None, names: None, frames: std::mem::take(&mut frames), families: std::mem::take(&mut families), programs: RefCell::new(std::mem::take(&mut programs)), note: None, notes: std::mem::take(&mut notes) };
             out.cascade(shared.iter().filter(holds).copied().collect(), rules.iter().filter(holds).copied().collect(), part)?;
             rows.push(out.entries());
-            (frames, families, notes) = (out.frames, out.families, out.notes);
+            (frames, families, programs, notes) = (out.frames, out.families, out.programs.into_inner(), out.notes);
         }
     }
-    Ok(Look { states, widths, rows, frames, parts: Vec::new(), families, notes })
+    Ok(Look { states, marks, rows, frames, programs, parts: Vec::new(), families, notes })
 }
 
 /// A length or number: the sum of its parts.
@@ -560,15 +650,25 @@ struct Sum {
     of_height: f64,
     degrees: f64,
     seconds: f64,
+    rem: f64,
+    /// How much of the window is covered on the left, above, on the right and below, and by a keyboard.
+    covered: [f64; 5],
 }
 
+/// How many parts a sum has.
+const PARTS: usize = 14;
+/// The place of the first of `covered` in [`Sum::terms`].
+const COVERED: i64 = 4;
+const KEYBOARD: i64 = 8;
+
 impl Sum {
-    fn parts(&self) -> [f64; 8] {
-        [self.number, self.px, self.percent, self.em, self.of_width, self.of_height, self.degrees, self.seconds]
+    fn parts(&self) -> [f64; PARTS] {
+        let [a, b, c, d, e] = self.covered;
+        [self.number, self.px, self.percent, self.em, self.of_width, self.of_height, self.degrees, self.seconds, self.rem, a, b, c, d, e]
     }
 
-    fn of(x: [f64; 8]) -> Sum {
-        Sum { number: x[0], px: x[1], percent: x[2], em: x[3], of_width: x[4], of_height: x[5], degrees: x[6], seconds: x[7] }
+    fn of(x: [f64; PARTS]) -> Sum {
+        Sum { number: x[0], px: x[1], percent: x[2], em: x[3], of_width: x[4], of_height: x[5], degrees: x[6], seconds: x[7], rem: x[8], covered: [x[9], x[10], x[11], x[12], x[13]] }
     }
 
     fn map2(&self, o: &Sum, f: impl Fn(f64, f64) -> f64) -> Sum {
@@ -588,9 +688,126 @@ impl Sum {
 
     /// The only part of it, or that of 0.
     fn only(&self) -> Option<usize> {
-        let mut all = (0..8).filter(|i| self.parts()[*i] != 0.0);
-        let first = all.next().unwrap_or(8);
+        let mut all = (0..PARTS).filter(|i| self.parts()[*i] != 0.0);
+        let first = all.next().unwrap_or(PARTS);
         all.next().is_none().then_some(first)
+    }
+
+    /// With each `rem` as the pixels that it is for who has letters of the usual size.
+    fn usual(&self) -> Sum {
+        Sum { px: self.px + self.rem * 16.0, rem: 0.0, ..*self }
+    }
+
+    /// The size of letters, whose pixels grow as `grown` in `std/ui/style.snru` lets them. What goes with the window stays as it is.
+    fn grown(&self) -> Sum {
+        let px = self.usual().px;
+        let all = px.clamp(0.0, 16.0);
+        Sum { px: px - all, rem: all / 16.0, ..*self }
+    }
+
+    /// The parts of a length as a program counts them: pixels, `rem`, and how much of the window in both directions and of what covers it.
+    fn terms(&self) -> [i64; 9] {
+        let part = |x: f64| (x * WHOLE).round() as i64;
+        let [a, b, c, d, e] = self.covered.map(part);
+        [to_64(self.px), part(self.rem), part(self.of_width / 100.0), part(self.of_height / 100.0), a, b, c, d, e]
+    }
+}
+
+/// Pixels in 1/64.
+fn to_64(px: f64) -> i64 {
+    (px.clamp(-1e7, 1e7) * 64.0).round() as i64
+}
+
+/// What a value comes to: a sum, or what only a running program can tell.
+#[derive(Clone, Debug, PartialEq)]
+enum Calc {
+    Sum(Sum),
+    /// The smallest or the largest of these.
+    Pick { is_least: bool, of: Vec<Calc> },
+    Together(Box<[Calc; 2]>),
+    Scaled(Box<Calc>, f64),
+}
+
+impl Calc {
+    fn plus(self, o: Calc) -> Calc {
+        match (self, o) {
+            (Calc::Sum(a), Calc::Sum(b)) => Calc::Sum(a.map2(&b, |a, b| a + b)),
+            (a, b) => Calc::Together(Box::new([a, b])),
+        }
+    }
+
+    fn times(self, x: f64) -> Calc {
+        match self {
+            Calc::Sum(s) => Calc::Sum(s.times(x)),
+            c => Calc::Scaled(Box::new(c), x),
+        }
+    }
+
+    /// The one of `a` and `b` that is less, or that is not. Nobody knows how much a percentage is before everything has its place.
+    fn pick(a: Calc, b: Calc, is_least: bool, name: &str) -> Value<Calc> {
+        if let (Calc::Sum(a), Calc::Sum(b)) = (&a, &b) {
+            let part = match (a.only(), b.only()) {
+                (Some(x), Some(y)) if x == y || y == PARTS => Some(x),
+                (Some(PARTS), Some(y)) => Some(y),
+                _ => None,
+            };
+            if let Some(part) = part {
+                let of = |s: &Sum| if part == PARTS { 0.0 } else { s.parts()[part] };
+                return Ok(Calc::Sum(if (of(a) <= of(b)) == is_least { *a } else { *b }));
+            }
+        }
+        if a.has(&|s| s.percent != 0.0) || b.has(&|s| s.percent != 0.0) {
+            return Err(format!("`{}()` with `%` and another unit is not supported; there are `min-width` and `max-width`", name));
+        }
+        if a.has(&|s| s.number != 0.0 || s.degrees != 0.0 || s.seconds != 0.0) || b.has(&|s| s.number != 0.0 || s.degrees != 0.0 || s.seconds != 0.0) {
+            return Err(format!("`{}()` of different units is not supported", name));
+        }
+        Ok(Calc::Pick { is_least, of: vec![a, b] })
+    }
+
+    fn has(&self, what: &dyn Fn(&Sum) -> bool) -> bool {
+        match self {
+            Calc::Sum(s) => what(s),
+            Calc::Pick { of, .. } => of.iter().any(|c| c.has(what)),
+            Calc::Together(two) => two.iter().any(|c| c.has(what)),
+            Calc::Scaled(c, _) => c.has(what),
+        }
+    }
+
+    /// What it is for who has letters of the usual size, if that does not depend on the window.
+    fn usual(&self) -> Option<Sum> {
+        match self {
+            Calc::Sum(s) => Some(*s),
+            Calc::Pick { is_least, of } => {
+                let all: Vec<f64> = of.iter().map(|c| c.usual().map(|s| s.usual()).filter(|s| matches!(s.only(), Some(1 | PARTS))).map(|s| s.px)).collect::<Option<_>>()?;
+                let px = all.into_iter().reduce(|a, b| if *is_least { a.min(b) } else { a.max(b) })?;
+                Some(Sum { px, ..Sum::default() })
+            }
+            Calc::Together(two) => Some(two[0].usual()?.map2(&two[1].usual()?, |a, b| a + b)),
+            Calc::Scaled(c, x) => Some(c.usual()?.times(*x)),
+        }
+    }
+
+    fn grown(&self) -> Calc {
+        match self {
+            Calc::Sum(s) => Calc::Sum(s.grown()),
+            Calc::Pick { is_least, of } => Calc::Pick { is_least: *is_least, of: of.iter().map(Calc::grown).collect() },
+            Calc::Together(two) => Calc::Together(Box::new([two[0].grown(), two[1].grown()])),
+            Calc::Scaled(c, x) => Calc::Scaled(Box::new(c.grown()), *x),
+        }
+    }
+
+    /// The same as CSS, for a length without `env()`.
+    fn css(&self) -> String {
+        match self {
+            Calc::Sum(s) => {
+                let all: Vec<String> = [(s.px, "px"), (s.rem, "rem"), (s.of_width, "vw"), (s.of_height, "vh")].iter().filter(|(x, _)| *x != 0.0).map(|(x, unit)| format!("{}{}", x, unit)).collect();
+                if all.len() == 1 { all[0].clone() } else if all.is_empty() { "0px".to_string() } else { format!("calc({})", all.join(" + ")) }
+            }
+            Calc::Pick { is_least, of } => format!("{}({})", if *is_least { "min" } else { "max" }, of.iter().map(Calc::css).collect::<Vec<_>>().join(", ")),
+            Calc::Together(two) => format!("calc({} + {})", two[0].css(), two[1].css()),
+            Calc::Scaled(c, x) => format!("calc({} * {})", c.css(), x),
+        }
     }
 }
 
@@ -606,12 +823,15 @@ struct Row<'s> {
     names: Option<Vec<Option<String>>>,
     frames: Vec<Keyframes>,
     families: Vec<(Vec<String>, i64)>,
+    programs: RefCell<Vec<Program>>,
     /// What there is to say about the declaration that was just set.
     note: Option<String>,
     notes: Vec<(Spot, String)>,
 }
 
 type Value<T> = Result<T, String>;
+
+const FIXED: &str = "only fixed lengths are supported here";
 
 impl<'s> Row<'s> {
     /// Of rules about another part than `part` only the custom properties count, which it inherits.
@@ -678,7 +898,7 @@ impl<'s> Row<'s> {
         }
         let mut steps = Vec::new();
         for (at, own) in places {
-            let mut row = Row { sheet, files: self.files, custom: self.custom.clone(), values: HashMap::new(), font: self.font, names: None, frames: Vec::new(), families: Vec::new(), note: None, notes: Vec::new() };
+            let mut row = Row { sheet, files: self.files, custom: self.custom.clone(), values: HashMap::new(), font: self.font, names: None, frames: Vec::new(), families: Vec::new(), programs: RefCell::new(self.programs.take()), note: None, notes: Vec::new() };
             let mut ease = None;
             for d in own {
                 let fail = |msg: String| (format!("`{}` in `@keyframes {}`: {}", d.name, name, msg), Some(d.spot));
@@ -702,6 +922,7 @@ impl<'s> Row<'s> {
                 }
             }
             steps.push(Step { at, entries: row.entries(), ease });
+            self.programs = row.programs;
         }
         let new = Keyframes { steps };
         Ok(self.frames.iter().position(|k| *k == new).unwrap_or_else(|| {
@@ -786,29 +1007,95 @@ impl<'s> Row<'s> {
                 _ => Err(format!("`{}` is no length that is supported", w)),
             };
         }
-        self.length(&sum(t)?)
+        match calc(t)? {
+            Calc::Sum(s) => self.length(&s),
+            c => self.computed(&c),
+        }
     }
 
+    /// The kind of a length, and its two numbers.
     fn length(&self, s: &Sum) -> Value<[i64; 3]> {
+        let s = self.without_em(s)?;
+        let [px, rem, of_width, of_height, covered @ ..] = s.terms();
+        let part = (s.percent * WHOLE / 100.0).round() as i64;
+        if covered == [0; 5] {
+            match (part != 0, rem != 0, of_width != 0, of_height != 0) {
+                (false, false, false, false) => return Ok([LENGTH, px, 0]),
+                (true, false, false, false) => return Ok([PART, px, part]),
+                (false, true, false, false) => return Ok([OF_ROOT, px, rem]),
+                (false, false, true, false) => return Ok([OF_WIDTH, px, of_width]),
+                (false, false, false, true) => return Ok([OF_HEIGHT, px, of_height]),
+                _ => {}
+            }
+        }
+        self.computed(&Calc::Sum(s))
+    }
+
+    /// The same with a program that computes it.
+    fn computed(&self, c: &Calc) -> Value<[i64; 3]> {
+        let (mut out, mut percent) = (Program::new(), 0.0);
+        self.compute(c, 1.0, &mut out, &mut percent)?;
+        let mut all = self.programs.borrow_mut();
+        let at = all.iter().position(|p| *p == out).unwrap_or_else(|| {
+            all.push(out);
+            all.len() - 1
+        });
+        Ok([COMPUTED, at as i64, (percent * WHOLE / 100.0).round() as i64])
+    }
+
+    /// Writes what puts `c` on top of the lengths that are there. Percentages, which are never in a `max()`, count `times` as much in the end.
+    fn compute(&self, c: &Calc, times: f64, out: &mut Program, percent: &mut f64) -> Value<()> {
+        match c {
+            Calc::Sum(s) => {
+                let s = self.without_em(s)?;
+                *percent += s.percent * times;
+                let terms = s.terms();
+                let mut is_first = true;
+                for (i, x) in terms.iter().enumerate().filter(|(i, x)| **x != 0 || *i == 0 && terms == [0; 9]) {
+                    out.push([if is_first { PUSH } else { ADD } + i as i64, *x]);
+                    is_first = false;
+                }
+            }
+            Calc::Pick { is_least, of } => {
+                for (i, c) in of.iter().enumerate() {
+                    self.compute(c, times, out, percent)?;
+                    if i > 0 {
+                        out.push([if *is_least { SMALLER } else { LARGER }, 0]);
+                    }
+                }
+            }
+            Calc::Together(two) => {
+                self.compute(&two[0], times, out, percent)?;
+                self.compute(&two[1], times, out, percent)?;
+                out.push([TOGETHER, 0]);
+            }
+            Calc::Scaled(c, x) => {
+                self.compute(c, times * x, out, percent)?;
+                out.push([SCALED, millionths(*x)]);
+            }
+        }
+        Ok(())
+    }
+
+    /// `em` as pixels and `rem`: letters of up to 16 pixels grow as much as the user wants, and larger ones by as many pixels (`grown` in `std/ui/style.snru`).
+    fn without_em(&self, s: &Sum) -> Value<Sum> {
         if s.number != 0.0 {
             return Err("a number needs a unit here, such as `px`".to_string());
         }
         if s.degrees != 0.0 || s.seconds != 0.0 {
             return Err("this is no length".to_string());
         }
-        let mut px = s.px;
-        if s.em != 0.0 {
-            px += s.em * self.font.ok_or("`em` needs a `font-size` in `px` or `rem` from the same classes")?;
+        if s.em == 0.0 {
+            return Ok(*s);
         }
-        let px = (px.clamp(-1e7, 1e7) * 64.0).round() as i64;
-        let part = |x: f64| (x * WHOLE / 100.0).round() as i64;
-        match (s.percent != 0.0, s.of_width != 0.0, s.of_height != 0.0) {
-            (false, false, false) => Ok([LENGTH, px, 0]),
-            (true, false, false) => Ok([PART, px, part(s.percent)]),
-            (false, true, false) => Ok([OF_WIDTH, px, part(s.of_width)]),
-            (false, false, true) => Ok([OF_HEIGHT, px, part(s.of_height)]),
-            _ => Err("only one of `%`, `vw` and `vh` can be in a sum".to_string()),
-        }
+        let font = self.font.ok_or("`em` needs a `font-size` in `px` or `rem` from the same classes")?;
+        let grows = font.min(16.0);
+        Ok(Sum { em: 0.0, px: s.px + s.em * (font - grows), rem: s.rem + s.em * grows / 16.0, ..*s })
+    }
+
+    /// The same as `length` for what is counted from the other side, so each `rem` is that of letters of the usual size.
+    fn plain(&self, s: &Sum) -> Value<[i64; 3]> {
+        self.length(&self.without_em(s)?.usual())
     }
 
     fn set_size(&mut self, id: i64, t: &[Token]) -> Value<()> {
@@ -922,11 +1209,7 @@ impl<'s> Row<'s> {
                 _ => return Err(format!("`{}` is not supported", w)),
             }
         } else {
-            let s = self.size(t)?;
-            if s[0] != LENGTH {
-                return Err("a border is as wide as a fixed length".to_string());
-            }
-            s[1]
+            self.fixed(t).map_err(|e| if e == FIXED { "a border is as wide as a fixed length".to_string() } else { e })?
         };
         self.number(id, s);
         Ok(())
@@ -1052,14 +1335,15 @@ impl<'s> Row<'s> {
         Ok(())
     }
 
+    /// In 1/64 of a pixel, for who has letters of the usual size.
     fn fixed(&self, t: &[Token]) -> Value<i64> {
         let s = sum(t)?;
         if s == Sum::default() {
             return Ok(0);
         }
-        match self.length(&s)? {
+        match self.plain(&s)? {
             [LENGTH, px, _] => Ok(px),
-            _ => Err("only fixed lengths are supported here".to_string()),
+            _ => Err(FIXED.to_string()),
         }
     }
 
@@ -1204,7 +1488,7 @@ impl<'s> Row<'s> {
             };
             let mut far = [PART, 0, 0];
             if let Some(next) = w.get(i).filter(|n| !matches!(n.as_slice(), [Token::Ident(_)])) {
-                far = self.length(&sum(next)?)?;
+                far = self.plain(&sum(next)?)?;
                 i += 1;
             }
             if is_far {
@@ -1910,6 +2194,16 @@ impl<'s> Row<'s> {
             "grid-column-end" => self.cell(0, t, Some(false))?,
             "grid-row-start" => self.cell(1, t, Some(true))?,
             "grid-row-end" => self.cell(1, t, Some(false))?,
+            "container-type" => self.number(p::CONTAINER, match word.as_str() { "normal" => 0, "inline-size" => 1, _ => return not("`inline-size` and `normal`") }),
+            "container-name" => {
+                let [Token::Ident(n)] = t else { return not("one name, or `none`") };
+                self.number(p::CONTAINER_NAME, css::container(if word == "none" { "" } else { n }));
+            }
+            "container" => {
+                let parts = split(t, '/');
+                self.set("container-name", trim(&parts[0]))?;
+                self.set("container-type", parts.get(1).map_or(&[Token::Ident("normal".to_string())][..], |w| trim(w)))?;
+            }
             "position" => self.number(p::ABSOLUTE, match word.as_str() { "absolute" => 1, "relative" => 2, "sticky" => 3, "static" => 0, _ => return not("`relative`, `absolute` and `sticky`") }),
             "overflow" => self.both([p::CLIPS, p::CLIPS_BELOW], t, Self::set_overflow)?,
             "overflow-x" => self.set_overflow(p::CLIPS, t)?,
@@ -1918,12 +2212,22 @@ impl<'s> Row<'s> {
             "visibility" => self.number(p::INVISIBLE, match word.as_str() { "visible" => 0, "hidden" => 1, _ => return not("`visible` and `hidden`") }),
             "color" => self.set_color(p::COLOR, t)?,
             "font-size" => {
-                let s = self.size(t)?;
-                if s[0] != LENGTH {
-                    return Err("it has to be a fixed length".to_string());
+                let c = calc(t)?;
+                if c.has(&|s| s.percent != 0.0) {
+                    return Err("it cannot be in percent; there are `rem`, `px` and `vw`".to_string());
                 }
-                self.font = Some(s[1] as f64 / 64.0);
-                self.number(p::FONT_SIZE, s[1]);
+                // How large it is for who has letters of the usual size. The program lets it grow.
+                match c.usual().map(|s| s.usual()).filter(|s| matches!(s.only(), Some(1 | PARTS))) {
+                    Some(s) => {
+                        self.font = Some(to_64(s.px) as f64 / 64.0);
+                        self.number(p::FONT_SIZE, to_64(s.px));
+                    }
+                    None => {
+                        let s = match c.grown() { Calc::Sum(s) => self.length(&s)?, c => self.computed(&c)? };
+                        self.font = None;
+                        self.put(p::FONT_SIZE, s[0], s[1], s[2]);
+                    }
+                }
             }
             "line-height" => {
                 if word == "normal" {
@@ -1931,7 +2235,7 @@ impl<'s> Row<'s> {
                 } else {
                     let s = sum(t)?;
                     let times = s.number + s.em + s.percent / 100.0;
-                    if s.px != 0.0 || s == Sum::default() && matches!(t, [Token::Length(..)]) {
+                    if s.px != 0.0 || s.rem != 0.0 || s == Sum::default() && matches!(t, [Token::Length(..)]) {
                         self.put(p::LINE_HEIGHT, LENGTH, self.fixed(t)?, 0);
                     } else {
                         self.put(p::LINE_HEIGHT, if s.is_number() { TIMES } else { TIMES_HERE }, (times * 1e6).round() as i64, 0);
@@ -1940,14 +2244,16 @@ impl<'s> Row<'s> {
             }
             "letter-spacing" => {
                 let s = if word == "normal" { Sum::default() } else { sum(t)? };
-                if s.em != 0.0 && s.px == 0.0 {
+                if s.em != 0.0 && s.px == 0.0 && s.rem == 0.0 {
                     self.put(p::SPACING, TIMES, (s.em * 1e6).round() as i64, 0);
                 } else {
-                    let px = self.length(&s)?;
+                    let px = self.plain(&s)?;
                     self.put(p::SPACING, LENGTH, px[1], 0);
                 }
             }
             "white-space" => self.number(p::WHITE_SPACE, match word.as_str() { "normal" => 0, "nowrap" => 1, "pre-wrap" => 2, _ => return not("`normal`, `nowrap` and `pre-wrap`") }),
+            // A word that is longer than its line always breaks.
+            "overflow-wrap" => if word != "break-word" { return not("`break-word`") },
             "font-weight" => self.number(p::WEIGHT, match word.as_str() { "normal" => 400, "bold" => 700, "" => sum(t)?.number as i64, _ => return not("a number, `normal` and `bold`") }),
             "font-style" => self.number(p::ITALIC, match word.as_str() { "normal" => 0, "italic" => 1, _ => return not("`normal` and `italic`") }),
             "text-align" => self.number(p::TEXT_ALIGN, match word.as_str() { "left" | "start" => 1, "center" => 2, "right" | "end" => 3, _ => return not("`left`, `center` and `right`") }),
@@ -2112,7 +2418,7 @@ impl<'s> Row<'s> {
         if let [a, x, b, y] = w.as_slice() {
             for (e, by) in [(a, x), (b, y)] {
                 let (Some((Some(axis), far)), None) = (edge(e), edge(by)) else { return Err(bad()) };
-                let s = self.length(&sum(by)?)?;
+                let s = self.plain(&sum(by)?)?;
                 found[axis] = Some(if far == 0 { [PART, s[1], s[2]] } else { [PART, -s[1], far - s[2]] });
             }
         } else {
@@ -2460,8 +2766,28 @@ fn thousandths(t: &[Token]) -> Value<i64> {
     Ok((s.number * 1000.0).round() as i64)
 }
 
-/// The value of a number, a length, or a `calc()`.
+/// The value of a number, a length, or a `calc()` that does not depend on the window.
 fn sum(t: &[Token]) -> Value<Sum> {
+    match calc(t)? {
+        Calc::Sum(s) => Ok(s),
+        c => c.usual().ok_or_else(|| "`min()`, `max()` and `clamp()` of different units are not supported here".to_string()),
+    }
+}
+
+/// How large letters or a line with this size are, in pixels, for who has letters of the usual size, if that is a length and does not depend on the window.
+pub fn letters(t: &[Token]) -> Option<f64> {
+    let s = calc(t).ok()?.usual()?.usual();
+    (s.only() == Some(1)).then_some(s.px)
+}
+
+/// The size of letters that depends on the window, as the CSS of a page has it.
+pub fn letters_in_window(t: &[Token]) -> Option<String> {
+    let c = calc(t).ok().filter(|c| !c.has(&|s| s.covered != [0.0; 5] || s.percent != 0.0 || s.em != 0.0))?;
+    Some(c.grown().css())
+}
+
+/// The same for what can have the largest or the smallest of several lengths in it.
+fn calc(t: &[Token]) -> Value<Calc> {
     let t: Vec<&Token> = t.iter().filter(|t| **t != Token::Space).collect();
     let mut at = 0;
     let out = add(&t, &mut at)?;
@@ -2471,42 +2797,43 @@ fn sum(t: &[Token]) -> Value<Sum> {
     Ok(out)
 }
 
-fn add(t: &[&Token], at: &mut usize) -> Value<Sum> {
+fn add(t: &[&Token], at: &mut usize) -> Value<Calc> {
     let mut out = multiply(t, at)?;
     while let Some(Token::Delim(c @ ('+' | '-'))) = t.get(*at) {
         *at += 1;
         let next = multiply(t, at)?;
-        out = out.map2(&next, |a, b| if *c == '+' { a + b } else { a - b });
+        out = out.plus(if *c == '+' { next } else { next.times(-1.0) });
     }
     Ok(out)
 }
 
-fn multiply(t: &[&Token], at: &mut usize) -> Value<Sum> {
+fn multiply(t: &[&Token], at: &mut usize) -> Value<Calc> {
+    let number = |c: &Calc| if let Calc::Sum(s) = c { s.is_number().then_some(s.number) } else { None };
     let mut out = single(t, at)?;
     while let Some(Token::Delim(c @ ('*' | '/'))) = t.get(*at) {
         *at += 1;
         let next = single(t, at)?;
-        out = match (c, out.is_number(), next.is_number()) {
-            ('*', _, true) => out.times(next.number),
-            ('*', true, _) => next.times(out.number),
-            ('/', _, true) if next.number != 0.0 => out.times(1.0 / next.number),
-            ('/', _, true) => return Err("it divides by 0".to_string()),
+        out = match (c, number(&out), number(&next)) {
+            ('*', _, Some(n)) => out.times(n),
+            ('*', Some(n), _) => next.times(n),
+            ('/', _, Some(n)) if n != 0.0 => out.times(1.0 / n),
+            ('/', _, Some(_)) => return Err("it divides by 0".to_string()),
             _ => return Err("two lengths cannot be multiplied or divided".to_string()),
         };
     }
     Ok(out)
 }
 
-fn single(t: &[&Token], at: &mut usize) -> Value<Sum> {
+fn single(t: &[&Token], at: &mut usize) -> Value<Calc> {
     let zero = Sum::default();
     let Some(token) = t.get(*at) else { return Err("a number is missing".to_string()) };
     *at += 1;
-    Ok(match token {
+    Ok(Calc::Sum(match token {
         Token::Number(n) => Sum { number: *n, ..zero },
         Token::Percent(n) => Sum { percent: *n, ..zero },
         Token::Length(n, u) => match u.as_str() {
             "px" => Sum { px: *n, ..zero },
-            "rem" => Sum { px: n * 16.0, ..zero },
+            "rem" => Sum { rem: *n, ..zero },
             "pt" => Sum { px: n * 4.0 / 3.0, ..zero },
             "in" => Sum { px: n * 96.0, ..zero },
             "cm" => Sum { px: n * 96.0 / 2.54, ..zero },
@@ -2523,13 +2850,14 @@ fn single(t: &[&Token], at: &mut usize) -> Value<Sum> {
         },
         Token::Ident(n) if n == "infinity" => Sum { number: 1e7, ..zero },
         Token::Ident(n) if n == "pi" => Sum { number: std::f64::consts::PI, ..zero },
-        Token::Delim('-') => single(t, at)?.times(-1.0),
-        Token::Delim('+') => single(t, at)?,
+        Token::Delim('-') => return Ok(single(t, at)?.times(-1.0)),
+        Token::Delim('+') => return single(t, at),
         Token::Open('(') => {
             let out = add(t, at)?;
             close(t, at)?;
-            out
+            return Ok(out);
         }
+        Token::Function(f) if f == "env" => return env(t, at),
         Token::Function(f) => {
             let mut args = vec![add(t, at)?];
             while t.get(*at) == Some(&&Token::Delim(',')) {
@@ -2537,25 +2865,40 @@ fn single(t: &[&Token], at: &mut usize) -> Value<Sum> {
                 args.push(add(t, at)?);
             }
             close(t, at)?;
-            let pick = |a: &Sum, b: &Sum, least: bool| -> Value<Sum> {
-                let (x, y) = (a.only(), b.only());
-                let part = match (x, y) {
-                    (Some(x), Some(y)) if x == y || y == 8 => x,
-                    (Some(8), Some(y)) => y,
-                    _ => return Err(format!("`{}()` of different units is not supported", f)),
-                };
-                let of = |s: &Sum| if part == 8 { 0.0 } else { s.parts()[part] };
-                Ok(if (of(a) <= of(b)) == least { *a } else { *b })
+            let is_clamp = f == "clamp" && args.len() == 3;
+            let mut args = args.into_iter();
+            let first = args.next().unwrap_or(Calc::Sum(zero));
+            return match f.as_str() {
+                "calc" | "" if args.len() == 0 => Ok(first),
+                "min" | "max" => args.try_fold(first, |a, b| Calc::pick(a, b, f == "min", f)),
+                "clamp" if is_clamp => {
+                    let [x, most] = [0; 2].map(|_| args.next().unwrap_or(Calc::Sum(zero)));
+                    Calc::pick(first, Calc::pick(x, most, true, f)?, false, f)
+                }
+                _ => Err(format!("`{}()` is not supported here", f)),
             };
-            match (f.as_str(), args.as_slice()) {
-                ("calc" | "", [one]) => *one,
-                ("min" | "max", [first, rest @ ..]) => rest.iter().try_fold(*first, |a, b| pick(&a, b, f == "min"))?,
-                ("clamp", [least, x, most]) => pick(least, &pick(x, most, true)?, false)?,
-                _ => return Err(format!("`{}()` is not supported here", f)),
-            }
         }
         t => return Err(format!("`{}` is no length or number", text_of(&[(*t).clone()]))),
-    })
+    }))
+}
+
+/// `env(safe-area-inset-top)`, and behind a comma there can be what counts for a name that nobody knows.
+fn env(t: &[&Token], at: &mut usize) -> Value<Calc> {
+    const NAMES: [&str; 5] = ["safe-area-inset-left", "safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "keyboard-inset-height"];
+    let Some(Token::Ident(name)) = t.get(*at) else { return Err("`env()` needs a name, such as `safe-area-inset-top`".to_string()) };
+    *at += 1;
+    let other = if t.get(*at) == Some(&&Token::Delim(',')) {
+        *at += 1;
+        Some(add(t, at)?)
+    } else {
+        None
+    };
+    close(t, at)?;
+    match (NAMES.iter().position(|n| n == name), other) {
+        (Some(i), _) => Ok(Calc::Sum(Sum { covered: std::array::from_fn(|k| f64::from(u8::from(k == i))), ..Sum::default() })),
+        (None, Some(other)) => Ok(other),
+        (None, None) => Err(format!("`env({})` is not supported; there are `{}`", name, NAMES.join("`, `"))),
+    }
 }
 
 fn close(t: &[&Token], at: &mut usize) -> Value<()> {
@@ -2861,7 +3204,7 @@ mod tests {
     #[test]
     fn values_of_variables_and_sums() {
         let css = "@layer theme { :root { --spacing: 0.25rem } } .p { padding: calc(var(--spacing) * 4) } .w { width: calc(100% - 2px) } .m { margin-top: var(--no, 3px) }";
-        assert_eq!(first(css, "p"), [[17, 1, 1024, 0], [18, 1, 1024, 0], [19, 1, 1024, 0], [20, 1, 1024, 0]]);
+        assert_eq!(first(css, "p"), [17, 18, 19, 20].map(|id| [id, OF_ROOT, 0, 100000000]));
         assert_eq!(first(css, "w m"), [[10, 5, -128, 100000000], [22, 1, 192, 0]]);
     }
 
@@ -3073,7 +3416,8 @@ mod tests {
     fn a_row_for_each_combination() {
         let css = ".a { order: 1; &:hover { order: 2 } } @media (width >= 40rem) { .a { order: 3 } } @media (prefers-color-scheme: dark) { .a:not(:disabled) { order: 4 } }";
         let l = look(&sheet(css), &RefCell::default(), "a").unwrap();
-        assert_eq!((l.states, l.widths.clone(), l.rows.len()), (css::HOVER | css::DISABLED | css::DARK, vec![640 * 64], 16));
+        assert_eq!((l.states, l.rows.len()), (css::HOVER | css::DISABLED | css::DARK, 16));
+        assert_eq!(l.marks, [Marks { of: Axis::Width, is_rem: true, at: vec![640 * 64] }]);
         let order = |row: usize| l.rows[row][0][2];
         assert_eq!([order(0), order(1), order(4), order(6)], [1, 2, 4, 1]);
         // In a wide window `:hover` still wins: it says more.
@@ -3129,13 +3473,71 @@ mod tests {
     }
 
     #[test]
+    fn a_row_for_each_length_that_something_can_have() {
+        let css = ".a { order: 1 } @media (width >= 500px) { .a { order: 2 } } @media (height < 30rem) and (orientation: landscape) { .a { order: 3 } }
+            @container (width >= 10rem) { .a { order: 4 } } @container side (max-width: 100px) { .a { order: 5 } } @container not (width >= 10rem) { .b { order: 6 } }";
+        let l = look(&sheet(css), &RefCell::default(), "a").unwrap();
+        let marks = |of: Axis, is_rem: bool, at: &[i64]| Marks { of, is_rem, at: at.to_vec() };
+        assert_eq!(l.marks, [
+            marks(Axis::Width, false, &[500 * 64]), marks(Axis::Height, true, &[480 * 64]),
+            marks(Axis::Container(String::new()), true, &[0, 160 * 64]), marks(Axis::Container("side".to_string()), false, &[0, 100 * 64 + 1]),
+        ]);
+        assert_eq!((l.states, l.rows.len()), (css::PORTRAIT, 2 * 2 * 3 * 3 * 2));
+        // How many marks of each are reached, and whether the window is higher than wide.
+        let order = |w: usize, h: usize, c: usize, side: usize, tall: usize| l.rows[(((w * 2 + h) * 3 + c) * 3 + side) * 2 + tall][0][2];
+        assert_eq!([order(0, 1, 0, 0, 0), order(1, 1, 0, 0, 0), order(1, 0, 0, 0, 1), order(1, 0, 0, 0, 0)], [1, 2, 2, 3]);
+        // Without a container none of these holds, not even one about less than so much.
+        assert_eq!([order(1, 0, 1, 0, 0), order(1, 0, 2, 0, 0), order(1, 0, 2, 1, 0), order(1, 0, 2, 2, 0)], [3, 4, 5, 4]);
+        let b = look(&sheet(css), &RefCell::default(), "b").unwrap();
+        assert_eq!(b.rows.iter().map(Vec::len).collect::<Vec<_>>(), [0, 1, 0]);
+        let fail = |css: &str| look(&sheet(css), &RefCell::default(), "a").map(|_| ()).unwrap_err().message;
+        assert!(fail("@container (height > 1px) { .a { order: 1 } }").ends_with("`(height: ...)` is not supported in `@container`"));
+        assert!(fail(".a { container-type: size }").ends_with("`size` is not supported; there is `inline-size` and `normal`"));
+        assert_eq!(first(".a { container: side / inline-size }", "a"), [[p::CONTAINER, 0, 1, 0], [p::CONTAINER_NAME, 0, css::container("side"), 0]]);
+    }
+
+    #[test]
+    fn what_only_a_running_program_knows() {
+        let programs = |value: &str| -> (Vec<Entry>, Vec<Program>) {
+            let l = look(&sheet(&format!(".a {{ width: {} }}", value)), &RefCell::default(), "a").map_err(|e| e.message).unwrap();
+            (l.rows[0].clone(), l.programs)
+        };
+        let whole = WHOLE as i64;
+        // Units that can be compared are compared now.
+        assert_eq!(programs("max(1rem, 2rem, 1.5rem)"), (vec![[10, OF_ROOT, 0, 2 * whole]], vec![]));
+        assert_eq!(programs("clamp(1rem, 4vw, 30px)"), (vec![[10, COMPUTED, 0, 0]], vec![vec![[PUSH + 1, whole], [PUSH + 2, whole / 25], [PUSH, 30 * 64], [SMALLER, 0], [LARGER, 0]]]));
+        assert_eq!(programs("calc(100% - max(16px, env(safe-area-inset-left)) * 2)"), (vec![[10, COMPUTED, 0, whole]], vec![vec![[PUSH, 0], [PUSH, 1024], [PUSH + 4, whole], [LARGER, 0], [SCALED, 2000000], [SCALED, -1000000], [TOGETHER, 0]]]));
+        assert_eq!(programs("calc(100% - 2rem)"), (vec![[10, COMPUTED, 0, whole]], vec![vec![[PUSH + 1, -2 * whole]]]));
+        assert_eq!(programs("env(keyboard-inset-height)").1, [[[PUSH + 8, whole]]]);
+        assert_eq!(programs("env(fold-width, 3px)").0, [[10, LENGTH, 192, 0]]);
+        // `em` grows as letters of its size do.
+        assert_eq!(first(".a { font-size: 24px; width: 2em }", "a"), [[10, OF_ROOT, 16 * 64, 2 * whole], [60, 0, 24 * 64, 0]]);
+        assert_eq!(first(".a { font-size: 0.5rem; width: 2em }", "a"), [[10, OF_ROOT, 0, whole], [60, 0, 8 * 64, 0]]);
+        // Where it has to be a fixed length, it is that for letters of the usual size.
+        assert_eq!(first(".a { border-width: max(1rem, 10px) }", "a")[0], [25, 0, 1024, 0]);
+        let fail = |value: &str| look(&sheet(&format!(".a {{ width: {} }}", value)), &RefCell::default(), "a").map(|_| ()).unwrap_err().message;
+        assert!(fail("min(100%, 10px)").ends_with("`min()` with `%` and another unit is not supported; there are `min-width` and `max-width`"));
+        assert!(fail("env(fold-width)").contains("`env(fold-width)` is not supported; there are `safe-area-inset-left`"));
+        // Equal ones are there once in a program.
+        let s = sheet(".a { width: max(1rem, 1vw) } .b { height: max(1rem, 1vw); width: max(2rem, 1vw) }");
+        let mut t = Table::new();
+        for c in ["a", "b"] { t.add(look(&s, &RefCell::default(), c).unwrap()); }
+        assert_eq!((t.programs.len(), t.rows[0][2].clone()), (2, vec![[10, COMPUTED, 1, 0], [11, COMPUTED, 0, 0]]));
+        assert!(t.asks_covered() == [false; 2] && !t.has_containers());
+        t.add(look(&sheet(".a { padding-top: env(safe-area-inset-top); container-type: inline-size }"), &RefCell::default(), "a").unwrap());
+        assert!(t.asks_covered() == [true, false] && t.has_containers());
+        t.add(look(&sheet(".a { bottom: calc(env(keyboard-inset-height) + 1px) }"), &RefCell::default(), "a").unwrap());
+        assert_eq!(t.asks_covered(), [true; 2]);
+    }
+
+    #[test]
     fn equal_rows_are_there_once() {
         let s = sheet(".a { order: 1; color: red } .b { order: 1; color: blue } .c { order: 1; color: red }");
         let mut t = Table::new();
         let ids: Vec<i64> = ["a", "b", "c"].iter().map(|c| t.add(look(&s, &RefCell::default(), c).unwrap())).collect();
         assert_eq!(ids, [1, 2, 1]);
         assert_eq!(t.rows.each_ref().map(Vec::len), [2, 3, 1]);
-        assert!(t.text().ends_with(" 1 0 0 0"));
+        assert!(t.text().ends_with(" 1 0 0 0 0"));
     }
 
     #[test]
@@ -3150,7 +3552,7 @@ mod tests {
         assert_eq!((thumb.states, thumb.rows.len()), (css::HOVER, 2));
         assert!(thumb.rows[0].contains(&[p::BACKGROUND, 0, 0xff0000ff, 0]) && !thumb.rows[0].iter().any(|e| e[0] == p::OPACITY));
         assert_eq!(t.looks[ids[2] as usize].3.map(|p| p > 0), [false, true, false]);
-        assert!(t.text().ends_with(&format!(" 2 {} 0 0 {} {} 0 {} 0", ids[0], t.looks[ids[0] as usize].3[2], ids[2], t.looks[ids[2] as usize].3[1])));
+        assert!(t.text().ends_with(&format!(" 2 {} 0 0 {} {} 0 {} 0 0", ids[0], t.looks[ids[0] as usize].3[2], ids[2], t.looks[ids[2] as usize].3[1])));
         for (css, words) in [(".x::slider-thumb { margin: 1px }", "`margin`: this property is not supported for `::slider-thumb`"), (".x::slider-thumb:hover { opacity: 1 }", "write a state before it, as in `:hover::slider-thumb`")] {
             assert!(look(&sheet(css), &RefCell::default(), "x").err().unwrap().message.contains(words), "{}", css);
         }

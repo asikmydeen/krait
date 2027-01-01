@@ -1,8 +1,9 @@
 .editor { height: 100%; padding: 20px; gap: 16px; background: #f4f5f0; color: #233c32; }
-.toolbar { gap: 12px; align-items: center; }
-.heading { flex: 1; font-size: 24px; font-weight: 700; }
-.panes { gap: 12px; flex: 1; min-height: 0; }
-.pane { flex: 1; min-width: 0; min-height: 0; gap: 8px; }
+.toolbar { flex-wrap: wrap; gap: 12px; align-items: center; }
+.heading { flex: 1 1 10rem; font-size: 24px; font-weight: 700; }
+/* A pane has at least a few lines. Where there is no room for that, the whole editor scrolls. */
+.panes { flex: 1 0 auto; gap: 12px; }
+.pane { flex: 1; min-width: 0; min-height: 9rem; gap: 8px; }
 .pane-title { font-weight: 600; }
 .paper { flex: 1; min-height: 0; padding: 12px; background: #ffffff; border: 1px solid #b2c2b4; border-radius: 6px; }
-@media (width < 600px) { .panes { flex-direction: column; } }
+@media (width < 37.5rem) { .panes { flex-direction: column; } }

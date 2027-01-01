@@ -14,6 +14,7 @@ SAANRU_PAGE("ui_taken") void saanru_page_js_taken(void);
 SAANRU_PAGE("ui_step") void saanru_page_js_step(const int32_t* commands, int32_t n);
 SAANRU_PAGE("ui_notify") bool saanru_page_js_notify(const char* title, int32_t n, const char* text, int32_t text_n);
 SAANRU_PAGE("ui_badge") bool saanru_page_js_badge(double n);
+SAANRU_PAGE("ui_letters") void saanru_page_js_letters(int32_t percent);
 SAANRU_PAGE("ui_ask") void saanru_page_js_ask(int32_t number, int32_t kind, const char* title, int32_t n, const char* text, int32_t text_n, const char* yes, int32_t yes_n, const char* no, int32_t no_n);
 
 static int32_t* saanru_page_words;
@@ -72,6 +73,7 @@ static void saanru_page_step(void) {
 }
 static bool saanru_page_notify(saanru_str title, saanru_str text) { return saanru_page_js_notify(title.ptr, (int32_t)title.len, text.ptr, (int32_t)text.len); }
 static bool saanru_page_badge(int64_t n) { return saanru_page_js_badge((double)n); }
+static void saanru_page_letters(int64_t percent) { saanru_page_js_letters((int32_t)percent); }
 static void saanru_page_ask(int64_t number, int64_t kind, saanru_str title, saanru_str text, saanru_str yes, saanru_str no) {
     saanru_page_js_ask((int32_t)number, (int32_t)kind, title.ptr, (int32_t)title.len, text.ptr, (int32_t)text.len, yes.ptr, (int32_t)yes.len, no.ptr, (int32_t)no.len);
 }

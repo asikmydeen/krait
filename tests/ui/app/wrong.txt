@@ -63,3 +63,23 @@ error[E_UI_STYLE]: the class `in-none` cannot be used: `font-family`: it needs `
    |
 18 |         text("g", class = "in-none")
    |                           ^
+error[E_UI_STYLE]: the class `both-ways` cannot be used: `container-type`: `size` is not supported; there is `inline-size` and `normal` (own.css:56)
+  --> wrong.snru:19:24
+   |
+19 |         column(class = "both-ways")
+   |                        ^
+error[E_UI_STYLE]: the class `odd-width` cannot be used: `width`: `min()` with `%` and another unit is not supported; there are `min-width` and `max-width` (own.css:57)
+  --> wrong.snru:20:27
+   |
+20 |         text("h", class = "odd-width")
+   |                           ^
+error[E_UI_STYLE]: the class `fold` cannot be used: `width`: `env(fold-width)` is not supported; there are `safe-area-inset-left`, `safe-area-inset-top`, `safe-area-inset-right`, `safe-area-inset-bottom`, `keyboard-inset-height` (own.css:58)
+  --> wrong.snru:21:27
+   |
+21 |         text("h", class = "fold")
+   |                           ^
+error[E_UI_STYLE]: the class `by-height` cannot be used: `(height: ...)` is not supported in `@container` (own.css:59)
+  --> wrong.snru:22:27
+   |
+22 |         text("h", class = "by-height")
+   |                           ^

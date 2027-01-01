@@ -1,0 +1,106 @@
+--- as most have it
+column "all" 0 0 320 240
+  row "bar" 0 0 320 48
+    text "100 %" 16 8 120 32
+    button 144 8 72 32
+      text "Larger" 156 12 48 24
+    button 224 8 80 32
+      text "Smaller" 236 12 56 24
+  list "notes" 0 48 320 142
+    text "one" 0 48 320 24
+    text "two" 0 72 320 24
+    text "three" 0 96 320 24
+  input "new" 0 190 320 34
+  checkbox "done" 0 224 16 16
+--- twice as large
+column "all" 0 0 320 240
+  row "bar" 0 0 320 112
+    text "200 %" 32 8 60 96
+    button 100 8 120 96
+      text "Larger" 112 32 96 48
+    button 228 8 136 96
+      text "Smaller" 240 32 112 48
+  list "notes" 0 112 320 38
+    text "one" 0 112 320 48
+    text "two" 0 160 320 48
+    text "three" 0 208 320 48
+  input "new" 0 150 320 58
+  checkbox "done" 0 208 32 32
+--- half as large
+column "all" 0 0 320 240
+  row "bar" 0 0 320 40
+    text "50 %" 8 8 188 24
+    button 204 8 48 24
+      text "Larger" 216 14 24 12
+    button 260 8 52 24
+      text "Smaller" 272 14 28 12
+  list "notes" 0 40 320 170
+    text "one" 0 40 320 12
+    text "two" 0 52 320 12
+    text "three" 0 64 320 12
+  input "new" 0 210 320 22
+  checkbox "done" 0 232 8 8
+--- the program says so
+column "all" 0 0 320 240
+  row "bar" 0 0 320 112
+    text "200 %" 32 8 60 96
+    button 100 8 120 96
+      text "Larger" 112 32 96 48
+    button 228 8 136 96
+      text "Smaller" 240 32 112 48
+  list "notes" 0 112 320 38
+    text "one" 0 112 320 48
+    text "two" 0 160 320 48
+    text "three" 0 208 320 48
+  input "new" 0 150 320 58
+  checkbox "done" 0 208 32 32
+font-size: 32px; line-height: 40px
+--- upright
+column "all" 0 59 300 307
+  row "bar" 0 59 300 48
+    text "100 %" 16 67 100 32
+    button 124 67 72 32
+      text "Larger" 136 71 48 24
+    button 204 67 80 32
+      text "Smaller" 216 71 56 24
+  list "notes" 0 107 300 209
+    text "one" 0 107 300 24
+    text "two" 0 131 300 24
+    text "three" 0 155 300 24
+    text "four" 0 179 300 24
+    text "five" 0 203 300 24
+    text "six" 0 227 300 24
+    text "seven" 0 251 300 24
+    text "eight" 0 275 300 24
+    text "nine" 0 299 300 24
+    text "ten" 0 323 300 24
+    text "eleven" 0 347 300 24
+    text "twelve" 0 371 300 24
+  input "new" 0 316 300 34
+  checkbox "done" 0 350 16 16
+with a keyboard 150.000000 43.000000
+and larger letters 155.000000 0.000000
+on its side 59.000000 482.000000 229.000000
+a dialog 59.000000 0.000000 482.000000 279.000000
+what is in it 59.000000 255.000000
+--- at 640 true
+--- at 200
+button "Smaller" sticks out of the row around it, 20 px to the right
+list "notes" is only 0 px high
+text "a longer note that wants to ha…" needs 68 px of height and has 24
+input "new" sticks out of the column around it, 14 px below
+checkbox "done" sticks out of the column around it, 16 px below
+--- at any size
+text "a longer note that wants to ha…" needs 274 px of height and has 72
+  100 % letters: up to 407 px wide; 130 %: up to 529 px wide; 200 %: up to 815 px wide; 300 %: up to 1223 px wide
+button "Smaller" sticks out of the row around it, 188 px to the right
+  200 % letters: up to 362 px wide; 300 %: up to 506 px wide
+list "notes" is only 86 px high
+  300 % letters: at every width, 360 px high
+--- with fingers
+input "new" is 34 px high, and checkbox "done" is right beside it: a finger needs 44
+checkbox "done" is 16 px high, and input "new" is right beside it: a finger needs 44
+--- many true true
+column 0 0 250 458
+  text "x" 4 4 66 22.5
+  text "x" 4 26.5 66 22.5

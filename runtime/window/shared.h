@@ -15,12 +15,14 @@
    are in 1/64 of a point, and those of shapes are pixels. */
 #ifndef SAANRU_WINDOW_SHARED
 #define SAANRU_WINDOW_SHARED
+#include <errno.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
 #include <time.h>
+#include <unistd.h>
 
 /* As the shaders have them. */
 typedef struct { float x, y, z, w; } kw_v4;
@@ -71,6 +73,7 @@ typedef struct {
     double w, h, scale;                         /* in points, and pixels for a point */
     bool is_hidden;                             /* nobody can see it, so pictures in it do not move, and it is not drawn if there are others */
     bool was_hidden;                            /* see `kw_was_hidden` */
+    double covered[5];                          /* so much of it is covered on the left, above, on the right and below, and by a keyboard */
     int64_t asked_size;                         /* the system adds 1 when the size or the scale is new */
     int64_t shown_size;                         /* which of these is drawn: `gpu_end` says so, and tells `kw_drawn` */
     int64_t frames_drawn;                       /* how many frames there were, or new things that are not drawn while it is hidden */
@@ -109,6 +112,8 @@ static pthread_mutex_t kw_lock;
 static pthread_cond_t kw_drawn;                 /* something of the program is there: a size that is shown, or what a reader asked for */
 static double kw_scale_now(void);               /* the scale of the window that this thread is about, without having the lock */
 static bool kw_is_dark, kw_less_motion;         /* the system tells the program with EV_LOOK */
+static double kw_letters = 100;                 /* and so this: how large the user wants letters, in percent of the usual size */
+static bool kw_has_fingers;                     /* and this: there is no mouse, but a screen that one touches */
 
 /* The system calls the first one in `kw_open`, on the thread of the program, once the GPU can make textures.
    The other one says at the end how long frames took, if somebody wants to know. */

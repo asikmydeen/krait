@@ -91,6 +91,9 @@ struct Style {
     /// Whether what is in this row or column never gets smaller for want of room, since one can scroll.
     is_endless: bool,
     wraps: bool,
+    /// Whether what is in it goes by its width, so that this does not go by what is in it. It can have a name, as a number, or 0.
+    is_container: bool,
+    name: i64,
     /// In 1/1000.
     grow: i64,
     shrink: i64,
@@ -200,7 +203,7 @@ impl Style {
 
 fn style() -> Style {
     Style {
-        flow: COLUMN, is_absolute: false, is_relative: false, is_sticky: false, clips: false, over: [0; 2], is_endless: false, wraps: false,
+        flow: COLUMN, is_absolute: false, is_relative: false, is_sticky: false, clips: false, over: [0; 2], is_endless: false, wraps: false, is_container: false, name: 0,
         grow: 0, shrink: 1000, basis: auto(), order: 0,
         size: [auto(), auto()], least: [auto(), auto()], most: [auto(), auto()], ratio: [0; 2],
         before: [length(0), length(0)], after: [length(0), length(0)],
@@ -292,6 +295,8 @@ struct Boxes {
     has_widths: Vec<bool>,
     narrow: Vec<i64>,
     wide: Vec<i64>,
+    /// Of a text whose widths are known: its lines when it has all the room that it wants, and how far letters go above and below the line.
+    alone: Vec<[i64; 3]>,
     /// By what is in it, and with the height that it got. Only what is in the second is in
     /// its place.
     free: Vec<Known>,
@@ -325,7 +330,7 @@ fn boxes() -> Boxes {
     Boxes {
         styles: Vec::new(), first: Vec::new(), next: Vec::new(), parent: Vec::new(), style: Vec::new(), is_gone: Vec::new(), is_text: Vec::new(), text: Vec::new(),
         x: Vec::new(), y: Vec::new(), w: Vec::new(), h: Vec::new(),
-        has_widths: Vec::new(), narrow: Vec::new(), wide: Vec::new(), free: Vec::new(), placed: Vec::new(), wants_height: Vec::new(),
+        has_widths: Vec::new(), narrow: Vec::new(), wide: Vec::new(), alone: Vec::new(), free: Vec::new(), placed: Vec::new(), wants_height: Vec::new(),
         items: Vec::new(), item_count: 0, lines: Vec::new(), line_count: 0, visits: 0, texts: 0, rows_high: Vec::new(), from: Vec::new(), rank: Vec::new(), row: Vec::new(), row_high: Vec::new(), is_measured: false,
     }
 }
@@ -345,6 +350,7 @@ impl Boxes {
         self.h.push(0);
         self.has_widths.push(false);
         self.narrow.push(0);
+        self.alone.push([0; 3]);
         self.wide.push(0);
         self.free.push(nothing());
         self.placed.push(nothing());
@@ -452,8 +458,8 @@ impl Boxes {
             let (a, b) = self.text_widths(n);
             narrow = a;
             wide = b;
-        } else if self.styles[self.style[n]].flow == ROWS {
-            // Not by what is in it, since that is only some of the rows.
+        } else if self.styles[self.style[n]].flow == ROWS || self.styles[self.style[n]].is_container {
+            // Not by what is in it: that is only some of the rows, or goes by how wide this is.
         } else if self.styles[self.style[n]].flow >= GRID {
             let (a, b) = self.grid_widths(n);
             narrow = a;
@@ -1344,9 +1350,11 @@ impl Boxes {
     // --- text --------------------------------------------------------------------
 
     /// The widest word, and all of it in one line.
-    fn text_widths(&self, n: i64) -> (i64, i64) {
+    fn text_widths(&mut self, n: i64) -> (i64, i64) {
         let s = self.style[n];
         let (lines, narrow, wide) = self.measure(n, -1);
+        let (above, below) = self.around_line(n);
+        self.alone[n] = [lines, above, below];
         (if self.styles[s].white_space == NO_WRAP { wide } else { narrow }, wide)
     }
 
@@ -1356,14 +1364,29 @@ impl Boxes {
         measured(self.text[n], &self.styles[self.style[n]], self.is_measured, room)
     }
 
+    /// How far the letters of the text that was measured last go above and below the line.
+    fn around_line(&self, n: i64) -> (i64, i64) {
+        if self.is_measured { return (saanru_ui_result(2), saanru_ui_result(3)); }
+        // Of the test font, 4/5 are above the baseline. Browsers round both parts to pixels.
+        let size = self.styles[self.style[n]].font_size;
+        ((size * 4 / 5 + PIXEL / 2) / PIXEL * PIXEL, (size / 5 + PIXEL / 2) / PIXEL * PIXEL)
+    }
+
     fn lay_text(&mut self, n: i64, w: i64, whole_w: i64) -> (i64, i64) {
         let s = self.style[n];
-        let size = self.styles[s].font_size;
         let high = self.styles[s].line_height;
-        let (lines, narrow, wide) = self.measure(n, max(w - self.edges(n, 0, whole_w), 0));
-        // Of the test font, 4/5 are above the baseline. Browsers round both parts to pixels.
-        let above = if self.is_measured { saanru_ui_result(2) } else { (size * 4 / 5 + PIXEL / 2) / PIXEL * PIXEL };
-        let below = if self.is_measured { saanru_ui_result(3) } else { (size / 5 + PIXEL / 2) / PIXEL * PIXEL };
+        let room = max(w - self.edges(n, 0, whole_w), 0);
+        let mut lines = self.alone[n][0];
+        let mut above = self.alone[n][1];
+        let mut below = self.alone[n][2];
+        // With more room than it wants it is not broken.
+        if !self.has_widths[n] || self.wide[n] > room {
+            let (count, narrow, wide) = self.measure(n, room);
+            lines = count;
+            let (up, down) = self.around_line(n);
+            above = up;
+            below = down;
+        }
         let baseline = if lines == 0 { NONE } else { self.edge(n, 1, whole_w) + (high - above - below) / 2 + above };
         let shown = if self.styles[s].most_lines > 0 { min(lines, self.styles[s].most_lines) } else { lines };
         (shown * high + self.edges(n, 1, whole_w), baseline)

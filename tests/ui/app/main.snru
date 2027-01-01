@@ -74,8 +74,8 @@ fn show_moving() {
     let f = &w.frame;
     for l in f.looks {
         if l.animations.len() > 0 {
-            let (now, color) = std::ui::motion::at_frame(&l, 255, &f.table, &l.animations[0], 0.25, 0, 0);
-            println(std::ui::style::color_text(color), std::ui::style::describe(&std::ui::style::font(), &now, 255));
+            let (now, color) = std::ui::motion::at_frame(&l, 255, &f.table, &l.animations[0], 0.25, &f.room());
+            println(std::ui::style::color_text(color), std::ui::style::describe(&std::ui::style::font(std::ui::style::USUAL), &now, 255));
         }
     }
 }
@@ -108,6 +108,55 @@ fn show_several() {
     print(w.places());
 }
 
+/// Containers, `rem`, what covers the window, and fingers.
+fn rooms(m: &i64) -> Ui<i64> {
+    ui {
+        if m == 0 {
+            row(class = "pair") {
+                column(class = "side") { entry() }
+                column(class = "main") { entry() }
+            }
+        } else if m == 1 {
+            column(class = "edges h-full", label = "edges") { button(label = "target", class = "target", on_click = 1) {} }
+        } else {
+            stack(width = "100%", height = "100%", label = "all") { column(class = "above-keys", label = "above keys") {} }
+        }
+    }
+}
+
+fn entry() -> Ui<i64> { ui { row(class = "entry") { text("one") text("two") } } }
+
+fn show_rooms() {
+    let mut w = std::ui::test::open(0, set, rooms);
+    for size in [(300, 200), (400, 200), (520, 400), (900, 400), (900, 1000)] {
+        let (wide, high) = size;
+        w.resize(wide, high);
+        println("containers", wide, high);
+        print(w.places());
+        print(w.looks());
+    }
+    w.resize(900, 600);
+    w.set_text_size(200);
+    println("large letters");
+    print(w.places());
+    w.set_text_size(100);
+    w.model = 1;
+    w.refresh();
+    w.set_covered(10, 20, 30, 40);
+    println("the program asks what is covered");
+    print(w.places());
+    w.hover("target");
+    println(w.look("target"));
+    w.set_keyboard(200);
+    print(w.places());
+    w.set_touch(true);
+    print(w.places());
+    w.model = 2;
+    w.set_keyboard(300);
+    println("and how high a keyboard is");
+    print(w.places());
+}
+
 fn main() {
     let mut w = std::ui::test::open(Model { tasks: Vec::new(), draft: str_from("") }, update, view);
     show(&w);
@@ -126,4 +175,5 @@ fn main() {
     print(w.looks());
     show_moving();
     show_several();
+    show_rooms();
 }

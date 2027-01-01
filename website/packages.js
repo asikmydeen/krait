@@ -115,7 +115,7 @@ export const packages = [
   },
   {
     name: 'ui_kit',
-    version: '0.2.0',
+    version: '0.2.1',
     group: 'ui',
     description:
       'A responsive navigation shell, command palette, and virtualized two-column table.',

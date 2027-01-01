@@ -2,6 +2,9 @@
 extern int kw_main(int (*run)(void), size_t stack);
 extern void kw_open(const char* title, int64_t n, int64_t w, int64_t h), kw_show(void), kw_begin(void);
 extern bool kw_end(int64_t background, bool last_attempt), kw_dark(void), kw_calm(void);
+extern int64_t kw_text_size(void), kw_covered(int64_t side);
+extern bool kw_touched(void);
+extern void kw_retell(void), kw_preview_listen(void), kw_preview_say(const char* p, int64_t n);
 extern bool kw_await(void (*call)(void));
 extern void kw_call(void);
 extern void kw_window(int64_t number), kw_window_open(int64_t number, const char* title, int64_t n, int64_t w, int64_t h, bool can_resize, bool can_close), kw_window_close(int64_t number), kw_window_title(const char* title, int64_t n);
@@ -100,6 +103,12 @@ static void saanru_win_begin(void) { kw_begin(); }
 static bool saanru_win_end(int64_t background, bool last_attempt) { return kw_end(background, last_attempt); }
 static bool saanru_win_dark(void) { return kw_dark(); }
 static bool saanru_win_calm(void) { return kw_calm(); }
+static int64_t saanru_win_text_size(void) { return kw_text_size(); }
+static int64_t saanru_win_covered(int64_t side) { return kw_covered(side); }
+static bool saanru_win_touched(void) { return kw_touched(); }
+static void saanru_win_retell(void) { kw_retell(); }
+static void saanru_win_preview_listen(void) { kw_preview_listen(); }
+static void saanru_win_preview_say(saanru_str text) { kw_preview_say(text.ptr, text.len); }
 extern bool kw_was_hidden(void);
 static bool saanru_win_was_hidden(void) { return kw_was_hidden(); }
 static int64_t saanru_win_next(void) { return kw_next(); }

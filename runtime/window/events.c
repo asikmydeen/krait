@@ -364,6 +364,56 @@ bool kw_was_hidden(void) {
 }
 bool kw_calm(void) { pthread_mutex_lock(&kw_lock); bool d = kw_less_motion; pthread_mutex_unlock(&kw_lock); return d; }
 
+int64_t kw_text_size(void) { pthread_mutex_lock(&kw_lock); double p = kw_letters; pthread_mutex_unlock(&kw_lock); return (int64_t)llround(p); }
+/* How much of the window is covered: 0 on the left, 1 above, 2 on the right, 3 below, and 4 by a keyboard. */
+int64_t kw_covered(int64_t side) { pthread_mutex_lock(&kw_lock); double p = kw_on->covered[side]; pthread_mutex_unlock(&kw_lock); return (int64_t)ceil(p); }
+bool kw_touched(void) { pthread_mutex_lock(&kw_lock); bool d = kw_has_fingers; pthread_mutex_unlock(&kw_lock); return d; }
+/* The program wants to hear again what the system says. */
+void kw_retell(void) { kw_push((kw_event){ .kind = EV_LOOK }); }
+/* For plays and for `saanru preview`: `text 200` for larger letters, `covered 0 59 0 34` as on a phone, `keyboard 336`, and `touch 1` for fingers in place of a mouse. */
+static bool kw_play_look(const char* step, int64_t window) {
+    double x[4] = { 0 };
+    bool is_text = !strncmp(step, "text ", 5), is_covered = !strncmp(step, "covered ", 8), is_keyboard = !strncmp(step, "keyboard ", 9), is_touch = !strncmp(step, "touch ", 6);
+    if (!is_text && !is_covered && !is_keyboard && !is_touch) return false;
+    sscanf(strchr(step, ' '), "%lf %lf %lf %lf", &x[0], &x[1], &x[2], &x[3]);
+    pthread_mutex_lock(&kw_lock);
+    kw_win* w = kw_win_of(window);
+    if (is_text) kw_letters = x[0];
+    if (is_touch) kw_has_fingers = x[0] > 0;
+    if (is_covered && w) memcpy(w->covered, x, sizeof x);
+    if (is_keyboard && w) w->covered[4] = x[0];
+    pthread_mutex_unlock(&kw_lock);
+    bool is_for_all = is_text || is_touch;
+    kw_push((kw_event){ .kind = is_for_all ? EV_LOOK : EV_SIZE, .window = is_for_all ? 0 : window });
+    return true;
+}
+/* `saanru preview` is at the other end of stdin. What comes from there are steps of a play, for the main window, and what the program says goes back there. */
+static void sys_play(char* step);               /* from any thread; takes the text */
+static void* kw_preview_read(void* of) {
+    (void)of;
+    char* line = NULL;
+    size_t room = 0;
+    for (ssize_t n; (n = getline(&line, &room, stdin)) > 0;) {
+        if (line[n - 1] == '\n') line[n - 1] = 0;
+        char* step = strdup(line);
+        if (!step) abort();
+        sys_play(step);
+    }
+    free(line);
+    return NULL;
+}
+static bool kw_is_previewed;
+void kw_preview_listen(void) { pthread_t t; kw_is_previewed = true; if (!pthread_create(&t, NULL, kw_preview_read, NULL)) pthread_detach(t); }
+void kw_preview_say(const char* p, int64_t n) {
+    while (n > 0) {
+        ssize_t done = write(0, p, (size_t)n);
+        if (done < 0 && errno == EINTR) continue;
+        if (done <= 0) return;
+        p += done;
+        n -= done;
+    }
+}
+
 /* What the Edit menu can offer. */
 void kw_can(int64_t what) { pthread_mutex_lock(&kw_lock); kw_on->can_do = what; pthread_mutex_unlock(&kw_lock); }
 

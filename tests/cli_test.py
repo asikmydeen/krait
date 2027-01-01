@@ -878,6 +878,39 @@ def source_endings():
     expect("check has the same scalar source location", [(1, diagnostics[0][1], 3, 18)] * 3, diagnostics)
 
 
+def sizes_of_windows(f):
+    """`saanru sizes` and `saanru preview`, as far as they need no window."""
+    refused(["sizes", f, "--from", "900", "--to", "300"], "`--from 900` is more than `--to 300`")
+    refused(["sizes", f, "--from", "small"], "`--from` takes a number from 100 to 20000, not `small`")
+    refused(["sizes", f, "--text", "100,20"], "`--text` takes numbers from 50 to 1000 with `,` between them, 8 at most, not `100,20`")
+    refused(["preview", f, "--size", "393"], "`--size` takes a width and a height in pixels, such as `393x852`, not `393`")
+    refused(["preview", f, "--text", "9"], "`--text` takes a number from 50 to 400, in percent, not `9`")
+    refused(["preview", f, "--picture"], "`--picture` needs a value; write `--picture <file.png>`")
+    if os.name == "nt":
+        return
+    Path("none.snru").write_text("mod std;\nfn main() { println(3); }\n")
+    expect("no window to look at", (1, "3\n", "error: the program ended without opening a window, so there is nothing to look at; `saanru sizes` is for programs that call `std::ui::run`\n"), saanru("sizes", "none.snru"))
+    Path("wide.snru").write_text("""mod std;
+use std::ui::Ui;
+fn view(m: &i64) -> Ui<i64> {
+    ui {
+        column {
+            row(width = 300) { text("fixed") }
+            row(width = 400) { button(on_click = 1, width = 400) { text("wide") } }
+        }
+    }
+}
+fn main() { std::ui::run("Wide", 0, |m: &mut i64, n: i64| { m = n; }, view); }
+""")
+    words = "button \"wide\" sticks out of the column around it, 80 px to the right"
+    status, out, err = saanru("sizes", "wide.snru", "--text", "100", "--height", "500")
+    expect("what does not fit", (1, [f"wide.snru:7:38: {words}", "  100 % letters: up to 398 px wide", "", "1 thing does not fit in windows 320 to 2200 px wide and 500 px high. Everything fits with",
+                                     "  100 % letters: from 399 px wide on"], ""), (status, out.splitlines(), err))
+    status, out, err = saanru("sizes", "wide.snru", "--json", "--text", "100", "--height", "500")
+    expect("what does not fit, as JSON", (1, [{"file": "wide.snru", "line": 7, "column": 38, "message": words, "text_size": 100, "height": 500, "from": 320, "to": 398}], ""), (status, [json.loads(line) for line in out.splitlines()], err))
+    expect("what fits", (0, "Everything fits in windows 400 to 900 px wide and 500 and 300 px high, with 100 and 200 % letters.\n", ""), saanru("sizes", "wide.snru", "--from", "400", "--to", "900", "--height", "500,300", "--text", "100,200"))
+
+
 def main():
     source_endings()
     f, other = "f.snru", "g.snru"
@@ -950,6 +983,7 @@ def main():
     refused(["build", f, "--strict-exports"], "`--strict-exports` does nothing without `--lib`; add `--lib`")
     refused(["check", f, "--max-checks", "1"], "`--max-checks` does nothing without `--watch`; add `--watch`")
     refused(["check", f, other], f"`saanru check` takes one file, and `{other}` is another; run it once for each")
+    sizes_of_windows(f)
     topics = ", ".join(f"`{t}`" for t in TOPICS)
     refused(["guide", "std::vec"], f"unknown topic `std::vec`; the topics are {topics}")
     refused(["guide", "vec", "maps"], f"unknown topic `maps`; the topics are {topics}")

@@ -52,7 +52,7 @@ fn matrices() {
     let mut l = std::ui::style::look(255);
     row("same", &std::ui::matrix::of(&l, box, box));
     // A quarter around the middle: the upper left corner is the upper right one.
-    l.apply(&numbers([111, 1, 0, 0, 114, 5, 90000000, 0]), 255, 0, 0);
+    l.apply(&numbers([111, 1, 0, 0, 114, 5, 90000000, 0]), 255, &std::ui::style::room(0, 0));
     let quarter = std::ui::matrix::of(&l, box, box);
     row("quarter", &quarter);
     let (x, y, z) = std::ui::matrix::point(&quarter, 0.0, 0.0);
@@ -62,18 +62,18 @@ fn matrices() {
 
     // Seen from 200 pixels away, and turned like a door.
     let mut around = std::ui::style::look(255);
-    around.apply(&numbers([119, 1, 200 * 64, 0]), 255, 0, 0);
+    around.apply(&numbers([119, 1, 200 * 64, 0]), 255, &std::ui::style::room(0, 0));
     let depth = std::ui::matrix::depth_of(&around, box, box);
     row("depth", &depth);
     for angle in [30, 90, 150, 180] {
         let mut door = std::ui::style::look(255);
-        door.apply(&numbers([111, 1, 0, 0, 114, 4, angle * 1000000, 0]), 255, 0, 0);
+        door.apply(&numbers([111, 1, 0, 0, 114, 4, angle * 1000000, 0]), 255, &std::ui::style::room(0, 0));
         let m = std::ui::matrix::times(&depth, &std::ui::matrix::of(&door, box, box));
         let (x, y, z) = std::ui::matrix::point(&m, 100.0, 0.0);
         println("door", angle, number(x), number(y), number(z), std::ui::matrix::shows_back(&m), spot(std::ui::matrix::back(&m, x, y)), spot(std::ui::matrix::back(&m, 50.0, 50.0)));
     }
     let mut mirror = std::ui::style::look(255);
-    mirror.apply(&numbers([112, 1, 0, 0, 114, 2, -1000000, 1000000]), 255, 0, 0);
+    mirror.apply(&numbers([112, 1, 0, 0, 114, 2, -1000000, 1000000]), 255, &std::ui::style::room(0, 0));
     println("mirror shows its back", std::ui::matrix::shows_back(&std::ui::matrix::of(&mirror, box, box)));
 }
 
@@ -103,13 +103,13 @@ fn parts(what: i64, t: f64) -> Vec<Part> {
     out
 }
 
-fn show(name: str, l: &Look) { println(name, std::ui::style::describe(&std::ui::style::font(), l, 255)); }
+fn show(name: str, l: &Look) { println(name, std::ui::style::describe(&std::ui::style::font(std::ui::style::USUAL), l, 255)); }
 
 fn between() {
     let mut a = std::ui::style::look(255);
     let mut b = std::ui::style::look(255);
-    a.apply(&numbers([80, 0, 0xff000000, 0, 90, 0, 0, 0, 113, 1, 0, 0, 114, 1, 0, 0, 115, 1, 0, 0, 116, 1, 0, 0, 124, 1, 0, 0, 126, 1, 8000000, 0]), 255, 0, 0);
-    b.apply(&numbers([80, 0, 0x0000ffff, 0, 85, 1, 640, 0, 96, 8, 0, 64, 97, 0, 128, 0, 98, 0, 0x00000080, 0, 113, 1, 0, 0, 114, 1, 0, 0, 115, 5, 0, 50000000, 116, 1, 640, 0, 114, 5, 90000000, 0, 129, 1, 1280, 0]), 255, 0, 0);
+    a.apply(&numbers([80, 0, 0xff000000, 0, 90, 0, 0, 0, 113, 1, 0, 0, 114, 1, 0, 0, 115, 1, 0, 0, 116, 1, 0, 0, 124, 1, 0, 0, 126, 1, 8000000, 0]), 255, &std::ui::style::room(0, 0));
+    b.apply(&numbers([80, 0, 0x0000ffff, 0, 85, 1, 640, 0, 96, 8, 0, 64, 97, 0, 128, 0, 98, 0, 0x00000080, 0, 113, 1, 0, 0, 114, 1, 0, 0, 115, 5, 0, 50000000, 116, 1, 640, 0, 114, 5, 90000000, 0, 129, 1, 1280, 0]), 255, &std::ui::style::room(0, 0));
     for t in [0.0, 0.25, 0.5, 1.0, 1.2, -0.2] { show(number(t), &std::ui::motion::mixed(&a, &b, &parts(0, t))); }
     // Only one property goes over; the others are there at once.
     show("opacity", &std::ui::motion::mixed(&a, &b, &parts(90, 0.5)));
@@ -117,8 +117,8 @@ fn between() {
     // Other moves become matrices.
     let mut turn = std::ui::style::look(255);
     let mut large = std::ui::style::look(255);
-    turn.apply(&numbers([113, 1, 0, 0, 114, 3, 40000000, 0]), 255, 0, 0);
-    large.apply(&numbers([113, 1, 0, 0, 114, 1, 0, 0, 115, 1, 0, 0, 116, 1, 0, 0, 114, 2, 2000000, 2000000]), 255, 0, 0);
+    turn.apply(&numbers([113, 1, 0, 0, 114, 3, 40000000, 0]), 255, &std::ui::style::room(0, 0));
+    large.apply(&numbers([113, 1, 0, 0, 114, 1, 0, 0, 115, 1, 0, 0, 116, 1, 0, 0, 114, 2, 2000000, 2000000]), 255, &std::ui::style::room(0, 0));
     show("other moves", &std::ui::motion::mixed(&turn, &large, &parts(0, 0.25)));
     println("colors", std::ui::style::color_text(std::ui::motion::mixed_color(0xff0000ff, 0, 0.5)), std::ui::style::color_text(std::ui::motion::mixed_color(0xff0000ff, 0x0000ffff, 0.5)), std::ui::motion::colors_differ(0), std::ui::motion::colors_differ(64), std::ui::motion::colors_differ(80));
 
@@ -162,8 +162,8 @@ fn animations() {
     a.ease = linear;
     let base = std::ui::style::look(255);
     for t in [0.0, 0.125, 0.25, 0.5, 0.75, 1.0] {
-        let (l, color) = std::ui::motion::at_frame(&base, 255, &table, &a, t, 0, 0);
-        println("frame", number(t), std::ui::style::color_text(color), std::ui::style::describe(&std::ui::style::font(), &l, 255));
+        let (l, color) = std::ui::motion::at_frame(&base, 255, &table, &a, t, &std::ui::style::room(0, 0));
+        println("frame", number(t), std::ui::style::color_text(color), std::ui::style::describe(&std::ui::style::font(std::ui::style::USUAL), &l, 255));
     }
 }
 

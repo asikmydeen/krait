@@ -4,7 +4,7 @@ use std::ui::{Pointer, Ui};
 
 enum Msg { Up, At(f64) }
 
-fn update(m: &mut i64, msg: Msg) { m = if std::ui::is_dark() { 1 } else { 0 }; }
+fn update(m: &mut i64, msg: Msg) { m = if std::ui::is_dark() || std::ui::has_mouse() { std::ui::text_size() } else { 0 }; }
 
 fn view(m: &i64) -> Ui<Msg> {
     ui {

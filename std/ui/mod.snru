@@ -25,6 +25,8 @@ mod pointer;
 mod reader;
 mod rows;
 mod select;
+mod sizes;
+mod preview;
 mod space;
 mod stuck;
 mod tiles;
@@ -252,11 +254,17 @@ struct Canvas {
     gradients: i64,
 }
 
-/// Whether the system has dark windows now, and whether its user wants less motion. Only a function that gives a `Ui` can ask this,
+/// Whether the system has dark windows now, and whether its user wants less motion. Only a function that gives a `Ui` can ask this and the next two,
 /// and it runs again when the answer is another one: `src/ui.rs` makes these a question to its `Frame`.
 fn is_dark() -> bool { false }
 
 fn less_motion() -> bool { false }
+
+/// How large the user wants letters, in percent of the usual size.
+fn text_size() -> i64 { 100 }
+
+/// Whether the user has a mouse, and no screen to touch: then what one clicks can be smaller.
+fn has_mouse() -> bool { true }
 
 /// What one sees through the window where nothing is drawn: a color, the frosted glass of the system,
 /// or its clear glass, which it has from macOS 26 on.
@@ -487,6 +495,8 @@ struct Pane {
     pressed_on: i64,
     then: i64,
     is_moving: bool,
+    /// See `Room` in `style.snru`.
+    covered: [i64; 5],
     /// How it opens: its size, and that which it has at least.
     size: [i64; 2],
     least: [i64; 2],
@@ -500,7 +510,7 @@ struct Pane {
 
 fn pane(node: i64, id: i64) -> Pane {
     let o = options("");
-    Pane { node: node, id: id, width: 0, height: 0, hovered: -1, focused: -1, pressed_on: -1, then: 0, is_moving: false, size: [o.width, o.height], least: [o.least_width, o.least_height], glass: 0, has_bar: true, can_resize: true, can_close: false }
+    Pane { node: node, id: id, width: 0, height: 0, hovered: -1, focused: -1, pressed_on: -1, then: 0, is_moving: false, covered: [0; 5], size: [o.width, o.height], least: [o.least_width, o.least_height], glass: 0, has_bar: true, can_resize: true, can_close: false }
 }
 
 /// The rows of one `for`: their keys, and the block of each.
@@ -611,6 +621,14 @@ struct Frame<M> {
     table: Table,
     /// `DARK` and `LESS_MOTION`, for all elements.
     settings: i64,
+    /// `1rem`: how large the user wants letters, in 1/64 of a pixel. It is a multiple of 16, so that what was a pixel of a row is a whole number.
+    rem: i64,
+    has_mouse: bool,
+    /// What covers this window: see `Room` in `style.snru`.
+    covered: [i64; 5],
+    /// The containers, and how wide each was within its padding when what is in it was dressed.
+    containers: Vec<i64>,
+    held_widths: Vec<i64>,
     /// The elements of this window that are under the pointer, that has the focus, and that is pressed, or -1.
     hovered: i64,
     focused: i64,
@@ -628,6 +646,8 @@ struct Frame<M> {
     movers: Vec<Mover>,
     spare_looks: Vec<i64>,
     spare_styles: Vec<i64>,
+    /// See `thin_out`.
+    many_styles: i64,
     /// The time in microseconds, for those, and whether it goes on: not in a test that does not say so.
     now: i64,
     then: i64,
@@ -726,9 +746,9 @@ fn frame<M>() -> Frame<M> {
         spare: Vec::new(),
         held: held, holder: holder, lists: Vec::new(), spare_lists: Vec::new(),
         changed: Vec::new(), news: Vec::new(), made: -1, was_made: false, panes: panes, pane: 0, window: -1,
-        boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
+        boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0, rem: std::ui::style::USUAL, has_mouse: true, covered: [0; 5], containers: Vec::new(), held_widths: Vec::new(),
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
-        shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false, has_blends: false,
+        shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), many_styles: MANY_STYLES, now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false, has_blends: false,
         style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), talls: Vec::new(), is_same_model: false, sticky: Vec::new(), moved: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), canvases: Vec::new(), gauges: Vec::new(), sliding: -1, sliding_id: 0, tips: Map::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, slid: 0.0, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No, takers: Vec::new(), carried: -1, ears: std::ui::pointer::ears(),
     }
@@ -892,6 +912,7 @@ impl<M> Frame<M> {
             if self.takers.len() > 0 { let i = self.takers.index_of(n); if i >= 0 { self.takers.remove(i); } }
             if std::ui::canvas::is_used() && self.kind[n] == CANVAS { self.canvases.remove(std::ui::canvas::of(self, n)); }
             if self.sticky.len() > 0 { let i = self.sticky.index_of(n); if i >= 0 { self.sticky.remove(i); } }
+            if self.containers.len() > 0 { self.forget_container(self.containers.index_of(n)); }
             if self.kind[n] == DIALOG { self.dialogs.remove(self.dialogs.index_of(n)); self.relinked.push(self.window_of(n)); }
             if self.kind[n] == WINDOW { self.drop_window(n); }
             if std::ui::gauge::is_gauge(self.kind[n]) { std::ui::gauge::remove(self, n); }
@@ -960,7 +981,7 @@ impl<M> Frame<M> {
         let (from, to, lead) = self.rows_in_sight(n);
         let was = std::ui::rows::lead_of(self, n);
         let count = self.total[n];
-        let high = std::ui::rows::top(self, n, count) * std::ui::layout::PIXEL;
+        let high = std::ui::rows::top(self, n, count) * self.row_pixel();
         if from != self.row_from[n] || to != self.row_to[n] || lead != was || (if std::ui::window::IS_PAGE { has_new_total } else { !self.has_boxes || n + 1 >= self.boxes.rows_high.len() || self.boxes.rows_high[n + 1] != high }) { self.mark_new(n, NEW_ROWS); }
         self.row_from[n] = from;
         self.row_to[n] = to;
@@ -969,6 +990,9 @@ impl<M> Frame<M> {
         self.talls[i].lead = lead;
         if lead < 0 { from } else { lead }
     }
+
+    /// The heights of rows are in pixels for who has letters of the usual size. This is such a pixel, in 1/64 of one of the screen. A page does that itself.
+    fn row_pixel(&self) -> i64 { if std::ui::window::IS_PAGE { std::ui::layout::PIXEL } else { self.rem / 16 } }
 
     fn rows_to(&self, n: i64) -> i64 { self.row_to[n] }
 
@@ -1026,6 +1050,7 @@ impl<M> Frame<M> {
         self.panes[i].pressed_on = self.pressed_on;
         self.panes[i].then = self.then;
         self.panes[i].is_moving = self.is_moving;
+        self.panes[i].covered = self.covered;
         self.pane = to;
         self.window = self.panes[to].node;
         self.width = self.panes[to].width;
@@ -1035,6 +1060,7 @@ impl<M> Frame<M> {
         self.pressed_on = self.panes[to].pressed_on;
         self.then = self.panes[to].then;
         self.is_moving = self.panes[to].is_moving;
+        self.covered = self.panes[to].covered;
     }
 
     /// Chooses the window that `n` is in.
@@ -1090,7 +1116,8 @@ impl<M> Frame<M> {
         } else if self.has_boxes && n + 1 < self.boxes.first.len() && self.boxes.placed[n + 1].is_known {
             let e = self.edges(n);
             from = 0;
-            to = e[3] - e[1];
+            // Rows behind what covers the lower edge of the window can be seen.
+            to = (if self.is_covered() { self.spread(n, &e)[3] } else { e[3] }) - e[1];
             // What is cut off by the window, or by something around it that scrolls.
             let mut at = self.around(n);
             let mut above = 0;
@@ -1109,11 +1136,12 @@ impl<M> Frame<M> {
             let start = self.top[n] - self.boxes.edge(n + 1, 1, 0) - self.boxes.header_high(n + 1);
             from += start;
             to += start;
-            line = (self.top[n] - self.boxes.edge(n + 1, 1, 0) + self.boxes.styles[self.boxes.style[n + 1]].border_before[1]) / std::ui::layout::PIXEL;
+            line = (self.top[n] - self.boxes.edge(n + 1, 1, 0) + self.boxes.styles[self.boxes.style[n + 1]].border_before[1]) / self.row_pixel();
         }
-        let first = max(std::ui::rows::row_at(self, n, max(from, 0) / std::ui::layout::PIXEL) / ROWS_AT_ONCE * ROWS_AT_ONCE - self.rows_more, 0);
+        let pixel = self.row_pixel();
+        let first = max(std::ui::rows::row_at(self, n, max(from, 0) / pixel) / ROWS_AT_ONCE * ROWS_AT_ONCE - self.rows_more, 0);
         // The one that the last pixel is in, and one more.
-        let last = if to <= 0 { 0 } else { std::ui::rows::row_at(self, n, (to - 1) / std::ui::layout::PIXEL) + 1 };
+        let last = if to <= 0 { 0 } else { std::ui::rows::row_at(self, n, (to - 1) / pixel) + 1 };
         let end = min((last + ROWS_AT_ONCE - 1) / ROWS_AT_ONCE * ROWS_AT_ONCE + self.rows_more, self.total[n]);
         let start = min(first, end);
         (start, end, if start < end { std::ui::rows::lead_for(self, n, line, start) } else { -1 })
@@ -1507,6 +1535,8 @@ impl<M> Frame<M> {
 
     fn less_motion(&self) -> bool { self.settings / std::ui::style::LESS_MOTION % 2 == 1 }
 
+    fn is_with_mouse(&self) -> bool { self.has_mouse }
+
     // Where it is.
 
     /// Lays out the window that is meant now with this size, in pixels, after everything in `changed` that is in there. With several windows that
@@ -1518,7 +1548,7 @@ impl<M> Frame<M> {
             if self.table.classes.len() == 0 { self.table = std::ui::style::table(); }
             self.boxes.styles.push(std::ui::layout::style());
             self.is_there.push(true);
-            self.fonts.push(std::ui::style::font());
+            self.fonts.push(std::ui::style::font(self.rem));
             let root = self.boxes.add(0);
             self.is_linked.push(false);
             self.relinked.push(-1);
@@ -1536,6 +1566,7 @@ impl<M> Frame<M> {
         self.height = h;
         if is_resized && !is_first && (self.table.has_widths || self.table.has_window) {
             self.dress_all();
+            self.thin_out();
         } else {
             for i in 0..self.changed.len() {
                 let n = self.changed[i];
@@ -1555,9 +1586,8 @@ impl<M> Frame<M> {
         }
         for i in 0..self.relinked.len() { self.is_linked[self.relinked[i] + 1] = false; }
         if is_alone { self.relinked.clear(); }
-        if self.new_selects.len() > 0 { std::ui::menu::fit(self); }
-        if std::ui::stuck::is_used() { std::ui::stuck::loosen(self); }
-        self.boxes.arrange(self.window + 1, w * std::ui::layout::PIXEL, h * std::ui::layout::PIXEL);
+        self.lay_out();
+        if std::ui::style::has_containers() { self.fit_containers(); }
         let mut there = 0;
         while there < self.scrollers.len() {
             if self.can_scroll(self.scrollers[there]) { there += 1; } else { self.forget_scroller(there); }
@@ -1574,6 +1604,116 @@ impl<M> Frame<M> {
         while self.scrolled.len() > kept { self.scrolled.pop(); }
         if std::ui::stuck::is_used() { std::ui::stuck::arrange(self); }
         self.look_for_rows();
+    }
+
+    /// Puts all boxes of this window in their places.
+    fn lay_out(&mut self) {
+        if self.new_selects.len() > 0 { std::ui::menu::fit(self); }
+        if std::ui::stuck::is_used() { std::ui::stuck::loosen(self); }
+        let root = self.window + 1;
+        let e = self.sight();
+        self.boxes.arrange(root, e[2] - e[0], e[3] - e[1]);
+        self.boxes.x[root] = e[0];
+        self.boxes.y[root] = e[1];
+    }
+
+    /// What the place of `n` counts from, which is one of `on_top` or a `dialog`.
+    fn corner(&self, n: i64) -> (i64, i64) {
+        let around = self.boxes.parent[n + 1];
+        if around < 0 { (0, 0) } else { (self.boxes.x[around], self.boxes.y[around]) }
+    }
+
+    /// Whether something covers a part of this window: a camera, what the system has at its edges, or a keyboard.
+    fn is_covered(&self) -> bool { self.covered[0] + self.covered[1] + self.covered[2] + self.covered[3] + self.covered[4] > 0 }
+
+    /// What the program has of this window, in 1/64 of a pixel: where that begins and ends. It is what nothing covers, or all of it if the CSS asks with `env()` what
+    /// is covered. A keyboard takes its part below, unless the CSS asks for that.
+    fn sight(&self) -> [i64; 4] {
+        let w = self.width * std::ui::layout::PIXEL;
+        let h = self.height * std::ui::layout::PIXEL;
+        if !self.is_covered() { return [0, 0, w, h]; }
+        let keyboard = if self.table.asks_keyboard { 0 } else { self.covered[4] };
+        if self.table.asks_covered { return [0, 0, w, max(h - keyboard, 0)]; }
+        [self.covered[0], self.covered[1], max(w - self.covered[2], self.covered[0]), max(h - max(self.covered[3], keyboard), self.covered[1])]
+    }
+
+    /// How `n` is drawn if it has these edges: where it ends with what the program has, it goes on to the edge of the window, behind what covers that. What is
+    /// in something that scrolls does not, as it only comes by there.
+    fn spread(&self, n: i64, e: &[i64; 4]) -> [i64; 4] {
+        let s = self.sight();
+        let window = [0, 0, self.width * std::ui::layout::PIXEL, self.height * std::ui::layout::PIXEL];
+        let mut out = [e[0], e[1], e[2], e[3]];
+        for a in 0..2 {
+            if e[a] <= s[a] { out[a] = min(e[a], window[a]); }
+            if e[a + 2] >= s[a + 2] { out[a + 2] = max(e[a + 2], window[a + 2]); }
+        }
+        let mut at = n;
+        while at >= 0 && self.kind[at] != DIALOG && out != [e[0], e[1], e[2], e[3]] {
+            at = self.around(at);
+            if at < 0 { break; }
+            let style = self.boxes.style[at + 1];
+            for a in 0..2 { if self.boxes.styles[style].over[a] == 2 { out[a] = e[a]; out[a + 2] = e[a + 2]; } }
+        }
+        out
+    }
+
+    /// How a container is filled can depend on its width, which nobody knows before it is in its place. So what is in one that got another width is dressed
+    /// and laid out again. Nothing in a container makes that wider or narrower, so this gets one further inside each time.
+    fn fit_containers(&mut self) {
+        for i in 0..self.containers.len() + 1 {
+            let mut is_right = true;
+            for k in 0..self.containers.len() {
+                let n = self.containers[k];
+                if !self.is_here(n) { continue; }
+                let b = n + 1;
+                let around = self.boxes.parent[b];
+                let whole = if around < 0 { 0 } else { max(self.boxes.w[around] - self.boxes.edges(around, 0, 0), 0) };
+                let wide = max(self.boxes.w[b] - self.boxes.edges(b, 0, whole), 0);
+                let was = self.held_widths[k];
+                self.held_widths[k] = wide;
+                if self.table.reached(wide, self.rem) == self.table.reached(was, self.rem) { continue; }
+                is_right = false;
+                for c in self.inside(n) { self.dress_with(c); }
+            }
+            if is_right { return; }
+            self.lay_out();
+        }
+    }
+
+    fn forget_container(&mut self, i: i64) {
+        if i < 0 { return; }
+        self.containers.remove(i);
+        self.held_widths.remove(i);
+    }
+
+    /// How long it is for `n` what `Marks` of `style.snru` are of, or -1 for a container that is not there.
+    fn length_for(&self, n: i64, of: i64) -> i64 {
+        let e = self.sight();
+        let x = if of < 2 { e[2] - e[0] } else if of < 4 { e[3] - e[1] } else { self.container_width(n, of / 2 - 2) };
+        if of % 2 == 0 || x < 0 { x } else { x * std::ui::style::USUAL / self.rem }
+    }
+
+    /// How wide the nearest container around `n` is that has this name, or any one for 0.
+    fn container_width(&self, n: i64, name: i64) -> i64 {
+        if !std::ui::style::has_containers() { return -1; }
+        let mut at = self.around(n);
+        while at >= 0 {
+            let i = self.containers.index_of(at);
+            if i >= 0 && (name == 0 || self.boxes.styles[self.boxes.style[at + 1]].name == name) { return self.held_widths[i]; }
+            at = self.around(at);
+        }
+        -1
+    }
+
+    /// Where the rows of a class are for `n` as it is now.
+    fn rows_of(&self, class: i64, n: i64, states: i64) -> i64 { self.table.at(class, states, |of: i64| -> i64 { self.length_for(n, of) }) }
+
+    fn room(&self) -> std::ui::style::Room {
+        let e = self.sight();
+        // What is below that already does not cover it.
+        let below = self.height * std::ui::layout::PIXEL - e[3];
+        let covered = [self.covered[0], self.covered[1], self.covered[2], max(self.covered[3] - below, 0), max(self.covered[4] - below, 0)];
+        std::ui::style::Room { width: e[2] - e[0], height: e[3] - e[1], rem: self.rem, covered: covered, programs: self.table.programs.clone() }
     }
 
     /// Lengths can be a part of the window. Then what is made for one size of it is for no other: this tells them apart.
@@ -1595,6 +1735,8 @@ impl<M> Frame<M> {
         let mut s = self.states[n] + self.settings;
         if self.is_disabled[n] { s += std::ui::style::DISABLED; } else if is_control(self.kind[n]) { s += std::ui::style::ENABLED; }
         if self.is_checked[n] { s += std::ui::style::CHECKED; }
+        if self.height >= self.width { s += std::ui::style::PORTRAIT; }
+        if self.has_mouse { s += std::ui::style::MOUSE; }
         if is_typed_in(self.kind[n]) && self.text[n] == "" && self.placeholder[n] != "" { s += std::ui::style::PLACEHOLDER; }
         s
     }
@@ -1605,7 +1747,7 @@ impl<M> Frame<M> {
         for i in 0..self.own[n].len() {
             words.push(int_to_str(self.own[n][i]));
             // Which row of a look it is depends on the states.
-            if i % 4 == 2 && self.own[n][i - 2] >= 1000 { words.push(int_to_str(self.table.at(self.own[n][i], self.states_of(n), self.width * std::ui::layout::PIXEL))); }
+            if i % 4 == 2 && self.own[n][i - 2] >= 1000 { words.push(int_to_str(self.rows_of(self.own[n][i], n, self.states_of(n)))); }
         }
         let key = words.join(" ");
         let known = self.own_ids.get_or(key, 0);
@@ -1621,14 +1763,14 @@ impl<M> Frame<M> {
         if std::ui::menu::is_part(kind) { std::ui::menu::note(self, n); return; }
         if kind == SELECT { std::ui::menu::note(self, n); }
         let b = n + 1;
-        let width = self.width * std::ui::layout::PIXEL;
+        let room = self.room();
         let states = self.states_of(n);
         // For each of the three looks, the first of its three rows.
         let mut rows = [0; 9];
         let ids = [self.class[n], self.style[n], self.look[n]];
         for i in 0..3 {
             if ids[i] != 0 {
-                let at = self.table.at(ids[i], states, width);
+                let at = self.rows_of(ids[i], n, states);
                 for j in 0..3 { rows[i * 3 + j] = self.table.classes[ids[i]].rows[at + j]; }
             }
         }
@@ -1644,16 +1786,16 @@ impl<M> Frame<M> {
         // The colors of what the system draws go together.
         let has_base = !has_class && is_control(kind) && kind != TAB;
         if rows[1] != 0 || rows[4] != 0 || rows[7] != 0 || own != 0 || has_base || outer < 0 && self.settings != 0 {
-            let key = (around, rows[1], rows[4], rows[7], own * 4 + (if outer < 0 { 1 } else { 0 }) + (if has_base { 2 } else { 0 }));
+            let key = (around, rows[1], rows[4], rows[7], own * 4 + (if outer < 0 { 1 } else { 0 }) + (if has_base { 2 } else { 0 }) + self.sized());
             font = self.font_ids.get_or(key, -1);
             if font < 0 {
                 let mut f = self.fonts[around].clone();
                 if outer < 0 || has_base { f.color = if self.settings % (2 * std::ui::style::DARK) >= std::ui::style::DARK { 0xe2e8f0ff } else { 0x0f172aff }; }
-                f.apply(&self.table.text[rows[1]]);
-                f.apply(&self.table.text[rows[4]]);
-                f.apply(&self.table.text[rows[7]]);
+                f.apply(&self.table.text[rows[1]], &room);
+                f.apply(&self.table.text[rows[4]], &room);
+                f.apply(&self.table.text[rows[7]], &room);
                 let more = self.own_rows(n, 1);
-                for i in 0..more.len() { f.apply(&more[i]); }
+                for i in 0..more.len() { f.apply(&more[i], &room); }
                 f.settle();
                 // `auto` is what the element around it says.
                 if f.select == std::ui::select::AUTO { f.select = self.fonts[around].select; }
@@ -1673,11 +1815,11 @@ impl<M> Frame<M> {
         let mut look = self.look_ids.get_or(look_key, -1);
         if look < 0 {
             let mut l = base_look(if is_bare { 0 } else { kind }, start, color);
-            l.apply(&self.table.look[rows[2]], color, width, self.height * std::ui::layout::PIXEL);
-            l.apply(&self.table.look[rows[5]], color, width, self.height * std::ui::layout::PIXEL);
-            l.apply(&self.table.look[rows[8]], color, width, self.height * std::ui::layout::PIXEL);
+            l.apply(&self.table.look[rows[2]], color, &room);
+            l.apply(&self.table.look[rows[5]], color, &room);
+            l.apply(&self.table.look[rows[8]], color, &room);
             let more = self.own_rows(n, 2);
-            for i in 0..more.len() { l.apply(&more[i], color, width, self.height * std::ui::layout::PIXEL); }
+            for i in 0..more.len() { l.apply(&more[i], color, &room); }
             if l.moves.len() > 0 || l.perspective > 0 || l.animations.len() > 0 { self.has_moves = true; }
             if l.blend > 0 { self.has_blends = true; }
             look = self.looks.len();
@@ -1691,22 +1833,21 @@ impl<M> Frame<M> {
         let key = (kind * 2 + (if has_class { 1 } else { 0 }), self.gap[n], self.padding[n], if kind == IMAGE { self.natural[n][0] * 2 * MOST_WIDE + self.natural[n][1] } else { self.columns[n] }, rows[0], rows[3], rows[6], own + self.sized(), if has_font { font } else { 0 });
         let mut s = self.style_ids.get_or(key, -1);
         if s < 0 {
-            let h = self.height * std::ui::layout::PIXEL;
-            let mut z = start_style(kind, self.columns[n], has_class);
+            let mut z = start_style(kind, self.columns[n], has_class, self.rem);
             if kind == ICON {
                 let em = self.fonts[font].size;
                 z.size = [std::ui::layout::length(em), std::ui::layout::length(em)];
                 z.content = [em, em];
             }
-            let mut there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[0]], width, h, true);
-            there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[3]], width, h, there);
-            there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[6]], width, h, there);
+            let mut there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[0]], &room, true);
+            there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[3]], &room, there);
+            there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[6]], &room, there);
             let gap = std::ui::layout::length(max(self.gap[n], 0) * std::ui::layout::PIXEL);
             if self.gap[n] != 0 { z.gap = [gap.clone(), gap]; }
             let padding = std::ui::layout::length(max(self.padding[n], 0) * std::ui::layout::PIXEL);
             if self.padding[n] != 0 { z.before = [padding.clone(), padding.clone()]; z.after = [padding.clone(), padding]; }
             let more = self.own_rows(n, 0);
-            for i in 0..more.len() { there = std::ui::style::apply_layout(&mut z, &more[i], width, h, there); }
+            for i in 0..more.len() { there = std::ui::style::apply_layout(&mut z, &more[i], &room, there); }
             z.font_size = self.fonts[font].size;
             z.line_height = self.fonts[font].line_height();
             z.letter_spacing = self.fonts[font].letter_spacing();
@@ -1718,7 +1859,7 @@ impl<M> Frame<M> {
             if kind == AREA { z.white_space = std::ui::layout::KEEP_SPACES; }
             if kind == ROLL { z.flow = std::ui::layout::ROWS; }
             if kind == IMAGE { z.set_picture(self.natural[n]); }
-            if kind == SLIDER || kind == PROGRESS { z.content = [128 * std::ui::layout::PIXEL, (if kind == SLIDER { 16 } else { 8 }) * std::ui::layout::PIXEL]; }
+            if kind == SLIDER || kind == PROGRESS { z.content = [8 * self.rem, if kind == SLIDER { self.rem } else { self.rem / 2 }]; }
             if kind == SELECT { std::ui::menu::style_select(&mut z, self.columns[n] == std::ui::menu::WITH_ICONS); }
             z.seal();
             s = self.boxes.styles.len();
@@ -1739,6 +1880,10 @@ impl<M> Frame<M> {
         }
         if kind == ROLL && std::ui::rows::place(self, n) { self.boxes.touch(b); }
         if self.boxes.styles[s].is_sticky && self.sticky.index_of(n) < 0 { self.sticky.push(n); }
+        if std::ui::style::has_containers() {
+            let i = self.containers.index_of(n);
+            if !self.boxes.styles[s].is_container { self.forget_container(i); } else if i < 0 { self.containers.push(n); self.held_widths.push(room.width); }
+        }
         if self.is_timed && (self.looks[look].transitions.len() + self.looks[look].animations.len() > 0 || self.movers.len() > 0 && std::ui::moving::mover_of(self, n) >= 0) {
             let is_new = old_look < 0;
             let k = if is_new { look } else { old_look };
@@ -1788,7 +1933,7 @@ impl<M> Frame<M> {
             if self.own[n][i * 4] < 1000 {
                 out.push(self.own[n].slice(i * 4, i * 4 + 4));
             } else if class > 0 {
-                let number = self.table.classes[class].rows[self.table.at(class, self.states_of(n), self.width * std::ui::layout::PIXEL) + part];
+                let number = self.table.classes[class].rows[self.rows_of(class, n, self.states_of(n)) + part];
                 out.push(if part == 0 { self.table.layout[number].clone() } else if part == 1 { self.table.text[number].clone() } else { self.table.look[number].clone() });
             }
         }
@@ -1843,6 +1988,112 @@ impl<M> Frame<M> {
         let now = self.pane;
         for i in 0..self.panes.len() { self.choose(i); self.dress_all(); }
         self.choose(now);
+    }
+
+    /// What a page knows of the system.
+    fn take_settings(&mut self, all: i64) {
+        self.has_mouse = all / std::ui::style::MOUSE % 2 == 1;
+        self.settings = all % std::ui::style::MOUSE;
+    }
+
+    /// Whether there is a mouse, or a screen that one touches: `(hover: hover)` and `(pointer: coarse)` in CSS.
+    fn set_mouse(&mut self, has_one: bool) {
+        if has_one == self.has_mouse { return; }
+        self.has_mouse = has_one;
+        if !self.has_boxes { return; }
+        let now = self.pane;
+        for i in 0..self.panes.len() { self.choose(i); self.dress_all(); }
+        self.choose(now);
+    }
+
+    /// How large the user wants letters, in percent of what they are for most people. All lengths in `rem` go with that.
+    fn set_text_size(&mut self, percent: i64) {
+        let rem = in_between((percent * std::ui::style::USUAL / 100 + 8) / 16, 16, 1024) * 16;
+        if rem == self.rem { return; }
+        self.rem = rem;
+        if !self.has_boxes { return; }
+        self.fonts[0] = std::ui::style::font(rem);
+        self.forget_looks();
+        let now = self.pane;
+        for i in 0..self.panes.len() { self.choose(i); self.dress_all(); }
+        self.choose(now);
+    }
+
+    fn text_size(&self) -> i64 { (self.rem * 100 + std::ui::style::USUAL / 2) / std::ui::style::USUAL }
+
+    /// How much of this window is covered, in pixels: on the left, above, on the right and below, and by a keyboard.
+    fn set_covered(&mut self, covered: [i64; 5]) {
+        let mut all = [0; 5];
+        for i in 0..5 { all[i] = max(covered[i], 0) * std::ui::layout::PIXEL; }
+        if all == self.covered { return; }
+        self.covered = all;
+        if !self.has_boxes || !self.table.has_widths && !self.table.has_window { return; }
+        self.forget_looks();
+        self.dress_all();
+    }
+
+    /// Each size of the window can have styles of its own. Once there are many, this throws away those that no element has any more.
+    fn thin_out(&mut self) {
+        // What moves has places of its own, and will be over soon.
+        if self.movers.len() > 0 || self.boxes.styles.len() < self.many_styles { return; }
+        let mut styles: Vec<std::ui::layout::Style> = Vec::new();
+        let mut is_there: Vec<bool> = Vec::new();
+        let mut looks: Vec<Look> = Vec::new();
+        let mut fonts: Vec<Font> = Vec::new();
+        // Where each of them is from now on, or -1.
+        let mut to: [Vec<i64>; 3] = [Vec::new<i64>(), Vec::new<i64>(), Vec::new<i64>()];
+        let counts = [self.boxes.styles.len(), self.looks.len(), self.fonts.len()];
+        for k in 0..3 { for i in 0..counts[k] { to[k].push(-1); } }
+        // The first style and the first font are those of the window.
+        styles.push(self.boxes.styles[0].clone());
+        is_there.push(self.is_there[0]);
+        fonts.push(self.fonts[0].clone());
+        to[0][0] = 0;
+        to[2][0] = 0;
+        for b in 0..self.boxes.style.len() {
+            let s = self.boxes.style[b];
+            if to[0][s] < 0 { to[0][s] = styles.len(); styles.push(self.boxes.styles[s].clone()); is_there.push(self.is_there[s]); }
+            self.boxes.style[b] = to[0][s];
+        }
+        for n in 0..self.look_of.len() {
+            let l = self.look_of[n];
+            let f = self.font_of[n];
+            if l >= 0 {
+                if to[1][l] < 0 { to[1][l] = looks.len(); looks.push(self.looks[l].clone()); }
+                self.look_of[n] = to[1][l];
+                self.shown[n] = to[1][l];
+            }
+            if f >= 0 {
+                if to[2][f] < 0 { to[2][f] = fonts.len(); fonts.push(self.fonts[f].clone()); }
+                self.font_of[n] = to[2][f];
+            }
+        }
+        for i in 0..self.gauges.len() {
+            for part in 0..3 {
+                let s = self.gauges[i].styles[part];
+                if to[0][s] < 0 { to[0][s] = styles.len(); styles.push(self.boxes.styles[s].clone()); is_there.push(self.is_there[s]); }
+                self.gauges[i].styles[part] = to[0][s];
+                let l = self.gauges[i].looks[part];
+                if l >= self.looks.len() { continue; }
+                if to[1][l] < 0 { to[1][l] = looks.len(); looks.push(self.looks[l].clone()); }
+                self.gauges[i].looks[part] = to[1][l];
+            }
+        }
+        self.boxes.styles = styles;
+        self.is_there = is_there;
+        self.looks = looks;
+        self.fonts = fonts;
+        self.spare_looks.clear();
+        self.spare_styles.clear();
+        self.forget_looks();
+        self.many_styles = max(MANY_STYLES, self.boxes.styles.len() * 4);
+    }
+
+    /// Nothing that classes came to is right any more.
+    fn forget_looks(&mut self) {
+        self.font_ids = Map::new();
+        self.look_ids = Map::new();
+        self.style_ids = Map::new();
     }
 
     /// Whether it is not hidden, neither by `hidden` nor by its classes.
@@ -2016,8 +2267,11 @@ fn is_typed_in(kind: i64) -> bool { kind == INPUT || kind == AREA }
 /// No picture counts as wider or higher than this, in pixels.
 const MOST_WIDE: i64 = 1000000;
 
+/// So many styles are kept before anybody looks which ones are still needed.
+const MANY_STYLES: i64 = 2048;
+
 /// How an element is laid out that says nothing itself. With classes it starts bare.
-fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Style {
+fn start_style(kind: i64, columns: i64, has_class: bool, rem: i64) -> std::ui::layout::Style {
     let px = |x: i64| -> std::ui::layout::Size { std::ui::layout::length(x * std::ui::layout::PIXEL) };
     let mut s = std::ui::layout::style();
     match kind {
@@ -2037,7 +2291,7 @@ fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Sty
             }
         }
         7 => {
-            s.size = [px(16), px(16)];
+            s.size = [std::ui::layout::length(rem), std::ui::layout::length(rem)];
             s.shrink = 0;
             if !has_class { s.border_before = [64, 64]; s.border_after = [64, 64]; }
         }

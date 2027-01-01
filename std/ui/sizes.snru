@@ -1,0 +1,517 @@
+//! What does not fit into a window of some size, or with letters of some size: texts and controls that are cut off, stick out of what they are in, or have no
+//! room. `saanru sizes` asks this about a program at every width, `misfits` of `test.snru` about a window in a test, and `saanru preview` about the one that is open.
+
+use std::map::Map;
+use std::ui::Frame;
+use std::ui::layout::PIXEL;
+use std::vec::Vec;
+
+/// Nobody sees less than that: edges are rounded.
+const SLACK: i64 = PIXEL;
+/// So many rows of a `list` are looked at.
+const ROWS: i64 = 500;
+
+// What is wrong. It has less room than it needs.
+const TIGHT: i64 = 0;
+/// It goes over an edge of what it is in.
+const OUT: i64 = 1;
+/// It is higher than its row in a `list`.
+const OUT_OF_ROW: i64 = 2;
+/// What it is in cuts it off.
+const CUT: i64 = 3;
+/// It is not all in the window.
+const GONE: i64 = 4;
+/// It is too small for a finger, and another one is so near that the finger could mean that.
+const SMALL: i64 = 5;
+
+/// A finger needs as much as that in each direction.
+const FINGER: i64 = 44 * PIXEL;
+/// So many controls of a window are compared with each other.
+const CONTROLS: i64 = 200;
+
+/// `node` is what one cannot see well. `part` is that or what it is in, which does not fit into `holder`, or into the window for -1. To the side, or up and down
+/// for an `axis` of 1, it `needs` so much and `has` that. `side` counts from the left one on clockwise.
+struct Misfit { node: i64, part: i64, holder: i64, what: i64, axis: i64, side: i64, needs: i64, has: i64 }
+
+/// The windows that are looked at: how wide they are, from the narrowest to the widest, how high, and the sizes of letters in percent.
+struct Sweep { from: i64, to: i64, heights: Vec<i64>, texts: Vec<i64> }
+
+/// The same thing in windows from `from` to `to` pixels wide, `high` ones, with letters of this size.
+struct Range { text: i64, high: i64, from: i64, to: i64 }
+
+/// One thing that does not fit, in the windows of `ranges`: where the program has it, what `said` says about the worst of them, and how much of it is lost there.
+struct Finding { place: String, said: String, lost: i64, ranges: Vec<Range> }
+
+/// `src/ui.rs` puts `true` here for `saanru sizes`: then the program says what does not fit instead of opening its windows.
+fn is_asked() -> bool { true }
+
+/// Where the program has each element. The compiler puts that here: the number of its files and their names, a line for each, and then a line for each block of
+/// elements with its number, its file, and for each of them its number in there, its line and its column.
+fn table() -> str { "0" }
+
+/// From the narrowest phone to a wide screen, upright and on its side, and up to the largest letters that a phone offers.
+fn sweep() -> Sweep {
+    let mut out = Sweep { from: 320, to: 2200, heights: Vec::new(), texts: Vec::new() };
+    for high in [700, 360] { out.heights.push(high); }
+    for text in [100, 130, 200, 300] { out.texts.push(text); }
+    out
+}
+
+// --- one window --------------------------------------------------------------
+
+/// All that does not fit in the window that is meant now, as it is laid out.
+fn misfits<M>(f: &mut Frame<M>) -> Vec<Misfit> {
+    let mut out: Vec<Misfit> = Vec::new();
+    for n in f.on_top() { look(f, n, &mut out); }
+    if !f.has_mouse { find_small(f, &mut out); }
+    out
+}
+
+/// Where there is no mouse: controls that are too small. One that has room around it is fine, as a finger beside it can only mean that.
+fn find_small<M>(f: &Frame<M>, out: &mut Vec<Misfit>) {
+    let mut all: Vec<(i64, [i64; 4])> = Vec::new();
+    let m = f.modal();
+    let mut level: Vec<i64> = Vec::new();
+    if m >= 0 { level.push(m); } else { level = f.roots(); }
+    for n in level { find_controls(f, n, &mut all); }
+    for i in 0..all.len() {
+        let (n, e) = all[i];
+        for axis in 0..2 {
+            let has = e[axis + 2] - e[axis];
+            if has >= FINGER - SLACK { continue; }
+            // What a finger covers that is meant for it.
+            let mut wide = e;
+            for a in 0..2 {
+                let more = max(FINGER - (e[a + 2] - e[a]), 0) / 2;
+                wide[a] = e[a] - more + SLACK;
+                wide[a + 2] = e[a + 2] + more - SLACK;
+            }
+            for k in 0..all.len() {
+                let (other, o) = all[k];
+                if other == n || o[0] >= wide[2] || o[2] <= wide[0] || o[1] >= wide[3] || o[3] <= wide[1] { continue; }
+                // Beside it, or above or below it.
+                let is_beside = o[axis] >= e[axis + 2] - SLACK || o[axis + 2] <= e[axis] + SLACK;
+                if !is_beside { continue; }
+                add(out, Misfit { node: n, part: n, holder: other, what: SMALL, axis: axis, side: axis + 2, needs: FINGER, has: has });
+                break;
+            }
+        }
+    }
+}
+
+fn find_controls<M>(f: &Frame<M>, n: i64, all: &mut Vec<(i64, [i64; 4])>) {
+    if all.len() >= CONTROLS || !f.is_shown(n) || std::ui::menu::is_part(f.kind[n]) || f.looks[f.look_of[n]].opacity == 0 { return; }
+    if std::ui::is_control(f.kind[n]) && !f.fonts[f.font_of[n]].is_invisible && !f.fonts[f.font_of[n]].takes_no_pointer { all.push((n, f.edges(n))); }
+    for c in f.inside(n) { if f.kind[c] != std::ui::DIALOG { find_controls(f, c, all); } }
+}
+
+fn look<M>(f: &mut Frame<M>, n: i64, out: &mut Vec<Misfit>) {
+    let kind = f.kind[n];
+    if std::ui::menu::is_part(kind) || !f.is_shown(n) || f.looks[f.look_of[n]].opacity == 0 { return; }
+    if kind == std::ui::TEXT { f.boxes.widths(n + 1); }
+    let is_read = kind == std::ui::TEXT && f.text[n] != "" || std::ui::is_control(kind) || kind == std::ui::PROGRESS || kind == std::ui::SCROLL || kind == std::ui::ROLL;
+    if is_read && !f.fonts[f.font_of[n]].is_invisible { for axis in 0..2 { judge(f, n, axis, out); } }
+    if kind == std::ui::SELECT { return; }
+    for c in f.inside(n) { if f.kind[c] != std::ui::DIALOG { look(f, c, out); } }
+}
+
+/// How much room what is in `n` needs at least along this axis, and how much it has.
+fn room<M>(f: &Frame<M>, n: i64, axis: i64) -> (i64, i64) {
+    let b = n + 1;
+    let s = f.boxes.style[b];
+    let around = f.boxes.parent[b];
+    let whole = if around < 0 { 0 } else { max(f.boxes.w[around] - f.boxes.edges(around, 0, 0), 0) };
+    let has = max((if axis == 0 { f.boxes.w[b] } else { f.boxes.h[b] }) - f.boxes.edges(b, axis, whole), 0);
+    let font = f.font_of[n];
+    let size = f.fonts[font].size;
+    let line = f.fonts[font].line_height();
+    // What the letters of a line take, without the room between two lines.
+    let letters = min(line, size * 6 / 5);
+    let kind = f.kind[n];
+    if kind == std::ui::TEXT {
+        // The layout knows how high all of its lines are.
+        if axis == 1 { return (f.boxes.placed[b].content - f.boxes.edges(b, 1, whole) - line + letters, has); }
+        // A word that is longer than its line breaks anywhere, which is fine if the line has room for ten letters or so.
+        let narrow = if f.boxes.styles[s].white_space == std::ui::layout::NO_WRAP { f.boxes.narrow[b] } else { min(f.boxes.narrow[b], size * 6) };
+        // Three letters and the dots say that there is more.
+        return (if f.looks[f.look_of[n]].has_ellipsis && f.boxes.styles[s].clips { min(narrow, size * 2) } else { narrow }, has);
+    }
+    if std::ui::is_typed_in(kind) || kind == std::ui::SELECT { return (if axis == 0 { size * 2 } else { letters }, has); }
+    if kind != std::ui::SCROLL && kind != std::ui::ROLL || f.boxes.styles[s].over[axis] != 2 { return (0, has); }
+    // Two lines of what scrolls have to be in sight.
+    (min(has + (if axis == 0 { f.most_left(n) } else { f.most_top(n) }), f.rem * 3), has)
+}
+
+/// Whether the program has moved it from the place that it had: then it may be over something else.
+fn is_placed<M>(f: &Frame<M>, n: i64, axis: i64) -> bool {
+    let s = f.boxes.style[n + 1];
+    let a = f.boxes.styles[s].margin_before[axis];
+    let b = f.boxes.styles[s].margin_after[axis];
+    let has_inset = f.boxes.styles[s].inset_before[axis].kind != std::ui::layout::AUTO || f.boxes.styles[s].inset_after[axis].kind != std::ui::layout::AUTO;
+    f.boxes.styles[s].is_absolute || f.boxes.styles[s].is_sticky || f.boxes.styles[s].is_relative && has_inset || a.px < 0 || a.part < 0 || b.px < 0 || b.part < 0
+}
+
+/// Whether the program says that nothing of it is to be seen for now, as of what opens and closes.
+fn is_folded<M>(f: &Frame<M>, n: i64, axis: i64) -> bool {
+    let s = f.boxes.style[n + 1];
+    for z in [f.boxes.styles[s].size[axis], f.boxes.styles[s].most[axis]] { if z.kind == std::ui::layout::LENGTH && z.px == 0 || z.kind == std::ui::layout::PART && z.px == 0 && z.part == 0 { return true; } }
+    false
+}
+
+fn judge<M>(f: &Frame<M>, n: i64, axis: i64, out: &mut Vec<Misfit>) {
+    let e = f.edges(n);
+    let (needs, has) = room(f, n, axis);
+    if needs > has + SLACK { add(out, Misfit { node: n, part: n, holder: n, what: TIGHT, axis: axis, side: axis + 2, needs: needs, has: has }); return; }
+    let mut from = e[axis];
+    let mut to = e[axis + 2];
+    if f.kind[n] == std::ui::TEXT && axis == 1 {
+        // The room above and below the letters can go.
+        let line = f.fonts[f.font_of[n]].line_height();
+        let spare = max(line - f.fonts[f.font_of[n]].size * 6 / 5, 0) / 2;
+        from += spare;
+        to = max(to - spare, from);
+    }
+    let mut at = n;
+    // Whether something on the way out is where the program has put it.
+    let mut is_loose = false;
+    loop {
+        if is_placed(f, at, axis) { is_loose = true; }
+        let p = f.around(at);
+        let is_last = p < 0 || p == f.window || f.kind[at] == std::ui::DIALOG;
+        let mut o = if is_last { f.sight() } else { f.edges(p) };
+        let mut what = if is_last { GONE } else { OUT };
+        if !is_last {
+            let s = f.boxes.style[p + 1];
+            if f.kind[p] == std::ui::ROLL && axis == 1 && f.boxes.rank[at + 1] != std::ui::layout::HEADER {
+                let top = f.boxes.edge(p + 1, 1, 0) + f.boxes.header_high(p + 1) + o[1] - f.top[p] + f.boxes.row[at + 1];
+                o = [o[0], top, o[2], top + f.boxes.row_high[at + 1]];
+                what = OUT_OF_ROW;
+            } else if f.boxes.styles[s].over[axis] == 2 {
+                return;
+            } else if f.boxes.styles[s].over[axis] == 1 {
+                what = CUT;
+                if is_folded(f, p, axis) { return; }
+            }
+        }
+        let before = o[axis] - from;
+        let after = to - o[axis + 2];
+        if max(before, after) > SLACK {
+            // What is over something else on purpose can also be hidden on purpose.
+            let is_hidden = from >= o[axis + 2] || to <= o[axis];
+            if what == OUT && is_loose { at = p; continue; }
+            if is_loose && is_hidden { return; }
+            let seen = max(min(to, o[axis + 2]) - max(from, o[axis]), 0);
+            add(out, Misfit { node: n, part: at, holder: if is_last { -1 } else { p }, what: what, axis: axis, side: if before > after { axis } else { axis + 2 }, needs: to - from, has: if what == OUT_OF_ROW { o[3] - o[1] } else { seen } });
+            return;
+        }
+        if is_last || what == OUT_OF_ROW { return; }
+        at = p;
+    }
+}
+
+/// What is in something that sticks out does that too, and is not said again.
+fn add(out: &mut Vec<Misfit>, m: Misfit) {
+    for i in 0..out.len() {
+        if out[i].part == m.part && out[i].holder == m.holder && out[i].what == m.what && out[i].axis == m.axis { return; }
+    }
+    out.push(m);
+}
+
+// --- how it is said ----------------------------------------------------------
+
+/// Where the program has each element, by its block and its number in there.
+fn places() -> Map<(i64, i64), String> {
+    let mut out: Map<(i64, i64), String> = Map::new();
+    let lines = table().split("\n");
+    let files = lines[0].to_int();
+    for i in files + 1..lines.len() {
+        let words = lines[i].split(" ");
+        for k in 2..words.len() {
+            let at = words[k].split(":");
+            out.insert((words[0].to_int(), at[0].to_int()), format("{}:{}:{}", [lines[1 + words[1].to_int()], at[1], at[2]]));
+        }
+    }
+    out
+}
+
+fn place_of<M>(f: &Frame<M>, n: i64, all: &Map<(i64, i64), String>) -> String {
+    if n < 0 { return str_from(""); }
+    let b = f.block_of[n];
+    all.get_or((f.site[b], n - f.base[b]), str_from(""))
+}
+
+fn named<M>(f: &Frame<M>, n: i64) -> String {
+    let text = if f.kind[n] == std::ui::TEXT { f.text[n].clone() } else { std::ui::test::name_of(f, n) };
+    let kind = str_from(std::ui::test::kind_name(f.kind[n]));
+    if text == "" { kind } else { format("{} {}", [kind, std::json::quote(shortened(text))]) }
+}
+
+/// The start of a long text.
+fn shortened(text: str) -> String {
+    let line = text.split("\n")[0];
+    if line.len() <= 32 { return if line.len() < text.len() { f"{line}…" } else { line }; }
+    let mut end = 30;
+    while line.byte(end) >= 128 && line.byte(end) < 192 { end -= 1; }
+    f"{line.slice(0, end)}…"
+}
+
+fn whole(x: i64) -> String { int_to_str((x + PIXEL - 1) / PIXEL) }
+
+fn said<M>(f: &Frame<M>, m: &Misfit) -> String {
+    let name = named(f, m.node);
+    let has = int_to_str(m.has / PIXEL);
+    let needs = whole(m.needs);
+    let kind = f.kind[m.node];
+    if m.what == TIGHT {
+        if kind == std::ui::SCROLL || kind == std::ui::ROLL { return format("{} is only {} px {}", [name, has, str_from(if m.axis == 0 { "wide" } else { "high" })]); }
+        return format("{} needs {} px {} and has {}", [name, needs, str_from(if m.axis == 0 { "across" } else { "of height" }), has]);
+    }
+    if m.what == SMALL { return format("{} is {} px {}, and {} is right beside it: a finger needs 44", [name, has, str_from(if m.axis == 0 { "wide" } else { "high" }), named(f, m.holder)]); }
+    if m.what == OUT_OF_ROW { return format("{} is {} px high, and its row in the list {}", [name, needs, has]); }
+    let lost = whole(m.needs - m.has);
+    if m.what == GONE { return format("{} px of {} are outside of the window", [lost, name]); }
+    let holder = str_from(std::ui::test::kind_name(f.kind[m.holder]));
+    if m.what == CUT { return format("{} px of {} are cut off by the {} around it", [lost, name, holder]); }
+    format("{} sticks out of the {} around it, {} px {}", [name, holder, lost, str_from(["to the left", "above", "to the right", "below"][m.side])])
+}
+
+/// A line for each: where the program has it, and what is wrong.
+fn listed<M>(f: &Frame<M>, all: &Vec<Misfit>) -> String {
+    let places = places();
+    let mut out: Vec<String> = Vec::new();
+    for m in all {
+        let place = place_of(f, m.node, &places);
+        let line = if place == "" { said(f, &m) } else { format("{}: {}", [place, said(f, &m)]) };
+        // Rows of a list say the same.
+        if !out.contains(line) { out.push(line); }
+    }
+    out.join("\n")
+}
+
+// --- every window ------------------------------------------------------------
+
+/// The elements that `fill` makes, with all rows of each `list`. `f` has what the windows are like else: how dark they are, and so on.
+fn filled<M>(f: &mut Frame<M>, fill: fn(&mut Frame<M>)) {
+    f.rows_only = [0, ROWS];
+    fill(f);
+    f.is_same_model = true;
+    std::ui::test::look_at_pictures(f, true);
+}
+
+/// Lays out all windows, the main one with this size.
+fn arranged<M>(f: &mut Frame<M>, wide: i64, high: i64) {
+    for i in f.windows() {
+        f.choose(i);
+        if i == 0 { f.arrange(wide, high); } else { let size = f.panes[i].size; f.arrange(size[0], size[1]); }
+    }
+    f.settled();
+    f.choose(0);
+}
+
+/// What does not fit in any of these windows, in the order in which it is found. `fill` makes the elements.
+fn swept<M>(f: &mut Frame<M>, asked: &Sweep, fill: fn(&mut Frame<M>)) -> Vec<Finding> {
+    let places = places();
+    let mut out: Vec<Finding> = Vec::new();
+    let mut known: Map<String, i64> = Map::new();
+    for text in asked.texts {
+        f.set_text_size(text);
+        // A view can ask how large they are.
+        filled(f, fill);
+        for high in asked.heights {
+            // Of each finding, the last width that had it.
+            let mut last: Vec<i64> = Vec::new();
+            for i in 0..out.len() { last.push(-1); }
+            let mut before = -1;
+            let mut wide = asked.from;
+            while wide <= asked.to {
+                arranged(f, wide, high);
+                let mut seen: Vec<i64> = Vec::new();
+                for m in misfits(f) {
+                    let key = key_of(f, &m, &places);
+                    let mut i = known.get_or(key, -1);
+                    if i < 0 {
+                        i = out.len();
+                        known.insert(key, i);
+                        out.push(Finding { place: place_of(f, m.node, &places), said: str_from(""), lost: -1, ranges: Vec::new() });
+                        last.push(-1);
+                    }
+                    let lost = m.needs - m.has;
+                    if lost > out[i].lost { out[i].lost = lost; out[i].said = said(f, &m); }
+                    if seen.contains(i) { continue; }
+                    seen.push(i);
+                    if last[i] >= 0 && last[i] == before {
+                        let end = out[i].ranges.len() - 1;
+                        out[i].ranges[end].to = wide;
+                    } else {
+                        out[i].ranges.push(Range { text: text, high: high, from: wide, to: wide });
+                    }
+                    last[i] = wide;
+                }
+                before = wide;
+                wide = if wide == asked.to { wide + 1 } else { min(wide + STEP, asked.to) };
+            }
+            // Between two of these widths is where it begins or ends.
+            for i in 0..out.len() {
+                for k in 0..out[i].ranges.len() {
+                    let r = out[i].ranges[k];
+                    if r.text != text || r.high != high { continue; }
+                    let key = known_key(&known, i);
+                    if r.from > asked.from { out[i].ranges[k].from = edge(f, key, r.from, max(r.from - STEP, asked.from), high, &places); }
+                    if r.to < asked.to { out[i].ranges[k].to = edge(f, key, r.to, min(r.to + STEP, asked.to), high, &places); }
+                }
+            }
+        }
+    }
+    f.set_text_size(100);
+    out
+}
+
+/// So many pixels are between two widths that are looked at first.
+const STEP: i64 = 8;
+
+/// The last width on the way from `is`, where it does not fit, to `not`, where it does, at which it does not.
+fn edge<M>(f: &mut Frame<M>, key: str, is: i64, not: i64, high: i64, places: &Map<(i64, i64), String>) -> i64 {
+    let mut a = is;
+    let mut b = not;
+    while abs(a - b) > 1 {
+        let middle = (a + b) / 2;
+        arranged(f, middle, high);
+        let mut has = false;
+        for m in misfits(f) { if key_of(f, &m, places) == key { has = true; break; } }
+        if has { a = middle; } else { b = middle; }
+    }
+    a
+}
+
+/// The same thing in the program, whichever row or window it is in.
+fn key_of<M>(f: &Frame<M>, m: &Misfit, places: &Map<(i64, i64), String>) -> String {
+    let b = f.block_of[m.node];
+    let h = if m.holder < 0 { -1 } else { f.site[f.block_of[m.holder]] * 1000 + m.holder - f.base[f.block_of[m.holder]] };
+    format("{} {} {} {} {}", [int_to_str(f.site[b]), int_to_str(m.node - f.base[b]), int_to_str(h), int_to_str(m.what), int_to_str(m.axis)])
+}
+
+fn known_key(known: &Map<String, i64>, i: i64) -> String {
+    for k in 0..known.len() { if known.value_at(k) == i { return known.key_at(k); } }
+    str_from("")
+}
+
+// --- what comes of it --------------------------------------------------------
+
+/// At which widths that is, where `asked` are all that were looked at.
+fn widths(all: &Vec<Range>, text: i64, high: i64, asked: &Sweep) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for r in all {
+        if r.text != text || r.high != high { continue; }
+        out.push(stretch(r.from, r.to, asked));
+    }
+    out.join(" and ")
+}
+
+fn stretch(from: i64, to: i64, asked: &Sweep) -> String {
+    if from == asked.from && to == asked.to { return str_from("at every width"); }
+    if from == asked.from { return format("up to {} px wide", [int_to_str(to)]); }
+    if to == asked.to { return format("from {} px wide on", [int_to_str(from)]); }
+    if from == to { format("{} px wide", [int_to_str(from)]) } else { format("{} to {} px wide", [int_to_str(from), int_to_str(to)]) }
+}
+
+/// For which letters and windows that is: `100 % letters: up to 455 px wide; 200 and 300 %: at every width`.
+fn sizes(all: &Vec<Range>, asked: &Sweep) -> String {
+    // Each text size with where that is. What is so in low windows and high ones needs no word about that.
+    let mut texts: Vec<String> = Vec::new();
+    let mut places: Vec<String> = Vec::new();
+    for text in asked.texts {
+        let first = widths(all, text, asked.heights[0], asked);
+        let mut is_same = true;
+        for high in asked.heights { if widths(all, text, high, asked) != first { is_same = false; } }
+        for high in asked.heights {
+            let at = widths(all, text, high, asked);
+            if at == "" { continue; }
+            texts.push(int_to_str(text));
+            places.push(if is_same { at } else { format("{}, {} px high", [at, int_to_str(high)]) });
+            if is_same { break; }
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < places.len() {
+        let mut same: Vec<String> = Vec::new();
+        same.push(texts[i].clone());
+        while i + 1 < places.len() && places[i + 1] == places[i] { i += 1; same.push(texts[i].clone()); }
+        let last = same.pop();
+        let names = if same.len() == 0 { last } else { format("{} and {}", [same.join(", "), last]) };
+        out.push(format("{} %{}: {}", [names, str_from(if out.len() == 0 { " letters" } else { "" }), places[i].clone()]));
+        i += 1;
+    }
+    out.join("; ")
+}
+
+/// Two lines for each.
+fn written(all: &Vec<Finding>, asked: &Sweep) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for f in all { out.push(format("{}{}\n  {}", [if f.place == "" { str_from("") } else { f"{f.place}: " }, f.said.clone(), sizes(&f.ranges, asked)])); }
+    out.join("\n")
+}
+
+/// A JSON object for each of the ranges.
+fn listed_as_json(all: &Vec<Finding>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for f in all {
+        let at = f.place.split(":");
+        let is_known = at.len() == 3;
+        for r in f.ranges {
+            out.push(format("{\"file\":{},\"line\":{},\"column\":{},\"message\":{},\"text_size\":{},\"height\":{},\"from\":{},\"to\":{}}", [
+                if is_known { std::json::quote(at[0]) } else { str_from("null") }, if is_known { at[1].clone() } else { str_from("null") }, if is_known { at[2].clone() } else { str_from("null") },
+                std::json::quote(f.said), int_to_str(r.text), int_to_str(r.high), int_to_str(r.from), int_to_str(r.to),
+            ]));
+        }
+    }
+    out.join("\n")
+}
+
+/// The same for `saanru preview`: a line with the letters, the height and the two widths, the place and what is said.
+fn listed_in_columns(all: &Vec<Finding>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for f in all { for r in f.ranges { out.push(format("{} {} {} {}\t{}\t{}", [int_to_str(r.text), int_to_str(r.high), int_to_str(r.from), int_to_str(r.to), f.place.clone(), f.said.clone()])); } }
+    out.join("\n")
+}
+
+/// For each size of letters, the widths at which nothing is wrong.
+fn table_of(all: &Vec<Finding>, asked: &Sweep) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for text in asked.texts {
+        let mut is_wrong: Vec<bool> = Vec::new();
+        for w in asked.from..asked.to + 1 { is_wrong.push(false); }
+        for f in all { for r in f.ranges { if r.text == text { for w in r.from..r.to + 1 { is_wrong[w - asked.from] = true; } } } }
+        let mut good: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i < is_wrong.len() {
+            if is_wrong[i] { i += 1; continue; }
+            let from = i;
+            while i < is_wrong.len() && !is_wrong[i] { i += 1; }
+            good.push(stretch(asked.from + from, asked.from + i - 1, asked));
+        }
+        out.push(format("{:>3} % letters: {}", [int_to_str(text), if good.len() == 0 { str_from("nowhere") } else { good.join(", ") }]));
+    }
+    out.join("\n")
+}
+
+/// For `saanru sizes`, which says in `SAANRU_UI_SIZES` where it wants to have the answer, and what it asks: a line for the file, and one with the narrowest and the
+/// widest window, the heights and the sizes of letters with `,` between them, `text`, `json` or `columns`, and `touch` if there is no mouse. The program lets no
+/// window be smaller than `least`, but a phone does not ask about that, and `saanru preview` shows that too. The first line of the answer has how many things do not fit, and what was looked at.
+fn report<M>(f: &mut Frame<M>, least: [i64; 2], fill: fn(&mut Frame<M>)) {
+    let lines = env("SAANRU_UI_SIZES").split("\n");
+    if lines.len() < 2 { return; }
+    let words = lines[1].split(" ");
+    let is_phone = words.len() > 5 && words[5] == "touch";
+    let low = if is_phone || words[4] == "columns" { [0, 0] } else { least };
+    let mut asked = Sweep { from: max(words[0].to_int(), low[0]), to: 0, heights: Vec::new(), texts: Vec::new() };
+    asked.to = max(words[1].to_int(), asked.from);
+    for w in words[2].split(",") { let high = max(w.to_int(), low[1]); if !asked.heights.contains(high) { asked.heights.push(high); } }
+    for w in words[3].split(",") { asked.texts.push(w.to_int()); }
+    if is_phone { f.set_mouse(false); }
+    let all = swept(f, &asked, fill);
+    let found = match words[4] { "json" => listed_as_json(&all), "columns" => listed_in_columns(&all), _ => written(&all, &asked) };
+    let mut heights: Vec<String> = Vec::new();
+    for h in asked.heights { heights.push(int_to_str(h)); }
+    file_write(lines[0], format("{} {} {} {}\n{}\n{}", [int_to_str(all.len()), int_to_str(asked.from), int_to_str(asked.to), heights.join(","), table_of(&all, &asked), found]));
+}

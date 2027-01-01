@@ -75,6 +75,8 @@ const STD: &[(&str, &str)] = &[
     ("ui/select", include_str!("../std/ui/select.snru")),
     ("ui/rows", include_str!("../std/ui/rows.snru")),
     ("ui/stuck", include_str!("../std/ui/stuck.snru")),
+    ("ui/sizes", include_str!("../std/ui/sizes.snru")),
+    ("ui/preview", include_str!("../std/ui/preview.snru")),
     ("ui/tiles", include_str!("../std/ui/tiles.snru")),
     ("ui/clip", include_str!("../std/ui/clip.snru")),
     ("ui/window", include_str!("../std/ui/window.snru")),

@@ -85,6 +85,9 @@ def program(folder, to, steps, size, args):
             "scroll": lambda name, by: "w.scroll(%s, %d);" % (q(name), by),
             "size": lambda w, h: "w.resize(%d, %d);" % (w, h),
             "escape": lambda name: "w.close(%s);" % q(name),
+            "letters": lambda percent: "w.set_text_size(%d);" % percent,
+            "edges": lambda *all: "w.set_covered(%d, %d, %d, %d);" % all,
+            "fingers": lambda: "w.set_touch(true);",
         }[what](*rest)
         lines.append(call + " say(&mut w);")
     start = re.search(r"start\(\)", at.group(0)) and "start()"
@@ -133,6 +136,16 @@ def do(p, step):
         p.js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
     elif what == "escape":
         p.key("Escape")
+    elif what == "letters":
+        # As in the settings of the browser.
+        p.call("Page.setFontSizes", fontSizes={"standard": rest[0] * 16 // 100})
+        p.js("new Promise(r=>setTimeout(r,60))")
+    elif what == "edges":
+        p.call("Emulation.setSafeAreaInsetsOverride", insets=dict(zip(("left", "top", "right", "bottom"), rest)))
+        p.js("new Promise(r=>setTimeout(r,60))")
+    elif what == "fingers":
+        p.call("Emulation.setTouchEmulationEnabled", enabled=True)
+        p.js("new Promise(r=>setTimeout(r,60))")
 
 
 def known(shown):
@@ -755,6 +768,11 @@ ALL = [
     ("click", "Looks"), ("click", "Wide"), ("click", "Big"), ("click", "pinned"), ("size", 600, 600), ("click", "Inputs"), ("click", "Looks"), ("click", "Inputs"), ("click", "Cells"), ("size", 800, 600),
 ]
 
+SIZES = [
+    ("letters", 200), ("size", 1700, 700), ("size", 500, 900), ("letters", 125), ("click", "Larger"), ("click", "Smaller"), ("letters", 75), ("size", 400, 300), ("letters", 100), ("size", 300, 500), ("size", 1100, 600),
+    ("edges", 20, 30, 40, 50), ("size", 900, 310), ("fingers",), ("letters", 300),
+]
+
 
 # Times in the page: until the elements are right, and until the browser has laid them out as well.
 TIMES = """
@@ -837,7 +855,7 @@ def main():
             for name, of in [("told", told), ("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched), ("rows", scrolled), ("sticky", kept), ("surfaces", surfaces), ("gallery", gallery), ("split_editor", split_editor)]:
                 if not args.only or args.only == name:
                     of(chrome, args, tmp)
-            for name, folder, steps, size in [("tasks", "examples/ui/tasks", TASKS, (900, 640)), ("covers", "examples/ui/covers", COVERS, (860, 560)), ("all", "tests/web/ui", ALL, (800, 600))]:
+            for name, folder, steps, size in [("tasks", "examples/ui/tasks", TASKS, (900, 640)), ("covers", "examples/ui/covers", COVERS, (860, 560)), ("all", "tests/web/ui", ALL, (800, 600)), ("sizes", "tests/web/sizes", SIZES, (800, 600))]:
                 if not args.only or args.only == name:
                     url, server = compare(chrome, name, os.path.join(ROOT, folder), steps, size, args, tmp)
                     if name == "all":

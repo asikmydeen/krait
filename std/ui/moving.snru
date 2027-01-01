@@ -161,7 +161,7 @@ fn step<M>(f: &mut Frame<M>, i: i64, passed: i64) {
         let (has_effect, t) = std::ui::motion::phase(&a, since);
         if !a.is_paused && !std::ui::motion::is_over(&a, since) { is_going = true; }
         if has_effect {
-            let (l, c) = std::ui::motion::at_frame(&look, color, &f.table, &a, t, f.width * std::ui::layout::PIXEL, f.height * std::ui::layout::PIXEL);
+            let (l, c) = std::ui::motion::at_frame(&look, color, &f.table, &a, t, &f.room());
             look = l;
             color = c;
         }

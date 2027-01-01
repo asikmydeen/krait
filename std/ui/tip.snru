@@ -9,16 +9,17 @@ fn is_used() -> bool { true }
 const PIXEL: i64 = 64;
 /// How long the pointer has to rest, in microseconds.
 const DELAY: i64 = 600000;
-/// The room between the words and the element or the edge of the window, and the size of the letters.
+/// The room between the words and the element or the edge of the window.
 const GAP: i64 = 6 * PIXEL;
 const EDGE: i64 = 4 * PIXEL;
-const LETTERS: i64 = 13 * PIXEL;
-const LINE: i64 = 18 * PIXEL;
-/// Longer ones have several lines.
-const WIDEST: i64 = 300 * PIXEL;
 /// Around the letters.
 const BESIDE: i64 = 8 * PIXEL;
 const ABOVE: i64 = 4 * PIXEL;
+
+/// How large the letters are, a line of them, and the widest one: longer words have several lines.
+fn letters<M>(f: &Frame<M>) -> i64 { 13 * f.rem / 16 }
+fn line<M>(f: &Frame<M>) -> i64 { 18 * f.rem / 16 }
+fn widest<M>(f: &Frame<M>) -> i64 { 300 * f.rem / 16 }
 
 fn of<M>(f: &Frame<M>, n: i64) -> String { f.tips.get_or(n, str_new()) }
 

@@ -1,0 +1,289 @@
+//! The small window beside a program that `saanru preview` shows. What the user chooses here goes to stdout as steps for that program, a line for each, and what comes on stdin
+//! says how large its window is, what does not fit there, and what does not at every other width: see `src/preview.rs`.
+mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+/// From the narrowest to the widest window that `saanru sizes` looks at.
+const NARROW: i64 = 320;
+const WIDE: i64 = 2200;
+
+/// Something that does not fit in windows from `from` to `to` pixels wide and `high` ones, with letters of `text` percent.
+struct Range { text: i64, high: i64, from: i64, to: i64, place: String, said: String }
+
+struct Model {
+    width: i64,
+    height: i64,
+    letters: i64,
+    has_camera: bool,
+    has_keyboard: bool,
+    is_dark: bool,
+    has_fingers: bool,
+    /// What does not fit now.
+    misfits: Vec<String>,
+    ranges: Vec<Range>,
+    /// Whether all widths were looked at since the last change.
+    is_swept: bool,
+    state: String,
+    /// The last steps about the camera and the keyboard.
+    covered: String,
+}
+
+enum Msg { Line(String), Width(i64), Height(i64), Letters(i64), Camera(bool), Keyboard(bool), Dark(bool), Fingers(bool), Turn, Go(i64, i64, i64) }
+
+fn start() -> Model {
+    Model { width: 0, height: 0, letters: 100, has_camera: false, has_keyboard: false, is_dark: false, has_fingers: false, misfits: Vec::new(), ranges: Vec::new(), is_swept: false, state: str_from("starting"), covered: str_from("covered 0 0 0 0") }
+}
+
+/// What a phone has over its edges, upright or on its side, and a tablet.
+fn covers(m: &Model) -> String {
+    if !m.has_camera { return str_from("covered 0 0 0 0"); }
+    if min(m.width, m.height) >= 600 { return str_from("covered 0 24 0 20"); }
+    str_from(if m.height >= m.width { "covered 0 59 0 34" } else { "covered 59 0 59 21" })
+}
+
+fn keyboard(m: &Model) -> String { format("keyboard {}", [int_to_str(if !m.has_keyboard { 0 } else if m.height >= m.width { m.height * 2 / 5 } else { m.height / 2 })]) }
+
+/// The camera and the keyboard go with the window.
+fn cover(m: &mut Model) {
+    let now = f"{covers(m)}\n{keyboard(m)}";
+    if now == m.covered { return; }
+    println(now);
+    m.covered = now;
+}
+
+fn resize(width: i64, height: i64) { println("size", width, height); }
+
+fn read(m: &mut Model, line: String) {
+    let parts = line.split("\t");
+    let words = parts[0].split(" ");
+    match words[0] {
+        "fit" => {
+            m.width = words[1].to_int();
+            m.height = words[2].to_int();
+            m.misfits = Vec::new();
+            for p in parts.slice(1, parts.len()) { if p != "" { m.misfits.push(p); } }
+            cover(m);
+        }
+        "state" => { m.state = parts[0].slice(6, parts[0].len()); }
+        "changed" => { m.ranges = Vec::new(); m.is_swept = false; }
+        "range" => m.ranges.push(Range { text: words[1].to_int(), high: words[2].to_int(), from: words[3].to_int(), to: words[4].to_int(), place: parts[1].clone(), said: parts[2].clone() }),
+        "swept" => { m.is_swept = true; }
+        // How it was started.
+        "text" => { m.letters = words[1].to_int(); }
+        "camera" => { m.has_camera = true; }
+        "keyboard" => { m.has_keyboard = true; }
+        "dark" => { m.is_dark = true; }
+        "light" => { m.is_dark = false; }
+        "touch" => { m.has_fingers = words[1] == "1"; }
+        _ => {}
+    }
+}
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Line(line) => read(m, line),
+        Msg::Width(w) => resize(w, m.height),
+        Msg::Height(h) => resize(m.width, h),
+        Msg::Letters(n) => { m.letters = n; println("text", n); }
+        Msg::Camera(is) => { m.has_camera = is; cover(m); }
+        Msg::Keyboard(is) => { m.has_keyboard = is; cover(m); }
+        Msg::Dark(is) => { m.is_dark = is; println(if is { "dark" } else { "light" }); }
+        Msg::Fingers(is) => { m.has_fingers = is; println("touch", if is { 1 } else { 0 }); }
+        Msg::Turn => resize(m.height, m.width),
+        Msg::Go(text, width, high) => {
+            m.letters = text;
+            println("text", text);
+            resize(width, if high > 0 { high } else { m.height });
+        }
+    }
+}
+
+// --- how it looks ------------------------------------------------------------
+
+fn amount(name: str, value: i64, least: i64, most: i64, step: i64, shown: String, to: fn(i64) -> Msg) -> Ui<Msg> {
+    ui {
+        row(class = "line") {
+            text(name, class = "name")
+            slider(label = name, value = value, min = least, max = most, step = step, on_input = |n: i64| -> Msg { to(n) }, class = "grow")
+            text(shown, class = "value")
+        }
+    }
+}
+
+fn switch(name: str, is_on: bool, to: fn(bool) -> Msg) -> Ui<Msg> {
+    ui {
+        row(class = "switch") {
+            checkbox(label = name, checked = is_on, on_change = |is: bool| -> Msg { to(is) })
+            text(name)
+        }
+    }
+}
+
+/// How far a width is along a bar, in 1/1000: phones have as much of it as large screens.
+fn along(width: i64) -> i64 {
+    let from = log(NARROW as f64);
+    ((log(min(max(width, NARROW), WIDE) as f64) - from) / (log(WIDE as f64) - from) * 1000.0) as i64
+}
+
+/// To the base of 2, near enough for a bar.
+fn log(x: f64) -> f64 {
+    let mut y = x;
+    let mut n = 0.0;
+    while y >= 2.0 { y /= 2.0; n += 1.0; }
+    n + (2.0 - y / 3.0) * y - 5.0 / 3.0
+}
+
+/// A part of a bar, where something does not fit or nothing is wrong.
+struct Part { from: i64, to: i64, is_wrong: bool }
+
+fn parts(ranges: &Vec<Range>, text: i64) -> Vec<Part> {
+    let mut out: Vec<Part> = Vec::new();
+    let mut at = NARROW;
+    while at <= WIDE {
+        // The end of what begins here, which others can go on with.
+        let mut end = at;
+        let mut next = WIDE + 1;
+        let mut goes_on = true;
+        while goes_on {
+            goes_on = false;
+            for r in ranges {
+                if r.text != text || r.to < end { continue; }
+                if r.from <= end && r.to >= end { end = r.to + 1; goes_on = true; } else { next = min(next, r.from); }
+            }
+        }
+        let is_wrong = end > at;
+        if !is_wrong { end = next; }
+        out.push(Part { from: at, to: min(end - 1, WIDE), is_wrong: is_wrong });
+        at = end;
+    }
+    out
+}
+
+/// A size in the middle of it, where one sees best what is wrong.
+fn middle(ranges: &Vec<Range>, text: i64, p: &Part) -> (i64, i64) {
+    for r in ranges { if p.is_wrong && r.text == text && r.from >= p.from && r.to <= p.to { return ((r.from + r.to) / 2, r.high); } }
+    ((p.from + p.to) / 2, 0)
+}
+
+fn bar(m: &Model, letters: i64) -> Ui<Msg> {
+    let all = parts(&m.ranges, letters);
+    ui {
+        row(class = "line") {
+            text(f"{letters} %", class = "name")
+            stack(class = "track") {
+                row(class = "bar") {
+                    for p in all {
+                        let (width, high) = middle(&m.ranges, letters, &p);
+                        button(
+                            label = f"{letters} % letters, {p.from} to {p.to} px: {if p.is_wrong { "something does not fit" } else { "fits" }}", tip = f"{p.from} to {p.to} px",
+                            on_click = Msg::Go(letters, width, high), class = if p.is_wrong { "part wrong" } else { "part" }, flex_grow = (along(p.to + 1) - along(p.from) + 1) as f64, width = 0,
+                        ) {}
+                    }
+                }
+                if m.letters == letters { row(class = "now", left = percent(along(m.width) / 10)) {} }
+            }
+        }
+    }
+}
+
+/// Those that say the same are one.
+fn first_ones(ranges: &Vec<Range>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    for i in 0..ranges.len() {
+        let mut is_new = true;
+        for k in &out { if ranges[k].place == ranges[i].place && ranges[k].said == ranges[i].said { is_new = false; } }
+        if is_new { out.push(i); }
+    }
+    out
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    let firsts = first_ones(&m.ranges);
+    ui {
+        scroll(label = "Preview", class = "panel") {
+            row(class = "line") {
+                text(f"{m.width} × {m.height}", class = "size")
+                button(on_click = Msg::Turn, class = "quiet", tip = "Width and height change places") { text("Turn") }
+            }
+            if m.state != "running" { text(m.state, class = "dim") }
+            amount("Width", m.width, 200, WIDE, 1, f"{m.width} px", Msg::Width)
+            amount("Height", m.height, 200, 1400, 1, f"{m.height} px", Msg::Height)
+            amount("Letters", m.letters, 50, 310, 5, f"{m.letters} %", Msg::Letters)
+            row(class = "line", gap = 16) {
+                switch("Camera", m.has_camera, Msg::Camera)
+                switch("Keyboard", m.has_keyboard, Msg::Keyboard)
+                switch("Dark", m.is_dark, Msg::Dark)
+                switch("Fingers", m.has_fingers, Msg::Fingers)
+            }
+            column(class = "card") {
+                if m.misfits.len() == 0 { text("Everything fits here", class = "title good") } else {
+                    text(if m.misfits.len() == 1 { str_from("1 thing does not fit here") } else { f"{m.misfits.len()} things do not fit here" }, class = "title bad")
+                    for line in m.misfits { text(line) }
+                }
+            }
+            text("At every width, with small and large letters", class = "title")
+            if m.is_swept {
+                for letters in [100, 130, 200, 300] { bar(m, letters) }
+                if m.ranges.len() == 0 { text("Everything fits everywhere.", class = "good") }
+                for i in firsts key i {
+                    button(on_click = Msg::Go(m.ranges[i].text, (m.ranges[i].from + m.ranges[i].to) / 2, m.ranges[i].high), class = "finding") {
+                        text(m.ranges[i].said)
+                        text(m.ranges[i].place, class = "where")
+                    }
+                }
+            } else { text("Looking at all of them …", class = "dim") }
+        }
+    }
+}
+
+fn main() {
+    let inbox = Inbox::new<Msg>();
+    let to = inbox.clone();
+    async {
+        let input = Reader::stdin();
+        loop {
+            match input.line() {
+                Result::Ok(next) => { match next { Maybe::Yes(line) => to.send(Msg::Line(line)), Maybe::No => { return; } } }
+                Result::Err(why) => { return; }
+            }
+        }
+    };
+    let mut o = std::ui::options("Preview");
+    o.width = 400;
+    o.height = 720;
+    o.least_width = 240;
+    o.least_height = 240;
+    std::ui::run_as(o, start(), inbox, |m: &mut Model, msg: Msg, inbox: &Inbox<Msg>| { update(m, msg); }, view);
+}
+
+fn test_bars() {
+    let mut ranges: Vec<Range> = Vec::new();
+    for r in [(100, 320, 400), (100, 390, 500), (100, 501, 600), (100, 900, 2200), (200, 320, 2200)] {
+        let (text, from, to) = r;
+        ranges.push(Range { text: text, high: 700, from: from, to: to, place: str_from("main.snru:1:1"), said: str_from("it sticks out") });
+    }
+    let mut out = str_new();
+    for letters in [100, 200, 300] { for p in parts(&ranges, letters) { out = f"{out} {p.from}-{p.to}{if p.is_wrong { "!" } else { "" }}"; } out = f"{out};"; }
+    assert(out == " 320-600! 601-899 900-2200!; 320-2200!; 320-2200;", out);
+    assert(along(NARROW) == 0 && along(WIDE) == 1000 && along(840) > 450 && along(840) < 550, "phones have as much of a bar as large screens");
+}
+
+fn test_what_it_hears_and_says() {
+    let mut w = std::ui::test::open(start(), update, view);
+    w.resize(400, 720);
+    for line in ["camera", "text 130", "changed", "state running", "fit 393 852\tmain.snru:3:4: text \"a\" sticks out", "range 100 700 320 455\tmain.snru:3:4\ttext \"a\" sticks out", "range 130 700 320 590\tmain.snru:3:4\ttext \"a\" sticks out", "swept"] { read(&mut w.model, str_from(line)); }
+    w.refresh();
+    assert(w.has_text("393 × 852") && w.has_text("1 thing does not fit here") && w.has_text("130 %"), w.show());
+    assert(w.model.covered == "covered 0 59 0 34\nkeyboard 0", w.model.covered);
+    read(&mut w.model, str_from("fit 852 393"));
+    w.refresh();
+    w.click("Keyboard");
+    assert(w.has_text("Everything fits here") && w.model.covered == "covered 59 0 59 21\nkeyboard 196", w.model.covered);
+    w.click("100 % letters, 320 to 455 px: something does not fit");
+    assert(w.model.letters == 100, w.show());
+    read(&mut w.model, str_from("fit 900 700"));
+    assert(w.model.covered == "covered 0 24 0 20\nkeyboard 350", w.model.covered);
+}

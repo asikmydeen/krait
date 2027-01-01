@@ -11,7 +11,7 @@
 
 SIZES = "0 px 0.5 1 2 3 4 6 8 12".split()
 HUES = "slate gray zinc red orange amber yellow lime green emerald teal cyan sky blue indigo violet purple fuchsia pink rose".split()
-STATES = "hover focus focus-visible focus-within active disabled checked dark md lg max-md sm motion-reduce dark:hover md:hover md:max-lg min-[500px] max-[600px] not-hover dark:md enabled placeholder-shown".split()
+STATES = "hover focus focus-visible focus-within active disabled checked dark md lg max-md sm motion-reduce dark:hover md:hover md:max-lg min-[500px] max-[600px] not-hover dark:md enabled placeholder-shown @xs @md @max-sm @min-[150px] @xs/main @max-xs/main hover:@xs portrait landscape [@media(min-height:500px)]".split()
 IN_STATES = "p-2 p-8 m-1 gap-4 w-16 w-full hidden flex-row flex-col grid-cols-3 text-xl text-red-500 bg-blue-700 bg-slate-900 underline font-bold border-2 rounded-xl shadow-lg ring-2 opacity-50 items-center justify-between leading-8 tracking-wide outline-2 border-green-600 scale-105 -translate-y-1 rotate-6 blur-sm grayscale transition duration-300 animate-none animate-pulse".split()
 
 
@@ -86,6 +86,7 @@ def classes():
     out += ["[clip-path:%s]" % c for c in "none inset(10px) inset(10%_20px_0_5px) inset(5px_round_12px) inset(0_10%_round_50%_10px/20px) circle() circle(40%) circle(30px_at_25%_20px) circle(farthest-side_at_10px_10px) ellipse() ellipse(50%_30%) ellipse(20px_closest-side_at_60%_50%) polygon(50%_0,100%_100%,0_100%) polygon(evenodd,50%_0,80%_100%,0_40%,100%_40%,20%_100%)".split()]
     out += ["%s:%s" % (s, c) for s in STATES for c in IN_STATES]
     out += "!p-2 p-2! !hidden bg-red-500! dark:text-slate-300 size-4".split()
+    out += "@container @container/main @container-normal".split()
     return list(dict.fromkeys(out))
 
 

@@ -3,7 +3,6 @@
 //! scrolls. Those lists keep where each 256th row begins. A list with a model-owned Index uses the index directly.
 
 use std::ui::Frame;
-use std::ui::layout::PIXEL;
 use std::vec::Vec;
 
 /// Heights and header positions of a list. Copies share the index, including structural edits.
@@ -404,7 +403,8 @@ fn number<M>(f: &Frame<M>, n: i64, i: i64) -> i64 {
 fn place<M>(f: &mut Frame<M>, n: i64) -> bool {
     let b = n + 1;
     let total = f.total[n];
-    let all = top(f, n, total) * PIXEL;
+    let pixel = f.row_pixel();
+    let all = top(f, n, total) * pixel;
     let mut is_other = f.boxes.rows_high[b] != all || f.boxes.from[b] != f.row_from[n];
     f.boxes.rows_high[b] = all;
     f.boxes.from[b] = f.row_from[n];
@@ -412,9 +412,9 @@ fn place<M>(f: &mut Frame<M>, n: i64) -> bool {
     let mut before = -2;
     for i in 0..f.row_count(n) {
         let row = number(f, n, i);
-        if row != before + 1 { at = top(f, n, row) * PIXEL; }
+        if row != before + 1 { at = top(f, n, row) * pixel; }
         before = row;
-        let h = high(f, n, row) * PIXEL;
+        let h = high(f, n, row) * pixel;
         let rank = if is_used() && is_head(f, n, row) { std::ui::layout::HEAD } else { std::ui::layout::PLAIN };
         for c in f.row_at(n, i) {
             let k = c + 1;

@@ -1,0 +1,81 @@
+//! `saanru preview`: the program runs as always, but its window can be that of a phone, with a camera and a keyboard over it, larger letters, and fingers in place of
+//! the mouse. What the user chooses in the small window beside it comes on stdin, as steps of a play (`kw_play_look` in `runtime/window/events.c`), and what does not fit
+//! goes back there.
+
+use std::ui::Frame;
+use std::ui::layout::PIXEL;
+
+extern fn saanru_win_preview_listen();
+extern fn saanru_win_preview_say(text: str);
+extern fn saanru_win_radius(a: i64, b: i64, c: i64, d: i64);
+extern fn saanru_win_fill(x: i64, y: i64, w: i64, h: i64, color: i64, angle: f64);
+extern fn saanru_win_fade(by: f64);
+extern fn saanru_win_font(size: i64, weight: i64, italic: i64, family: i64, spacing: i64, white_space: i64);
+extern fn saanru_win_text(text: str, x: i64, y: i64, w: i64, line_height: i64, color: i64, align: i64, under: i64, most: i64, has_ellipsis: bool);
+
+/// `src/ui.rs` puts `false` here for every other command.
+fn is_on() -> bool { true }
+
+/// From now on the window does what `saanru preview` says.
+fn listen() { saanru_win_preview_listen(); }
+
+/// How large the main window is, and what does not fit in it, in one line.
+fn said<M>(f: &mut Frame<M>) -> String {
+    let all = std::ui::sizes::misfits(f);
+    format("fit {} {}\t{}\n", [int_to_str(f.width), int_to_str(f.height), std::ui::sizes::listed(f, &all).replace("\n", "\t")])
+}
+
+fn report(text: str) { saanru_win_preview_say(text); }
+
+// --- what a phone has over the window ----------------------------------------
+
+fn rounded(x: i64, y: i64, w: i64, h: i64, round: i64, color: i64) {
+    saanru_win_radius(round * PIXEL, round * PIXEL, round * PIXEL, round * PIXEL);
+    saanru_win_fill(x * PIXEL, y * PIXEL, w * PIXEL, h * PIXEL, color, 0.0);
+}
+
+fn letters(text: str, x: i64, y: i64, w: i64, h: i64, size: i64, color: i64) {
+    saanru_win_font(size * PIXEL, 500, 0, 0, 0, 0);
+    saanru_win_text(text, x * PIXEL, y * PIXEL, w * PIXEL, h * PIXEL, color, 2, 0, 1, false);
+}
+
+/// Draws the camera with the clock beside it, the bar at the lower edge, and the keyboard, where the window is covered.
+fn paint<M>(f: &Frame<M>) {
+    if !f.is_covered() { return; }
+    saanru_win_fade(1.0);
+    let (w, h) = (f.width, f.height);
+    let mut c = [0; 5];
+    for i in 0..5 { c[i] = f.covered[i] / PIXEL; }
+    let ink = if f.is_dark() { 0xffffffff } else { 0x000000ff };
+    if c[4] > 0 {
+        saanru_win_radius(0, 0, 0, 0);
+        saanru_win_fill(0, (h - c[4]) * PIXEL, w * PIXEL, c[4] * PIXEL, if f.is_dark() { 0x1f2937ff } else { 0xd1d5dbff }, 0.0);
+        keys(c[0], h - c[4], w - c[0] - c[2], c[4] - (if c[0] + c[1] > 0 { 24 } else { 0 }), f.is_dark());
+    }
+    if c[1] >= 44 {
+        rounded(w / 2 - 63, 11, 126, 37, 18, 0x000000ff);
+        letters("9:41", 0, c[1] / 2 - 9, w / 2 - 63, 22, 17, ink);
+        rounded(w - (w / 2 - 63) / 2 - 13, c[1] / 2 - 4, 27, 13, 4, ink);
+    } else if c[1] > 0 {
+        letters("9:41", 0, 0, 80, c[1], 13, ink);
+    }
+    // On its side the camera is on the left.
+    if c[0] >= 44 { rounded(11, h / 2 - 63, 37, 126, 18, 0x000000ff); }
+    if c[3] > 0 || c[4] > 0 && c[0] + c[1] > 0 { let wide = min(139, w / 3); rounded((w - wide) / 2, h - 13, wide, 5, 2, ink); }
+}
+
+/// Keys as of a phone, in this part of the window.
+fn keys(x: i64, y: i64, w: i64, h: i64, is_dark: bool) {
+    let rows = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM", " "];
+    let key = w / 10;
+    let high = h / 5;
+    for i in 0..4 {
+        let n = rows[i].len();
+        let wide = if i == 3 { w / 2 } else { key };
+        let left = x + (w - n * wide) / 2;
+        for k in 0..n {
+            rounded(left + k * wide + 3, y + high / 2 + i * high + 4, wide - 6, max(high - 10, 1), 5, if is_dark { 0x4b5563ff } else { 0xffffffff });
+            letters(rows[i].slice(k, k + 1), left + k * wide, y + high / 2 + i * high, wide, high, min(high / 2, 20), if is_dark { 0xffffffff } else { 0x000000ff });
+        }
+    }
+}

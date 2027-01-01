@@ -515,7 +515,7 @@ fn heading(id: i64) -> i64 {
 
 /// The look, and the color of the text, at `t` of the keyframes of `a`. `base` and `color` are what the
 /// element has without it, and `w` and `h` the size of the window in 1/64 of a pixel.
-fn at_frame(base: &Look, color: i64, table: &Table, a: &Animation, t: f64, w: i64, h: i64) -> (Look, i64) {
+fn at_frame(base: &Look, color: i64, table: &Table, a: &Animation, t: f64, room: &std::ui::style::Room) -> (Look, i64) {
     let steps = table.frames[a.frames].steps;
     let count = steps.len();
     // The element at each step, and at the end without any.
@@ -527,7 +527,7 @@ fn at_frame(base: &Look, color: i64, table: &Table, a: &Animation, t: f64, w: i6
     for i in 0..count {
         let row = table.look[steps[i].look].clone();
         let mut l = base.clone();
-        l.apply(&row, color, w, h);
+        l.apply(&row, color, room);
         looks.push(l);
         for j in 0..row.len() / 4 {
             let what = heading(row[j * 4]);

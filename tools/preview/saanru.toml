@@ -1,0 +1,8 @@
+# The small window of `saanru preview`, which is compiled into `saanru`: see `src/preview.rs`.
+[package]
+name = "preview"
+version = "0.1.0"
+entry = "src/main.snru"
+
+[ui]
+styles = ["src/app.css"]

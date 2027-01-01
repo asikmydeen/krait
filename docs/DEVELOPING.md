@@ -57,6 +57,8 @@ saanru/
     parts.rs            the C of a large program in parts, for `run` and `test`
     cores.rs            questions about many functions, answered on all cores
     bundle.rs           `saanru bundle`, and what `[app]` in saanru.toml says
+    sizes.rs            `saanru sizes`: what does not fit in windows of every size
+    preview.rs          `saanru preview`: a program in a window of any size, and the one in which one chooses
     link.rs             `[link]` of saanru.toml, and the commands that link a program
     objects.rs          sources of packages and the window, compiled alone and kept
     inputs.rs           the files that something in the cache was made from
@@ -337,6 +339,12 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
 - Rows of a `list` with several heights, and headers: `rows.snru` finds them and says where they are, and `stuck.snru` moves what stays at an edge after everything has its place. `lower` puts `false` into
   the `is_used` of both when no element needs them, so other programs do not have that code. `tiles.snru` and `clip.snru` have one too.
   `leave_out` in `ui.rs` knows each function that says `false` then by its name in `switches`. Write the call itself in the condition: a `let` hides it.
+- What CSS asks of the window and its user is in the `Room` of `std/ui/style.snru`: how large it is, `rem`, and what covers it. `marks` of a class in `src/ui/style.rs` are the lengths at which it looks otherwise, each about a width, a height or a
+  container (`Axis`). `fit_containers` in `mod.snru` lays out once more where a container has another width than it was dressed for. Each size of a window can make styles of its own: `thin_out` throws away those that nobody has any more.
+- `std/ui/sizes.snru` finds what does not fit, for a test (`misfits`), for `saanru sizes` and for the window of a preview. It goes by the boxes alone. `lower` puts into its `table` where the program has each element, only if somebody asks. `saanru sizes` runs the program with `SAANRU_UI_SIZES`, which
+  says what to look at and where the answer goes. `saanru preview` runs it with `SAANRU_UI_PREVIEW`: then `std/ui/preview.snru` is in it, draws what covers the window, and its stdin is a connection with `src/preview.rs`, which sends steps as those of `SAANRU_UI_PLAY`. The small window is `tools/preview`, a program of its
+  own that reads what to show from stdin and prints what was chosen. `SAANRU_PREVIEW_PLAY` plays events in it, and then no window comes to the front.
+- In a play `text 200` says how large letters are, `covered 0 59 0 34` what covers the window on the left, above, on the right and below, `keyboard 300` how high a keyboard is, and `touch 1` that there is no mouse.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
   `is_pure_builtin` knows it.

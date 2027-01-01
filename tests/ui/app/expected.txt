@@ -75,3 +75,119 @@ window "Window 2" 0 0 1000 200
   column 0 0 1000 180
     text "wide" 32 32 936 16
     column 32 48 250 100
+containers 300 200
+row 0 0 300 200
+  column 0 0 120 200
+    row 0 1 120 61
+      text "one" 4 5 112 24
+      text "two" 4 33 112 24
+  column 120 0 180 200
+    row 120 1 180 61
+      text "one" 124 5 172 24
+      text "two" 124 33 172 24
+row
+  column
+    row background-color: #ff0000; border-color: #0f172a #0f172a #0000ff #0f172a
+      text "one"
+      text "two"
+  column
+    row border-color: #0f172a #0f172a #0000ff #0f172a
+      text "one"
+      text "two"
+containers 400 200
+row 0 0 400 200
+  column 0 0 160 200
+    row 0 1 160 61
+      text "one" 4 5 152 24
+      text "two" 4 33 152 24
+  column 160 0 240 200
+    row 160 1 240 33
+      text "one" 164 5 24 24
+      text "two" 192 5 24 24
+row
+  column
+    row border-color: #0f172a #0f172a #0000ff #0f172a
+      text "one"
+      text "two"
+  column
+    row border-color: #0f172a #0f172a #0000ff #0f172a
+      text "one"
+      text "two"
+containers 520 400
+row 0 0 520 400
+  column 0 0 208 400
+    row 0 0 208 33
+      text "one" 4 4 24 24
+      text "two" 32 4 24 24
+  column 208 0 312 400
+    row 208 0 312 32
+      text "one" 212 4 24 24
+      text "two" 240 4 24 24
+row
+  column
+    row border-color: #0f172a #0f172a #0000ff #0f172a
+      text "one"
+      text "two"
+  column
+    row
+      text "one"
+      text "two"
+containers 900 400
+row 0 0 900 400
+  column 0 0 360 400
+    row 0 0 360 32
+      text "one" 4 4 24 24
+      text "two" 38 4 24 24
+  column 360 0 540 400
+    row 360 0 540 64
+      text "one" 380 20 24 24
+      text "two" 414 20 24 24
+row
+  column
+    row
+      text "one"
+      text "two"
+  column
+    row
+      text "one"
+      text "two"
+containers 900 1000
+row 0 0 900 1000
+  column 0 0 360 1000
+    row 0 0 360 66
+      text "one" 4 4 352 24
+      text "two" 4 38 352 24
+  column 360 0 540 1000
+    row 360 0 540 98
+      text "one" 380 20 500 24
+      text "two" 380 54 500 24
+row
+  column
+    row
+      text "one"
+      text "two"
+  column
+    row
+      text "one"
+      text "two"
+large letters
+row 0 0 900 600
+  column 0 0 360 600
+    row 0 1 360 56
+      text "one" 4 5 48 48
+      text "two" 56 5 48 48
+  column 360 0 540 600
+    row 360 1 540 56
+      text "one" 364 5 48 48
+      text "two" 416 5 48 48
+the program asks what is covered
+column "edges" 0 0 900 600
+  button "target" 26 20 50 24
+background-color: #ff0000
+column "edges" 0 0 900 600
+  button "target" 26 20 50 24
+column "edges" 0 0 900 600
+  button "target" 26 20 844 44
+and how high a keyboard is
+stack "all" 0 0 900 600
+  column "above keys" 0 280 200 20

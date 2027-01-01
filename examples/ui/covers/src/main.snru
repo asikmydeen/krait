@@ -41,20 +41,23 @@ fn view(m: &Model) -> Ui<Msg> {
             // Two lights that wander behind everything.
             column(class = "absolute -left-20 -top-24 size-96 rounded-full bg-fuchsia-500/50 blur-3xl animate-pulse") {}
             column(class = "absolute -right-16 top-40 size-96 rounded-full bg-sky-500/50 blur-3xl animate-pulse") {}
-            column(class = "relative items-center gap-8 pt-16") {
-                covers(m)
-                column(class = "items-center gap-1") {
-                    text(m.albums[m.at].title, class = "text-2xl font-bold tracking-tight")
-                    text(m.albums[m.at].artist, class = "text-sm text-white/70")
+            // What has no room in a low window scrolls. To the side nothing does: the covers go over both edges of a narrow one.
+            scroll(label = "Player", class = "absolute inset-0 overflow-x-hidden") {
+                column(class = "min-h-full items-center justify-between gap-6 px-4 pt-16 pb-6") {
+                    covers(m)
+                    column(class = "items-center gap-1 text-center") {
+                        text(m.albums[m.at].title, class = "text-2xl font-bold tracking-tight")
+                        text(m.albums[m.at].artist, class = "text-sm text-white/70")
+                    }
+                    controls(m)
                 }
             }
-            column(class = "absolute inset-x-0 bottom-6 items-center") { controls(m) }
             if m.is_asking {
-                dialog(label = "Remove this album?", on_close = Msg::Close, class = "items-center justify-center bg-black/30 backdrop-blur-sm") {
-                    column(class = "w-80 gap-4 rounded-3xl border border-white/20 bg-slate-900/70 p-6 shadow-2xl backdrop-blur-xl") {
+                dialog(label = "Remove this album?", on_close = Msg::Close, class = "items-center justify-center bg-black/30 p-4 backdrop-blur-sm") {
+                    column(class = "max-h-full w-80 max-w-full gap-4 overflow-y-auto rounded-3xl border border-white/20 bg-slate-900/70 p-6 shadow-2xl backdrop-blur-xl") {
                         text("Remove this album?", class = "text-lg font-semibold")
                         text("It is only gone until you start the program again.", class = "text-sm text-white/70")
-                        row(class = "justify-end gap-2") {
+                        row(class = "flex-wrap justify-end gap-2") {
                             button(on_click = Msg::Close, class = "rounded-full px-4 py-2 text-sm hover:bg-white/10") { text("Cancel") }
                             button(on_click = Msg::Forget, class = "rounded-full bg-rose-500 px-4 py-2 text-sm font-semibold hover:bg-rose-400") { text("Remove") }
                         }
@@ -68,7 +71,7 @@ fn view(m: &Model) -> Ui<Msg> {
 /// The covers stand in one space, so that those farther away are behind the others.
 fn covers(m: &Model) -> Ui<Msg> {
     ui {
-        column(class = "h-72 w-full perspective-[900px]") {
+        column(class = "h-cover w-full perspective-[900px]") {
             // It stands in front of those that are farther away, and lets the pointer through to them.
             column(class = "h-full w-full transform-3d", pointer_events = "none") {
                 for i in 0..m.albums.len() key m.albums[i].id { cover(m, i) }
@@ -80,16 +83,16 @@ fn covers(m: &Model) -> Ui<Msg> {
 fn cover(m: &Model, i: i64) -> Ui<Msg> {
     let d = i - m.at;
     ui {
-        button(label = m.albums[i].title, on_click = Msg::Pick(i), pointer_events = "auto", class = "absolute left-1/2 top-4 -ml-32 size-64 transform-3d transition-transform duration-500 ease-out focus-visible:outline-2 focus-visible:outline-white",
+        button(label = m.albums[i].title, on_click = Msg::Pick(i), pointer_events = "auto", class = "absolute left-1/2 top-0 size-cover -translate-x-1/2 transform-3d transition-transform duration-500 ease-out focus-visible:outline-2 focus-visible:outline-white",
             transform = match d {
                 0 => if m.is_turned { "translateZ(40px) rotateY(180deg)" } else { "translateZ(40px)" },
-                1 => "translateX(190px) translateZ(-120px) rotateY(-55deg)",
-                2 => "translateX(290px) translateZ(-220px) rotateY(-60deg)",
-                -1 => "translateX(-190px) translateZ(-120px) rotateY(55deg)",
-                -2 => "translateX(-290px) translateZ(-220px) rotateY(60deg)",
-                _ => if d > 0 { "translateX(370px) translateZ(-320px) rotateY(-60deg)" } else { "translateX(-370px) translateZ(-320px) rotateY(60deg)" },
+                1 => "translateX(75%) translateZ(-120px) rotateY(-55deg)",
+                2 => "translateX(115%) translateZ(-220px) rotateY(-60deg)",
+                -1 => "translateX(-75%) translateZ(-120px) rotateY(55deg)",
+                -2 => "translateX(-115%) translateZ(-220px) rotateY(60deg)",
+                _ => if d > 0 { "translateX(145%) translateZ(-320px) rotateY(-60deg)" } else { "translateX(-145%) translateZ(-320px) rotateY(60deg)" },
             }) {
-            column(class = "absolute inset-0 justify-end rounded-2xl p-5 shadow-2xl backface-hidden", background_image = match m.albums[i].id {
+            column(class = "@container absolute inset-0 justify-end rounded-2xl p-4 shadow-2xl backface-hidden", background_image = match m.albums[i].id {
                 0 => "linear-gradient(140deg, #fb7185, #7c3aed)",
                 1 => "linear-gradient(140deg, #fbbf24, #ea580c 60%, #7f1d1d)",
                 2 => "radial-gradient(circle at 70% 20%, #e0f2fe, #0ea5e9 45%, #1e3a8a)",
@@ -98,14 +101,15 @@ fn cover(m: &Model, i: i64) -> Ui<Msg> {
                 5 => "linear-gradient(160deg, #e2e8f0, #64748b)",
                 _ => "linear-gradient(140deg, #22d3ee, #4338ca)",
             }) {
-                text(m.albums[i].title, class = "text-xl font-bold")
-                text(m.albums[i].artist, class = "text-sm text-white/80")
+                text(m.albums[i].title, class = "truncate text-xl font-bold")
+                // A small cover has room for the title only.
+                text(m.albums[i].artist, class = "truncate text-sm text-white/80 @max-[10rem]:hidden")
             }
-            column(class = "absolute inset-0 gap-1 rounded-2xl bg-slate-900 p-5 backface-hidden rotate-y-180") {
+            column(class = "@container absolute inset-0 gap-1 overflow-y-auto rounded-2xl bg-slate-900 p-4 backface-hidden rotate-y-180") {
                 for k in 0..m.albums[i].songs.len() {
                     row(class = "gap-3 text-sm") {
-                        text(int_to_str(k + 1), class = "w-4 text-right text-white/40")
-                        text(m.albums[i].songs[k], class = if k == m.song { "font-semibold text-sky-300" } else { "text-white/90" })
+                        text(int_to_str(k + 1), class = "w-[1rem] shrink-0 text-right text-white/40 @max-[10rem]:hidden")
+                        text(m.albums[i].songs[k], class = if k == m.song { "min-w-0 flex-1 truncate font-semibold text-sky-300" } else { "min-w-0 flex-1 truncate text-white/90" })
                     }
                 }
             }
@@ -115,11 +119,11 @@ fn cover(m: &Model, i: i64) -> Ui<Msg> {
 
 fn controls(m: &Model) -> Ui<Msg> {
     ui {
-        row(class = "items-center gap-2 rounded-full px-4 py-2 shadow-2xl backdrop-blur-[2px] backdrop-saturate-150 [-saanru-refraction:22px]") {
+        row(class = "max-w-full flex-wrap items-center justify-center gap-2 rounded-4xl px-4 py-2 shadow-2xl backdrop-blur-[2px] backdrop-saturate-150 [-saanru-refraction:22px]") {
             round("Back", Msg::Go(-1), m.at == 0) { icon("chevron-left", class = "size-6") }
             button(label = if m.is_playing { "Pause" } else { "Play" }, on_click = Msg::Play, class = "size-12 rounded-full bg-white/90 text-slate-900 transition duration-150 hover:scale-110 active:scale-95") { icon(if m.is_playing { "pause" } else { "play" }, class = "size-5") }
             round("Next", Msg::Go(1), m.at + 1 == m.albums.len()) { icon("chevron-right", class = "size-6") }
-            column(class = "w-56 px-3") {
+            column(class = "w-56 max-w-full px-3") {
                 text(m.albums[m.at].songs[m.song], class = "truncate text-sm font-semibold")
                 column(class = "mt-1 h-1 overflow-hidden rounded-full bg-white/25") {
                     column(class = if m.is_playing { "h-1 w-full bg-white transition-[width] duration-[20s] ease-linear" } else { "h-1 w-1/12 bg-white transition-[width] duration-300" }) {}
@@ -152,8 +156,8 @@ fn main() {
     let mut o = std::ui::options("Covers");
     o.width = 860;
     o.height = 560;
-    o.least_width = 640;
-    o.least_height = 520;
+    o.least_width = 320;
+    o.least_height = 320;
     o.glass = Glass::Frosted;
     o.has_title_bar = false;
     std::ui::run_as(o, start(), Inbox::new<Msg>(), |m: &mut Model, msg: Msg, inbox: &Inbox<Msg>| { update(m, msg); }, view);
@@ -170,4 +174,16 @@ fn test_covers() {
     w.click("Remove");
     w.close("Remove this album?");
     assert(w.model.albums.len() == 7, "Escape changes nothing");
+}
+
+fn test_any_size() {
+    let mut w = std::ui::test::open(start(), update, view);
+    let mut misfits = w.misfits_at_any_size();
+    assert(misfits == "", misfits);
+    w.click("Moss");
+    misfits = w.misfits_at_any_size();
+    assert(misfits == "", misfits);
+    w.click("Remove");
+    misfits = w.misfits_at_any_size();
+    assert(misfits == "", misfits);
 }

@@ -232,40 +232,84 @@ pub const DARK: u32 = 256;
 pub const LESS_MOTION: u32 = 512;
 /// Only for what can be disabled.
 pub const ENABLED: u32 = 1024;
-/// Only for a page, which can be on a phone. A window has a mouse.
+/// There is a mouse, and no screen that one touches.
 pub const MOUSE: u32 = 2048;
 /// The user has files over it that it takes. No browser has a name for that.
 pub const DROP_TARGET: u32 = 4096;
+/// The window is at least as high as it is wide.
+pub const PORTRAIT: u32 = 8192;
 
-/// When a rule counts: with all of `is`, none of `is_not`, and a window at least `from` and
-/// less than `to` pixels wide.
+/// What a length in a condition is of: the window, or the nearest container around the element. That has this name, or any if it is empty.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Axis {
+    Width,
+    Height,
+    Container(String),
+}
+
+/// From where on this has to be, and what it has to be less than, in pixels.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Condition {
-    pub is: u32,
-    pub is_not: u32,
+pub struct Span {
+    pub of: Axis,
+    /// Whether the lengths are in `rem`. Then they are the pixels for who has letters of the usual size.
+    pub is_rem: bool,
     pub from: f64,
     pub to: f64,
 }
 
-impl Condition {
-    pub const ALWAYS: Condition = Condition { is: 0, is_not: 0, from: 0.0, to: f64::INFINITY };
+/// When a rule counts: with all of `is`, none of `is_not`, and all `spans`, of which there is one for what each is about.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Condition {
+    pub is: u32,
+    pub is_not: u32,
+    pub spans: Vec<Span>,
+    pub is_never: bool,
+}
 
-    fn and(&self, o: &Condition) -> Condition {
-        Condition { is: self.is | o.is, is_not: self.is_not | o.is_not, from: self.from.max(o.from), to: self.to.min(o.to) }
+impl Condition {
+    pub const ALWAYS: Condition = Condition { is: 0, is_not: 0, spans: Vec::new(), is_never: false };
+    const NEVER: Condition = Condition { is: 0, is_not: 0, spans: Vec::new(), is_never: true };
+
+    fn with(of: Axis, is_rem: bool, from: f64, to: f64) -> Condition {
+        // Every window has a width, but not every element has a container.
+        let is_any = from <= 0.0 && to == f64::INFINITY && !matches!(of, Axis::Container(_));
+        Condition { spans: if is_any { Vec::new() } else { vec![Span { of, is_rem, from, to }] }, ..Condition::ALWAYS }
     }
 
-    pub fn holds(&self, states: u32, width: f64) -> bool {
-        self.is & !states == 0 && self.is_not & states == 0 && self.from <= width && width < self.to
+    fn and(&self, o: &Condition) -> Condition {
+        let mut out = Condition { is: self.is | o.is, is_not: self.is_not | o.is_not, spans: self.spans.clone(), is_never: self.is_never || o.is_never };
+        for s in &o.spans {
+            match out.spans.iter_mut().find(|t| t.of == s.of && t.is_rem == s.is_rem) {
+                Some(t) => (t.from, t.to) = (t.from.max(s.from), t.to.min(s.to)),
+                None => out.spans.push(s.clone()),
+            }
+        }
+        out.spans.sort_by(|a, b| (&a.of, a.is_rem).cmp(&(&b.of, b.is_rem)));
+        out
+    }
+
+    /// `length` says how large something is now, in pixels or, with `true`, in those that `rem` are counted in.
+    pub fn holds(&self, states: u32, length: impl Fn(&Axis, bool) -> f64) -> bool {
+        self.is & !states == 0 && self.is_not & states == 0 && !self.is_never && self.spans.iter().all(|s| (s.from..s.to).contains(&length(&s.of, s.is_rem)))
     }
 
     /// Whether it says nothing.
     pub fn is_always(&self) -> bool {
-        self.is | self.is_not == 0 && self.from <= 0.0 && self.to == f64::INFINITY
+        *self == Condition::ALWAYS
     }
 
     pub fn is_possible(&self) -> bool {
-        self.is & self.is_not == 0 && self.from < self.to
+        self.is & self.is_not == 0 && !self.is_never && self.spans.iter().all(|s| s.from < s.to)
     }
+}
+
+/// The number that a container with this name has in the program. One without a name has 0.
+pub fn container(name: &str) -> i64 {
+    if name.is_empty() {
+        return 0;
+    }
+    let hash = name.bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    i64::from(hash % (1 << 30)) + 1
 }
 
 #[derive(Clone, Debug)]
@@ -516,9 +560,9 @@ impl Reader<'_> {
                 self.sheet.order_of(&layer);
                 self.block(&Around { layer, ..around.clone() }, true)
             }
-            "media" if has_block => {
+            "media" | "container" if has_block => {
                 let mut inner = around.clone();
-                match media(&head) {
+                match if name == "media" { media(&head) } else { containers(&head) } {
                     // Each of several queries is a rule of its own.
                     Ok(all) => {
                         let from = self.at;
@@ -623,7 +667,7 @@ impl Reader<'_> {
         };
         let mut problem = around.problem.clone();
         if around.when != Condition::ALWAYS {
-            problem.get_or_insert((spot, "`@keyframes` cannot be in an `@media`; give each its own name".to_string()));
+            problem.get_or_insert((spot, "`@keyframes` cannot be in an `@media` or `@container`; give each its own name".to_string()));
         }
         let mut steps = Vec::new();
         loop {
@@ -921,55 +965,61 @@ pub fn closing(t: &[Token], i: usize) -> usize {
 
 /// The queries of an `@media`, of which one has to hold.
 fn media(head: &[Token]) -> Result<Vec<Condition>, String> {
-    split(head, ',').iter().map(|q| {
-        let mut when = Condition::ALWAYS;
-        let mut i = 0;
-        let mut is_not = false;
-        while i < q.len() {
-            match &q[i] {
-                Token::Space => {}
-                Token::Ident(n) if matches!(n.as_str(), "screen" | "all" | "and" | "only") => {}
-                Token::Ident(n) if n == "not" => is_not = true,
-                Token::Ident(n) if n == "print" => when.to = 0.0,
-                Token::Open('(') => {
-                    let end = closing(q, i);
-                    let one = feature(trim(&q[i + 1..end]))?;
-                    let one = if is_not { inverse(&one).ok_or("this `not` is not supported in `@media`")? } else { one };
-                    is_not = false;
-                    when = when.and(&one);
-                    i = end;
-                }
-                _ => return Err("this `@media` is not supported".to_string()),
-            }
-            i += 1;
-        }
-        Ok(when)
+    split(head, ',').iter().map(|q| query(q, None)).collect()
+}
+
+/// The same for an `@container`, which has its name before the first query.
+fn containers(head: &[Token]) -> Result<Vec<Condition>, String> {
+    split(trim(head), ',').iter().map(|q| match trim(q) {
+        [Token::Ident(n), rest @ ..] if !matches!(n.as_str(), "not" | "and" | "or") => query(rest, Some(n)),
+        q => query(q, Some("")),
     }).collect()
 }
 
+/// One of them, which is about the container with this name, or about the window.
+fn query(q: &[Token], name: Option<&str>) -> Result<Condition, String> {
+    let rule = if name.is_some() { "@container" } else { "@media" };
+    let mut when = Condition::ALWAYS;
+    let mut i = 0;
+    let mut is_not = false;
+    while i < q.len() {
+        match &q[i] {
+            Token::Space => {}
+            Token::Ident(n) if n == "and" || name.is_none() && matches!(n.as_str(), "screen" | "all" | "only") => {}
+            Token::Ident(n) if n == "not" => is_not = true,
+            Token::Ident(n) if n == "print" && name.is_none() => when.is_never = true,
+            Token::Open('(') => {
+                let end = closing(q, i);
+                let one = feature(trim(&q[i + 1..end]), name)?;
+                let one = if is_not { inverse(&one).ok_or(format!("this `not` is not supported in `{}`", rule))? } else { one };
+                is_not = false;
+                when = when.and(&one);
+                i = end;
+            }
+            _ => return Err(format!("this `{}` is not supported", rule)),
+        }
+        i += 1;
+    }
+    Ok(when)
+}
+
+/// Of a condition that says one thing.
 fn inverse(c: &Condition) -> Option<Condition> {
-    let all = Condition::ALWAYS;
-    if c.is.count_ones() + c.is_not.count_ones() == 1 && c.from == 0.0 && c.to == f64::INFINITY {
-        return Some(Condition { is: c.is_not, is_not: c.is, ..all });
-    }
-    if c.is | c.is_not != 0 {
-        return None;
-    }
-    match (c.from, c.to) {
-        (0.0, f64::INFINITY) => Some(Condition { to: 0.0, ..all }),
-        (0.0, 0.0) => Some(all),
-        (0.0, to) => Some(Condition { from: to, ..all }),
-        (from, f64::INFINITY) => Some(Condition { to: from, ..all }),
+    match (c.is.count_ones() + c.is_not.count_ones(), c.spans.as_slice()) {
+        (0, []) => Some(if c.is_never { Condition::ALWAYS } else { Condition::NEVER }),
+        (1, []) => Some(Condition { is: c.is_not, is_not: c.is, ..Condition::ALWAYS }),
+        (0, [s]) if s.from <= 0.0 => Some(Condition::with(s.of.clone(), s.is_rem, s.to, f64::INFINITY)),
+        (0, [s]) if s.to == f64::INFINITY => Some(Condition::with(s.of.clone(), s.is_rem, 0.0, s.from)),
         _ => None,
     }
 }
 
-/// A length in a query, in pixels. `em` is the font a browser starts with there.
-fn pixels(t: &Token) -> Option<f64> {
+/// A length in a query, in pixels, and whether it is in `rem`. `em` is the font that the user starts with there.
+fn pixels(t: &Token) -> Option<(f64, bool)> {
     match t {
-        Token::Length(n, u) if u == "px" => Some(*n),
-        Token::Length(n, u) if u == "rem" || u == "em" => Some(n * 16.0),
-        Token::Number(n) if *n == 0.0 => Some(0.0),
+        Token::Length(n, u) if u == "px" => Some((*n, false)),
+        Token::Length(n, u) if u == "rem" || u == "em" => Some((n * 16.0, true)),
+        Token::Number(n) if *n == 0.0 => Some((0.0, false)),
         _ => None,
     }
 }
@@ -979,38 +1029,46 @@ fn above(x: f64) -> f64 {
     x + 1.0 / 64.0
 }
 
-fn feature(t: &[Token]) -> Result<Condition, String> {
+/// What is between the brackets of a query.
+fn feature(t: &[Token], container: Option<&str>) -> Result<Condition, String> {
     let t: Vec<&Token> = t.iter().filter(|t| **t != Token::Space).collect();
     let all = Condition::ALWAYS;
     let name = t.iter().find_map(|t| if let Token::Ident(n) = t { Some(n.to_ascii_lowercase()) } else { None }).unwrap_or_default();
-    let unknown = || format!("`({}: ...)` is not supported in `@media`", name);
+    let unknown = || format!("`({}: ...)` is not supported in `{}`", name, if container.is_some() { "@container" } else { "@media" });
+    // A container is known by its width only: its height comes from what is in it.
+    let of = match (name.trim_start_matches("min-").trim_start_matches("max-"), container) {
+        ("width" | "inline-size", Some(c)) => Some(Axis::Container(c.to_string())),
+        ("width", None) => Some(Axis::Width),
+        ("height", None) => Some(Axis::Height),
+        _ => None,
+    };
     if let [Token::Ident(_), Token::Delim(':'), value] = t.as_slice() {
-        let word = if let Token::Ident(w) = value { w.to_ascii_lowercase() } else { String::new() };
-        return match (name.as_str(), word.as_str(), pixels(value)) {
-            ("min-width", _, Some(x)) => Ok(Condition { from: x, ..all }),
-            ("max-width", _, Some(x)) => Ok(Condition { to: above(x), ..all }),
-            ("prefers-color-scheme", "dark", _) => Ok(Condition { is: DARK, ..all }),
-            ("prefers-color-scheme", "light", _) => Ok(Condition { is_not: DARK, ..all }),
-            ("prefers-reduced-motion", "reduce", _) => Ok(Condition { is: LESS_MOTION, ..all }),
-            ("prefers-reduced-motion", "no-preference", _) => Ok(Condition { is_not: LESS_MOTION, ..all }),
-            ("hover" | "any-hover", "hover", _) if crate::web::is_on() => Ok(Condition { is: MOUSE, ..all }),
-            // There is a mouse.
-            ("hover" | "any-hover", "hover", _) | ("pointer" | "any-pointer", "fine", _) => Ok(all),
+        if let (Some(of), Some((x, is_rem))) = (of, pixels(value)) {
+            let (from, to) = if name.starts_with("min-") { (x, f64::INFINITY) } else if name.starts_with("max-") { (0.0, above(x)) } else { (x, above(x)) };
+            return Ok(Condition::with(of, is_rem, from, to));
+        }
+        let word = if let (Token::Ident(w), None) = (value, container) { w.to_ascii_lowercase() } else { String::new() };
+        return match (name.as_str(), word.as_str()) {
+            ("orientation", "portrait") => Ok(Condition { is: PORTRAIT, ..all }),
+            ("orientation", "landscape") => Ok(Condition { is_not: PORTRAIT, ..all }),
+            ("prefers-color-scheme", "dark") => Ok(Condition { is: DARK, ..all }),
+            ("prefers-color-scheme", "light") => Ok(Condition { is_not: DARK, ..all }),
+            ("prefers-reduced-motion", "reduce") => Ok(Condition { is: LESS_MOTION, ..all }),
+            ("prefers-reduced-motion", "no-preference") => Ok(Condition { is_not: LESS_MOTION, ..all }),
+            ("hover" | "any-hover", "hover") | ("pointer" | "any-pointer", "fine") => Ok(Condition { is: MOUSE, ..all }),
             // A system that has only a few colors is none that a window can be on.
-            ("forced-colors", "active", _) => Ok(Condition { to: 0.0, ..all }),
-            ("forced-colors", "none", _) => Ok(all),
-            ("hover" | "any-hover", "none", _) if crate::web::is_on() => Ok(Condition { is_not: MOUSE, ..all }),
-            ("hover" | "any-hover", "none", _) | ("pointer" | "any-pointer", "coarse" | "none", _) => Ok(Condition { to: 0.0, ..all }),
+            ("forced-colors", "active") => Ok(Condition::NEVER),
+            ("forced-colors", "none") => Ok(all),
+            ("hover" | "any-hover", "none") | ("pointer" | "any-pointer", "coarse") => Ok(Condition { is_not: MOUSE, ..all }),
+            ("pointer" | "any-pointer", "none") => Ok(Condition::NEVER),
             _ => Err(unknown()),
         };
     }
-    if name != "width" {
-        return Err(unknown());
-    }
+    let Some(of) = of.filter(|_| !name.starts_with("m")) else { return Err(unknown()) };
     // `width >= 40rem`, `40rem <= width < 60rem`
     let mut when = all;
     let mut i = 0;
-    let mut before: Option<f64> = None;
+    let mut before: Option<(f64, bool)> = None;
     let mut is_behind = false;
     while i < t.len() {
         match t[i] {
@@ -1018,17 +1076,14 @@ fn feature(t: &[Token]) -> Result<Condition, String> {
             Token::Delim(c @ ('<' | '>')) => {
                 let or_same = t.get(i + 1) == Some(&&Token::Delim('='));
                 let next = i + 1 + usize::from(or_same);
-                let (x, is_less) = match (is_behind, before) {
+                let ((x, is_rem), is_less) = match (is_behind, before) {
                     (true, _) => (t.get(next).and_then(|t| pixels(t)).ok_or_else(unknown)?, *c == '<'),
                     (false, Some(x)) => (x, *c == '>'),
                     _ => return Err(unknown()),
                 };
-                match (is_less, or_same) {
-                    (true, false) => when.to = when.to.min(x),
-                    (true, true) => when.to = when.to.min(above(x)),
-                    (false, true) => when.from = when.from.max(x),
-                    (false, false) => when.from = when.from.max(above(x)),
-                }
+                let edge = if is_less == or_same { above(x) } else { x };
+                let (from, to) = if is_less { (0.0, edge) } else { (edge, f64::INFINITY) };
+                when = when.and(&Condition::with(of.clone(), is_rem, from, to));
                 i += usize::from(or_same);
             }
             x => before = pixels(x),

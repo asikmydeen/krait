@@ -1,5 +1,5 @@
 //! What elements look like. The compiler has turned classes and properties of CSS into rows of
-//! numbers (`src/ui/style.rs`), one for each combination of states and widths of the window.
+//! numbers (`src/ui/style.rs`), one for each combination of states and of widths of the window or of a container.
 //! This picks the row, and makes of it what layout needs, what texts inherit, and what is drawn.
 
 use std::ui::layout::{Size, Style, Track};
@@ -17,7 +17,9 @@ const PLACEHOLDER: i64 = 128;
 const DARK: i64 = 256;
 const LESS_MOTION: i64 = 512;
 const ENABLED: i64 = 1024;
+const MOUSE: i64 = 2048;
 const DROP_TARGET: i64 = 4096;
+const PORTRAIT: i64 = 8192;
 
 // Kinds of values that `layout` does not have.
 const OF_WIDTH: i64 = 6;
@@ -26,17 +28,68 @@ const TIMES: i64 = 8;
 const SHARE: i64 = 9;
 /// As `TIMES`, but what is in there inherits the length.
 const TIMES_HERE: i64 = 10;
+/// Pixels, and a part of `1rem`.
+const OF_ROOT: i64 = 11;
+/// A program of the table computes it, and the last number is the part that is in percent.
+const COMPUTED: i64 = 12;
+
+// What a program does: it puts a length on the others, or adds it to the last one. Behind that is which one of a `Room` it is.
+const PUSH: i64 = 30;
+const ADD: i64 = 40;
+// And what it does with the last two, or with the last one and a factor in 1/1000000.
+const LARGER: i64 = 50;
+const SMALLER: i64 = 51;
+const TOGETHER: i64 = 52;
+const SCALED: i64 = 53;
+
+/// How large letters are, and `1rem`, for who has not said that they want them larger or smaller.
+const USUAL: i64 = 16 * 64;
+
+/// What lengths can be about besides pixels, all in 1/64 of a pixel.
+struct Room {
+    /// The window.
+    width: i64,
+    height: i64,
+    /// `1rem`: how large the user wants letters.
+    rem: i64,
+    /// How much of the window is covered on the left, above, on the right and below, as by a camera, and how high the keyboard on it is.
+    covered: [i64; 5],
+    programs: Vec<Vec<i64>>,
+}
+
+/// For a window of this size that nothing covers, and letters of the usual size.
+fn room(width: i64, height: i64) -> Room { Room { width: width, height: height, rem: USUAL, covered: [0; 5], programs: Vec::new() } }
 
 /// The compiler puts the table here.
-fn table_text() -> str { "1 0 0 0 0 0 1 0 1 0 1 0 0 0" }
+fn table_text() -> str { "1 0 0 0 0 0 1 0 1 0 1 0 0 0 0" }
 
-/// An element with some classes: its rows, first for the narrowest window, and there for each
+/// From which lengths on something is different. What they are of is 0 for the width of the window, 2 for its height, and 4 and more for the width of a
+/// container by its name. One more than that is the same in `rem`.
+struct Marks { of: i64, at: Vec<i64> }
+
+/// An element with some classes: its rows, for each part that `marks` divide the lengths into, where the last of them goes first, and there for each
 /// combination of `bits`. Three numbers for each: for layout, for texts, and for drawing.
-struct Class { bits: Vec<i64>, states: i64, widths: Vec<i64>, rows: Vec<i64> }
+struct Class { bits: Vec<i64>, states: i64, marks: Vec<Marks>, rows: Vec<i64> }
 
 /// Each row is four numbers for each property: which it is, the kind of its value, and two more. `parts` has four numbers for each class that says
 /// something about the parts of a `slider` or `progress`: that class, and those for the track, the fill and the thumb.
-struct Table { classes: Vec<Class>, layout: Vec<Vec<i64>>, text: Vec<Vec<i64>>, look: Vec<Vec<i64>>, frames: Vec<Keyframes>, parts: Vec<i64>, has_widths: bool, has_window: bool }
+struct Table {
+    classes: Vec<Class>,
+    layout: Vec<Vec<i64>>,
+    text: Vec<Vec<i64>>,
+    look: Vec<Vec<i64>>,
+    frames: Vec<Keyframes>,
+    parts: Vec<i64>,
+    programs: Vec<Vec<i64>>,
+    /// Whether a row is for some sizes of the window only, and whether a length is a part of it.
+    has_widths: bool,
+    has_window: bool,
+    /// Whether the CSS asks with `env()` what covers the edges of the window, and how high a keyboard is.
+    asks_covered: bool,
+    asks_keyboard: bool,
+    /// The widths of containers at which a row can be another one, in pixels and in `rem`.
+    held: [Vec<i64>; 2],
+}
 
 /// What `@keyframes` say, by time.
 struct Keyframes { steps: Vec<Step> }
@@ -46,24 +99,33 @@ struct Keyframes { steps: Vec<Step> }
 struct Step { at: i64, look: i64, text: i64, has_ease: bool, ease: Ease }
 
 /// Before anything asks for it.
-fn no_table() -> Table { Table { classes: Vec::new(), layout: Vec::new(), text: Vec::new(), look: Vec::new(), frames: Vec::new(), parts: Vec::new(), has_widths: false, has_window: false } }
+fn no_table() -> Table {
+    Table { classes: Vec::new(), layout: Vec::new(), text: Vec::new(), look: Vec::new(), frames: Vec::new(), parts: Vec::new(), programs: Vec::new(), has_widths: false, has_window: false, asks_covered: false, asks_keyboard: false, held: [Vec::new(), Vec::new()] }
+}
 
 fn table() -> Table {
     let numbers = std::ui::style::read(table_text());
     let mut t = no_table();
     let mut at = 1;
     for i in 0..numbers[0] {
-        let mut c = Class { bits: Vec::new(), states: numbers[at], widths: Vec::new(), rows: Vec::new() };
+        let mut c = Class { bits: Vec::new(), states: numbers[at], marks: Vec::new(), rows: Vec::new() };
         let mut bit = 1;
         while bit <= c.states {
             if c.states / bit % 2 == 1 { c.bits.push(bit); }
             bit *= 2;
         }
-        let widths = numbers[at + 1];
+        if c.states / PORTRAIT % 2 == 1 { t.has_widths = true; }
+        let lists = numbers[at + 1];
         at += 2;
-        for j in 0..widths { c.widths.push(numbers[at + j]); t.has_widths = true; }
-        at += widths;
-        let mut count = 3 * (widths + 1);
+        let mut count = 3;
+        for j in 0..lists {
+            let of = numbers[at];
+            let marks = numbers.slice(at + 2, at + 2 + numbers[at + 1]);
+            if of < 4 { t.has_widths = true; } else { for x in &marks { t.held[of % 2].push(x); } }
+            at += 2 + marks.len();
+            count *= marks.len() + 1;
+            c.marks.push(Marks { of: of, at: marks });
+        }
         for j in 0..c.bits.len() { count *= 2; }
         for j in 0..count { c.rows.push(numbers[at + j]); }
         at += count;
@@ -76,7 +138,7 @@ fn table() -> Table {
             let size = numbers[at] * 4;
             let row = numbers.slice(at + 1, at + 1 + size);
             at += 1 + size;
-            for j in 0..size / 4 { if row[j * 4 + 1] == OF_WIDTH || row[j * 4 + 1] == OF_HEIGHT { t.has_window = true; } }
+            for j in 0..size / 4 { let what = row[j * 4 + 1]; if what == OF_WIDTH || what == OF_HEIGHT || what == COMPUTED { t.has_window = true; } }
             if kind == 0 { t.layout.push(row); } else if kind == 1 { t.text.push(row); } else { t.look.push(row); }
         }
     }
@@ -102,6 +164,19 @@ fn table() -> Table {
         t.frames.push(Keyframes { steps: steps });
     }
     t.parts = numbers.slice(at + 1, at + 1 + numbers[at] * 4);
+    at += 1 + numbers[at] * 4;
+    for i in 0..numbers[at] {
+        let size = numbers[at + 1] * 2;
+        let program = numbers.slice(at + 2, at + 2 + size);
+        for k in 0..size / 2 {
+            if program[k * 2] >= LARGER { continue; }
+            let of = program[k * 2] % 10;
+            if of >= 4 && of < 8 { t.asks_covered = true; }
+            if of == 8 { t.asks_keyboard = true; }
+        }
+        t.programs.push(program);
+        at += 1 + size;
+    }
     t
 }
 
@@ -125,19 +200,34 @@ fn read(text: str) -> Vec<i64> {
     out
 }
 
+/// `src/ui.rs` puts `false` here for a program that has no containers.
+fn has_containers() -> bool { true }
+
 impl Table {
+    /// How many of the marks for containers one of this width has reached. One that is between the same ones as before holds the same.
+    fn reached(&self, width: i64, rem: i64) -> i64 {
+        let mut count = 0;
+        for mark in self.held[0] { if width >= mark { count += 1; } }
+        for mark in self.held[1] { if width * USUAL / rem >= mark { count += 1; } }
+        count
+    }
+
     /// What `class` says about a part (from 0 on), as another class, or 0.
     fn part_of(&self, class: i64, part: i64) -> i64 {
         for i in 0..self.parts.len() / 4 { if class != 0 && self.parts[i * 4] == class { return self.parts[i * 4 + 1 + part]; } }
         0
     }
 
-    /// Where the rows of a class are for these states, and a window of this width in 1/64 of a
-    /// pixel: the place of the first of three in `rows`.
-    fn at(&self, class: i64, states: i64, width: i64) -> i64 {
+    /// Where the rows of a class are for these states: the place of the first of three in `rows`. `length` says how long it is what some `Marks` are
+    /// of, or -1 for a container that is not there.
+    fn at(&self, class: i64, states: i64, length: fn(i64) -> i64) -> i64 {
         if self.classes[class].rows.len() == 3 { return 0; }
         let mut row = 0;
-        for i in 0..self.classes[class].widths.len() { if width >= self.classes[class].widths[i] { row += 1; } }
+        for i in 0..self.classes[class].marks.len() {
+            let x = length(self.classes[class].marks[i].of);
+            row *= self.classes[class].marks[i].at.len() + 1;
+            for mark in self.classes[class].marks[i].at { if x >= mark { row += 1; } }
+        }
         let count = self.classes[class].bits.len();
         for i in 0..count { row *= 2; }
         let mut place = 1;
@@ -147,6 +237,50 @@ impl Table {
         }
         row * 3
     }
+}
+
+// --- lengths -----------------------------------------------------------------
+
+/// A length as a row says it, for a window and a user like that.
+fn size_of(kind: i64, a: i64, b: i64, room: &Room) -> Size {
+    if kind == OF_ROOT { return std::ui::layout::length(a + share(room.rem, b)); }
+    if kind == OF_WIDTH { return std::ui::layout::length(a + room.width * b / std::ui::layout::WHOLE); }
+    if kind == OF_HEIGHT { return std::ui::layout::length(a + room.height * b / std::ui::layout::WHOLE); }
+    if kind == COMPUTED { return Size { kind: if b != 0 { std::ui::layout::PART } else { std::ui::layout::LENGTH }, px: computed(&room.programs[a], room), part: b }; }
+    Size { kind: kind, px: a, part: b }
+}
+
+/// So much of `x`, where `WHOLE` is all of it, rounded.
+fn share(x: i64, part: i64) -> i64 {
+    let y = x * part;
+    let half = std::ui::layout::WHOLE / 2;
+    (if y < 0 { y - half } else { y + half }) / std::ui::layout::WHOLE
+}
+
+fn computed(program: &Vec<i64>, room: &Room) -> i64 {
+    let mut all: Vec<i64> = Vec::new();
+    for i in 0..program.len() / 2 {
+        let what = program[i * 2];
+        let x = program[i * 2 + 1];
+        let last = all.len() - 1;
+        if what < LARGER {
+            let length = match what % 10 { 0 => x, 1 => share(room.rem, x), 2 => room.width * x / std::ui::layout::WHOLE, 3 => room.height * x / std::ui::layout::WHOLE, k => share(room.covered[k - 4], x) };
+            if what < ADD { all.push(length); } else { all[last] = all[last] + length; }
+        } else if what == SCALED {
+            all[last] = part_of(all[last], x);
+        } else {
+            let b = all.pop();
+            let a = all[last - 1];
+            all[last - 1] = if what == LARGER { max(a, b) } else if what == SMALLER { min(a, b) } else { a + b };
+        }
+    }
+    all[0]
+}
+
+/// How large letters are that have this size for most people, for who wants `1rem` to be `rem`. Up to 16 pixels they get as many times larger, and those
+/// that are larger than that by as many pixels: so a title is still larger than the text below it, and one word of it does not fill the window.
+fn grown(size: i64, rem: i64) -> i64 {
+    if rem == USUAL { size } else if size <= USUAL { size * rem / USUAL } else { size + rem - USUAL }
 }
 
 // --- texts -------------------------------------------------------------------
@@ -178,8 +312,9 @@ struct Font {
     select: i64,
 }
 
-fn font() -> Font {
-    Font { size: 16 * 64, line_kind: TIMES, line: 1500000, spacing_kind: 1, spacing: 0, white_space: 0, color: 0x0f172aff, weight: 400, is_italic: false, align: 1, lines: 0, family: 0, cursor: 0, is_invisible: false, takes_no_pointer: false, select: std::ui::select::AUTO }
+/// What a text has that no element says anything about, for who wants letters of this size.
+fn font(rem: i64) -> Font {
+    Font { size: rem, line_kind: TIMES, line: 1500000, spacing_kind: 1, spacing: 0, white_space: 0, color: 0x0f172aff, weight: 400, is_italic: false, align: 1, lines: 0, family: 0, cursor: 0, is_invisible: false, takes_no_pointer: false, select: std::ui::select::AUTO }
 }
 
 impl Font {
@@ -195,13 +330,16 @@ impl Font {
         if self.line_kind == TIMES_HERE { self.line = part_of(self.size, self.line); self.line_kind = 1; }
     }
 
-    fn apply(&mut self, row: &Vec<i64>) {
+    fn apply(&mut self, row: &Vec<i64>, room: &Room) {
         for i in 0..row.len() / 4 {
             let kind = row[i * 4 + 1];
             let a = row[i * 4 + 2];
             match row[i * 4] {
-                60 => { self.size = max(a, 0); }
-                61 => { self.line_kind = kind; self.line = max(a, 0); }
+                60 => {
+                    // A plain length is that for letters of the usual size. In what depends on the window, `rem` says how they grow.
+                    self.size = if kind < OF_WIDTH { grown(max(a, 0), room.rem) } else { max(size_of(kind, a, row[i * 4 + 3], room).px, 0) };
+                }
+                61 => { self.line_kind = kind; self.line = if kind == std::ui::layout::LENGTH { grown(max(a, 0), room.rem) } else { max(a, 0) }; }
                 62 => { self.spacing_kind = kind; self.spacing = if kind == TIMES { a } else { a * 64 }; }
                 63 => { self.white_space = a; }
                 64 => { if kind == 0 { self.color = a; } else { self.color = faded(self.color, a); } }
@@ -234,9 +372,8 @@ fn faded(color: i64, alpha: i64) -> i64 {
 
 // --- layout ------------------------------------------------------------------
 
-/// Changes how an element is laid out as a row says. `w` and `h` are the size of the window.
-/// Returns whether the element is there at all.
-fn apply_layout(s: &mut Style, row: &Vec<i64>, w: i64, h: i64, is_there: bool) -> bool {
+/// Changes how an element is laid out as a row says. Returns whether the element is there at all.
+fn apply_layout(s: &mut Style, row: &Vec<i64>, room: &Room, is_there: bool) -> bool {
     let mut there = is_there;
     let mut tracks: Vec<Track> = Vec::new();
     for i in 0..row.len() / 4 {
@@ -244,7 +381,7 @@ fn apply_layout(s: &mut Style, row: &Vec<i64>, w: i64, h: i64, is_there: bool) -
         let kind = row[i * 4 + 1];
         let a = row[i * 4 + 2];
         let b = row[i * 4 + 3];
-        let z = size_of(kind, a, b, w, h);
+        let z = size_of(kind, a, b, room);
         match id {
             1 => {
                 if a == 0 && s.flow >= std::ui::layout::GRID { s.flow = std::ui::layout::ROW; }
@@ -255,6 +392,8 @@ fn apply_layout(s: &mut Style, row: &Vec<i64>, w: i64, h: i64, is_there: bool) -
             3 => { s.is_absolute = a == 1; s.is_relative = a == 2; s.is_sticky = a == 3; }
             4 => { s.over[0] = a; }
             57 => { s.over[1] = a; }
+            58 => { s.is_container = a == 1; }
+            59 => { s.name = a; }
             5 => { s.wraps = a == 1; }
             6 => { s.grow = max(a, 0); }
             7 => { s.shrink = max(a, 0); }
@@ -302,12 +441,6 @@ fn apply_layout(s: &mut Style, row: &Vec<i64>, w: i64, h: i64, is_there: bool) -
 }
 
 fn first_track(all: &Vec<Track>) -> Track { if all.len() > 0 { all[0].clone() } else { std::ui::layout::track(std::ui::layout::auto()) } }
-
-fn size_of(kind: i64, a: i64, b: i64, w: i64, h: i64) -> Size {
-    if kind == OF_WIDTH { return std::ui::layout::length(a + w * b / std::ui::layout::WHOLE); }
-    if kind == OF_HEIGHT { return std::ui::layout::length(a + h * b / std::ui::layout::WHOLE); }
-    Size { kind: kind, px: a, part: b }
-}
 
 // --- drawing -----------------------------------------------------------------
 
@@ -535,7 +668,7 @@ fn look(color: i64) -> Look {
 }
 
 impl Look {
-    fn apply(&mut self, row: &Vec<i64>, color: i64, w: i64, h: i64) {
+    fn apply(&mut self, row: &Vec<i64>, color: i64, room: &Room) {
         // The property that has the list which the next entries go on with.
         let mut list = 0;
         let mut has_timing = false;
@@ -550,7 +683,7 @@ impl Look {
                 109 => { self.has_level = kind == 0; self.level = a; }
                 80 => { self.background = paint; }
                 81 | 82 | 83 | 84 => { self.border_color[id - 81] = paint; }
-                85 | 86 | 87 | 88 => { self.radius[id - 85] = size_of(kind, max(a, 0), max(b, 0), w, h); }
+                85 | 86 | 87 | 88 => { self.radius[id - 85] = size_of(kind, max(a, 0), max(b, 0), room); }
                 89 => {
                     // One `normal` alone is no list.
                     if b == 0 { self.background_blend = Vec::new(); }
@@ -577,22 +710,22 @@ impl Look {
                     if kind == 1 { self.background_size = Vec::new(); self.background_at = Vec::new(); self.background_repeat = Vec::new(); }
                 }
                 160 => { self.background_size = Vec::new(); }
-                161 => self.background_size.push([size_of(kind, a, b, w, h), std::ui::layout::auto()]),
-                162 => { let last = self.background_size.len() - 1; self.background_size[last][1] = size_of(kind, a, b, w, h); }
+                161 => self.background_size.push([size_of(kind, a, b, room), std::ui::layout::auto()]),
+                162 => { let last = self.background_size.len() - 1; self.background_size[last][1] = size_of(kind, a, b, room); }
                 163 => { self.background_at = Vec::new(); }
-                164 => self.background_at.push([size_of(kind, a, b, w, h), std::ui::layout::length(0)]),
-                165 => { let last = self.background_at.len() - 1; self.background_at[last][1] = size_of(kind, a, b, w, h); }
+                164 => self.background_at.push([size_of(kind, a, b, room), std::ui::layout::length(0)]),
+                165 => { let last = self.background_at.len() - 1; self.background_at[last][1] = size_of(kind, a, b, room); }
                 166 => { self.background_repeat = Vec::new(); }
                 167 => self.background_repeat.push([a, b]),
                 170 => { self.clip = std::ui::clip::Clip { kind: kind, is_odd: a == 1, lengths: Vec::new() }; }
-                171 => self.clip.lengths.push(size_of(kind, a, b, w, h)),
+                171 => self.clip.lengths.push(size_of(kind, a, b, room)),
                 152 => self.gradients.push(Gradient {
                     kind: kind, how: b, angle: if kind == RADIAL { 0 } else { a }, at: middle(), extent: if kind == RADIAL { a } else { 0 },
                     size: [std::ui::layout::auto(), std::ui::layout::auto()], stops: Vec::new(),
                 }),
                 101 | 102 | 103 | 104 | 105 | 153 | 154 | 155 => {
                     let last = self.gradients.len() - 1;
-                    let z = size_of(kind, a, b, w, h);
+                    let z = size_of(kind, a, b, room);
                     if id == 101 {
                         self.gradients[last].stops.push(Stop { color: paint, at: std::ui::layout::auto(), is_hint: false, light: [0; 3] });
                     } else if id == 153 {
@@ -610,7 +743,7 @@ impl Look {
                     }
                 }
                 106 => { self.fit = a; }
-                107 | 108 => { self.fit_at[id - 107] = size_of(kind, a, b, w, h); }
+                107 | 108 => { self.fit_at[id - 107] = size_of(kind, a, b, room); }
                 _ => {
                     if id >= TIMING && id < MORE {
                         // A copy of a look has the same storage.
@@ -618,7 +751,7 @@ impl Look {
                         has_timing = true;
                         for x in [id, kind, a, b] { self.timing.push(x); }
                     } else if id >= TRANSLATE {
-                        list = self.apply_moving(list, id, kind, a, b, paint, w, h);
+                        list = self.apply_moving(list, id, kind, a, b, paint, room);
                     }
                 }
             }
@@ -627,7 +760,7 @@ impl Look {
     }
 
     /// Returns which list the next entry is about.
-    fn apply_moving(&mut self, list: i64, id: i64, kind: i64, a: i64, b: i64, paint: i64, w: i64, h: i64) -> i64 {
+    fn apply_moving(&mut self, list: i64, id: i64, kind: i64, a: i64, b: i64, paint: i64, room: &Room) -> i64 {
         let amount = a as f64 / 1000000.0;
         match id {
             110 | 111 | 112 | 113 => {
@@ -658,15 +791,15 @@ impl Look {
                     let y = b as f64 / 1000000000.0;
                     if self.moves[last].numbers.len() > 0 { self.moves[last].numbers[kind] = x; self.moves[last].numbers[kind + 1] = y; } else { self.moves[last].v[kind] = x; if kind < 2 { self.moves[last].v[kind + 1] = y; } }
                 } else if id == 115 {
-                    self.moves[last].x = size_of(kind, a, b, w, h);
+                    self.moves[last].x = size_of(kind, a, b, room);
                 } else {
-                    self.moves[last].y = size_of(kind, a, b, w, h);
+                    self.moves[last].y = size_of(kind, a, b, room);
                 }
             }
-            117 | 118 => { self.origin[id - 117] = size_of(kind, a, b, w, h); self.origin_depth = 0; }
+            117 | 118 => { self.origin[id - 117] = size_of(kind, a, b, room); self.origin_depth = 0; }
             151 => { self.origin_depth = a; }
             119 => { self.perspective = max(a, 0); }
-            120 | 121 => { self.perspective_origin[id - 120] = size_of(kind, a, b, w, h); }
+            120 | 121 => { self.perspective_origin[id - 120] = size_of(kind, a, b, room); }
             122 => { self.keeps_depth = a == 1; }
             123 => { self.hides_back = a == 1; }
             124 => { self.filters = Vec::new(); return id; }
@@ -800,7 +933,7 @@ fn place_text(s: &Size) -> String {
 
 /// The properties that are not as in an element without any, in the words of CSS.
 fn describe(f: &Font, l: &Look, color: i64) -> String {
-    let plain = font();
+    let plain = font(USUAL);
     let mut out: Vec<String> = Vec::new();
     if l.background != 0 { out.push(format("background-color: {}", [color_text(l.background)])); }
     for g in l.gradients {

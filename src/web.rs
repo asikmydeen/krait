@@ -29,6 +29,8 @@ pub struct Looks {
     pub has_canvas: bool,
     /// Whether it needs [`CONTROLS`].
     pub has_controls: bool,
+    /// Whether its CSS asks what covers the edges of the page, and how high a keyboard on it is.
+    pub asks_covered: [bool; 2],
 }
 
 thread_local! {
@@ -101,7 +103,7 @@ pub fn build(line: &Line, source: &str, out: &str, title: &str, c: &str) -> Resu
     put(&folder.join("app.js"), script.as_bytes())?;
     put(&folder.join("app.css"), css.as_bytes())?;
     // The last one, because it names the others.
-    put(&folder.join("index.html"), page(title, &mark(css.as_bytes()), &wasm, &mark(script.as_bytes()), &looks.fonts).as_bytes())
+    put(&folder.join("index.html"), page(title, &mark(css.as_bytes()), &wasm, &mark(script.as_bytes()), &looks.fonts, looks.asks_covered[0]).as_bytes())
 }
 
 /// Files are asked for with a mark of what is in them, `app.js?v=...`. So no cache gives a file of another build,
@@ -135,12 +137,14 @@ fn put(to: &Path, data: &[u8]) -> Result<(), String> {
     }).map_err(|e| format!("cannot write {}: {}", to.display(), e))
 }
 
-fn page(title: &str, css: &str, wasm: &str, script: &str, fonts: &[(String, bool)]) -> String {
+fn page(title: &str, css: &str, wasm: &str, script: &str, fonts: &[(String, bool)], covers: bool) -> String {
     // The browser asks for a font once there is a text in it, which is after all the rest.
     let fonts: String = fonts.iter().map(|(at, is_open)| format!("<link rel=\"preload\" href=\"{}\" as=\"font\" type=\"font/{}\" crossorigin>\n", at, if *is_open { "otf" } else { "ttf" })).collect();
     let title = title.replace('&', "&amp;").replace('<', "&lt;");
+    // A page that asks what covers its edges has all of the screen. The others are where nothing does. A keyboard makes both lower.
+    let fit = if covers { ",viewport-fit=cover" } else { "" };
     format!(
-        "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width\">\n<title>{title}</title>\n<link rel=\"stylesheet\" href=\"app.css?v={css}\">\n\
+        "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width{fit},interactive-widget=resizes-content\">\n<title>{title}</title>\n<link rel=\"stylesheet\" href=\"app.css?v={css}\">\n\
          <link rel=\"preload\" href=\"app.wasm?v={wasm}\" as=\"fetch\" type=\"application/wasm\" crossorigin>\n{fonts}<script type=\"module\" src=\"app.js?v={script}\"></script>\n<div id=\"app\"></div>\n"
     )
 }
@@ -161,9 +165,9 @@ fn script(looks: &Looks, images: &[(&str, String)], wasm: &str, has_ui: bool, ha
     let canvas = if looks.has_canvas { out += &small_js(CANVAS); ",canvas:drawing" } else { "" };
     let controls = if looks.has_controls { out += &small_js(CONTROLS); ",controls" } else { "" };
     out + &format!(
-        "start(fetch(new URL(\"app.wasm?v={}\",import.meta.url)),page({{absolute:{},placed:{},choices:{{{}}},icons:{},images:{{{}}},keys:{}{}{}}}){})\n",
+        "start(fetch(new URL(\"app.wasm?v={}\",import.meta.url)),page({{absolute:{},placed:{},choices:{{{}}},icons:{},images:{{{}}},keys:{}{}{}{}}}){})\n",
         wasm, list(looks.absolute.iter().map(|c| text(c)).collect()), list(looks.placed.iter().map(|c| text(c)).collect()), choices.join(","), list(looks.icons.iter().map(|(size, inside)| pair(size, inside)).collect()),
-        images.iter().map(|(path, mark)| format!("{}:{}", text(path), text(mark))).collect::<Vec<_>>().join(","), looks.has_keys, canvas, controls, more
+        images.iter().map(|(path, mark)| format!("{}:{}", text(path), text(mark))).collect::<Vec<_>>().join(","), looks.has_keys, canvas, controls, if looks.asks_covered[1] { ",keyboard:true" } else { "" }, more
     )
 }
 

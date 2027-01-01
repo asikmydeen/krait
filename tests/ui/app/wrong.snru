@@ -16,6 +16,10 @@ fn view() -> Ui<i64> {
         text("g", class = "in-some")
         text("g", class = "in-local")
         text("g", class = "in-none")
+        column(class = "both-ways")
+        text("h", class = "odd-width")
+        text("h", class = "fold")
+        text("h", class = "by-height")
     }
 }
 

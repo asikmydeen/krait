@@ -30,6 +30,7 @@ extern fn saanru_page_end();
 extern fn saanru_page_step();
 extern fn saanru_page_notify(title: str, text: str) -> bool;
 extern fn saanru_page_badge(n: i64) -> bool;
+extern fn saanru_page_letters(percent: i64);
 extern fn saanru_page_ask(number: i64, kind: i64, title: str, text: str, yes: str, no: str);
 
 // What `saanru_page_next` gives. Its numbers are the element and its `id`, and then what is said here.
@@ -60,7 +61,7 @@ const FOCUS: i64 = 13;
 const SCROLLED: i64 = 14;
 /// How many milliseconds passed since the last frame.
 const FRAME: i64 = 15;
-/// `DARK` and `LESS_MOTION`, in place of an element.
+/// `DARK`, `LESS_MOTION` and `MOUSE`, in place of an element, and how large letters are, in percent.
 const LOOK: i64 = 16;
 /// Files, as `drop.snru` lists them.
 const DROP: i64 = 17;
@@ -123,6 +124,8 @@ fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, 
     inbox.call.set(|| { saanru_page_call(); });
     inbox.ties.notify.set(|title: String, text: String| -> bool { saanru_page_notify(title, text) });
     inbox.ties.badge.set(|n: i64| -> bool { saanru_page_badge(n) });
+    let letters = inbox.ties.text.clone();
+    inbox.ties.retell.set(|| { saanru_page_letters(letters.get()); });
     let mut a = App<S, M> {
         model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, asked: Vec::new(), numbers: Vec::new(), count: 0, had_dialogs: false,
         level: Vec::new(), entries: Vec::new(), shortcuts: Vec::new(),
@@ -131,7 +134,8 @@ fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, 
     // The browser shows some rows before the program knows that they are in sight.
     a.frame.rows_more = std::ui::ROWS_AT_ONCE;
     a.frame.height = saanru_page_number(0);
-    a.frame.settings = saanru_page_number(1);
+    a.frame.take_settings(saanru_page_number(1));
+    a.frame.set_text_size(saanru_page_number(2));
     a.bring();
     a.show();
     loop {
@@ -219,7 +223,7 @@ impl<S, M> App<S, M> {
     fn take(&mut self, kind: i64) {
         let n = saanru_page_number(0);
         let x = saanru_page_number(2);
-        if kind == LOOK { self.frame.settings = n; self.bring(); return; }
+        if kind == LOOK { self.frame.take_settings(n); self.frame.set_text_size(x); self.bring(); return; }
         if kind == SIZE { self.frame.height = n; self.look_for_rows(); return; }
         if kind == ANSWER { self.take_answer(n, x == 1, saanru_page_text()); return; }
         let id = saanru_page_number(1);

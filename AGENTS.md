@@ -127,6 +127,7 @@ Program + Checked
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
 | Property of CSS | `set`, `computed` and the numbers in `mod p` of `src/ui/style.rs`, with the same numbers in `std/ui/style.snru`; `PROPERTIES` in `runtime/web_ui.js` if it can be computed, and `pairs` in `src/ui/page.rs` if browsers have it in another way; what `class_compare.py` reads; UI_DESIGN "Which CSS" |
 | What a program tells the system, or hears of it, outside of the windows | `Ties` in `std/ui/app.snru`, and where `window.snru`, `web.snru` and `test.snru` fill it; `runtime/window/told.c`, `system.m` and `session.c`, or `saanru_app_is_told` for what a page does not have; STDLIB |
+| What a window knows of its user and of what covers it (dark, `rem`, a keyboard, a mouse) | `Room` in `std/ui/style.snru` and its setter in `mod.snru`; `window.snru` with `runtime/window.m` and `window/desktop.c`, a step for it in `kw_play_look`; `looksOf` and `percent` in `runtime/web_ui.js`; `test.snru`, where each window that is compared has to get it too; `tools/preview`; STDLIB "Every size" |
 | Element or property of `ui { }` | `ELEMENTS` in `ui.rs`, `set_NAME` in `std/ui/mod.snru` with a `NEW_...` for pages, `tell` in `std/ui/web.snru` and `node` in `runtime/web_ui.js`, `shown` in `std/ui/test.snru`; SPEC "Elements of a window", STDLIB |
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/saanru/references/errors.md`; for a new code also SPEC section 22 and CLI |
@@ -145,6 +146,7 @@ Program + Checked
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |
 | Key of `saanru.toml` | `manifest.rs`, and `registry/edit.rs` if a command writes it; PACKAGES. Those of `[link]` are in `link.rs`, and in `lock.rs`; FFI. Those of `[app]` are in `bundle.rs`; CLI |
 | Header that Saanru offers to C sources | A file in `runtime/include/` and a line in `HEADERS` of `objects.rs`; FFI |
+| New version of a package | A folder in `registry-saanru/`, which everybody gets as soon as it is on `main`, also with the last release: so it has to compile with that one. Its line in `registry-saanru/README.md` and in `website/packages.js` |
 | What a package may hold, or its hash | `registry/files.rs`. Locks in use have the old hash, so a change needs a new `FORMAT` in `registry/lock.rs` |
 | Version | `Cargo.toml`, `Cargo.lock`, `docs/CLI.md` and `docs/INSTALL.md`. A release is a tag `v` + that version. Before it, `gh workflow run release.yml` tries the binaries for all systems |
 
@@ -281,6 +283,7 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 | `SAANRU_PATH` | more directories with modules, separated by `:` |
 | `SAANRU_SMT` | the solver to use |
 | `SAANRU_UI_PLAY`, `SAANRU_UI_KEYS=linux`, `SAANRU_UI_TIMES=1` | in programs with a window: events to play, as in `tests/ui/window/events.txt`, and these with the keys of Linux; how long frames took |
+| `SAANRU_PREVIEW_PLAY` | events for the small window of `saanru preview`, as `tests/preview_test.py` has them: then no window comes to the front |
 | `SAANRU_UI_SYSTEM`, `SAANRU_UI_FONT`, `SAANRU_VULKAN_DEVICE` | in the same on Linux: `wayland` or `x11`; the font; a part of the name of the device |
 | `SAANRU_THREADS` | in built programs and in the compiler: number of threads |
 | `SAANRU_GPU` | in built programs: `off`, `host` or `metal` |
@@ -394,6 +397,9 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `std/ui/{matrix,motion,space,moving}.snru` | `tests/pass/ui_looks.snru`, `tests/pass/ui_moving.snru`; on a Mac `tests/ui/window/looks.snru` and `graphics.snru`, and look at their pictures; `tests/ui/class_compare.py --moves` |
 | `dialog`, `Options` and questions of the system | `tests/pass/ui_dialog.snru`; on a Mac `tests/ui/window/dialog.snru` |
 | `window`, and what belongs to one window (`Pane`, `kw_win`) | `tests/pass/ui_windows.snru`, `tests/fail/ui_window.snru`, `tests/ui_fuzz.py`, `examples/ui/notes`; `tests/ui/window/windows.snru` on macOS and Linux, and look at its pictures; opening and closing 1,000 windows |
+| `std/ui/sizes.snru`, `src/sizes.rs` | `tests/pass/ui_sizes.snru`; `tests/cli_test.py $K`; `$K sizes --touch` in each folder of `examples/ui`, on macOS and Linux, whose fonts differ |
+| `std/ui/preview.snru`, `src/preview.rs`, `tools/preview`, `kw_play_look` in `runtime/window/events.c` | `tests/preview_test.py $K` on macOS and Linux, and look at a preview by hand |
+| `rem`, `@media`, `@container` and `env()` in `src/ui/{css,style,page}.rs`, `std/ui/style.snru`, and how `mod.snru` uses them | `cargo test --release ui::`; `tests/pass/ui_sizes.snru`; `tests/ui/class_compare.py --runs 600`, and with `--page`; `tests/web/ui.py $K --only sizes`; `tests/ui_fuzz.py` |
 | `std/ui/pointer.snru`, `Inbox` | `tests/pass/ui_pointer.snru`; `tests/ui/window/pointer.snru` in a window on macOS and Linux, with `-- test`, and in `tests/web/ui.py --only pointer`: all print the same |
 | `std/ui/canvas.snru`, `runtime/window/canvas.c`, `runtime/web_canvas.js` | `tests/pass/ui_canvas.snru`, `tests/fail/ui_canvas.snru`; `tests/ui/picture_compare.py canvas canvas-text`, and `canvas-page canvas-text-page`; `tests/ui/window/canvas.snru` on macOS and Linux and in `tests/web/ui.py --only canvas` |
 | `src/ui/fonts.rs`, `runtime/window/fonts.c`, `std/ui/fonts.snru` | `cargo test --release ui::`; `tests/ui/window/fonts` on macOS and Linux and in `tests/web/ui.py --only fonts`: all print the same; `tests/ui/picture_compare.py fonts`; `tests/ui/app/wrong.snru` |

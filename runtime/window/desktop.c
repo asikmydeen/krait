@@ -99,7 +99,9 @@ static struct {
     bool has_buttons, has_double_click;         /* the system said the first ones itself, which counts */
     int scheme;                                 /* 1 dark, 2 light, 0 for none that the user wants */
     bool is_calm, has_dark_theme, has_calm_theme;       /* the last two: what other programs look like */
-} ds_set = { .right = "m+x", .double_click = 0.4, .cursor_size = 24 };
+    double letters;                             /* how large the user wants them, where 1 is usual */
+    bool has_dense;                             /* the scale of the screen has that in it already, as on X11 */
+} ds_set = { .right = "m+x", .double_click = 0.4, .cursor_size = 24, .letters = 1 };
 
 /* ---- What there is of each window. */
 /* What the program draws for the desktop: pieces of the window that are not the program's. Their places are
@@ -356,6 +358,7 @@ typedef struct { unsigned int domain; int code; char* message; } ds_gerror;
     X(uint32_t, g_variant_get_uint32, (void* v)) \
     X(int32_t, g_variant_get_int32, (void* v)) \
     X(int, g_variant_get_boolean, (void* v)) \
+    X(double, g_variant_get_double, (void* v)) \
     X(void*, g_variant_get_variant, (void* v)) \
     X(void*, g_variant_lookup_value, (void* v, const char* key, const char* type)) \
     X(void, g_variant_unref, (void* v))
@@ -419,7 +422,9 @@ static void ds_read_buttons(const char* s) {
 static void ds_set_look(void) {
     kw_is_dark = ds_set.scheme ? ds_set.scheme == 1 : ds_set.has_dark_theme;
     /* A play is the same on every machine: there only `calm` says so. */
-    if (!getenv("SAANRU_UI_PLAY")) kw_less_motion = ds_set.is_calm || ds_set.has_calm_theme;
+    if (getenv("SAANRU_UI_PLAY")) return;
+    kw_less_motion = ds_set.is_calm || ds_set.has_calm_theme;
+    kw_letters = ds_set.has_dense ? 100 : ds_set.letters * 100;
 }
 /* One setting. Returns whether it is one that counts. */
 static bool ds_read_setting(const char* group, const char* key, void* v) {
@@ -437,6 +442,7 @@ static bool ds_read_setting(const char* group, const char* key, void* v) {
     } else if (!strcmp(group, "org.gnome.desktop.interface")) {
         if (is_text && !strcmp(key, "color-scheme") && !has_scheme) { is_new = true; ds_set.scheme = !strcmp(s, "prefer-dark") ? 1 : !strcmp(s, "prefer-light") ? 2 : 0; }
         if (*type == 'b' && !strcmp(key, "enable-animations") && !has_motion) { is_new = true; ds_set.is_calm = !ds_g.g_variant_get_boolean(v); }
+        if (*type == 'd' && !strcmp(key, "text-scaling-factor")) { double by = ds_g.g_variant_get_double(v); if (by >= 0.5 && by <= 4) { is_new = true; ds_set.letters = by; } }
         if (is_text && !strcmp(key, "cursor-theme")) snprintf(ds_set.cursor_theme, sizeof ds_set.cursor_theme, "%s", s);
         if (is_number && !strcmp(key, "cursor-size") && n > 0 && n < 512) ds_set.cursor_size = (int)n;
     } else if (!strcmp(group, "org.gnome.desktop.wm.preferences")) {
@@ -459,8 +465,8 @@ static void ds_setting_changed(void* c, const char* who, const char* path, const
     ds_g.g_variant_unref(group);
 }
 /* Not every desktop has a portal that knows them. Those of GNOME can be asked for without one. */
-static const struct { const char* group; const char* keys[5]; } ds_known[] = {
-    { "org.gnome.desktop.interface", { "color-scheme", "enable-animations", "cursor-theme", "cursor-size" } },
+static const struct { const char* group; const char* keys[6]; } ds_known[] = {
+    { "org.gnome.desktop.interface", { "color-scheme", "enable-animations", "text-scaling-factor", "cursor-theme", "cursor-size" } },
     { "org.gnome.desktop.wm.preferences", { "button-layout" } },
     { "org.gnome.desktop.peripherals.mouse", { "double-click" } },
 };
@@ -2038,12 +2044,14 @@ static void ds_say_windows(void) {
     pthread_mutex_unlock(&kw_lock);
     pthread_mutex_unlock(&ds_lock);
 }
+static bool ds_is_idle = true;
 static void ds_play(void* of) {
     (void)of;
     static double since;
     static int last_button;
     kw_on = ds_chosen;
-    if (ds_step >= ds_step_count) return;
+    ds_is_idle = ds_step >= ds_step_count;
+    if (ds_is_idle) return;
     /* A slow computer does first what came before. */
     if (!kw_has_done() && !ds_glides_left && kw_real_clock() - since < 10) { ds_play_after(0.002); return; }
     const char* step = ds_steps[ds_step];
@@ -2053,7 +2061,7 @@ static void ds_play(void* of) {
     const char* what = w[0], *rest = strchr(step, ' ');
     rest = rest ? rest + 1 : "";
     double wait = 0.03, x = n > 1 ? atof(w[1]) : 0, y = n > 2 ? atof(w[2]) : 0;
-    if (kw_play_app(step)) what = "";
+    if (kw_play_app(step) || kw_play_look(step, kw_on->number)) what = "";
 #define IS(name) !strcmp(what, name)
     if (IS("click") || IS("clicks") || IS("down") || IS("right") || IS("middle") || IS("type") || IS("mark") || IS("key") || IS("stroke")) ds_play_focus(kw_on);
     if (IS("click") || IS("clicks") || IS("down") || IS("drag") || IS("up") || IS("move")) {
@@ -2179,6 +2187,15 @@ static void ds_play(void* of) {
     since = kw_real_clock() + wait;
     ds_play_after(wait);
 }
+static void ds_play_more(void* step) {
+    static size_t room;
+    if (ds_is_idle) ds_step = ds_step_count = 0;
+    ds_steps = kw_grown(ds_steps, ds_step_count, &room, sizeof *ds_steps);
+    ds_steps[ds_step_count++] = step;
+    ds_chosen = &kw_first;
+    if (ds_is_idle) ds_play(NULL);
+}
+static void sys_play(char* step) { ds_do(ds_play_more, step); }
 static void ds_start_play(void) {
     char* s = strdup(getenv("SAANRU_UI_PLAY"));
     size_t room = 0;

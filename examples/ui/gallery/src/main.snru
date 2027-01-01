@@ -99,7 +99,7 @@ fn view(m: &Model) -> Ui<Msg> {
                 }
                 input(label = "Search recordings", placeholder = "Search recordings", value = m.query, on_input = Msg::Query, class = "search")
                 text(if m.shown.len() == 1 { str_from("1 recording") } else { f"{m.shown.len()} recordings" }, class = "muted")
-                ui_kit::table("Recordings", "Recording", "Habitat", &m.rows, &m.shown, m.selected, Msg::Select)
+                ui_kit::table_with(if std::ui::has_mouse() { 38 } else { 44 }, "Recordings", "Recording", "Habitat", &m.rows, &m.shown, m.selected, Msg::Select)
                 if m.selected >= 0 {
                     row(class = "inspector") {
                         text(m.rows[m.selected].name)
@@ -107,7 +107,7 @@ fn view(m: &Model) -> Ui<Msg> {
                     }
                 }
             })
-            if m.open { ui_kit::palette("Command palette", m.search, &m.commands, &m.matches, m.cursor, Msg::Palette) }
+            if m.open { ui_kit::palette_with(if std::ui::has_mouse() { 38 } else { 44 }, "Command palette", m.search, &m.commands, &m.matches, m.cursor, Msg::Palette) }
         }
     }
 }

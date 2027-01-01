@@ -48,11 +48,13 @@ mod parts;
 mod raw;
 mod glue;
 mod packages;
+mod preview;
 mod proof;
 mod range;
 mod registry;
 mod schema;
 mod share;
+mod sizes;
 mod sugar;
 mod suggest;
 mod text;
@@ -112,6 +114,10 @@ usage:
                     [--allow-effects <none|print,files,...>]
   saanru bundle [<file.snru>] [-o <folder>] [--target <platform>] [--universal] [--sign <identity>] [--notarize <profile>]
                     [--cc-flags \"<flags>\"] [--json]   (what users install: a signed .app, or a .tar.gz on Linux)
+  saanru preview [<file.snru>] [--size <w>x<h>] [--text <percent>] [--camera] [--keyboard] [--dark] [--touch]
+                    [--picture <file.png>] [-- <argument>...]   a program in a window of any size, as on a phone
+  saanru sizes [<file.snru>] [--from <px>] [--to <px>] [--height <px,px>] [--text <percent,percent>] [--touch] [--json]
+                    [-- <argument>...]   what does not fit in windows of every width, with small and large letters
   saanru ui css [--watch]                let Tailwind write the classes in the .snru files as CSS
   saanru lsp [--stdio]                   start the language server on stdio
   saanru bind <header.h> [--only a,b] [--out file.snru] [--cc-flags \"<flags>\"]
@@ -214,6 +220,12 @@ fn main() -> ExitCode {
             }
             Err(msg) => refuse(json, &msg),
         };
+    }
+    if cmd == "preview" {
+        return preview::run(&line).unwrap_or_else(|e| refuse(json, &e));
+    }
+    if cmd == "sizes" {
+        return sizes::run(&line).unwrap_or_else(|e| refuse(json, &e));
     }
     if cmd == "ui" {
         if line.files.first().map(String::as_str) != Some("css") {
@@ -1207,6 +1219,7 @@ fn run_native(
 }
 
 /// What `check` and `build` demand of a program beyond being correct Saanru.
+#[derive(Default)]
 struct Policies {
     require_proved: bool,
     require_contracts: bool,
@@ -1644,7 +1657,7 @@ fn analyze_timed(file: &str, source: Option<&str>, need_main: bool, overlay: Opt
 fn lowered<T>(file: &str, mut program: ast::Program, graph: &registry::graph::Graph, then: impl FnOnce(ast::Program) -> Result<T, Vec<Diag>>) -> Result<T, Vec<Diag>> {
     let has_ui = program.ui;
     bundle::fill(&mut program, file);
-    let said = match ui::lower(&mut program, graph) {
+    let said = match ui::lower(&mut program, file, graph) {
         Ok(said) => {
             said.notes.iter().for_each(|n| eprintln!("note: {}", n));
             said

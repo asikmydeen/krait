@@ -90,7 +90,7 @@ const KEY: &str = "on_key";
 /// More events of every element, with the constant and what gives their value: see `std/ui/pointer.snru`. `on_pointer` gives a `Maybe` too.
 const HEARD: &[(&str, &str, &str)] = &[("on_pointer", "POINTER", "pointer_in"), ("on_hover", "HOVER", "is_in_now"), ("on_focus", "FOCUS", "is_in_now"), ("on_scroll", "SCROLLED", "scroll_now"), ("on_frame", "FRAME", "ms_now")];
 /// What a view can ask about the system: the function, the method of `Frame`, and the variable that has the answer.
-const ASKED: [(&str, &str, &str); 2] = [("std::ui::is_dark", "is_dark", "__dark"), ("std::ui::less_motion", "less_motion", "__calm")];
+const ASKED: [(&str, &str, &str); 4] = [("std::ui::is_dark", "is_dark", "__dark"), ("std::ui::less_motion", "less_motion", "__calm"), ("std::ui::text_size", "text_size", "__letters"), ("std::ui::has_mouse", "is_with_mouse", "__mouse")];
 /// The same for files that are dropped on it. It is one like those of `ELEMENTS`.
 const DROP: (&str, &str) = ("on_drop", "DROP");
 const STYLE: &str = "std::ui::style";
@@ -196,6 +196,8 @@ struct Lower {
     variants: HashMap<String, usize>,
     errors: Vec<Problem>,
     sites: i64,
+    /// Of each site, `Site::spans`.
+    places: Vec<(i64, Vec<(i64, Span)>)>,
     loops: usize,
     said: Said,
     looks: Looks,
@@ -219,7 +221,7 @@ struct Lower {
     /// The `list` whose rows are looked for among what is in it.
     sight: Option<Sight>,
     /// Which of `ASKED` the function wants to know that is being rewritten.
-    asks: [bool; 2],
+    asks: [bool; ASKED.len()],
 }
 
 /// What the program says for what it became, for the messages of the checker.
@@ -520,11 +522,13 @@ struct Site {
     nodes: i64,
     slots: i64,
     make: Vec<Stmt>,
+    /// Where the program has each element, by its number among `nodes`.
+    spans: Vec<(i64, Span)>,
 }
 
 /// Rewrites every `ui { }` and every function that has to do with a `Ui`, and returns what is
-/// wrong with them.
-pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Result<Said, Vec<Problem>> {
+/// wrong with them. `file` is that of `main`.
+pub fn lower(program: &mut Program, file: &str, graph: &crate::registry::graph::Graph) -> Result<Said, Vec<Problem>> {
     let is_loaded = program.items.iter().any(|i| matches!(i, Item::Struct(s) if s.name == FRAME));
     if !is_loaded && !program.ui {
         return Ok(Said::default());
@@ -558,7 +562,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. }) => Some(name.clone()),
         _ => None,
     });
-    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons, tops: HashSet::new(), images: Vec::new(), has_keys: false, has_ears: false, has_canvas: false, has_gauges: false, has_tabs: false, has_tips: false, has_talls: false, has_index: false, has_stuck: false, sight: None, asks: [false; 2] };
+    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, places: Vec::new(), loops: 0, said: Said::default(), looks, icons, tops: HashSet::new(), images: Vec::new(), has_keys: false, has_ears: false, has_canvas: false, has_gauges: false, has_tabs: false, has_tips: false, has_talls: false, has_index: false, has_stuck: false, sight: None, asks: [false; ASKED.len()] };
     for item in &program.items {
         match item {
             Item::Fn(f) if message_of(&f.ret).is_some() => {
@@ -603,7 +607,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         return Err(l.errors);
     }
     l.has_stuck |= l.looks.table.has_sticky();
-    let (has_tiles, has_clips) = (l.looks.table.has_tiles(), l.looks.table.has_clips());
+    let (has_tiles, has_clips, has_containers) = (l.looks.table.has_tiles(), l.looks.table.has_clips(), l.looks.table.has_containers());
     // A page has all that as CSS and SVG, which the program does not see.
     if let Some(page) = l.looks.page.take() {
         crate::web::keep(crate::web::Looks {
@@ -617,6 +621,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
             has_keys: l.has_keys,
             has_canvas: l.has_canvas,
             has_controls: l.has_gauges || l.has_tabs || l.has_tips,
+            asks_covered: l.looks.table.asks_covered(),
         });
         (l.looks.table, l.icons.shapes) = (style::Table::new(), Vec::new());
     }
@@ -626,15 +631,19 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         ("std::ui::pictures::icon_shapes", svg::text(&l.icons.shapes)),
         ("std::ui::fonts::table", l.looks.fonts.text()),
         ("std::ui::fonts::names", l.looks.fonts.names()),
+        ("std::ui::sizes::table", places(&l.places, file)),
     ];
     // These say whether something is there that this program does not have.
-    let switches: [(bool, &[&str]); 10] = [
+    let switches: [(bool, &[&str]); 13] = [
         (l.has_ears, &["std::ui::pointer::is_used"]),
         (l.has_talls, &["std::ui::rows::is_used"]),
         (l.has_index, &["std::ui::rows::uses_index"]),
         (l.has_stuck, &["std::ui::stuck::is_used"]),
         (has_tiles, &["std::ui::tiles::is_used", "std::ui::tiles::has_tiles"]),
         (has_clips, &["std::ui::clip::is_used", "std::ui::clip::has_clip"]),
+        (has_containers, &["std::ui::style::has_containers"]),
+        (std::env::var_os(crate::sizes::ASKED).is_some(), &["std::ui::sizes::is_asked"]),
+        (crate::preview::is_on(), &["std::ui::preview::is_on"]),
         (l.has_canvas, &["std::ui::canvas::is_used"]),
         (l.has_gauges, &["std::ui::gauge::is_used", "std::ui::gauge::is_gauge", "std::ui::gauge::is_held"]),
         (l.has_tabs, &["std::ui::tabs::is_used"]),
@@ -665,6 +674,27 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
     // What is in an element is longer, and comes first.
     l.said.elements.sort_by_key(|(long, _)| std::cmp::Reverse(long.len()));
     Ok(l.said)
+}
+
+/// The text of `table` in `std/ui/sizes.snru`.
+fn places(all: &[(i64, Vec<(i64, Span)>)], file: &str) -> String {
+    let mut files: Vec<String> = Vec::new();
+    let mut lines = Vec::new();
+    // As short as the user would write them.
+    let here = std::env::current_dir().map_or(String::new(), |d| format!("{}/", d.display()));
+    for (site, spans) in all {
+        let Some((_, first)) = spans.first() else { continue };
+        let name = first.file_name(file);
+        let name = name.strip_prefix(&here).map_or(name.clone(), str::to_string);
+        let at = files.iter().position(|f| *f == name).unwrap_or_else(|| {
+            files.push(name);
+            files.len() - 1
+        });
+        let spots: Vec<String> = spans.iter().map(|(n, s)| format!("{}:{}:{}", n, s.line, s.col)).collect();
+        lines.push(format!("{} {} {}", site, at, spots.join(" ")));
+    }
+    let count = files.len().to_string();
+    [vec![count], files, lines].concat().join("\n")
 }
 
 /// Leaves out what `std::ui` does only behind one of the switches in `off`, so that `loader::prune` leaves out the functions for it as well.
@@ -1228,7 +1258,7 @@ impl Lower {
     fn expr(&mut self, e: &mut Expr, place: &Place) {
         let misplaced = match &mut e.kind {
             ExprKind::Call(n, _) | ExprKind::Var(n) if ASKED.iter().any(|a| a.0 == n) => {
-                let i = usize::from(*n == ASKED[1].0);
+                let i = ASKED.iter().position(|a| a.0 == n).unwrap_or(0);
                 let is_call = matches!(&e.kind, ExprKind::Call(_, args) if args.is_empty());
                 if is_call && place.is_view {
                     self.asks[i] = true;
@@ -1482,6 +1512,7 @@ impl Lower {
         let outer = self.sight.take();
         self.children(b.stmts, -1, &mut site, &mut each, place);
         self.sight = outer;
+        self.places.push((number, std::mem::take(&mut site.spans)));
         let mut stmts = vec![
             bind("__b", false, ask("enter", vec![slot, int(number, span), int(site.nodes, span), int(site.slots, span)], span)),
             bind("__n", false, ask("nodes_of", vec![var("__b", span)], span)),
@@ -1625,6 +1656,7 @@ impl Lower {
         let within = &Place { within: if matches!(el.name, "menu" | "select" | "tray") { Within::Menu } else { Within::Element }, ..place.clone() };
         let own = site.nodes;
         site.nodes += 1;
+        site.spans.push((own, span));
         site.make.push(run(ask("node", vec![plus("__n", own, span), above(parent, span), var(&format!("std::ui::{}", el.kind), span)], span)));
         let mut inside = None;
         let mut is_named = false;

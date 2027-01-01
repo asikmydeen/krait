@@ -50,6 +50,10 @@ saanru test [<file.snru>] [--json] [--interp] [--list] [--filter <text>] [--exac
                  [--link <lib>] [--cc-flags "<flags>"]
 saanru bundle [<file.snru>] [-o <folder>] [--target <platform>] [--universal] [--sign <identity>] [--notarize <profile>]
                   [--cc-flags "<flags>"] [--json]
+saanru preview [<file.snru>] [--size <w>x<h>] [--text <percent>] [--camera] [--keyboard] [--dark] [--touch]
+                  [--picture <file.png>] [-- <argument>...]
+saanru sizes [<file.snru>] [--from <px>] [--to <px>] [--height <px,px>] [--text <percent,percent>] [--touch] [--json]
+                  [-- <argument>...]
 saanru ui css [--watch]                let Tailwind write the classes in the .snru files as CSS
 saanru lsp [--stdio]                   start the language server on stdio
 ```
@@ -603,6 +607,63 @@ test test_assert ... ok
 Exits 1 if anything failed. With `--json`, one object per test plus a summary
 `{"tests": N, "failed": M}`. A failed test also has `code`, `file`, `line` and
 `col` when a run-time error stopped it.
+
+### `saanru preview [<file.snru>] [--size <w>x<h>] [--text <percent>] [--camera] [--keyboard] [--dark] [--touch] [--picture <file.png>]`
+
+Opens a program that has a window as a phone of 393 x 852 pixels would show it, with a small window beside it. There one chooses any other width and height, how large letters are, whether a camera or a keyboard covers a part of it, whether
+it is dark, and whether one touches it in place of a mouse. The small window says what does not fit at this size. Below that is a bar for each size of letters, which is red at the widths at which something does not fit: a click on it goes there.
+
+After a change of a file the program starts anew with the same choices. If it does not compile, the error is in the terminal and the old one stays. The preview ends when one of the two windows is closed.
+Arguments for the program come after `--`.
+
+With `--picture` nothing is opened: the program is drawn once, as it is at first, into a PNG with two pixels for each of the window.
+
+It is the program for this computer, with its fonts and its keys. That of a phone differs in both, and so may the lines of a text. It needs macOS or Linux.
+
+### `saanru sizes [<file.snru>] [--from <px>] [--to <px>] [--height <px,px>] [--text <percent,percent>] [--touch] [--json]`
+
+Says what does not fit in the main window of a program, as it is at first, at every width from 320 to 2,200 pixels, 700 and 360 pixels high, with letters of 100, 130, 200 and 300 percent. No window opens.
+
+```saanru
+mod std;
+use std::ui::Ui;
+
+fn view(day: &i64) -> Ui<i64> {
+    ui {
+        row(gap = 8, padding = 16) {
+            for i in 0..4 { button(on_click = i) { text(["Thursday", "Friday", "Saturday", "Sunday"][i]) } }
+        }
+    }
+}
+
+fn main() { std::ui::run("Party", 0, |day: &mut i64, n: i64| { day = n; }, view); }
+```
+
+```
+$ saanru sizes f.snru
+f.snru:7:35: button "Saturday" sticks out of the row around it, 207 px to the right
+  100 % letters: up to 365 px wide; 130 %: up to 424 px wide; 200 %: up to 577 px wide; 300 %: up to 792 px wide
+
+1 thing does not fit in windows 320 to 2200 px wide and 700 and 360 px high. Everything fits with
+  100 % letters: from 366 px wide on
+  130 % letters: from 425 px wide on
+  200 % letters: from 578 px wide on
+  300 % letters: from 793 px wide on
+```
+
+With `flex_wrap = "wrap"` in the `row` everything fits: a button that has no room beside the others goes below them.
+
+What is a finding:
+
+- a text or control that is cut off, or that goes over an edge of what it is in or of the window;
+- a text with less room than its longest word, or than about ten letters of a longer one, and a `scroll` or `list` in which one sees less than two lines;
+- with `--touch`, as on a phone without a mouse, also a control of less than 44 pixels with another one right beside it.
+
+What can be scrolled into sight is fine, and so is what the program has put over something else with `position`, as long as the window shows it. Each width is looked at in steps of 8 pixels, and where something begins or ends exactly. Windows that are smaller than `least_width` and
+`least_height` allow are left out, but not with `--touch`: a phone does not ask about that.
+
+The exit status is 1 if something does not fit. With `--json` each range of widths is a line with an object: `file`, `line`, `column`, `message`, `text_size`, `height`, `from` and `to`.
+A program that needs a model with something in it asks in a test: [`w.misfits_at_any_size()`](STDLIB.md#every-size).
 
 ### `saanru ui css [--watch]`
 
