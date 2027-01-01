@@ -158,13 +158,13 @@ jobs:
           tar -xf $archive -C "$env:RUNNER_TEMP"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "WASI_SDK_PATH=$env:RUNNER_TEMP/$base" >> $env:GITHUB_ENV
-      - name: Install WebView2 Runtime if absent
+      - name: Install WebView2 Runtime 137 or newer
         shell: pwsh
         run: |
           $client = "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
           $installed = @("HKLM:\SOFTWARE\WOW6432Node\$client", "HKCU:\Software\$client") |
             ForEach-Object { Get-ItemPropertyValue -ErrorAction SilentlyContinue -Path $_ -Name pv } |
-            Where-Object { $_ -and [version]$_ -gt [version]"0.0.0.0" }
+            Where-Object { $_ -and ([version]$_).Major -ge 137 }
           if (!$installed) {
             $setup = Join-Path $env:RUNNER_TEMP "MicrosoftEdgeWebview2Setup.exe"
             Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $setup

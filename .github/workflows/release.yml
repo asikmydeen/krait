@@ -80,7 +80,8 @@ jobs:
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/krait" "dist/$name/krait"
           "dist/$name/krait" version
-          tar -czf "dist/$name.tar.gz" -C "dist/$name" krait
+          cp LICENSE "dist/$name/"
+          tar -czf "dist/$name.tar.gz" -C "dist/$name" krait LICENSE
           rm -rf "dist/$name"
 
       - name: Package (Windows)
@@ -93,7 +94,8 @@ jobs:
           Copy-Item "target/${{ matrix.target }}/release/krait.exe" "dist/$name/krait.exe"
           & "dist/$name/krait.exe" version
           if ($LASTEXITCODE -ne 0) { throw "krait.exe failed to run" }
-          Compress-Archive -Path "dist/$name/krait.exe" -DestinationPath "dist/$name.zip"
+          Copy-Item LICENSE "dist/$name/LICENSE"
+          Compress-Archive -Path "dist/$name/krait.exe", "dist/$name/LICENSE" -DestinationPath "dist/$name.zip"
           Remove-Item -Recurse -Force "dist/$name"
 
       - uses: actions/upload-artifact@v4

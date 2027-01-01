@@ -81,7 +81,7 @@ Examples:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --dir /usr/local/bin
-curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --version 0.5.1
+curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --version 0.6.0
 sh install.sh --from-source --source-dir .
 ```
 
@@ -159,7 +159,7 @@ archive per platform, the installer scripts themselves (`install.sh`, `install.p
 | Windows x64 | `krait-windows-x64.zip` | `x86_64-pc-windows-msvc` |
 | Windows on ARM | `krait-windows-arm64.zip` | `aarch64-pc-windows-msvc` (experimental; falls back to source if no asset is published) |
 
-Archives contain the `krait` binary (or `krait.exe` on Windows).
+Archives contain the `krait` binary (`krait.exe` on Windows) and the Apache-2.0 license.
 The installers look
 for it anywhere inside the extracted archive, so the layout is not significant.
 
@@ -168,8 +168,8 @@ Releases are built by
 matching `v*` is pushed:
 
 ```sh
-git tag v0.5.1
-git push origin v0.5.1
+git tag v0.6.0
+git push origin v0.6.0
 ```
 
 The workflow builds every target with `cargo build --release --locked`, tries each
@@ -194,7 +194,7 @@ is all that is needed.
 ## Verify the installation
 
 ```sh
-krait version     # prints: krait 0.5.1
+krait version     # prints: krait 0.6.0
 krait help        # lists every command
 ```
 
