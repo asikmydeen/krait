@@ -12,6 +12,7 @@ const STACK: usize = 64 << 20;
 
 /// How many threads there may be. `SAANRU_THREADS=1` keeps all on one.
 pub(crate) fn most() -> usize {
+    if cfg!(target_os = "wasi") { return 1; }
     let asked = std::env::var("SAANRU_THREADS").ok().and_then(|n| n.parse::<usize>().ok()).filter(|n| *n > 0);
     asked.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get())).min(64)
 }

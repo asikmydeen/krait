@@ -1,0 +1,120 @@
+mod std;
+
+fn escape(text: str) -> String {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+fn main() {
+    let signal = file_read("website/examples/signal.snru");
+    print(r###"<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Write, check, and run Saanru in your browser. Explore real proofs and run-time contract checks." />
+    <meta name="theme-color" content="#f8f3e9" />
+    <link rel="canonical" href="https://asikmydeen.com/saanru/try/" />
+    <link rel="icon" href="../assets/mark.png" type="image/png" />
+    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="playground.css" />
+    <title>Try Saanru</title>
+  </head>
+  <body class="playground">
+    <a class="skip-link" href="#source">Skip to editor</a>
+    <header class="site-header">
+      <div class="shell nav">
+        <a class="wordmark" href="../" aria-label="Saanru home"><img src="../assets/mark.png" alt="" width="36" height="36" />Saanru</a>
+        <nav class="play-nav" aria-label="Resources">
+          <a href="https://github.com/asikmydeen/saanru/blob/main/docs/AGENT.md">Language guide <span aria-hidden="true">↗</span></a>
+          <a class="button button-small" href="../#start">Install <span aria-hidden="true">↗</span></a>
+        </nav>
+      </div>
+    </header>
+    <main class="shell play-main">
+      <div class="play-intro">
+        <div>
+          <h1>Try <em>Saanru</em></h1>
+          <p>Edit a program, see what the compiler proves, and run it right here.</p>
+        </div>
+        <p class="play-engine" id="engine-version">Saanru in WebAssembly</p>
+      </div>
+      <div class="play-workbench">
+        <div class="play-editor">
+          <div class="play-command">
+            <div class="play-samples">
+              <label for="example">Example</label>
+              <select id="example" disabled>
+                <option value="signal">Contracts</option>
+                <option value="hello">Hello world</option>
+                <option value="sum">Arrays and loops</option>
+              </select>
+              <button class="play-reset" id="reset" type="button" disabled>Reset</button>
+            </div>
+            <div class="play-actions" aria-label="Compiler actions">
+              <button class="play-button" id="check" type="button" disabled>Check</button>
+              <button class="play-button" id="contracts" type="button" disabled>Contracts</button>
+              <button class="play-button play-run" id="run" type="button" aria-keyshortcuts="Control+Enter Meta+Enter" disabled><span aria-hidden="true">▶</span> Run</button>
+              <button class="play-button play-stop" id="stop" type="button" disabled>Stop</button>
+            </div>
+          </div>
+          <div class="play-file">
+            <label for="source">main.snru</label>
+            <span>Run with <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd></span>
+          </div>
+          <div class="play-source">
+            <div class="play-gutter" aria-hidden="true"><pre id="line-numbers"></pre></div>
+            <textarea id="source" rows="15" cols="56" maxlength="65536" wrap="off" spellcheck="false" autocapitalize="off" autocorrect="off">"###);
+    print(escape(signal));
+    print(r###"</textarea>
+          </div>
+          <div class="play-args">
+            <label for="args">Program arguments</label>
+            <textarea id="args" rows="2" maxlength="4096" spellcheck="false" aria-describedby="args-help">80</textarea>
+            <p id="args-help">One per line. Try 80, then 140 to trigger the postcondition.</p>
+          </div>
+        </div>
+        <section class="play-results" aria-labelledby="result-title">
+          <div class="play-result-head">
+            <h2 id="result-title">Results</h2>
+            <span id="status" role="status">Ready</span>
+          </div>
+          <div class="play-result-body">
+            <p id="result-summary">Run the example or inspect its contracts to get started.</p>
+            <ul class="play-findings" id="findings" hidden></ul>
+            <div class="play-streams" id="streams" hidden>
+              <div id="stdout-panel" hidden>
+                <h3>Program output</h3>
+                <pre id="stdout" tabindex="0"></pre>
+              </div>
+              <div id="stderr-panel" hidden>
+                <h3>Errors</h3>
+                <pre id="stderr" tabindex="0"></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+      <noscript><p class="play-noscript">Enable JavaScript to load the WebAssembly compiler and run examples.</p></noscript>
+      <footer class="play-notes">
+        <p>Source stays in your browser. Programs use the Saanru interpreter and bundled standard library.</p>
+        <p><a href="../#start">Install Saanru</a> for native builds, packages, and interop.</p>
+      </footer>
+    </main>
+    <template id="sample-hello">fn main() {
+    println("Hello from Saanru!");
+}
+</template>
+    <template id="sample-sum">fn main() {
+    let values: [i64; 5] = [2, 3, 5, 7, 11];
+    let mut total = 0;
+    for value in &values {
+        total = total + value;
+    }
+    println(total);
+}
+</template>
+    <script type="module" src="playground.js"></script>
+  </body>
+</html>
+"###);
+}

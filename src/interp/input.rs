@@ -81,7 +81,9 @@ impl Input {
         let opened = File::open(os_text(path)).and_then(|f| {
             let of = f.metadata()?;
             // Unix opens a folder, and refuses to read it.
-            if of.is_dir() { Err(std::io::Error::from_raw_os_error(21)) } else { Ok((f, (!of.is_file()).then(|| place(&of, path)))) }
+            if of.is_dir() { return Err(std::io::Error::from_raw_os_error(21)); }
+            let slow = !cfg!(target_os = "wasi") && !of.is_file();
+            Ok((f, slow.then(|| place(&of, path))))
         });
         match opened {
             Ok((f, place)) => {
@@ -226,7 +228,8 @@ fn stdin_place() -> Option<Place> {
 
 #[cfg(not(unix))]
 fn stdin_place() -> Option<Place> {
-    Some(STDIN)
+    // WASI reads stdin through its host, without an interpreter helper thread.
+    (!cfg!(target_os = "wasi")).then_some(STDIN)
 }
 
 /// The place of a stdin of which the system tells nothing.
@@ -306,7 +309,7 @@ pub fn piece(from: &mut dyn Read) -> Result<Vec<u8>> {
     loop {
         match next(from) {
             // Another program that has the same stdin may have made it one that does not wait.
-            Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(1)),
+            Err(e) if !cfg!(target_os = "wasi") && e.kind() == ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(1)),
             piece => return piece,
         }
     }

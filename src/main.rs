@@ -146,6 +146,9 @@ fn main() -> ExitCode {
     };
     let own = flags::own(args);
     let asks_json = || own.iter().any(|a| a == "--json");
+    if cfg!(target_os = "wasi") && !matches!(cmd, "help" | "guide" | "version" | "check" | "contracts" | "proofs" | "run" | "test" | "fmt" | "doc" | "audit") {
+        return refuse(asks_json(), &format!("`saanru {cmd}` is unavailable in the WASI compiler"));
+    }
     let reads_its_own: Option<fn(&[String]) -> ExitCode> = match cmd {
         "schema" => Some(schema::run),
         "workspace" => Some(workspace::run),
@@ -281,6 +284,7 @@ fn main() -> ExitCode {
 
     if cmd == "check" && line.has("--incremental") { incremental::enable(); }
     if cmd == "check" && line.has("--watch") {
+        if cfg!(target_os = "wasi") { return refuse(json, "`--watch` is unavailable in the WASI compiler"); }
         let policies = match Policies::read(&line) {
             Ok(p) => p,
             Err(e) => { eprintln!("error: {}", e); return ExitCode::from(2); }
@@ -442,7 +446,8 @@ fn main() -> ExitCode {
     let for_page = line.value("--target") == Some("web");
     if for_page { web::enable(); }
     #[allow(unused_mut)]
-    let Compiled { program, mut checked } = match compile_as(&file, json, need_main, &mut timings) {
+    let json_to_stderr = cfg!(target_os = "wasi") && cmd == "run";
+    let Compiled { program, mut checked } = match compile_as(&file, json, need_main, &mut timings, json_to_stderr) {
         Ok(c) => c,
         Err(code) => return code,
     };
@@ -493,69 +498,66 @@ fn main() -> ExitCode {
             if let Some(text) = filter.filter(|_| names.is_empty()) {
                 return refuse(json, &format!("no test matches `{}`; use `--list` to see test names", text));
             }
-            if !line.has("--interp") {
+            if !cfg!(target_os = "wasi") && !line.has("--interp") {
                 if let Some(code) = run_native(&file, &line, &program_args, &program, &mut checked, Some(names.clone())) {
                     return code;
                 }
             }
-            let records = if line.has("--reuse") {
+            let records = if !cfg!(target_os = "wasi") && line.has("--reuse") {
                 test_cache::records(&file, &program, &checked, &names, None)
             } else { Vec::new() };
             let opts = RunOptions::default();
             let root = file.clone();
-            let handle = std::thread::Builder::new()
-                .stack_size(interp::STACK)
-                .spawn(move || {
-                    interp::ARGS.with(|a| *a.borrow_mut() = program_args);
-                    let out = Box::new(std::io::BufWriter::new(output::Stdout));
-                    let mut it = Interp::new(&program, &checked, opts, out);
-                    let mut failed = 0usize;
-                    for (i, name) in names.iter().enumerate() {
-                        let record = records.get(i).and_then(Option::as_deref);
-                        if record.is_some_and(test_cache::hit) {
-                            if json { println!("{{\"test\":{},\"status\":\"ok\",\"cached\":true}}", json_str(name)); }
-                            else { println!("test {} ... ok (cached)", name); }
+            let tested = interp::on_stack("spawn test thread", move || {
+                interp::ARGS.with(|a| *a.borrow_mut() = program_args);
+                let out = Box::new(std::io::BufWriter::new(output::Stdout));
+                let mut it = Interp::new(&program, &checked, opts, out);
+                let mut failed = 0usize;
+                for (i, name) in names.iter().enumerate() {
+                    let record = records.get(i).and_then(Option::as_deref);
+                    if record.is_some_and(test_cache::hit) {
+                        if json { println!("{{\"test\":{},\"status\":\"ok\",\"cached\":true}}", json_str(name)); }
+                        else { println!("test {} ... ok (cached)", name); }
+                        continue;
+                    }
+                    let r = it.run_named(name);
+                    // What the test printed comes before its result.
+                    it.flush();
+                    let (why, place) = match r {
+                        Ok(interp::Value::Bool(false)) => (b"returned false".to_vec(), None),
+                        Ok(_) => {
+                            if let Some(path) = record { test_cache::passed(path); }
+                            if json {
+                                println!("{{\"test\":{},\"status\":\"ok\"}}", json_str(name));
+                            } else {
+                                println!("test {} ... ok", name);
+                            }
                             continue;
                         }
-                        let r = it.run_named(name);
-                        // What the test printed comes before its result.
-                        it.flush();
-                        let (why, place) = match r {
-                            Ok(interp::Value::Bool(false)) => (b"returned false".to_vec(), None),
-                            Ok(_) => {
-                                if let Some(path) = record { test_cache::passed(path); }
-                                if json {
-                                    println!("{{\"test\":{},\"status\":\"ok\"}}", json_str(name));
-                                } else {
-                                    println!("test {} ... ok", name);
-                                }
-                                continue;
-                            }
-                            Err(e) => ([e.fn_name.as_bytes(), b": ", &e.msg].concat(), Some((runtime_code(&e.kind), e.span))),
-                        };
-                        failed += 1;
-                        let at = place.map(|(code, span)| (code, span.file_name(&root), span.line, span.col));
-                        if json {
-                            let at = at
-                                .map(|(code, f, l, c)| format!(",\"code\":\"{}\",\"file\":{},\"line\":{},\"col\":{}", code, json_str(&f), l, c))
-                                .unwrap_or_default();
-                            println!("{{\"test\":{},\"status\":\"failed\",\"message\":{}{}}}", json_str(name), json_str(&String::from_utf8_lossy(&why)), at);
-                        } else {
-                            output::print_parts(&[format!("test {} ... FAILED (", name).as_bytes(), &why, b")\n"]);
-                            if let Some((_, f, l, c)) = at.filter(|at| at.2 > 0) {
-                                println!("  --> {}:{}:{}", f, l, c);
-                            }
+                        Err(e) => ([e.fn_name.as_bytes(), b": ", &e.msg].concat(), Some((runtime_code(&e.kind), e.span))),
+                    };
+                    failed += 1;
+                    let at = place.map(|(code, span)| (code, span.file_name(&root), span.line, span.col));
+                    if json {
+                        let at = at
+                            .map(|(code, f, l, c)| format!(",\"code\":\"{}\",\"file\":{},\"line\":{},\"col\":{}", code, json_str(&f), l, c))
+                            .unwrap_or_default();
+                        println!("{{\"test\":{},\"status\":\"failed\",\"message\":{}{}}}", json_str(name), json_str(&String::from_utf8_lossy(&why)), at);
+                    } else {
+                        output::print_parts(&[format!("test {} ... FAILED (", name).as_bytes(), &why, b")\n"]);
+                        if let Some((_, f, l, c)) = at.filter(|at| at.2 > 0) {
+                            println!("  --> {}:{}:{}", f, l, c);
                         }
                     }
-                    if json {
-                        println!("{{\"tests\":{},\"failed\":{}}}", names.len(), failed);
-                    } else {
-                        println!("{} test(s), {} failed", names.len(), failed);
-                    }
-                    failed
-                })
-                .expect("spawn test thread");
-            match handle.join() {
+                }
+                if json {
+                    println!("{{\"tests\":{},\"failed\":{}}}", names.len(), failed);
+                } else {
+                    println!("{} test(s), {} failed", names.len(), failed);
+                }
+                failed
+            });
+            match tested {
                 Ok(0) => ExitCode::SUCCESS,
                 Ok(_) => ExitCode::from(1),
                 Err(_) => {
@@ -926,44 +928,41 @@ fn main() -> ExitCode {
             let stats = line.has("--stats");
             let opts = RunOptions { check_contracts: !line.has("--no-check"), file: file.clone(), ..RunOptions::default() };
             let start = Instant::now();
-            if !stats && !line.has("--interp") {
+            if !cfg!(target_os = "wasi") && !stats && !line.has("--interp") {
                 if let Some(code) = run_native(&file, &line, &program_args, &program, &mut checked, None) {
                     return code;
                 }
             }
             let main_fails = checked.main_fails;
-            let handle = std::thread::Builder::new()
-                .stack_size(interp::STACK)
-                .spawn(move || {
-                    interp::ARGS.with(|a| *a.borrow_mut() = program_args);
-                    let out = Box::new(std::io::BufWriter::new(output::Stdout));
-                    let mut it = Interp::new(&program, &checked, opts, out);
-                    let res = it.run_main();
-                    it.flush();
-                    // Same exit status as a native build: the low byte of
-                    // main's integer return value.
-                    let code = match &res {
-                        Ok(interp::Value::Int(n)) => (*n & 0xFF) as u8,
-                        Ok(interp::Value::Big(n)) => (*n & 0xFF) as u8,
-                        // `main` returned a `Result`.
-                        Ok(interp::Value::Enum(r)) if main_fails => match (r.variant.as_str(), &r.payload[0]) {
-                            ("Err", e) => {
-                                let mut why = Vec::new();
-                                e.render(&mut why);
-                                output::eprint_parts(&[b"error: ", &why, b"\n"]);
-                                1
-                            }
-                            (_, interp::Value::Int(n)) => (*n & 0xFF) as u8,
-                            (_, interp::Value::Big(n)) => (*n & 0xFF) as u8,
-                            _ => 0,
-                        },
-                        Ok(_) => 0,
-                        Err(_) => 2,
-                    };
-                    (res.map(|_| code), it.stats().clone())
-                })
-                .expect("spawn interpreter thread");
-            match handle.join() {
+            let ran = interp::on_stack("spawn interpreter thread", move || {
+                interp::ARGS.with(|a| *a.borrow_mut() = program_args);
+                let out = Box::new(std::io::BufWriter::new(output::Stdout));
+                let mut it = Interp::new(&program, &checked, opts, out);
+                let res = it.run_main();
+                it.flush();
+                // Same exit status as a native build: the low byte of
+                // main's integer return value.
+                let code = match &res {
+                    Ok(interp::Value::Int(n)) => (*n & 0xFF) as u8,
+                    Ok(interp::Value::Big(n)) => (*n & 0xFF) as u8,
+                    // `main` returned a `Result`.
+                    Ok(interp::Value::Enum(r)) if main_fails => match (r.variant.as_str(), &r.payload[0]) {
+                        ("Err", e) => {
+                            let mut why = Vec::new();
+                            e.render(&mut why);
+                            output::eprint_parts(&[b"error: ", &why, b"\n"]);
+                            1
+                        }
+                        (_, interp::Value::Int(n)) => (*n & 0xFF) as u8,
+                        (_, interp::Value::Big(n)) => (*n & 0xFF) as u8,
+                        _ => 0,
+                    },
+                    Ok(_) => 0,
+                    Err(_) => 2,
+                };
+                (res.map(|_| code), it.stats().clone())
+            });
+            match ran {
                 Ok((Ok(code), st)) => {
                     let elapsed = start.elapsed();
                     if stats {
@@ -979,7 +978,7 @@ fn main() -> ExitCode {
                 Ok((Err(e), _)) => {
                     if json {
                         let msg = format!("{}: {}", e.fn_name, String::from_utf8_lossy(&e.msg));
-                        emit_as(runtime_code(&e.kind), true, &e.span.file_name(&file), e.span.line, e.span.col, "runtime", &msg);
+                        emit_as(runtime_code(&e.kind), true, &e.span.file_name(&file), e.span.line, e.span.col, "runtime", &msg, json_to_stderr);
                     } else {
                         print_runtime_error(&file, &e);
                     }
@@ -998,7 +997,7 @@ fn main() -> ExitCode {
 /// Refuses a command line, of which nothing was done.
 fn refuse(json: bool, msg: &str) -> ExitCode {
     if json {
-        emit_as("E_USAGE", true, "", 0, 0, "usage", msg);
+        emit_as("E_USAGE", true, "", 0, 0, "usage", msg, false);
     } else {
         eprintln!("error: {}", msg);
     }
@@ -1463,15 +1462,15 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
 }
 
 fn emit(json: bool, file: &str, line: usize, col: usize, phase: &str, msg: &str) {
-    emit_as(diagnostic_code(phase, msg), json, file, line, col, phase, msg);
+    emit_as(diagnostic_code(phase, msg), json, file, line, col, phase, msg, false);
 }
 
-fn emit_as(code: &str, json: bool, file: &str, line: usize, col: usize, phase: &str, msg: &str) {
+fn emit_as(code: &str, json: bool, file: &str, line: usize, col: usize, phase: &str, msg: &str, json_to_stderr: bool) {
     // The messages of rustc say themselves where it is.
     let told = if line == 0 { place_in(msg) } else { None };
     let (file, line, col) = told.unwrap_or((file, line, col));
     if json {
-        println!(
+        let diagnostic = format!(
             "{{\"file\":{},\"line\":{},\"col\":{},\"phase\":{},\"code\":{},\"message\":{}{}}}",
             json_str(file),
             line,
@@ -1481,6 +1480,9 @@ fn emit_as(code: &str, json: bool, file: &str, line: usize, col: usize, phase: &
             json_str(msg),
             fix_in(msg).map(|fix| format!(",\"hint\":{}", json_str(fix))).unwrap_or_default()
         );
+        // The browser can distinguish diagnostics from arbitrary program output by stream.
+        if json_to_stderr { eprintln!("{}", diagnostic); }
+        else { println!("{}", diagnostic); }
     } else {
         if told.is_some() {
             return eprintln!("error[{}]: {}", code, msg);
@@ -1602,6 +1604,7 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
 
 /// The front end for a program at `file` of which nothing is left out, or what is wrong and
 /// where.
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn analyze_whole(file: &str, source: &str) -> Result<(ast::Program, check::Checked), Vec<(String, usize, String)>> {
     range::reset_solver();
     let place = |d: Diag| (d.file, d.line, d.msg);
@@ -1859,14 +1862,14 @@ fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Resul
     }
 }
 
-fn compile_as(file: &str, json: bool, need_main: bool, timings: &mut Timings) -> Result<Compiled, ExitCode> {
+fn compile_as(file: &str, json: bool, need_main: bool, timings: &mut Timings, json_to_stderr: bool) -> Result<Compiled, ExitCode> {
     let result = analyze_timed(file, None, need_main, None, timings);
     timings.stage(None);
     match result {
         Ok(c) => Ok(c),
         Err(diags) => {
             for d in &diags {
-                emit(json, &d.file, d.line, d.col, d.phase, &d.msg);
+                emit_as(diagnostic_code(d.phase, &d.msg), json, &d.file, d.line, d.col, d.phase, &d.msg, json_to_stderr);
             }
             Err(ExitCode::from(1))
         }
@@ -1876,7 +1879,7 @@ fn compile_as(file: &str, json: bool, need_main: bool, timings: &mut Timings) ->
 /// `saanru check`: reports every error and everything that breaks a policy, then
 /// the summary. This is the only place that decides whether a check passed.
 fn check_once(file: &str, json: bool, need_main: bool, policies: &Policies, timings: &mut Timings, cache: Option<&check_cache::Entry>) -> bool {
-    let Ok(Compiled { program, checked }) = compile_as(file, json, need_main, timings) else { return false };
+    let Ok(Compiled { program, checked }) = compile_as(file, json, need_main, timings, false) else { return false };
     let mut audited = None;
     if policies.need_audit() {
         timings.stage(Some(Stage::Audit));

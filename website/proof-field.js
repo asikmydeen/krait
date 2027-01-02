@@ -1,5 +1,5 @@
 // The picture plots exactly the result of clamp(x, 0, 100), including both plateaus.
-export function drawProofField(canvas) {
+export function drawProofField(canvas, trace) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -32,7 +32,9 @@ export function drawProofField(canvas) {
   }
 
   function paint() {
-    const result = Math.max(0, Math.min(100, input));
+    const state = trace(input + 30) >>> 0;
+    const result = state & 255;
+    const rule = state >>> 8;
     const margin = { left: 42, top: 19, right: 16, bottom: 30 };
     const areaWidth = width - margin.left - margin.right;
     const areaHeight = height - margin.top - margin.bottom;
@@ -44,8 +46,8 @@ export function drawProofField(canvas) {
     ctx.lineWidth = 1;
     ctx.fillStyle = '#e9ecfb';
     ctx.fillRect(x(0), y(100), x(100) - x(0), y(0) - y(100));
-    const upper = input > 100;
-    const lower = input < 0;
+    const upper = rule === 2;
+    const lower = rule === 1;
     if (upper || lower) {
       const left = upper ? 100 : -30;
       const right = upper ? 130 : 0;
@@ -136,8 +138,8 @@ export function drawProofField(canvas) {
     paused = true;
     input = Number(slider.value);
     pause.textContent = 'Play';
-    caption.textContent = `With bounds of 0 and 100, clamp(${input}) returns ${Math.max(0, Math.min(100, input))}.`;
     refresh();
+    caption.textContent = `With bounds of 0 and 100, clamp(${input}) returns ${resultLabel.textContent}.`;
   }
 
   slider.addEventListener('focus', manual);

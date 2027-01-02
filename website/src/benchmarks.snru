@@ -1,0 +1,209 @@
+//! Render benchmark cards using the medians in the published measurement records.
+
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+const BENCH_TABS: str = "bench-tabs";
+const PACKAGE_TABS: str = "package-chart-tabs";
+
+struct Reports {
+    workloads: json::Value,
+    packages: json::Value,
+    compute: json::Value,
+    check: json::Value,
+    hello: json::Value,
+    edits: json::Value,
+    window: json::Value,
+}
+
+fn reports() -> Result<Reports, String> {
+    Result::Ok(Reports {
+        workloads: html::read_json("data/workloads-0.7.1.json")?,
+        packages: html::read_json("data/packages-0.7.1.json")?,
+        compute: html::read_json("data/compute-interop-0.7.1.json")?,
+        check: html::read_json("data/build-ui-check-0.7.1.json")?,
+        hello: html::read_json("data/build-ui-hello-0.7.1.json")?,
+        edits: html::read_json("data/build-ui-edits-0.7.1.json")?,
+        window: html::read_json("data/build-ui-window-0.7.1.json")?,
+    })
+}
+
+fn raw_value(report: &json::Value, path: str) -> Result<f64, String> {
+    let keys = path.split(".");
+    let mut value = report.get(keys[0]);
+    for i in 1..keys.len() { value = value.get(keys[i]); }
+    match value.as_float() {
+        Maybe::Yes(number) => Result::Ok(number),
+        Maybe::No => Result::Err(f"benchmark measurement {path} is missing"),
+    }
+}
+
+fn measure(reports: &Reports, chart: &json::Value, row: &json::Value) -> Result<f64, String> {
+    let record = chart.get_text("report")?;
+    let path = row.get_text("key")?;
+    let value = match record {
+        "workloads" => raw_value(&reports.workloads, path)?,
+        "packages" => raw_value(&reports.packages, path)?,
+        "compute" => raw_value(&reports.compute, path)?,
+        "check" => raw_value(&reports.check, path)?,
+        "hello" => raw_value(&reports.hello, path)?,
+        "edits" => raw_value(&reports.edits, path)?,
+        "window" => raw_value(&reports.window, path)?,
+        _ => return Result::Err(f"unknown benchmark report {record}"),
+    };
+    let divisor = chart.get_float("divisor")?;
+    if divisor <= 0.0 || value < 0.0 { return Result::Err(f"invalid benchmark scale for {path}"); }
+    Result::Ok(value / divisor)
+}
+
+fn number(value: f64, decimals: i64, fixed: bool) -> String {
+    let mut out = float_to_str(value, decimals);
+    if !fixed && decimals > 0 {
+        while out.ends_with("0") { out = out.slice(0, out.len() - 1); }
+        if out.ends_with(".") { out = out.slice(0, out.len() - 1); }
+    }
+    let point = out.find(".");
+    let digits = if point < 0 { out.len() } else { point };
+    let mut display = str_new();
+    for i in 0..digits {
+        if i > 0 && (digits - i) % 3 == 0 { str_push(&mut display, ","); }
+        str_push(&mut display, out.slice(i, i + 1));
+    }
+    str_push(&mut display, out.slice(digits, out.len()));
+    display
+}
+
+fn value_text(chart: &json::Value, row: &json::Value, value: f64) -> Result<String, String> {
+    let decimals = row.get("decimals").as_int().unwrap_or(chart.get_int("decimals")?);
+    let fixed = chart.get("fixedDecimals").as_bool().unwrap_or(false);
+    Result::Ok(number(value, decimals, fixed))
+}
+
+fn featured(groups: &Vec<json::Value>, reports: &Reports) -> Result<(), String> {
+    let picks = [
+        ("programs", "commonmark", "CommonMark render"),
+        ("web", "sqlite-read", "SQLite row lookup"),
+        ("native-ui", "fieldnotes-event", "Fieldnotes event to draw"),
+    ];
+    println("<div class='shell metrics' id='featured-benchmarks' aria-label='Selected benchmark results'>");
+    for pick in picks {
+        let (group_id, chart_id, label) = pick;
+        for i in 0..groups.len() {
+            let group = groups[i];
+            if group.get_text("id")? != group_id { continue; }
+            for chart in group.get_list("charts")? {
+                if chart.get_text("id")? != chart_id { continue; }
+                for row in chart.get_list("series")? {
+                    if !row.get("primary").as_bool().unwrap_or(false) { continue; }
+                    let value = value_text(&chart, &row, measure(reports, &chart, &row)?)?;
+                    let unit = html::escape(chart.get_text("unit")?);
+                    let detail = html::escape(chart.get_text("subtitle")?);
+                    println(f"<a class='stat' href='#benchmark-{group_id}-{chart_id}' data-bench-group='{group_id}'><span class='stat-value'>{value}<span> {unit}</span></span><span class='stat-label'>{label}</span><span class='stat-detail'>{detail}<i aria-hidden='true'>↗</i></span></a>");
+                }
+            }
+        }
+    }
+    println("</div>");
+    Result::Ok(())
+}
+
+fn measured_packages(groups: &Vec<json::Value>) -> Result<Vec<String>, String> {
+    let mut packages: Vec<String> = Vec::new();
+    for i in 0..groups.len() {
+        let group = groups[i];
+        if group.get_text("id")? == "packages" {
+            for chart in group.get_list("charts")? {
+                let id = chart.get_text("id")?;
+                if id.ends_with("-time") { packages.push(id.slice(0, id.len() - 5)); }
+            }
+        }
+    }
+    Result::Ok(packages)
+}
+
+fn package_charts(charts: &Vec<json::Value>, reports: &Reports) -> Result<(), String> {
+    html::tabs_open(PACKAGE_TABS, "package-chart-selector", "Measured packages");
+    for i in 0..charts.len() {
+        let chart = charts[i];
+        let id = chart.get_text("id")?;
+        if id.ends_with("-time") {
+            let package = html::escape(id.slice(0, id.len() - 5));
+            html::tab(PACKAGE_TABS, package, package);
+        }
+    }
+    println("</div><div id='package-chart-panel'>");
+    for i in 0..charts.len() {
+        let chart = charts[i];
+        let id = chart.get_text("id")?;
+        if id.ends_with("-time") {
+            let package = html::escape(id.slice(0, id.len() - 5));
+            html::panel_open(PACKAGE_TABS, package, "package-chart-panel", "div");
+            println(f"<h3 class='bench-description' data-panel-heading>{package}</h3>");
+            render_chart("packages", &chart, reports)?;
+            if i + 1 >= charts.len() || charts[i + 1].get_text("id")? != f"{package}-rss" {
+                return Result::Err(f"missing memory chart for {package}");
+            }
+            render_chart("packages", &charts[i + 1], reports)?;
+            println("</div>");
+        }
+    }
+    println("</div>");
+    Result::Ok(())
+}
+
+fn tabs(groups: &Vec<json::Value>, reports: &Reports) -> Result<(), String> {
+    html::item_tabs(BENCH_TABS, "tab-list benchmark-tabs", "Benchmark workloads", groups)?;
+    println("<div id='bench-panel'>");
+    for i in 0..groups.len() {
+        let group = groups[i];
+        let id = html::escape(group.get_text("id")?);
+        let title = html::escape(group.get_text("label")?);
+        let charts = group.get_list("charts")?;
+        html::panel_open(BENCH_TABS, id, "bench-panel", "section");
+        println(f"<h3 class='bench-description' data-panel-heading>{title}</h3>");
+        html::paragraph(group.get_text("description")?, "bench-description");
+        if id == "packages" { package_charts(&charts, reports)?; }
+        else {
+            for j in 0..charts.len() { render_chart(id, &charts[j], reports)?; }
+        }
+        println("</section>");
+    }
+    println("</div>");
+    Result::Ok(())
+}
+
+fn render_chart(group: str, chart: &json::Value, reports: &Reports) -> Result<(), String> {
+    let id = html::escape(chart.get_text("id")?);
+    let title = html::escape(chart.get_text("title")?);
+    let unit = html::escape(chart.get_text("unit")?);
+    let metric = html::escape(chart.get_text("metric")?);
+    let direction = if chart.get_text("better")? == "lower" { "↓ Lower is better" } else { "↑ Higher is better" };
+    println(f"<article class='bench-card' id='benchmark-{group}-{id}'><h3>{title}</h3>");
+    html::paragraph(chart.get_text("subtitle")?, "bench-subtitle");
+    println(f"<div class='bench-metric'><span>{metric} ({unit})</span><span>{direction}</span></div>");
+    println("<ul class='bench-rows'>");
+    let rows = chart.get_list("series")?;
+    let mut values: Vec<f64> = Vec::new();
+    let mut maximum = 0.0;
+    for i in 0..rows.len() {
+        let value = measure(reports, chart, &rows[i])?;
+        values.push(value);
+        maximum = max(maximum, value);
+    }
+    for i in 0..rows.len() {
+        let row = rows[i];
+        let label = html::escape(row.get_text("label")?);
+        let classes = if row.get("primary").as_bool().unwrap_or(false) { "bench-row is-primary" } else { "bench-row" };
+        let value = value_text(chart, &row, values[i])?;
+        let width = if maximum > 0.0 { 100.0 * values[i] / maximum } else { 0.0 };
+        println(f"<li class='{classes}'><div class='bench-row-meta'><span>{label}</span><strong>{value}</strong></div><span class='bar-track' aria-hidden='true'><span class='bar-fill' style='--measure:{width:.6}%'></span></span></li>");
+    }
+    println("</ul>");
+    html::paragraph(chart.get_text("note")?, "bench-note");
+    println("<div class='bench-sources'>");
+    for link in chart.get_list("sources")? {
+        html::link(link.get_text("url")?, link.get_text("label")?, "");
+    }
+    println("</div></article>");
+    Result::Ok(())
+}

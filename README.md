@@ -2,7 +2,7 @@
 
 **A native systems language with checkable contracts.**
 
-[Explore the language](https://asikmydeen.com/saanru/) · [Benchmarks](https://asikmydeen.com/saanru/#benchmarks) · [Download v0.7.1](https://github.com/asikmydeen/saanru/releases/tag/v0.7.1)
+[Try Saanru in your browser](https://asikmydeen.com/saanru/try/) · [Explore the language](https://asikmydeen.com/saanru/) · [Benchmarks](https://asikmydeen.com/saanru/#benchmarks) · [Download v0.7.1](https://github.com/asikmydeen/saanru/releases/tag/v0.7.1)
 
 Saanru is named for **சான்று**, the Tamil word for evidence, proof, or witness.
 Write what a function requires and guarantees. The compiler records which

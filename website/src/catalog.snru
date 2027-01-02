@@ -1,0 +1,118 @@
+//! First-party registry catalog and its runnable examples.
+
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+const REGISTRY: str = "https://github.com/asikmydeen/saanru/tree/main/registry-saanru/";
+
+fn data(name: str) -> Result<Vec<json::Value>, String> {
+    let value = html::read_json(f"{name}.json")?;
+    match value.as_list() {
+        Maybe::Yes(items) => Result::Ok(items),
+        Maybe::No => Result::Err(f"{name}.json must contain a list"),
+    }
+}
+
+fn categories(groups: &Vec<json::Value>) -> Result<(), String> {
+    for i in 0..groups.len() {
+        let row = groups[i];
+        let id = html::escape(row.get_text("id")?);
+        let text = html::escape(row.get_text("label")?);
+        println(f"<option value='{id}'>{text}</option>");
+    }
+    Result::Ok(())
+}
+
+fn catalog_group(groups: &Vec<json::Value>, id: str) -> Result<String, String> {
+    for i in 0..groups.len() {
+        let row = groups[i];
+        if row.get_text("id")? == id { return row.get_text("label"); }
+    }
+    Result::Err(f"unknown package category {id}")
+}
+
+fn find(entries: &Vec<json::Value>, name: str) -> Result<json::Value, String> {
+    for i in 0..entries.len() {
+        if entries[i].get_text("name")? == name { return Result::Ok(entries[i]); }
+    }
+    Result::Err(f"unknown package {name}")
+}
+
+fn docs(package: &json::Value) -> Result<String, String> {
+    let name = package.get_text("name")?;
+    let version = package.get_text("version")?;
+    let path = package.get("path").as_text().unwrap_or(f"{name}/{version}");
+    Result::Ok(f"{REGISTRY}{path}")
+}
+
+fn cards(entries: &Vec<json::Value>, groups: &Vec<json::Value>, recipes: &Vec<json::Value>, measured: &Vec<String>) -> Result<(), String> {
+    for i in 0..entries.len() {
+        let row = entries[i];
+        let name = row.get_text("name")?;
+        let version = row.get_text("version")?;
+        let group = row.get_text("group")?;
+        let category = catalog_group(groups, group)?;
+        let purpose = row.get_text("description")?;
+        let usage = row.get("usage").as_text().unwrap_or(str_new());
+        let note = row.get("note").as_text().unwrap_or(str_new());
+        let lookup = html::escape(f"{name} {version} {purpose} {usage} {note} {category}");
+        let display_name = html::escape(name);
+        let group_id = html::escape(group);
+        println(f"<li class='package-row' data-package='{display_name}' data-package-group='{group_id}' data-package-text='{lookup}'>");
+        println("<div class='package-identity'><h3>");
+        html::link(docs(&row)?, name, "package-title");
+        println("</h3>");
+        html::paragraph(f"{version} · {category}", "package-meta");
+        println("</div><div class='package-summary'>");
+        html::paragraph(purpose, "package-purpose");
+        if usage != "" { html::paragraph(usage, "package-use"); }
+        if note != "" { html::paragraph(note, "package-note"); }
+        println("</div><div class='package-tools'>");
+        println(f"<code>saanru install {display_name}</code>");
+        println(f"<button class='package-copy' type='button' aria-label='Copy install command for {display_name}' data-copy-package='{display_name}' hidden>Copy install</button>");
+        for j in 0..recipes.len() {
+            let recipe = recipes[j];
+            let id = html::escape(recipe.get_text("id")?);
+            for alias in recipe.get_list("packages")? {
+                if alias.as_text().unwrap_or(str_new()) == name {
+                    println(f"<a class='package-measurements' href='#package-recipe-tabs-{id}-panel' data-package-recipe='{id}' aria-label='View {display_name} package example'>Example ↓</a>");
+                }
+            }
+        }
+        if measured.contains(name) {
+            println(f"<a class='package-measurements' href='#package-chart-tabs-{display_name}-panel' data-benchmark='{display_name}' aria-label='View {display_name} package benchmarks'>Benchmarks ↗</a>");
+        }
+        println("</div></li>");
+    }
+    Result::Ok(())
+}
+
+fn example_tabs(recipes: &Vec<json::Value>, entries: &Vec<json::Value>) -> Result<(), String> {
+    html::item_tabs("package-recipe-tabs", "tab-list interop-tabs", "Package examples", recipes)?;
+    println("<div id='package-recipe-panel'>");
+    for i in 0..recipes.len() {
+        let recipe = recipes[i];
+        let id = html::escape(recipe.get_text("id")?);
+        let filename = html::escape(recipe.get_text("file")?);
+        let path = recipe.get_text("sourcePath")?;
+        let url = html::escape(path);
+        html::panel_open("package-recipe-tabs", id, "lab interop-panel", "div");
+        println(f"<div class='lab-source'><div class='pane-head'><span>src/{filename}</span><a class='mini-link' href='{url}' download='{filename}'>Download source ↓</a></div>");
+        html::source(html::example(path), f"package-{id}-source", "", &[0, 0, 0], &[0, 0, 0]);
+        println("</div><div class='lab-output'><div class='pane-head'>Install and run</div><div class='action-content'>");
+        let title = html::escape(recipe.get_text("title")?);
+        println(f"<h3>{title}</h3>");
+        html::paragraph(recipe.get_text("description")?, "");
+        html::code(recipe.get_text("command")?, "command");
+        html::code(recipe.get_text("result")?, "result-block");
+        if let Maybe::Yes(note) = recipe.get("note").as_text() { html::paragraph(note, ""); }
+        for name in recipe.get_list("packages")? {
+            let alias = name.as_text().unwrap_or(str_new());
+            let package = find(entries, alias)?;
+            html::link(docs(&package)?, f"{alias} documentation", "text-link");
+        }
+        println("</div></div></div>");
+    }
+    println("</div>");
+    Result::Ok(())
+}

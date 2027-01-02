@@ -3,9 +3,9 @@
 // Each task is a promise of JavaScript whose stack the browser keeps (JavaScript Promise Integration).
 
 const NEEDS = 'this program needs a newer browser: Chrome or Edge 137, Firefox 153, Safari 27, or a later one';
-const NO_CALL = 52, BAD_FILE = 8, NO_FILE = 44, BAD_SEEK = 28;
+const NO_CALL = 52, BAD_FILE = 8, NO_FILE = 44, BAD_SEEK = 28, READ_ONLY = 69;
 
-/** Runs the module in `source`: the bytes, a `Response` or a promise of either. Each of `more` gets the host, which it
+/** Runs `source`: a compiled module, bytes, a `Response` or a promise of any of those. Each of `more` gets the host, which it
     may change, and gives other functions of `saanru_web`. Resolves with the exit status. */
 export async function start(source, ...more) {
   let program = {}, ring = null, status = null, over, error = '';
@@ -21,6 +21,7 @@ export async function start(source, ...more) {
 
   const host = {
     exports: null, args: ['app'], files: new Map(), page: globalThis.location?.href,
+    readOnlyFiles: false,
     memory: () => program.memory,
     /** Ends the wait of the program, if every task of it waits. */
     ring() { const r = ring; ring = null; r?.(); },
@@ -112,6 +113,7 @@ export async function start(source, ...more) {
 }
 
 async function compile(source) {
+  if (source instanceof WebAssembly.Module) return source;
   if (typeof Response === 'undefined' || !(source instanceof Response)) return WebAssembly.compile(source);
   if (!source.ok) throw new Error(`${source.url}: ${source.status}`);
   // Compiled while it arrives, if the server says what it is.
@@ -208,6 +210,7 @@ function wasi(host, data, bytes, exit, told) {
     fd_write(fd, list, count, done) {
       const file = open.get(fd);
       if (!file && fd !== 1 && fd !== 2) return BAD_FILE;
+      if (file && host.readOnlyFiles) return READ_ONLY;
       u32(done, parts(list, count, part => {
         if (fd === 2) told(part);
         if (!file) host.write(fd, part);
@@ -254,7 +257,7 @@ function wasi(host, data, bytes, exit, told) {
     fd_fdstat_set_flags: () => 0,
     fd_sync: () => 0,
     // A file can have any path, so each folder is there.
-    path_create_directory: () => 0,
+    path_create_directory: () => host.readOnlyFiles ? READ_ONLY : 0,
     fd_filestat_get(fd, to) {
       const file = open.get(fd);
       return file ? stat(to, 4, file.data.length) : fd < 3 ? stat(to, 2, 0) : fd === 3 ? stat(to, 3, 0) : BAD_FILE;
@@ -265,8 +268,13 @@ function wasi(host, data, bytes, exit, told) {
       const path = name(at, length), found = find(path);
       return found ? stat(to, 4, found.length) : path === '' || path === '.' ? stat(to, 3, 0) : NO_FILE;
     },
-    path_unlink_file(fd, at, length) { const path = name(at, length); return host.files.delete(path) || host.files.delete('/' + path) ? 0 : NO_FILE; },
+    path_unlink_file(fd, at, length) {
+      if (host.readOnlyFiles) return READ_ONLY;
+      const path = name(at, length);
+      return host.files.delete(path) || host.files.delete('/' + path) ? 0 : NO_FILE;
+    },
     path_rename(fd, at, length, to, toAt, toLength) {
+      if (host.readOnlyFiles) return READ_ONLY;
       const old = [name(at, length)].map(p => host.files.has(p) ? p : '/' + p)[0], data = host.files.get(old);
       if (!data) return NO_FILE;
       const path = name(toAt, toLength), now = host.files.has('/' + path) ? '/' + path : path;
@@ -276,6 +284,8 @@ function wasi(host, data, bytes, exit, told) {
       return 0;
     },
     path_open(fd, follow, at, length, how, rights, inherited, flags, to) {
+      // Create, truncate, append and request write rights, respectively.
+      if (host.readOnlyFiles && ((how & 9) || (flags & 1) || (rights & 64n))) return READ_ONLY;
       const path = name(at, length), found = find(path);
       if (!found && !(how & 1)) return NO_FILE;
       if (found && how & 4) return 20; // it had to be new

@@ -1,0 +1,38 @@
+mod std;
+
+fn catalog() {
+    let words = arg(2).lower().replace("\t", " ").replace("\n", " ").replace("\r", " ").split(" ");
+    let category = arg(3);
+    let mut visible = str_from("");
+    let mut i = 4;
+    while i + 1 < arg_count() {
+        let group = arg(i);
+        let text = arg(i + 1).lower();
+        let mut matches = category == "" || group == category;
+        for word in &words {
+            if word != "" && !text.contains(word) { matches = false; }
+        }
+        str_push(&mut visible, if matches { "1" } else { "0" });
+        i += 2;
+    }
+    println(visible);
+}
+
+fn next_tab(at: i64, count: i64, key: str) -> i64
+    requires { 0 <= at && at < count }
+{
+    if key == "ArrowLeft" { if at == 0 { count - 1 } else { at - 1 } }
+    else if key == "ArrowRight" { if at == count - 1 { 0 } else { at + 1 } }
+    else if key == "Home" { 0 }
+    else if key == "End" { count - 1 }
+    else { at }
+}
+
+fn main() {
+    match arg(1) {
+        "catalog" => catalog(),
+        "tab" => println(next_tab(arg(2).to_int(), arg(3).to_int(), arg(4))),
+        "platform" => println(if arg(2).contains("Windows") { "windows" } else { "unix" }),
+        _ => {},
+    }
+}

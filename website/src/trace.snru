@@ -1,0 +1,7 @@
+// The slider sends the input plus 30. The low byte is the result and the next
+// byte identifies an in-range, lower-bound, or upper-bound result.
+fn trace(shifted: u32) -> u32 {
+    if shifted < 30 { 256 }
+    else if shifted > 130 { 612 }
+    else { max(shifted, 30) - 30 }
+}

@@ -1,0 +1,7 @@
+[package]
+name = "saanru-website"
+version = "0.1.0"
+
+[dependencies]
+json = "../registry-saanru/json/0.3.0"
+highlight = "../registry-saanru/highlight/0.2.0"

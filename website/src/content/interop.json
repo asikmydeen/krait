@@ -1,0 +1,77 @@
+[
+  {
+    "id": "python",
+    "label": "Python",
+    "file": "length.snru",
+    "title": "Call Python in process",
+    "source": "use python::math;\n\nfn main() {\n    let length: f64 = math.hypot(3.0, 4.0);\n    println(length);\n}",
+    "command": "saanru run length.snru",
+    "result": "5.000000",
+    "description": "Import a Python module, call it from native Saanru, and convert its result to a Saanru value. Use saanru install pypi for third-party packages.",
+    "link": "https://github.com/asikmydeen/saanru/blob/main/docs/INTEROP.md#python-and-javascript"
+  },
+  {
+    "id": "node",
+    "label": "Node.js",
+    "file": "slug.snru",
+    "title": "Use JavaScript and npm",
+    "source": "extern js fn slug(text: str) -> String {\n    return text.toLowerCase().trim().replaceAll(\" \", \"-\");\n}\n\nfn main() { println(slug(\"Ship with Evidence\")); }",
+    "command": "saanru run slug.snru",
+    "result": "ship-with-evidence",
+    "description": "Write a JavaScript function in a .snru file or use an npm package. Native Saanru code runs as a Node addon when it uses JavaScript.",
+    "link": "https://github.com/asikmydeen/saanru/blob/main/docs/INTEROP.md#functions-in-python-and-javascript"
+  },
+  {
+    "id": "rust",
+    "label": "Rust",
+    "file": "label.snru",
+    "title": "Use Rust in the same build",
+    "source": "extern rust fn label(id: i64) -> String {\n    format!(\"item-{id:04}\")\n}\n\nfn main() { println(label(7)); }",
+    "command": "saanru run label.snru",
+    "result": "item-0007",
+    "description": "Compile inline Rust with rustc during the native build. The binding tool can generate Saanru modules for supported crate APIs.",
+    "link": "https://github.com/asikmydeen/saanru/blob/main/docs/INTEROP.md#rust"
+  },
+  {
+    "id": "c",
+    "label": "C ABI",
+    "file": "math.snru",
+    "title": "Link a C library",
+    "source": "extern fn atan2(y: f64, x: f64) -> f64;\n\nfn main() { println(atan2(1.0, 1.0)); }",
+    "command": "saanru build math.snru -o math --link m\n./math",
+    "result": "0.785398",
+    "description": "Declare a C function and link its library in the native build. The CLI can also generate declarations from C headers.",
+    "link": "https://github.com/asikmydeen/saanru/blob/main/docs/FFI.md"
+  },
+  {
+    "id": "export",
+    "label": "Export a library",
+    "file": "geo.snru",
+    "title": "Call Saanru from a host",
+    "source": "fn area(w: i32, h: i32) -> i64\n    requires { w >= 0 && h >= 0 }\n{\n    w as i64 * h as i64\n}",
+    "command": "saanru build geo.snru --lib\npython3 -c 'import geo; print(geo.area(3, 4))'",
+    "result": "12",
+    "description": "Build a shared library with a C header and a Python wrapper. The precondition still applies at the exported function boundary.",
+    "link": "https://github.com/asikmydeen/saanru/blob/main/docs/INTEROP.md#calling-saanru-from-other-languages"
+  },
+  {
+    "id": "wasm",
+    "label": "WebAssembly",
+    "file": "pixels.snru",
+    "title": "Run real Saanru Wasm here",
+    "command": "saanru compute pixels.snru --map intensity --emit-wasm -o intensity.wasm",
+    "description": "Change the green channel to call the compiled map directly in the browser. It squares the selected channel value.",
+    "link": "https://github.com/asikmydeen/saanru/blob/main/docs/COMPUTE.md",
+    "sourcePath": "examples/pixels.snru"
+  },
+  {
+    "id": "metal",
+    "label": "Metal",
+    "file": "pixels.snru",
+    "title": "Send a map to Apple Metal",
+    "command": "saanru compute pixels.snru --map intensity --backend metal -o intensity",
+    "description": "Compile supported integer maps for Apple Metal. Compute libraries also expose adapters for C, C++, Rust, Python, and Node.js.",
+    "link": "https://github.com/asikmydeen/saanru/blob/main/docs/COMPUTE_HOSTS.md",
+    "sourcePath": "examples/pixels.snru"
+  }
+]

@@ -1,0 +1,136 @@
+//! Page metadata, navigation, hero, and footer.
+
+fn head() {
+    print("<!doctype html>
+<html lang=\"en\">
+  <head>
+    <meta charset=\"utf-8\" />
+    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />
+    <meta
+      name=\"description\"
+      content=\"Saanru is a fast-compiling systems language with checkable contracts, proof evidence, and native interop with C, Rust, Python and JavaScript.\"
+    />
+    <meta name=\"theme-color\" content=\"#f8f3e9\" />
+    <meta property=\"og:title\" content=\"Saanru — Make it fast. Make it hold.\" />
+    <meta
+      property=\"og:description\"
+      content=\"A systems language with checkable contracts. Explore the language, measured performance, and tools for coding agents.\"
+    />
+    <meta property=\"og:type\" content=\"website\" />
+    <meta property=\"og:url\" content=\"https://asikmydeen.com/saanru/\" />
+    <link rel=\"canonical\" href=\"https://asikmydeen.com/saanru/\" />
+    <link rel=\"icon\" href=\"assets/mark.png\" type=\"image/png\" />
+    <link
+      rel=\"preload\"
+      href=\"assets/instrument-serif-normal.woff2\"
+      as=\"font\"
+      type=\"font/woff2\"
+      crossorigin
+    />
+    <link rel=\"stylesheet\" href=\"styles.css?rev=saanru-site\" />
+    <title>Saanru — Make it fast. Make it hold.</title>
+  </head>
+  <body>
+    <a class=\"skip-link\" href=\"#main\">Skip to content</a>
+    <header class=\"site-header\">
+      <div class=\"shell nav\">
+        <a class=\"wordmark\" href=\"#top\" aria-label=\"Saanru home\"
+          ><img src=\"assets/mark.png\" alt=\"\" width=\"36\" height=\"36\" />Saanru</a
+        >
+        <nav aria-label=\"Main navigation\" class=\"nav-links\">
+          <a href=\"#benchmarks\">Benchmarks</a><a href=\"#contracts\">Language</a
+          ><a href=\"#packages\">Packages</a><a href=\"#interop\">Interop</a
+          ><a href=\"#agents\">Agents</a>
+        </nav>
+        <div class=\"nav-actions\">
+          <details class=\"mobile-nav\">
+            <summary>Menu</summary>
+            <nav aria-label=\"Mobile navigation\">
+              <a href=\"#benchmarks\">Benchmarks</a><a href=\"#contracts\">Language</a
+              ><a href=\"#packages\">Packages</a><a href=\"#interop\">Interop</a
+              ><a href=\"#agents\">Agents</a
+              ><a href=\"https://github.com/asikmydeen/saanru\">GitHub ↗</a>
+            </nav>
+          </details>
+          <a class=\"nav-repo\" href=\"https://github.com/asikmydeen/saanru\"
+            >GitHub <span aria-hidden=\"true\">↗</span></a
+          >
+          <a class=\"button button-small\" href=\"try/\"
+            >Try Saanru <span aria-hidden=\"true\">↗</span></a
+          >
+        </div>
+      </div>
+    </header>
+    <main id=\"main\">
+");
+}
+
+fn hero() {
+    print("      <section class=\"hero shell\" id=\"top\" aria-labelledby=\"hero-title\">
+        <div class=\"hero-copy\">
+          <a class=\"release-label\" href=\"https://github.com/asikmydeen/saanru/releases/latest\"
+            ><span class=\"live-dot\"></span> Saanru 0.7.1 <span aria-hidden=\"true\">↗</span></a
+          >
+          <h1 id=\"hero-title\">Make it fast.<br /><em>Make it hold.</em></h1>
+          <p class=\"lede\">
+            Saanru compiles to native code and lets you write checkable contracts. Use the libraries
+            you already know and see which guarantees the compiler can prove.
+          </p>
+          <div class=\"button-row\">
+            <a class=\"button button-primary\" href=\"try/\"
+              >Try Saanru <span aria-hidden=\"true\">↗</span></a
+            ><a class=\"button button-outline\" href=\"#start\"
+              >Install Saanru <span aria-hidden=\"true\">↗</span></a
+            ><a class=\"button button-outline\" href=\"#benchmarks\"
+              >See the benchmarks <span aria-hidden=\"true\">↓</span></a
+            >
+          </div>
+        </div>
+        <figure class=\"hero-art\" aria-labelledby=\"trace-title\">
+          <div class=\"trace-head\">
+            <span id=\"trace-title\">clamp.snru</span>
+            <a href=\"#contracts\">How contracts work ↗</a>
+          </div>
+          <canvas id=\"proof-field\" aria-hidden=\"true\"></canvas>
+          <div class=\"trace-readout\" aria-hidden=\"true\">
+            <span>Input <b id=\"trace-x\">120</b></span
+            ><span>Result <b id=\"trace-y\">100</b></span
+            ><span id=\"trace-rule\">Upper bound</span>
+          </div>
+          <div class=\"trace-controls\" id=\"trace-controls\" hidden>
+            <label for=\"trace-slider\">Explore input</label>
+            <input type=\"range\" id=\"trace-slider\" min=\"-30\" max=\"130\" value=\"120\" />
+            <button class=\"motion-toggle\" id=\"motion-toggle\" type=\"button\">Pause</button>
+          </div>
+          <figcaption>
+            With bounds of 0 and 100, inputs above 100 return 100. The result stays in range.
+          </figcaption>
+        </figure>
+      </section>
+");
+}
+
+fn close() {
+    print("    </main>
+    <footer class=\"site-footer\">
+      <div class=\"shell footer\">
+        <a class=\"wordmark\" href=\"#top\"
+          ><img src=\"assets/mark.png\" alt=\"\" width=\"36\" height=\"36\" />Saanru</a
+        >
+        <nav aria-label=\"Resources\">
+          <a href=\"https://github.com/asikmydeen/saanru/blob/main/docs/SPEC.md\">Specification</a
+          ><a href=\"#packages\">Packages</a><a href=\"#agents\">Agents</a><a href=\"try/\">Try Saanru</a
+          ><a href=\"https://github.com/asikmydeen/saanru/releases\">Releases</a
+          ><a href=\"https://github.com/asikmydeen/saanru\">GitHub ↗</a>
+        </nav>
+        <a href=\"https://github.com/asikmydeen/saanru/blob/main/LICENSE\">Apache 2.0</a>
+      </div>
+      <p class=\"shell site-credit\">This site is written in Saanru.
+        <a href=\"https://github.com/asikmydeen/saanru/tree/main/website/src\">View the source ↗</a>
+      </p>
+    </footer>
+    <script type=\"module\" src=\"main.js?rev=saanru-site\"></script>
+  </body>
+</html>
+");
+}

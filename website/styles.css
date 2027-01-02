@@ -533,13 +533,6 @@ h2 {
 .details-row p {
   max-width: 585px;
 }
-.noscript {
-  padding: 14px;
-  background: var(--plate);
-}
-.noscript a {
-  text-decoration: underline;
-}
 .lab,
 .terminal {
   background: var(--plate);
@@ -1748,4 +1741,32 @@ h2 {
 .package-commands .text-link {
   display: inline-block;
   margin-right: 13px;
+}
+
+/* Keep the HTML usable before the optional WebAssembly controls load. */
+[hidden] {
+  display: none !important;
+}
+[role='tabpanel'] > [data-panel-heading] {
+  display: none;
+}
+[data-panel]:not([role='tabpanel']) + [data-panel]:not([role='tabpanel']) {
+  margin-top: 12px;
+}
+#package-chart-panel {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+#start-panel [data-panel-heading] {
+  padding: 10px 13px 0;
+}
+.site-credit {
+  padding-bottom: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.site-credit a {
+  color: var(--cobalt);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

@@ -3014,7 +3014,7 @@ impl Executable {
 
 /// Whether an answer may come from an external solver, which gives no evidence.
 pub fn has_solver() -> bool {
-    solver().command().is_some()
+    !cfg!(target_os = "wasi") && solver().command().is_some()
 }
 
 fn smt_term(e: &Expr, st: &State, vars: &mut BTreeSet<String>) -> Option<String> {

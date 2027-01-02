@@ -1,0 +1,86 @@
+[
+  {
+    "id": "json",
+    "label": "JSON",
+    "packages": [
+      "json"
+    ],
+    "title": "Transform a JSON event",
+    "description": "Parse a sensor event, read its typed fields, and emit compact JSON with two new fields.",
+    "file": "main.snru",
+    "command": "saanru install json\nsaanru run",
+    "result": "{\"sensor\":\"roof\",\"reading\":21,\"unit\":\"C\",\"warm\":true}",
+    "note": "Use parse_strict when an input object must reject duplicate keys.",
+    "sourcePath": "examples/packages/json.snru"
+  },
+  {
+    "id": "args",
+    "label": "CLI arguments",
+    "packages": [
+      "args"
+    ],
+    "title": "Build a command-line interface",
+    "description": "Declare a positional argument and a flag. The same definition supplies the help text.",
+    "file": "main.snru",
+    "command": "saanru install args\nsaanru run -- --upper Saanru",
+    "result": "HELLO, SAANRU!",
+    "note": "Run saanru run -- --help to view help for this program.",
+    "sourcePath": "examples/packages/args.snru"
+  },
+  {
+    "id": "sqlite",
+    "label": "SQLite",
+    "packages": [
+      "sqlite"
+    ],
+    "title": "Query an in-memory database",
+    "description": "Insert a row with a prepared statement, then bind a parameter and read the resulting integer column.",
+    "file": "main.snru",
+    "command": "saanru install sqlite\nsaanru run",
+    "result": "Compile: 4 minutes",
+    "note": "Requires a native build on macOS or Linux and the system SQLite library. On Debian or Ubuntu, install libsqlite3-dev.",
+    "sourcePath": "examples/packages/sqlite.snru"
+  },
+  {
+    "id": "csv",
+    "label": "CSV",
+    "packages": [
+      "csv"
+    ],
+    "title": "Summarize a CSV table",
+    "description": "Read a quoted field that contains a comma and total the values in a named column.",
+    "file": "main.snru",
+    "command": "saanru install csv\nsaanru run",
+    "result": "Tea, loose leaf\nTotal units: 7",
+    "note": "For large files, csv::open streams rows instead of loading the whole table.",
+    "sourcePath": "examples/packages/csv.snru"
+  },
+  {
+    "id": "dates",
+    "label": "Dates",
+    "packages": [
+      "dates"
+    ],
+    "title": "Work with calendar dates and UTC",
+    "description": "Find a due date one month later and convert a meeting time with an offset to UTC.",
+    "file": "main.snru",
+    "command": "saanru install dates\nsaanru run",
+    "result": "Due date: 2028-02-29\nMeeting in UTC: 2028-02-29T17:30:00Z",
+    "note": "Month arithmetic uses the last valid day when the new month is shorter.",
+    "sourcePath": "examples/packages/dates.snru"
+  },
+  {
+    "id": "dsp",
+    "label": "Audio DSP",
+    "packages": [
+      "dsp"
+    ],
+    "title": "Find the peak of a tone",
+    "description": "Generate a short sine wave in memory and locate its strongest frequency using an FFT spectrum.",
+    "file": "main.snru",
+    "command": "saanru install dsp\nsaanru run",
+    "result": "Peak: 1024 Hz",
+    "note": "The recipe synthesizes its own samples and needs no audio device.",
+    "sourcePath": "examples/packages/dsp.snru"
+  }
+]

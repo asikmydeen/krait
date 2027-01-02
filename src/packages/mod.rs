@@ -1,6 +1,7 @@
 //! Foreign packages keep their native package manager's manifest and installation.
 //! The C linker gets the host runtime or Cargo archive at the last build step.
 
+#[cfg(not(target_os = "wasi"))]
 mod crates;
 pub mod needs;
 mod node;
