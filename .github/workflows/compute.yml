@@ -67,7 +67,8 @@ jobs:
   # These tests were written for iOS 27, and `macos-latest` has 26. That one still bundles for a phone, in tests/run.sh.
   mobile-host:
     runs-on: xcode-27
-    timeout-minutes: 60
+    # Until the new phone is on and rests it may take up to 40 of them.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --release --locked

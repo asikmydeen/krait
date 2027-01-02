@@ -193,8 +193,8 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 - **A generic function that nobody calls is not checked.** Its test has to call it.
 - `check` wants a `main`. For a file without one, use `check f.snru --lib`.
 - **A simulator that is new** tells no program when it turns dark for the first time, also none of UIKit, and if one runs then, it never does. So turn it dark and light before, as `phone()` in
-  `tests/mobile/simulator.py` does. XCUITest needs a while until it sees what is new on the screen, so a test waits for a text and not for a time. The Mac of CI needs six minutes to turn
-  a new one on, so CI runs all parts on one, with `--all`.
+  `tests/mobile/simulator.py` does. XCUITest needs a while until it sees what is new on the screen, so a test waits for a text and not for a time. The Mac of CI has three cores and needs six minutes to turn
+  a new one on, which then keeps it busy for minutes. So CI runs all parts on one, with `--all`, and waits until that rests.
 - **`@available` is not enough** for what only the newest SDK of iOS has: with an older Xcode the call does not compile. Put it in `#if __IPHONE_OS_VERSION_MAX_ALLOWED` as well.
   CI bundles with Xcode 26 and runs the simulator of 27.
 

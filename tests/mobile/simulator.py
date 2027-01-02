@@ -28,14 +28,17 @@ PLAYS = {
 TAPS, TAPPED = "wait 300;click 50 100;click 50 100;click 100 160;type Ada;key 1;wait 900", "tap 1\ntap 2\nname Ada\ndone Ada\n"
 
 
-def run(*args, timeout=120, **more):
+def run(*args, timeout=600, **more):
+    since = time.monotonic()
     result = subprocess.run(list(map(str, args)), text=True, stdout=subprocess.PIPE, timeout=timeout, **more)
+    if time.monotonic() - since > 60:
+        print(f"{time.monotonic() - since:.0f} s for {' '.join(map(str, args))[:150]}", flush=True)
     if result.returncode:
         raise RuntimeError(f"{args[0]} exited {result.returncode}\n{result.stdout[-4000:]}")
     return result.stdout.strip()
 
 
-def sim(*args, timeout=120):
+def sim(*args, timeout=600):
     return run("xcrun", "simctl", *args, timeout=timeout)
 
 
@@ -62,6 +65,17 @@ def build(tmp, saanru):
     return app
 
 
+def rests():
+    """A phone that is new has much to do for itself after it says that it is on: on our Mac that was 400 s of one core. Where there are few of them, no program and no tool of Xcode gets
+    anywhere meanwhile, so this waits for it."""
+    since, quiet = time.monotonic(), 0
+    while quiet < 3 and time.monotonic() - since < 1200:
+        time.sleep(5)
+        busy = sum(float(l.split()[0].replace(",", ".")) for l in run("ps", "-axo", "pcpu=,comm=").splitlines() if ".simruntime/" in l)
+        quiet = quiet + 1 if busy < 50 else 0
+    print(f"the new phone {'rests' if quiet else 'is still busy'} after {time.monotonic() - since:.0f} s", flush=True)
+
+
 @contextlib.contextmanager
 def phone():
     """The newest iPhone that Xcode has a system for, turned on: its identifier and what it is."""
@@ -77,18 +91,19 @@ def phone():
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_bytes(plistlib.dumps({"AppleKeyboards": ["en_US@sw=QWERTY;hw=Automatic", "ja_JP-Romaji@sw=QWERTY-Japanese;hw=Automatic"], "AppleKeyboardsExpanded": 1}))
     try:
-        # A busy Mac still has much to do for a new phone when that says that it is on, and answers late.
-        sim("boot", udid, timeout=600)
-        sim("bootstatus", udid, "-b", timeout=900)
+        sim("boot", udid)
+        sim("bootstatus", udid, "-b", timeout=1200)
+        if os.cpu_count() < 8:
+            rests()
         # No program hears of the first change of this on a new phone, also none that is only UIKit.
         for look in ("dark", "light"):
-            sim("ui", udid, "appearance", look, timeout=600)
+            sim("ui", udid, "appearance", look)
             time.sleep(1)
         yield udid, f"{device['name']}, iOS {runtime['version']}"
     finally:
         with contextlib.suppress(subprocess.TimeoutExpired):
             subprocess.run(["xcrun", "simctl", "shutdown", udid], capture_output=True, timeout=300)
-        sim("delete", udid, timeout=300)
+        sim("delete", udid)
 
 
 # Each of these tests one part on the phone `udid`, and returns what it has shown.
@@ -120,15 +135,16 @@ use std::ui::{Inbox, Ui};
 use std::vec::Vec;
 
 struct Model { said: String }
-enum Msg { Open(Vec<String>) }
+enum Msg { Here, Open(Vec<String>) }
 
-fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) { match msg { Msg::Open(all) => { for p in all { m.said = file_read(p); print(m.said); } } } }
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) { match msg { Msg::Here => println("here"), Msg::Open(all) => { for p in all { m.said = file_read(p); print(m.said); } } } }
 
 fn view(m: &Model) -> Ui<Msg> { ui { text(m.said) } }
 
 fn main() {
     let inbox = Inbox::new<Msg>();
     std::ui::app::on_open(&inbox, |all: Vec<String>| -> Msg { Msg::Open(all) });
+    inbox.send(Msg::Here);
     std::ui::run_as(std::ui::options("Opens"), Model { said: str_new() }, inbox, update, view);
 }
 """
@@ -149,18 +165,19 @@ def bundle(tmp, saanru, udid):
     (opens / "saanru.toml").write_text('[package]\nname = "opens"\nentry = "main.snru"\n\n[app]\nid = "org.saanrulang.tests.touch"\nopens = ["krt"]\n')
     (opens / "main.snru").write_text(OPENS)
     (opens / "a.krt").write_text("what is in it\n")
-    r = subprocess.run([saanru, "run", plain, "--target", "ios-simulator", "--device", udid, "--", "two words"], capture_output=True, text=True, timeout=180)
+    r = subprocess.run([saanru, "run", plain, "--target", "ios-simulator", "--device", udid, "--", "two words"], capture_output=True, text=True, timeout=600)
     assert (r.returncode, r.stdout) == (3, "two words\n"), r
     # A kind of files that the system does not know is opened with the program that says so.
     said = tmp / "said.txt"
-    with started(saanru, udid, opens, said):
-        time.sleep(2)
-        sim("openurl", udid, (opens / "a.krt").as_uri())
-        for _ in range(300):
-            if said.read_text():
-                break
+    def says(text):
+        until = time.monotonic() + 60
+        while said.read_text() != text and time.monotonic() < until:
             time.sleep(0.2)
-    assert said.read_text() == "what is in it\n", said.read_text()
+        assert said.read_text() == text, said.read_text()
+    with started(saanru, udid, opens, said):
+        says("here\n")
+        sim("openurl", udid, (opens / "a.krt").as_uri())
+        says("here\nwhat is in it\n")
     sim("install", udid, app)
     xcuitest(udid, tmp, "testNotebook")
     return "installed notebook accepted input, added a note, resumed and passed the accessibility audit"
@@ -218,7 +235,7 @@ def plays(tmp, saanru, udid, names=()):
         steps, other, check, pictures = (*PLAYS[name], None, None, None)[:4]
         shot = tmp / steps.replace("/", "-")
         r = subprocess.run([saanru, "run", windows / f"{name}.snru", "--target", "ios-simulator", "--device", udid, "--", *([tmp / "pictures"] if name == "graphics" else [])],
-                           capture_output=True, text=True, timeout=180, env={**os.environ, "SAANRU_UI_PLAY": play_of(steps, shot), "SAANRU_UI_DESKTOP": "1"})
+                           capture_output=True, text=True, timeout=600, env={**os.environ, "SAANRU_UI_PLAY": play_of(steps, shot), "SAANRU_UI_DESKTOP": "1"})
         want = (windows / (other or f"{steps}_expected.txt")).read_text()
         if r.stdout != want or r.returncode:
             wrong.append(f"{name}: status {r.returncode}\n{r.stdout}{r.stderr[-1000:]}")
@@ -230,7 +247,7 @@ def plays(tmp, saanru, udid, names=()):
     if not names:
         # Without SAANRU_UI_DESKTOP all is as a user has it: the whole screen, what lies over it, and fingers.
         shot, screen = tmp / "own.png", tmp / "screen.png"
-        r = subprocess.run([saanru, "run", repo / "tests/mobile/touch/main.snru", "--target", "ios-simulator", "--device", udid], capture_output=True, text=True, timeout=180, env={**os.environ, "SAANRU_UI_PLAY": f"{TAPS};shot {shot};quit"})
+        r = subprocess.run([saanru, "run", repo / "tests/mobile/touch/main.snru", "--target", "ios-simulator", "--device", udid], capture_output=True, text=True, timeout=600, env={**os.environ, "SAANRU_UI_PLAY": f"{TAPS};shot {shot};quit"})
         sim("io", udid, "screenshot", screen)
         if (r.returncode, r.stdout) != (0, TAPPED) or shot.read_bytes()[16:24] != screen.read_bytes()[16:24]:
             wrong.append(f"a play on the whole screen: status {r.returncode}\n{r.stdout}{r.stderr[-1000:]}")
