@@ -269,7 +269,7 @@ first one a system for its simulator, from the settings of Xcode under Component
   If Xcode knows several teams, `team` in [`[app.ios]`](#on-the-phones-of-others) says which one signs.
 - **What no phone has** is refused: `exec`, Python and JavaScript. `--interp` and `--stats` are for here.
 
-Everything up to the signature is tested with the simulator and with stand-ins for the tools that talk with a phone. We have not run it on a real one yet.
+Everything up to the signature is tested with the simulator and with stand-ins for the tools that talk with a phone. On a real one, an iPhone 16 Pro with iOS 27.3.1, the app of `saanru new --ui` and `examples/ui/gallery` were installed, drew their windows and ended with Ctrl-C. We have not put an app on TestFlight yet.
 
 ### `saanru build [<file.snru>] [-o <output>] [--emit-c <path>] [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"] [--no-check] [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>] [--target <triple>] [--static] [--json]`
 
