@@ -8,8 +8,8 @@ extern fn usleep(microseconds: u32) -> i32;
 struct Model { count: i64, name: String, is_busy: bool, found: i64 }
 enum Msg { Count, Name(String), Begin, Tick, Found(i64) }
 
-/// Takes 700 ms, and nothing in it lets a task go on.
-fn slow() -> i64 { usleep(700_000); 42 }
+/// Takes 3 s, so that a slow machine is done with the steps before that. Nothing in it lets a task go on.
+fn slow() -> i64 { for i in 0..6 { usleep(500_000); } 42 }
 
 async fn work() -> Msg {
     let mut found = 0;

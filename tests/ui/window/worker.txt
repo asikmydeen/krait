@@ -1,11 +1,11 @@
 wait 300
 click 50 20
-wait 150
+wait 400
 click 50 60
 wait 50
 click 50 60
 click 100 100
 type tea
-wait 700
+wait 4500
 click 50 60
 quit

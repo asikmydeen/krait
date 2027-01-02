@@ -1564,7 +1564,7 @@ if [ "$windows" != no ]; then
     window "selecting in a window" select select
     SAANRU_UI_KEYS=linux window "selecting with the keys of Linux" select select_linux
     window "window with tasks" tasks tasks
-    # A call of C that takes 700 ms, on a thread that a task waits for: input arrives and is shown meanwhile.
+    # A call of C that takes 3 s, on a thread that a task waits for: input arrives and is shown meanwhile.
     window "window with a worker" worker worker
     # A thread of C sends to a port: the messages come at once, and between them nothing computes.
     window "window with a port" port port
