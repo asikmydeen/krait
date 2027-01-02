@@ -1,0 +1,33 @@
+//! The performance section and its measurement links.
+
+use std::result::Result;
+use std::vec::Vec;
+
+fn render(groups: &Vec<json::Value>) -> Result<(), String> {
+    let reports = benchmarks::reports()?;
+    benchmarks::featured(groups, &reports)?;
+    print("      <section class=\"section shell\" id=\"benchmarks\" aria-labelledby=\"bench-title\">
+        <div class=\"section-head\">
+          <div>
+            <p class=\"eyebrow\">Performance</p>
+            <h2 id=\"bench-title\">Measured on real work.</h2>
+          </div>
+          <p>
+            Explore real inputs, native and managed hosts, and rebuilds. Every chart links to the
+            run and its measurement conditions.
+          </p>
+        </div>
+");
+    benchmarks::tabs(groups, &reports)?;
+    print("        <div class=\"bench-footer\">
+          <span
+            >Measured with the published Saanru 0.7.1 compiler. Each chart links to its samples and
+            the commands used.</span
+          ><a class=\"text-link\" href=\"https://github.com/asikmydeen/saanru/tree/main/website/data\"
+            >Get the benchmark data <span aria-hidden=\"true\">↗</span></a
+          >
+        </div>
+      </section>
+");
+    Result::Ok(())
+}

@@ -195,6 +195,26 @@ The suites expect `./target/release/saanru` to exist already and do not build it
 `std/`, `runtime/`, `docs/AGENT.md` and `docs/guide/` are compiled in: build again after a
 change there.
 
+### Build the website locally
+
+Install [WASI SDK 35](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-35)
+and run from the repository root.
+
+```sh
+rustup target add wasm32-wasip1
+export WASI_SDK_PATH=/path/to/wasi-sdk
+site=$(mktemp -d)
+tools/build-site.sh "$site"
+node --no-warnings tests/web/playground.mjs "$site/try/assets/compiler.json" "$site/try/worker.js"
+python3 -m http.server --bind 127.0.0.1 --directory "$site" 8000
+```
+
+The Saanru programs in `website/src/` and `website/try/page.snru` generate the
+HTML. Open `http://127.0.0.1:8000/try/` to check and interpret source with the
+WebAssembly build of the compiler. The worker uses the built-in prover and the
+bundled standard library. The terminal compiler supports native builds and
+host interop.
+
 ## The pipeline
 
 ```

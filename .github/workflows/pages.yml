@@ -3,7 +3,19 @@ name: Saanru website
 on:
   push:
     branches: [main]
-    paths: ["website/**", ".github/workflows/pages.yml"]
+    paths:
+      - "website/**"
+      - ".github/workflows/pages.yml"
+      - "tools/build-site.sh"
+      - "tools/build-playground.sh"
+      - "tests/web/playground.mjs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "src/**"
+      - "std/**"
+      - "runtime/**"
+      - "registry-saanru/json/**"
+      - "registry-saanru/highlight/**"
   workflow_dispatch:
 
 permissions:
@@ -25,8 +37,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: rustup target add wasm32-wasip1
+      - name: Install the WASI SDK
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o sdk.tgz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz
+          echo '92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  sdk.tgz' | sha256sum -c -
+          tar xf sdk.tgz
+          echo "WASI_SDK_PATH=$PWD/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"
+      - name: Build the Saanru website and playground
+        run: tools/build-site.sh "$RUNNER_TEMP/site"
+      - name: Check the browser compiler
+        run: node --no-warnings tests/web/playground.mjs "$RUNNER_TEMP/site/try/assets/compiler.json" "$RUNNER_TEMP/site/try/worker.js"
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: website
+          path: ${{ runner.temp }}/site
       - uses: actions/deploy-pages@v4
         id: deployment

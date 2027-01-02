@@ -1,0 +1,90 @@
+//! Shared rendering for text, source, and controls. Content and attribute values are escaped.
+
+use std::result::Result;
+use std::vec::Vec;
+
+fn escape(text: str) -> String {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+fn read_json(path: str) -> Result<json::Value, String> {
+    let prefix = if path.starts_with("data/") { "website/" } else { "website/src/content/" };
+    json::parse_strict(file_read(f"{prefix}{path}"))
+}
+
+fn example(path: str) -> String {
+    file_read(f"website/{path}").trim_end()
+}
+
+fn tabs_open(id: str, classes: str, label: str) {
+    let label = escape(label);
+    println(f"<div hidden id='{id}' class='{classes}' aria-label='{label}'>");
+}
+
+fn tab(list: str, id: str, label: str) {
+    let label = escape(label);
+    println(f"<button class='tab' type='button' id='{list}-{id}' data-tab='{id}' aria-controls='{list}-{id}-panel'>{label}</button>");
+}
+
+fn panel_open(list: str, id: str, classes: str, tag: str) {
+    println(f"<{tag} id='{list}-{id}-panel' data-panel='{id}' class='{classes}'>");
+}
+
+fn link(href: str, label: str, classes: str) {
+    let url = escape(href);
+    let text = escape(label);
+    println(f"<a class='{classes}' href='{url}'>{text} <span aria-hidden='true'>↗</span></a>");
+}
+
+fn code(text: str, classes: str) {
+    let body = escape(text);
+    println(f"<pre class='{classes}'><code>{body}</code></pre>");
+}
+
+fn paragraph(text: str, classes: str) {
+    let body = escape(text);
+    println(f"<p class='{classes}'>{body}</p>");
+}
+
+fn source(text: str, id: str, attrs: str, focus: &[i64; 3], warning: &[i64; 3]) {
+    print(f"<pre id='{id}'{attrs}><code class='code-lines'>");
+    let mut line_number: i64 = 0;
+    for line in text.lines() {
+        line_number += 1;
+        let classes = if has_line(warning, line_number) { " is-warning" }
+            else if has_line(focus, line_number) { " is-highlighted" } else { "" };
+        print(f"<span class='code-line{classes}'><span class='code-number' aria-hidden='true'>{line_number}</span><span class='code-text'>");
+        for part in highlight::saanru(line) {
+            let token = str_slice(line, part.start, part.end);
+            let body = escape(token);
+            let kind = match part.kind {
+                highlight::Kind::Plain => "",
+                highlight::Kind::Word => "key",
+                highlight::Kind::Number => "number",
+                highlight::Kind::Quoted => "string",
+                highlight::Kind::Comment => "comment",
+            };
+            if kind == "" { print(body); }
+            else { print(f"<span class='token-{kind}'>{body}</span>"); }
+        }
+        println("</span></span>");
+    }
+    println("</code></pre>");
+}
+
+fn has_line(lines: &[i64; 3], line: i64) -> bool {
+    for i in 0..len(lines) { if lines[i] == line { return true; } }
+    false
+}
+
+fn item_tabs(list: str, classes: str, label: str, items: &Vec<json::Value>) -> Result<(), String> {
+    tabs_open(list, classes, label);
+    for i in 0..items.len() {
+        let row = items[i];
+        let id = escape(row.get_text("id")?);
+        tab(list, id, row.get_text("label")?);
+    }
+    println("</div>");
+    Result::Ok(())
+}

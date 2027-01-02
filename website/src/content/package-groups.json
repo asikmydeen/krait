@@ -1,0 +1,22 @@
+[
+  {
+    "id": "data",
+    "label": "Data"
+  },
+  {
+    "id": "cli",
+    "label": "CLI & terminals"
+  },
+  {
+    "id": "audio",
+    "label": "Audio & media"
+  },
+  {
+    "id": "ui",
+    "label": "UI & text"
+  },
+  {
+    "id": "dev",
+    "label": "Developer tools"
+  }
+]

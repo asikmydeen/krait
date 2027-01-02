@@ -1,0 +1,34 @@
+//! Build the Saanru homepage from the repository root. Pages serves the generated HTML.
+
+mod std;
+mod json;
+mod highlight;
+mod html;
+mod benchmarks;
+mod benchmark_section;
+mod catalog;
+mod demos;
+mod shell;
+mod contracts;
+mod package_section;
+mod interop;
+mod agents;
+mod showcase;
+
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    shell::head();
+    shell::hero();
+    let groups = catalog::data("benchmarks")?;
+    benchmark_section::render(&groups)?;
+    contracts::render();
+    package_section::render(&benchmarks::measured_packages(&groups)?)?;
+    interop::render()?;
+    agents::render()?;
+    showcase::apps();
+    showcase::name();
+    showcase::quickstart()?;
+    shell::close();
+    Result::Ok(())
+}

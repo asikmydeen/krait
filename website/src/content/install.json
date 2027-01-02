@@ -1,0 +1,17 @@
+[
+  {
+    "id": "unix",
+    "label": "macOS / Linux",
+    "command": "curl -fsSL https://raw.githubusercontent.com/asikmydeen/saanru/main/install.sh | sh\n\nsaanru new hello\ncd hello\nsaanru run"
+  },
+  {
+    "id": "windows",
+    "label": "Windows",
+    "command": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://raw.githubusercontent.com/asikmydeen/saanru/main/install.ps1 | iex\"\n\nsaanru new hello\ncd hello\nsaanru run"
+  },
+  {
+    "id": "source",
+    "label": "Build from source",
+    "command": "git clone https://github.com/asikmydeen/saanru.git\ncd saanru\ncargo build --release --locked\n./target/release/saanru version"
+  }
+]

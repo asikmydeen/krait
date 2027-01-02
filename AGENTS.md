@@ -148,9 +148,9 @@ Program + Checked
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |
 | Key of `saanru.toml` | `manifest.rs`, and `registry/edit.rs` if a command writes it; PACKAGES. Those of `[link]` are in `link.rs`, and in `lock.rs`; FFI. Those of `[app]` are in `bundle.rs`; CLI, where those of `[app.ios]` are on their own |
 | Header that Saanru offers to C sources | A file in `runtime/include/` and a line in `HEADERS` of `objects.rs`; FFI |
-| New version of a package | A folder in `registry-saanru/`, which everybody gets as soon as it is on `main`, also with the last release: so it has to compile with that one. Its line in `registry-saanru/README.md` and in `website/packages.js` |
+| New version of a package | A folder in `registry-saanru/`, which everybody gets as soon as it is on `main`, also with the last release: so it has to compile with that one. Its line in `registry-saanru/README.md` and in `website/src/content/packages.json` |
 | What a package may hold, or its hash | `registry/files.rs`. Locks in use have the old hash, so a change needs a new `FORMAT` in `registry/lock.rs` |
-| Version | `Cargo.toml`, `Cargo.lock`, `docs/CLI.md`, `docs/INSTALL.md`, `docs/PACKAGES.md`, the link in `README.md` and the label at the top of `website/index.html`. A release is a tag `v` + that version. Before it, `gh workflow run release.yml` tries the binaries for all systems |
+| Version | `Cargo.toml`, `Cargo.lock`, `docs/CLI.md`, `docs/INSTALL.md`, `docs/PACKAGES.md`, the link in `README.md` and the label at the top of the page in `website/src/shell.snru`. A release is a tag `v` + that version. Before it, `gh workflow run release.yml` tries the binaries for all systems |
 
 ## Key Directories
 

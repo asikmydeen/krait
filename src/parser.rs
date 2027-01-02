@@ -975,7 +975,7 @@ impl Parser {
                 let elem = self.parse_type()?;
                 self.expect(Tok::Semi)?;
                 let n = match self.bump().tok {
-                    Tok::Int(n) if n >= 0 => n as usize,
+                    Tok::Int(n) if (0..=usize::MAX as i128).contains(&n) => n as usize,
                     other => {
                         return Err(ParseError {
                             span,
@@ -2084,7 +2084,7 @@ impl Parser {
                 let first = self.in_brackets(Self::parse_expr)?;
                 if self.eat(&Tok::Semi) {
                     let n = match self.bump().tok {
-                        Tok::Int(n) if n >= 0 => n as usize,
+                        Tok::Int(n) if (0..=usize::MAX as i128).contains(&n) => n as usize,
                         other => {
                             return Err(ParseError {
                                 span,

@@ -1,0 +1,94 @@
+//! The native app, name, and quickstart.
+
+use std::result::Result;
+
+fn apps() {
+    print("      <section class=\"section shell app-section\" id=\"apps\" aria-labelledby=\"apps-title\">
+        <div class=\"app-copy\">
+          <p class=\"eyebrow\">From CLI to desktop</p>
+          <h2 id=\"apps-title\">Build the whole thing.</h2>
+          <p>
+            Fieldnotes is a native Saanru app with a command palette and a virtualized table of
+            10,000 recordings. Saanru also ships terminal I/O, async tasks, networking, and a
+            package registry.
+          </p>
+          <div class=\"app-links\">
+            <a
+              class=\"text-link\"
+              href=\"https://github.com/asikmydeen/saanru/tree/main/examples/ui/gallery\"
+              >Explore Fieldnotes <span aria-hidden=\"true\">↗</span></a
+            ><a
+              class=\"text-link\"
+              href=\"https://github.com/asikmydeen/saanru/blob/main/docs/CLI.md#saanru-bundle-filesnru--o-folder---target-platform---universal---sign-identity---notarize-profile---cc-flags-flags---json\"
+              >App targets <span aria-hidden=\"true\">↗</span></a
+            >
+          </div>
+        </div>
+        <figure class=\"app-window\">
+          <img
+            src=\"assets/fieldnotes.webp\"
+            alt=\"Fieldnotes recording library on macOS with a map, rows of recordings, and the selected Birch grove recording\"
+            width=\"1100\"
+            height=\"726\"
+            loading=\"lazy\"
+          />
+        </figure>
+      </section>
+");
+}
+
+fn name() {
+    print("      <section class=\"name-band\" aria-labelledby=\"name-title\">
+        <div class=\"shell name-content\">
+          <span lang=\"ta\" class=\"tamil\" aria-hidden=\"true\">சான்று</span>
+          <div>
+            <p class=\"eyebrow\">The name</p>
+            <h2 id=\"name-title\">Saanru <span lang=\"ta\">சான்று</span></h2>
+            <p>
+              In Tamil, <i>saanru</i> means evidence, proof, or witness. A name for a language that
+              shows its work.
+            </p>
+            <a
+              class=\"text-link\"
+              href=\"https://en.wiktionary.org/wiki/%E0%AE%9A%E0%AE%BE%E0%AE%A9%E0%AF%8D%E0%AE%B1%E0%AF%81\"
+              >Tamil word entry <span aria-hidden=\"true\">↗</span></a
+            >
+          </div>
+        </div>
+      </section>
+");
+}
+
+fn quickstart() -> Result<(), String> {
+    print("      <section class=\"section shell start\" id=\"start\" aria-labelledby=\"start-title\">
+        <div>
+          <p class=\"eyebrow\">Quickstart</p>
+          <h2 id=\"start-title\">Your first program.</h2>
+          <p>
+            Install the single compiler binary, create a project, and run it. On macOS and Linux,
+            native code uses your C compiler. Windows runs programs through the interpreter.
+          </p>
+          <div class=\"app-links\">
+            <a class=\"text-link\" href=\"https://github.com/asikmydeen/saanru/blob/main/docs/GUIDE.md\"
+              >Language guide <span aria-hidden=\"true\">↗</span></a
+            ><a
+              class=\"text-link\"
+              href=\"https://github.com/asikmydeen/saanru/blob/main/docs/INSTALL.md\"
+              >Install options <span aria-hidden=\"true\">↗</span></a
+            >
+          </div>
+        </div>
+        <div class=\"terminal\">
+          <div class=\"pane-head\">
+            <span><i class=\"file-dot\"></i> Terminal</span
+            ><button class=\"mini-link copy-button\" type=\"button\" id=\"copy-start\" hidden>
+              Copy <span aria-hidden=\"true\">⎘</span>
+            </button>
+          </div>
+");
+    demos::install()?;
+    print("        </div>
+      </section>
+");
+    Result::Ok(())
+}

@@ -1,0 +1,713 @@
+[
+  {
+    "id": "programs",
+    "label": "Real programs",
+    "description": "Native programs measured against established tools on the same inputs.",
+    "charts": [
+      {
+        "id": "commonmark",
+        "title": "Render CommonMark",
+        "subtitle": "3.28 MB of Markdown · byte-identical HTML",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru 0.7.1", "primary": true, "key": "commonmark.median.saanru.wall_ns"},
+          {"label": "cmark 0.31.2", "key": "commonmark.median.cmark.wall_ns"}
+        ],
+        "note": "24 rounds per renderer on a shared Apple M5 Pro with macOS 27.3. Fresh processes read the same document and write HTML to a file. Every HTML result matches cmark byte for byte.",
+        "sources": [
+          {"label": "Measurements", "url": "data/workloads-0.7.1.json"},
+          {"label": "Replay script", "url": "data/workloads.py"},
+          {"label": "Renderer source", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/examples/commonmark"}
+        ],
+        "report": "workloads",
+        "divisor": 1000000,
+        "decimals": 2
+      },
+      {
+        "id": "commonmark-rss",
+        "title": "Markdown memory",
+        "subtitle": "Same CommonMark input and output",
+        "metric": "Median peak RSS",
+        "unit": "MiB",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru 0.7.1", "primary": true, "key": "commonmark.median.saanru.peak_rss_bytes"},
+          {"label": "cmark 0.31.2", "key": "commonmark.median.cmark.peak_rss_bytes"}
+        ],
+        "note": "macOS reports per-process peak resident memory in the same 24-round session. The Saanru renderer retains offsets into its input for contiguous block text.",
+        "sources": [
+          {"label": "Measurements", "url": "data/workloads-0.7.1.json"},
+          {"label": "Replay script", "url": "data/workloads.py"},
+          {"label": "Renderer source", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/examples/commonmark"}
+        ],
+        "report": "workloads",
+        "divisor": 1048576,
+        "decimals": 2
+      },
+      {
+        "id": "gunzip",
+        "title": "Unpack gzip",
+        "subtitle": "48 MB decoded · identical bytes in every run",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru 0.7.1", "primary": true, "key": "programs.gunzip.median.saanru.wall_ns"},
+          {"label": "Apple gzip 487.60.2", "key": "programs.gunzip.median.gzip.wall_ns"},
+          {"label": "C (Clang -O2)", "key": "programs.gunzip.median.c.wall_ns"},
+          {"label": "Rust with overflow checks", "key": "programs.gunzip.median.rust.wall_ns"}
+        ],
+        "note": "12 interleaved rounds on the Apple M5 Pro. Timings include process startup and file output. Apple gzip leads on this corpus.",
+        "sources": [
+          {"label": "Measurements", "url": "data/workloads-0.7.1.json"},
+          {"label": "Replay script", "url": "data/workloads.py"},
+          {"label": "Gzip fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/real"}
+        ],
+        "report": "workloads",
+        "divisor": 1000000,
+        "decimals": 2
+      },
+      {
+        "id": "stations-serial",
+        "title": "Summarize 5 million readings",
+        "subtitle": "Station data · min, mean and max · one thread",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru 0.7.1", "primary": true, "key": "programs.stations_5000000.median.saanru.wall_ns"},
+          {"label": "CPython 3.12", "key": "programs.stations_5000000.median.python.wall_ns"}
+        ],
+        "note": "Six whole-process trials on the Apple M5 Pro, with files already in the OS cache. The Python implementation uses a dictionary. Every result matches the C reference.",
+        "sources": [
+          {"label": "Measurements", "url": "data/workloads-0.7.1.json"},
+          {"label": "Replay script", "url": "data/workloads.py"},
+          {"label": "Station fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/real"}
+        ],
+        "report": "workloads",
+        "divisor": 1000000,
+        "decimals": 2
+      },
+      {
+        "id": "cowsay",
+        "title": "Wrap 10 MB of prose",
+        "subtitle": "Width-40 ASCII cowsay · 11,579,163 identical output bytes",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru 0.7.1", "primary": true, "key": "programs.cowsay.median.saanru.wall_ns"},
+          {"label": "Perl cowsay 3.03", "key": "programs.cowsay.median.perl.wall_ns"}
+        ],
+        "note": "The native fixture specializes in one ASCII paragraph, the default cow and a fixed width. Ten alternating pairs use file-backed stdin. Each run’s output matches the Perl reference byte for byte.",
+        "sources": [
+          {"label": "Measurements", "url": "data/workloads-0.7.1.json"},
+          {"label": "Replay script", "url": "data/workloads.py"},
+          {"label": "Cowsay fixture", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/comparison/cowsay/main.snru"}
+        ],
+        "report": "workloads",
+        "divisor": 1000000,
+        "decimals": 2
+      }
+    ]
+  },
+  {
+    "id": "build",
+    "label": "Build & iterate",
+    "description": "Saanru 0.7.1 command latency, native executable caching, and C section reuse.",
+    "charts": [
+      {
+        "id": "mixed-check",
+        "title": "Check a 2,085-function project",
+        "subtitle": "32 generated groups · generics and a checked contract",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Repeat, same source", "primary": true, "key": "median_ms.unchanged"},
+          {"label": "Fresh check", "key": "median_ms.fresh"},
+          {"label": "First signature rejection", "key": "median_ms.first_rejection"}
+        ],
+        "note": "Nine rounds on a shared Apple M5 Pro. Each command starts a fresh CLI process. The driver verifies each full JSON report against a separate cold check, including both diagnostics on the first broken signature.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/build-ui-check-0.7.1.json"},
+          {"label": "Replay script", "url": "data/build-ui-replay.py"},
+          {"label": "Generated workload", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/validation/compiler/signature_check.py"}
+        ],
+        "report": "check",
+        "divisor": 1,
+        "decimals": 2,
+        "fixedDecimals": true
+      },
+      {
+        "id": "hello-native-cache",
+        "title": "From source to first run",
+        "subtitle": "Small hello-world program · whole command",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Cached native run", "primary": true, "key": "median_ms.cached"},
+          {"label": "First native run", "key": "median_ms.first"}
+        ],
+        "note": "15 pairs on a shared Apple M5 Pro. Each pair uses a new cache in a temporary directory. The first run emits C and calls Apple Clang. The next run uses the same native executable, verified by file identity.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/build-ui-hello-0.7.1.json"},
+          {"label": "Replay script", "url": "data/build-ui-replay.py"},
+          {"label": "Hello source", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/examples/hello.snru"}
+        ],
+        "report": "hello",
+        "divisor": 1,
+        "decimals": 2,
+        "fixedDecimals": true
+      },
+      {
+        "id": "fieldnotes-edit",
+        "title": "Make an edit and relaunch",
+        "subtitle": "Fieldnotes desktop gallery · 10,000 records",
+        "metric": "Median edit to verified run",
+        "unit": "s",
+        "better": "lower",
+        "series": [
+          {"label": "Cached C sections", "primary": true, "key": "median_edit_ms.all"},
+          {"label": "One C file", "key": "median_edit_ms.off"}
+        ],
+        "note": "Six alternating one-line edits on a shared Apple M5 Pro. Each mode starts with an empty cache. After the initial build, sectioning compiles one new object per edit. Every run checks the edited label through macOS accessibility and exits cleanly.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/build-ui-edits-0.7.1.json"},
+          {"label": "Replay script", "url": "data/build-ui-replay.py"},
+          {"label": "Gallery source", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/examples/ui/gallery/src/main.snru"}
+        ],
+        "report": "edits",
+        "divisor": 1000,
+        "decimals": 2,
+        "fixedDecimals": true
+      }
+    ]
+  },
+  {
+    "id": "web",
+    "label": "Web servers",
+    "description": "A SQLite-backed API and a separate HTTP/1.1 throughput test on the same Mac.",
+    "charts": [
+      {
+        "id": "sqlite-read",
+        "title": "Read records over HTTP",
+        "subtitle": "SQLite · GET /items/ID · 64 persistent connections",
+        "metric": "Median requests per second",
+        "unit": "req/s",
+        "better": "higher",
+        "series": [
+          {"label": "Saanru 0.7.1", "primary": true, "key": "sqlite.median.saanru.per_second"},
+          {"label": "Node.js 24", "key": "sqlite.median.node.per_second"},
+          {"label": "Bun 1.4", "key": "sqlite.median.bun.per_second"}
+        ],
+        "note": "Six two-second rounds on a shared Apple M5 Pro with one process per server. A smoke check verifies the same API responses before timing. The client and server share the Mac.",
+        "sources": [
+          {"label": "Measurements", "url": "data/workloads-0.7.1.json"},
+          {"label": "Replay script", "url": "data/workloads.py"},
+          {"label": "SQLite API fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/real"}
+        ],
+        "report": "workloads",
+        "divisor": 1,
+        "decimals": 1
+      },
+      {
+        "id": "sqlite-rss",
+        "title": "SQLite API memory",
+        "subtitle": "Same application and lookup session",
+        "metric": "Median resident memory",
+        "unit": "MB",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru 0.7.1", "primary": true, "key": "sqlite.median.saanru.rss_bytes"},
+          {"label": "Node.js 24", "key": "sqlite.median.node.rss_bytes"},
+          {"label": "Bun 1.4", "key": "sqlite.median.bun.rss_bytes"}
+        ],
+        "note": "Resident memory is sampled at the end of each row-lookup load round while the server is still running.",
+        "sources": [
+          {"label": "Measurements", "url": "data/workloads-0.7.1.json"},
+          {"label": "Replay script", "url": "data/workloads.py"},
+          {"label": "SQLite API fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/real"}
+        ],
+        "report": "workloads",
+        "divisor": 1000000,
+        "decimals": 2
+      },
+      {
+        "id": "sqlite-tail",
+        "title": "SQLite API tail latency",
+        "subtitle": "Same row-lookup session · 64 persistent connections",
+        "metric": "Median run-level p99",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru 0.7.1", "primary": true, "key": "sqlite.median.saanru.p99_us"},
+          {"label": "Node.js 24", "key": "sqlite.median.node.p99_us"},
+          {"label": "Bun 1.4", "key": "sqlite.median.bun.p99_us"}
+        ],
+        "note": "The p99 is the elapsed time within which 99% of successful replies completed in a round. This chart uses the median of six per-round p99 values.",
+        "sources": [
+          {"label": "Measurements", "url": "data/workloads-0.7.1.json"},
+          {"label": "Replay script", "url": "data/workloads.py"},
+          {"label": "SQLite API fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/real"}
+        ],
+        "report": "workloads",
+        "divisor": 1000,
+        "decimals": 3
+      },
+      {
+        "id": "plaintext",
+        "title": "Serve a short response",
+        "subtitle": "HTTP/1.1 · 13-byte reply · 64 persistent connections",
+        "metric": "Median requests per second",
+        "unit": "req/s",
+        "better": "higher",
+        "series": [
+          {"label": "Saanru 0.7.1", "primary": true, "key": "plaintext.median.saanru.per_second"},
+          {"label": "hyper 1.13 (Rust)", "key": "plaintext.median.hyper.per_second"},
+          {"label": "Node.js 24", "key": "plaintext.median.node.per_second"},
+          {"label": "Bun 1.4", "key": "plaintext.median.bun.per_second"}
+        ],
+        "note": "Eight two-second rounds with one worker per server. A smoke test checks status, content type and body. Saanru ranged from 49,402 to 98,205 req/s on the shared Mac, and all four ranges overlap.",
+        "sources": [
+          {"label": "Measurements", "url": "data/workloads-0.7.1.json"},
+          {"label": "Replay script", "url": "data/workloads.py"},
+          {"label": "HTTP fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/web"}
+        ],
+        "report": "workloads",
+        "divisor": 1,
+        "decimals": 1
+      }
+    ]
+  },
+  {
+    "id": "packages",
+    "label": "Packages",
+    "description": "Five registry packages built with Saanru 0.7.1 and compared on a shared Apple M5 Pro with macOS 27.3. Each implementation matches output byte for byte before timing. Medians cover 11 fresh processes per implementation, or 33 for CLI startup.",
+    "charts": [
+      {
+        "id": "json-time",
+        "title": "Read and filter orders",
+        "subtitle": "200,000 orders · 51 MB of nested JSON",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru JSON tree", "primary": true, "key": "tasks.json.summary.saanru.ms"},
+          {"label": "Saanru JSON structs", "primary": false, "key": "tasks.json.summary.saanru_structs.ms"},
+          {"label": "Rust serde_json Value", "primary": false, "key": "tasks.json.summary.rust.ms"},
+          {"label": "Rust serde_json structs", "primary": false, "key": "tasks.json.summary.rust_structs.ms"},
+          {"label": "Node.js JSON", "primary": false, "key": "tasks.json.summary.node.ms"},
+          {"label": "CPython json", "primary": false, "key": "tasks.json.summary.python.ms"}
+        ],
+        "note": "Each program calculates order totals and writes high-value orders. The tree variants build generic JSON values. The struct variants use typed records for the same result.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/packages-0.7.1.json"},
+          {"label": "Replay script", "url": "data/packages-replay.py"},
+          {"label": "Benchmark fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/packages"},
+          {"label": "JSON 0.3.0", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/registry-saanru/json/0.3.0"}
+        ],
+        "report": "packages",
+        "divisor": 1,
+        "decimals": 1
+      },
+      {
+        "id": "json-rss",
+        "title": "Read and filter orders",
+        "subtitle": "200,000 orders · 51 MB of nested JSON",
+        "metric": "Median peak RSS",
+        "unit": "MB",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru JSON tree", "primary": true, "key": "tasks.json.summary.saanru.mb"},
+          {"label": "Saanru JSON structs", "primary": false, "key": "tasks.json.summary.saanru_structs.mb"},
+          {"label": "Rust serde_json Value", "primary": false, "key": "tasks.json.summary.rust.mb"},
+          {"label": "Rust serde_json structs", "primary": false, "key": "tasks.json.summary.rust_structs.mb"},
+          {"label": "Node.js JSON", "primary": false, "key": "tasks.json.summary.node.mb"},
+          {"label": "CPython json", "primary": false, "key": "tasks.json.summary.python.mb"}
+        ],
+        "note": "Each program calculates order totals and writes high-value orders. The tree variants build generic JSON values. The struct variants use typed records for the same result.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/packages-0.7.1.json"},
+          {"label": "Replay script", "url": "data/packages-replay.py"},
+          {"label": "Benchmark fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/packages"},
+          {"label": "JSON 0.3.0", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/registry-saanru/json/0.3.0"}
+        ],
+        "report": "packages",
+        "divisor": 1,
+        "decimals": 1
+      },
+      {
+        "id": "csv-time",
+        "title": "Filter and project CSV rows",
+        "subtitle": "1,000,000 rows · 37 MB of quoted CSV",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru CSV projection", "primary": true, "key": "tasks.csv.summary.saanru.ms"},
+          {"label": "Saanru CSV per field", "primary": false, "key": "tasks.csv.summary.saanru_fields.ms"},
+          {"label": "Rust csv", "primary": false, "key": "tasks.csv.summary.rust.ms"},
+          {"label": "Node.js Papa Parse", "primary": false, "key": "tasks.csv.summary.node.ms"},
+          {"label": "CPython csv", "primary": false, "key": "tasks.csv.summary.python.ms"}
+        ],
+        "note": "Each program filters by price and writes three columns. Saanru’s direct projection and per-field paths produce the same bytes. Papa Parse loads this fixture into memory as one input.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/packages-0.7.1.json"},
+          {"label": "Replay script", "url": "data/packages-replay.py"},
+          {"label": "Benchmark fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/packages"},
+          {"label": "CSV 0.2.0", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/registry-saanru/csv/0.2.0"}
+        ],
+        "report": "packages",
+        "divisor": 1,
+        "decimals": 1
+      },
+      {
+        "id": "csv-rss",
+        "title": "Filter and project CSV rows",
+        "subtitle": "1,000,000 rows · 37 MB of quoted CSV",
+        "metric": "Median peak RSS",
+        "unit": "MB",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru CSV projection", "primary": true, "key": "tasks.csv.summary.saanru.mb"},
+          {"label": "Saanru CSV per field", "primary": false, "key": "tasks.csv.summary.saanru_fields.mb"},
+          {"label": "Rust csv", "primary": false, "key": "tasks.csv.summary.rust.mb"},
+          {"label": "Node.js Papa Parse", "primary": false, "key": "tasks.csv.summary.node.mb"},
+          {"label": "CPython csv", "primary": false, "key": "tasks.csv.summary.python.mb"}
+        ],
+        "note": "Each program filters by price and writes three columns. Saanru’s direct projection and per-field paths produce the same bytes. Papa Parse loads this fixture into memory as one input.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/packages-0.7.1.json"},
+          {"label": "Replay script", "url": "data/packages-replay.py"},
+          {"label": "Benchmark fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/packages"},
+          {"label": "CSV 0.2.0", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/registry-saanru/csv/0.2.0"}
+        ],
+        "report": "packages",
+        "divisor": 1,
+        "decimals": 1
+      },
+      {
+        "id": "args-time",
+        "title": "Start a CLI and parse arguments",
+        "subtitle": "One process · options, flag and positional files",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru args", "primary": true, "key": "tasks.args.summary.saanru.ms"},
+          {"label": "Rust clap", "primary": false, "key": "tasks.args.summary.rust.ms"},
+          {"label": "Node.js parseArgs", "primary": false, "key": "tasks.args.summary.node.ms"},
+          {"label": "CPython argparse", "primary": false, "key": "tasks.args.summary.python.ms"}
+        ],
+        "note": "33 timed starts per implementation. Includes process startup and argument parsing. The Saanru and Rust time ranges overlap.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/packages-0.7.1.json"},
+          {"label": "Replay script", "url": "data/packages-replay.py"},
+          {"label": "Benchmark fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/packages"},
+          {"label": "Args 0.2.0", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/registry-saanru/args/0.2.0"}
+        ],
+        "report": "packages",
+        "divisor": 1,
+        "decimals": 1
+      },
+      {
+        "id": "args-rss",
+        "title": "Start a CLI and parse arguments",
+        "subtitle": "One process · options, flag and positional files",
+        "metric": "Median peak RSS",
+        "unit": "MB",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru args", "primary": true, "key": "tasks.args.summary.saanru.mb"},
+          {"label": "Rust clap", "primary": false, "key": "tasks.args.summary.rust.mb"},
+          {"label": "Node.js parseArgs", "primary": false, "key": "tasks.args.summary.node.mb"},
+          {"label": "CPython argparse", "primary": false, "key": "tasks.args.summary.python.mb"}
+        ],
+        "note": "33 timed starts per implementation. Includes process startup and argument parsing. The Saanru and Rust time ranges overlap.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/packages-0.7.1.json"},
+          {"label": "Replay script", "url": "data/packages-replay.py"},
+          {"label": "Benchmark fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/packages"},
+          {"label": "Args 0.2.0", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/registry-saanru/args/0.2.0"}
+        ],
+        "report": "packages",
+        "divisor": 1,
+        "decimals": 1
+      },
+      {
+        "id": "dates-time",
+        "title": "Parse and shift timestamps",
+        "subtitle": "1,000,000 timestamps · six UTC offsets",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru dates", "primary": true, "key": "tasks.dates.summary.saanru.ms"},
+          {"label": "Rust chrono", "primary": false, "key": "tasks.dates.summary.rust.ms"},
+          {"label": "Node.js Day.js", "primary": false, "key": "tasks.dates.summary.node.ms"},
+          {"label": "CPython datetime", "primary": false, "key": "tasks.dates.summary.python.ms"}
+        ],
+        "note": "Each program adds 90 minutes, formats every timestamp and counts Sundays. Timings include reading and formatting the whole input.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/packages-0.7.1.json"},
+          {"label": "Replay script", "url": "data/packages-replay.py"},
+          {"label": "Benchmark fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/packages"},
+          {"label": "Dates 0.2.0", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/registry-saanru/dates/0.2.0"}
+        ],
+        "report": "packages",
+        "divisor": 1,
+        "decimals": 1
+      },
+      {
+        "id": "dates-rss",
+        "title": "Parse and shift timestamps",
+        "subtitle": "1,000,000 timestamps · six UTC offsets",
+        "metric": "Median peak RSS",
+        "unit": "MB",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru dates", "primary": true, "key": "tasks.dates.summary.saanru.mb"},
+          {"label": "Rust chrono", "primary": false, "key": "tasks.dates.summary.rust.mb"},
+          {"label": "Node.js Day.js", "primary": false, "key": "tasks.dates.summary.node.mb"},
+          {"label": "CPython datetime", "primary": false, "key": "tasks.dates.summary.python.mb"}
+        ],
+        "note": "Each program adds 90 minutes, formats every timestamp and counts Sundays. Timings include reading and formatting the whole input.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/packages-0.7.1.json"},
+          {"label": "Replay script", "url": "data/packages-replay.py"},
+          {"label": "Benchmark fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/packages"},
+          {"label": "Dates 0.2.0", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/registry-saanru/dates/0.2.0"}
+        ],
+        "report": "packages",
+        "divisor": 1,
+        "decimals": 1
+      },
+      {
+        "id": "sqlite-time",
+        "title": "Insert and query SQLite rows",
+        "subtitle": "500,000 rows · in-memory database",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru sqlite", "primary": true, "key": "tasks.sqlite.summary.saanru.ms"},
+          {"label": "Rust rusqlite", "primary": false, "key": "tasks.sqlite.summary.rust.ms"},
+          {"label": "Node.js node:sqlite", "primary": false, "key": "tasks.sqlite.summary.node.ms"},
+          {"label": "CPython sqlite3", "primary": false, "key": "tasks.sqlite.summary.python.ms"}
+        ],
+        "note": "Each program writes one transaction, queries selected rows and prints three aggregates. Saanru and Rust link SQLite 3.54.0 on macOS. Node.js uses 3.53.4 and CPython uses 3.53.1.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/packages-0.7.1.json"},
+          {"label": "Replay script", "url": "data/packages-replay.py"},
+          {"label": "Benchmark fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/packages"},
+          {"label": "SQLite 0.2.0", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/registry-saanru/sqlite/0.2.0"}
+        ],
+        "report": "packages",
+        "divisor": 1,
+        "decimals": 1
+      },
+      {
+        "id": "sqlite-rss",
+        "title": "Insert and query SQLite rows",
+        "subtitle": "500,000 rows · in-memory database",
+        "metric": "Median peak RSS",
+        "unit": "MB",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru sqlite", "primary": true, "key": "tasks.sqlite.summary.saanru.mb"},
+          {"label": "Rust rusqlite", "primary": false, "key": "tasks.sqlite.summary.rust.mb"},
+          {"label": "Node.js node:sqlite", "primary": false, "key": "tasks.sqlite.summary.node.mb"},
+          {"label": "CPython sqlite3", "primary": false, "key": "tasks.sqlite.summary.python.mb"}
+        ],
+        "note": "Each program writes one transaction, queries selected rows and prints three aggregates. Saanru and Rust link SQLite 3.54.0 on macOS. Node.js uses 3.53.4 and CPython uses 3.53.1.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/packages-0.7.1.json"},
+          {"label": "Replay script", "url": "data/packages-replay.py"},
+          {"label": "Benchmark fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/packages"},
+          {"label": "SQLite 0.2.0", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/registry-saanru/sqlite/0.2.0"}
+        ],
+        "report": "packages",
+        "divisor": 1,
+        "decimals": 1
+      }
+    ]
+  },
+  {
+    "id": "parallel",
+    "label": "Parallel compute",
+    "description": "Run the same Saanru 0.7.1 map on serial CPU, a worker pool, and Metal.",
+    "charts": [
+      {
+        "title": "Run a fused transform",
+        "subtitle": "64 stages across 1,048,576 elements",
+        "metric": "Median warm library-call time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Metal", "primary": true, "key": "parallel_compute.medians_ms.tone.metal"},
+          {"label": "18 CPU workers", "key": "parallel_compute.medians_ms.tone.cpu"},
+          {"label": "Serial CPU", "key": "parallel_compute.medians_ms.tone.serial", "decimals": 3}
+        ],
+        "note": "Three fresh processes each made 30 timed calls per backend in shuffled order on an Apple M5 Pro. Calls include host copies and synchronization. Every output element matched an independent Python calculation.",
+        "sources": [
+          {"label": "0.7.1 raw samples and replay commands", "url": "data/compute-interop-0.7.1.json"},
+          {"label": "Replay script", "url": "data/compute-interop-replay.py"},
+          {"label": "Compute benchmark harness", "url": "https://github.com/asikmydeen/saanru/blob/v0.7.1/benchmarks/compute/compare.py"}
+        ],
+        "id": "fused-transform",
+        "report": "compute",
+        "divisor": 1,
+        "decimals": 4
+      },
+      {
+        "title": "Run a simple map",
+        "subtitle": "Extract and square one byte · 1,048,576 elements",
+        "metric": "Median warm library-call time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Serial CPU", "primary": true, "key": "parallel_compute.medians_ms.intensity.serial", "decimals": 5},
+          {"label": "18 CPU workers", "key": "parallel_compute.medians_ms.intensity.cpu"},
+          {"label": "Metal", "key": "parallel_compute.medians_ms.intensity.metal", "decimals": 4}
+        ],
+        "note": "Same host and measurement protocol. Each call starts with a host array and delivers results back to a host array. This test includes Metal dispatch and synchronization costs.",
+        "sources": [
+          {"label": "0.7.1 raw samples and replay commands", "url": "data/compute-interop-0.7.1.json"},
+          {"label": "Replay script", "url": "data/compute-interop-replay.py"},
+          {"label": "Compute benchmark harness", "url": "https://github.com/asikmydeen/saanru/blob/v0.7.1/benchmarks/compute/compare.py"}
+        ],
+        "id": "simple-map",
+        "report": "compute",
+        "divisor": 1,
+        "decimals": 5
+      },
+      {
+        "id": "stations-parallel",
+        "title": "Aggregate 50 million rows",
+        "subtitle": "712 MB of station data · 18 threads",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Saanru 0.7.1", "primary": true, "key": "programs.stations_50000000.median.saanru.wall_ns"},
+          {"label": "C (Clang -O2)", "key": "programs.stations_50000000.median.c.wall_ns"},
+          {"label": "Rust with overflow checks", "key": "programs.stations_50000000.median.rust.wall_ns"}
+        ],
+        "note": "Six rounds per implementation on a shared Apple M5 Pro with a warm file cache. All runs match the serial C reference byte for byte. The C fixture leads this parallel run.",
+        "sources": [
+          {"label": "Measurements", "url": "data/workloads-0.7.1.json"},
+          {"label": "Replay script", "url": "data/workloads.py"},
+          {"label": "Station fixtures", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/benchmarks/real"}
+        ],
+        "report": "workloads",
+        "divisor": 1000000,
+        "decimals": 2
+      }
+    ]
+  },
+  {
+    "id": "interop",
+    "label": "Interop",
+    "description": "Use batches and views to reduce the work at language boundaries.",
+    "charts": [
+      {
+        "title": "Call Python with a batch",
+        "subtitle": "Sum 1,048,576 integers · matching checksum",
+        "metric": "Median elapsed time",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "One call with a memoryview", "primary": true, "key": "python_batch.median_ns.python.batch_ns"},
+          {"label": "One foreign call per number", "key": "python_batch.median_ns.python.scalar_ns", "decimals": 1}
+        ],
+        "note": "Five fresh processes on an Apple M5 Pro with CPython 3.12.14. Timing includes conversion and computing the sum of each number plus one. Both paths returned 134,742,016.",
+        "sources": [
+          {"label": "0.7.1 raw samples and replay commands", "url": "data/compute-interop-0.7.1.json"},
+          {"label": "Replay script", "url": "data/compute-interop-replay.py"},
+          {"label": "Equal-result benchmark harness", "url": "https://github.com/asikmydeen/saanru/blob/v0.7.1/benchmarks/validation/foreign/batch_checked.py"}
+        ],
+        "id": "python-batch",
+        "report": "compute",
+        "divisor": 1000000,
+        "decimals": 4
+      },
+      {
+        "title": "Reuse a Node.js view",
+        "subtitle": "1,000,000 f64 elements · 8,192 boundary calls",
+        "metric": "Median elapsed time per call",
+        "unit": "µs",
+        "better": "lower",
+        "series": [
+          {"label": "Reuse one typed-array view", "primary": true, "key": "node_views.rows.reuse-1000000.median_untraced_ns_per_call"},
+          {"label": "Create a fresh wrapper per call", "key": "node_views.rows.fresh-1000000.median_untraced_ns_per_call"}
+        ],
+        "note": "Three fresh processes per path on an Apple M5 Pro with Node.js 24.22.2. Both paths read the same length and verify the sum. In the measured loops of separate traced runs, reuse recorded zero collections and fresh wrappers recorded 523–535.",
+        "sources": [
+          {"label": "0.7.1 raw samples and replay commands", "url": "data/compute-interop-0.7.1.json"},
+          {"label": "Replay script", "url": "data/compute-interop-replay.py"},
+          {"label": "View benchmark harness", "url": "https://github.com/asikmydeen/saanru/blob/v0.7.1/benchmarks/validation/foreign/js_view_control.py"},
+          {"label": "Numeric views", "url": "https://github.com/asikmydeen/saanru/blob/v0.7.1/docs/INTEROP.md#numbers-without-a-copy"}
+        ],
+        "id": "node-view",
+        "report": "compute",
+        "divisor": 1000,
+        "decimals": 4
+      }
+    ]
+  },
+  {
+    "id": "native-ui",
+    "label": "Native UI",
+    "description": "A real Metal window and a replay that checks the visible result with Saanru 0.7.1.",
+    "charts": [
+      {
+        "id": "fieldnotes-event",
+        "title": "Respond to UI events",
+        "subtitle": "Fieldnotes · 10,000 records · Metal window",
+        "metric": "Event dispatch to drawing",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Median frame", "primary": true, "key": "event_to_draw_ms.p50"},
+          {"label": "Median run-level p99", "key": "event_to_draw_ms.p99"}
+        ],
+        "note": "Medians of 12 run-level summaries on a shared Apple M5 Pro, with seven measured frames per replay. The runtime measures event dispatch through drawing. Each replay verifies four accessibility states for selection, search and saving.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/build-ui-window-0.7.1.json"},
+          {"label": "Replay script", "url": "data/build-ui-replay.py"},
+          {"label": "Gallery source", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/examples/ui/gallery/src/main.snru"}
+        ],
+        "report": "window",
+        "divisor": 1,
+        "decimals": 3
+      },
+      {
+        "id": "fieldnotes-submit",
+        "title": "Submit the first frame",
+        "subtitle": "Fieldnotes · native process launch to first Metal drawable",
+        "metric": "Time to first drawable submission",
+        "unit": "ms",
+        "better": "lower",
+        "series": [
+          {"label": "Median of 12 launches", "primary": true, "key": "first_submit_ms.median"},
+          {"label": "Fastest launch", "key": "first_submit_ms.min"},
+          {"label": "Slowest launch", "key": "first_submit_ms.max"}
+        ],
+        "note": "12 launches after one warmup with the program already built. The clock starts just before spawn and stops at the first drawable submission. This interval excludes time to display.",
+        "sources": [
+          {"label": "Raw samples", "url": "data/build-ui-window-0.7.1.json"},
+          {"label": "Replay script", "url": "data/build-ui-replay.py"},
+          {"label": "Gallery source", "url": "https://github.com/asikmydeen/saanru/tree/v0.7.1/examples/ui/gallery/src/main.snru"}
+        ],
+        "report": "window",
+        "divisor": 1,
+        "decimals": 2,
+        "fixedDecimals": true
+      }
+    ]
+  }
+]

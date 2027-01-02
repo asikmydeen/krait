@@ -1,0 +1,22 @@
+//! Native interoperability and the live WebAssembly map.
+
+use std::result::Result;
+
+fn render() -> Result<(), String> {
+    print("      <section class=\"section shell\" id=\"interop\" aria-labelledby=\"interop-title\">
+        <div class=\"section-head\">
+          <div>
+            <p class=\"eyebrow\">Interoperability</p>
+            <h2 id=\"interop-title\">Keep your libraries.</h2>
+          </div>
+          <p>
+            Use Python, Node.js, Rust and C in a native program. Export a shared library for a host
+            or compile a data-parallel map for WebAssembly or Metal.
+          </p>
+        </div>
+");
+    demos::interop()?;
+    print("      </section>
+");
+    Result::Ok(())
+}

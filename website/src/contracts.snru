@@ -1,0 +1,76 @@
+//! Language overview and contract walkthrough.
+
+fn render() {
+    let signal = html::example("examples/signal.snru");
+    print("      <section class=\"section section-tint\" id=\"contracts\" aria-labelledby=\"contracts-title\">
+        <div class=\"shell\">
+          <div class=\"section-head\">
+            <div>
+              <p class=\"eyebrow\">Contracts</p>
+              <h2 id=\"contracts-title\">Put the promise in code.</h2>
+            </div>
+            <p>
+              Say what callers must supply and what a function returns. The compiler discharges what
+              it can prove and keeps run-time checks for ordinary contracts it leaves open.
+            </p>
+          </div>
+          <div class=\"lab\">
+            <div class=\"lab-source\">
+              <div class=\"pane-head\">
+                <span><i class=\"file-dot\"></i> signal.snru</span
+                ><a class=\"mini-link\" href=\"examples/signal.snru\" download
+                  >Download <span aria-hidden=\"true\">↓</span></a
+                >
+              </div>
+");
+    html::source(signal, "signal-code", "", &[5, 6, 0], &[14, 0, 0]);
+    print("            </div>
+            <div class=\"lab-output\">
+              <div class=\"pane-head\">
+                <span>Compiler walkthrough</span><span class=\"pane-tag\">Saanru 0.7.1</span>
+              </div>
+");
+    demos::contracts(signal);
+    print("            </div>
+          </div>
+          <div class=\"details-row\">
+            <p>
+              Proved bounds and arithmetic checks can disappear from native code. Loop invariants
+              require a proof. Replayable evidence records the facts behind accepted obligations.
+            </p>
+            <div class=\"detail-links\">
+              <a class=\"text-link\" href=\"try/?example=signal\">Try this program ↗</a>
+              <a class=\"text-link\" href=\"https://github.com/asikmydeen/saanru/blob/main/docs/TRUST.md\"
+                >Read the trust model <span aria-hidden=\"true\">↗</span></a>
+            </div>
+          </div>
+          <div class=\"pipeline\" aria-label=\"How Saanru builds and runs a program\">
+            <div>
+              <span class=\"small-label\">saanru check</span>
+              <h3>Check without building</h3>
+              <p>
+                Resolve modules, check types and borrows, and classify contracts without invoking
+                the C compiler.
+              </p>
+            </div>
+            <div>
+              <span class=\"small-label\">saanru build</span>
+              <h3>Emit native code</h3>
+              <p>
+                Generate C11 and compile with Clang or GCC. The checked build keeps guards for
+                obligations it could not prove.
+              </p>
+            </div>
+            <div>
+              <span class=\"small-label\">saanru run</span>
+              <h3>Reuse the build</h3>
+              <p>
+                Cache native build outputs between runs. Use <code>--interp</code> to execute the
+                reference interpreter directly.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+");
+}

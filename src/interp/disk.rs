@@ -67,7 +67,7 @@ fn of(kind: io::ErrorKind) -> String {
 fn create_dirs(path: &[u8], is_own: bool) -> Done {
     is_name(path)?;
     if path.is_empty() { return Err(of(io::ErrorKind::NotFound)); }
-    #[cfg_attr(windows, allow(unused_mut))]
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut how = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut how, if is_own { 0o700 } else { 0o777 });
@@ -104,7 +104,7 @@ fn put(path: &[u8], from: &mut dyn Read, mode: u32, is_own: bool, sync: bool) ->
     let mode = if is_own { 0o600 } else { there.as_ref().map_or(mode, rights) };
     let mut made = None;
     for i in 0.. {
-        let fresh = folder.join(format!(".saanru-{}-{}", std::process::id(), i));
+        let fresh = folder.join(format!(".saanru-{}-{}", super::process_id(), i));
         let mut how = OpenOptions::new();
         how.write(true).create_new(true);
         #[cfg(unix)]

@@ -305,7 +305,25 @@ impl RuntimeError {
 }
 
 /// The stack that the thread of an interpreter has to have. It recurses on calls of the program.
-pub const STACK: usize = 512 << 20;
+#[cfg(not(target_os = "wasi"))]
+const STACK: usize = 512 << 20;
+
+#[cfg(not(target_os = "wasi"))]
+const STACK_LIMIT: usize = STACK - (32 << 20);
+
+/// Leave space for the compiler, the final call and its diagnostics in the 8 MiB Wasm stack.
+#[cfg(target_os = "wasi")]
+const STACK_LIMIT: usize = 4 << 20;
+
+#[cfg(not(target_os = "wasi"))]
+pub fn on_stack<T: Send + 'static>(name: &str, run: impl FnOnce() -> T + Send + 'static) -> std::thread::Result<T> {
+    std::thread::Builder::new().stack_size(STACK).spawn(run).expect(name).join()
+}
+
+#[cfg(target_os = "wasi")]
+pub fn on_stack<T>(_: &str, run: impl FnOnce() -> T) -> std::thread::Result<T> {
+    Ok(run())
+}
 
 /// Somewhere near the end of the stack that is in use.
 #[inline(always)]
@@ -339,7 +357,9 @@ impl ErrorKind {
 
 impl Default for RunOptions {
     fn default() -> Self {
-        RunOptions { check_contracts: true, max_depth: 20_000, file: String::new() }
+        // WebAssembly engines also limit their own call stack, independently of linear memory.
+        let max_depth = if cfg!(target_os = "wasi") { 96 } else { 20_000 };
+        RunOptions { check_contracts: true, max_depth, file: String::new() }
     }
 }
 
@@ -781,6 +801,14 @@ struct Clock {
     /// With `SAANRU_TEST_CLOCK`.
     test: Option<std::cell::Cell<TestTime>>,
 }
+
+const NO_WASI_TIMER: &str = "waiting on a timer is unavailable in the WASI interpreter";
+
+#[cfg(not(target_os = "wasi"))]
+fn process_id() -> u32 { std::process::id() }
+
+#[cfg(target_os = "wasi")]
+fn process_id() -> u32 { 0 }
 
 /// Time that passes only while everybody waits: `tests/test_clock.h` is the same for native code,
 /// and says why.
@@ -1326,7 +1354,7 @@ impl<'a> Interp<'a> {
     /// it, so the stack can be full before the limit of the calls is reached.
     #[inline]
     fn is_too_deep(&self) -> bool {
-        self.own.depth >= self.opts.max_depth || self.stack.saturating_sub(stack_here()) > STACK - (32 << 20)
+        self.own.depth >= self.opts.max_depth || self.stack.saturating_sub(stack_here()) > STACK_LIMIT
     }
 
     /// Ends a call, whose body has run: checks each `ensures`, and gives the result.
@@ -1685,7 +1713,7 @@ impl<'a> Interp<'a> {
                 match base_val {
                     Value::Array(items) => {
                         let len = items.len();
-                        if i < 0 || (i as usize) >= len {
+                        if i < 0 || i as u64 >= len as u64 {
                             return Err(self.missed(e, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, len),
                             ));
                         }
@@ -1915,7 +1943,7 @@ impl<'a> Interp<'a> {
                     if let Some(Value::Array(items)) = env.get(name) {
                         let i = self.index_int(&i, idx, e)?;
                         let len = items.len();
-                        if i < 0 || (i as usize) >= len {
+                        if i < 0 || i as u64 >= len as u64 {
                             return Err(self.missed(e, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, len),
                             ));
                         }
@@ -1928,7 +1956,7 @@ impl<'a> Interp<'a> {
                     let i = self.index_int(&i, idx, e)?;
                     if let Some((buf, len)) = vec_storage(container) {
                         let items = buf.borrow();
-                        if i < 0 || (i as usize) >= len {
+                        if i < 0 || i as u64 >= len as u64 {
                             return Err(self.err(
                                 e.span,
                                 ErrorKind::Bounds,
@@ -1940,7 +1968,7 @@ impl<'a> Interp<'a> {
                     return match container {
                         Value::Array(items) => {
                             let len = items.len();
-                            if i < 0 || (i as usize) >= len {
+                            if i < 0 || i as u64 >= len as u64 {
                                 return Err(self.missed(e, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, len),
                                 ));
                             }
@@ -2130,7 +2158,7 @@ impl<'a> Interp<'a> {
     fn element(&self, b: Value, i: i64, e: &Expr) -> Result<Value, RuntimeError> {
         if let Some((buf, len)) = vec_storage(&b) {
             let items = buf.borrow();
-            if i < 0 || (i as usize) >= len {
+            if i < 0 || i as u64 >= len as u64 {
                 return Err(self.err(
                     e.span,
                     ErrorKind::Bounds,
@@ -2141,7 +2169,7 @@ impl<'a> Interp<'a> {
         }
         match b {
             Value::Array(items) => {
-                if i < 0 || (i as usize) >= items.len() {
+                if i < 0 || i as u64 >= items.len() as u64 {
                     return Err(self.missed(e, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, items.len()),
                     ));
                 }
@@ -2269,7 +2297,7 @@ impl<'a> Interp<'a> {
     fn room(&self, n: i64, span: Span) -> Result<usize, RuntimeError> {
         match n {
             ..=-1 => Err(self.err(span, ErrorKind::Bounds, format!("negative buffer length {}", n))),
-            0..=4_294_967_296 => Ok(n as usize),
+            0..=4_294_967_296 if n as u64 <= usize::MAX as u64 => Ok(n as usize),
             _ => Err(self.err(span, ErrorKind::Bounds, format!("buffer of {} elements is too large", n))),
         }
     }
@@ -2375,7 +2403,7 @@ impl<'a> Interp<'a> {
             let stop = match end {
                 // The rest of a character may not be here yet.
                 [] => (at..bytes.len() as u64).find(|i| !continues(&bytes, *i as usize)).map(|i| i as i64),
-                _ => Some(find_from(&bytes, end, at as usize)).filter(|i| *i >= 0),
+                _ => Some(find_from(&bytes, end, usize::try_from(at).unwrap_or(usize::MAX))).filter(|i| *i >= 0),
             };
             if let Some(stop) = stop {
                 bytes.truncate(stop as usize + end.len());
@@ -2403,7 +2431,7 @@ impl<'a> Interp<'a> {
             ("text", [from]) => new(Input::text(str_of(from)?)),
             ("stdin", []) => Value::Input(self.stdin.clone()),
             ("line", [Value::Input(i)]) => self.read(i, &Ask::Line),
-            ("chunk", [Value::Input(i), Value::Int(most)]) => self.read(i, &Ask::Chunk((*most).max(1) as usize)),
+            ("chunk", [Value::Input(i), Value::Int(most)]) => self.read(i, &Ask::Chunk(usize::try_from((*most).max(1)).unwrap_or(usize::MAX))),
             ("gave", []) => Value::Int(self.went),
             ("why", [Value::Input(i)]) => text(i.borrow().why().unwrap_or_default()),
             _ => return None,
@@ -2532,7 +2560,7 @@ impl<'a> Interp<'a> {
                 Some(buf) => {
                     let items = buf.borrow();
                     let i = *i;
-                    if i < 0 || i as usize >= items.len() {
+                    if i < 0 || i as u64 >= items.len() as u64 {
                         return Err(self.err(
                             span,
                             ErrorKind::Bounds,
@@ -2547,7 +2575,7 @@ impl<'a> Interp<'a> {
                 Some(buf) => {
                     let mut items = buf.borrow_mut();
                     let i = *i;
-                    if i < 0 || i as usize >= items.len() {
+                    if i < 0 || i as u64 >= items.len() as u64 {
                         return Err(self.err(
                             span,
                             ErrorKind::Bounds,
@@ -2618,7 +2646,7 @@ impl<'a> Interp<'a> {
                 let (Some(s), Some(bytes)) = (str_of(a), str_of(b)) else {
                     return Err(self.err(span, ErrorKind::Type, "str_positions expects strings".to_string()));
                 };
-                let (from, to) = ((*from).max(0) as usize, (*to).clamp(0, s.len() as i64) as usize);
+                let (from, to) = ((*from).clamp(0, s.len() as i64) as usize, (*to).clamp(0, s.len() as i64) as usize);
                 let part = s.get(from..to).unwrap_or_default();
                 let found = part.iter().enumerate().filter(|(_, b)| bytes.contains(b));
                 Ok(Value::Buffer(Rc::new(RefCell::new(found.map(|(i, _)| Value::Int((from + i) as i64)).collect()))))
@@ -2659,7 +2687,7 @@ impl<'a> Interp<'a> {
             }
             ("str_find", [a, b, more @ ..]) => match (str_of(a), str_of(b), more) {
                 (Some(x), Some(y), [] | [Value::Int(_)]) => {
-                    let from = if let [Value::Int(n)] = more { (*n).max(0) as usize } else { 0 };
+                    let from = if let [Value::Int(n)] = more { usize::try_from((*n).max(0)).unwrap_or(usize::MAX) } else { 0 };
                     Ok(Value::Int(find_from(x, y, from)))
                 }
                 _ => Err(self.err(span, ErrorKind::Type, "str_find expects strings".to_string())),
@@ -2731,7 +2759,8 @@ impl<'a> Interp<'a> {
                 }
             }
             ("env", [Value::Str(n)]) => Ok(text(std::env::var_os(os_text(n)).unwrap_or_default().into_encoded_bytes())),
-            ("process_id", []) => Ok(Value::Int(std::process::id() as i64)),
+            ("process_id", []) if cfg!(target_os = "wasi") => Err(self.err(span, ErrorKind::Unsupported, "WASI does not provide process IDs")),
+            ("process_id", []) => Ok(Value::Int(process_id() as i64)),
             ("clock_ms", []) => {
                 let d = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -2742,6 +2771,7 @@ impl<'a> Interp<'a> {
             ("monotonic_ms", []) => Ok(Value::Int(self.clock.now() / 1_000_000)),
             ("sleep_ms", [Value::Int(ms)]) => {
                 if *ms > 0 {
+                    if cfg!(target_os = "wasi") { return Err(self.err(span, ErrorKind::Unsupported, NO_WASI_TIMER)); }
                     // Who looks at the output sees all of it meanwhile.
                     self.flush();
                     self.clock.rest(self.clock.after(*ms));
@@ -2757,7 +2787,7 @@ impl<'a> Interp<'a> {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_nanos() as u64)
                     .unwrap_or(0);
-                let state = nanos ^ ((std::process::id() as u64) << 32);
+                let state = nanos ^ ((process_id() as u64) << 32);
                 let r = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) >> 16;
                 let span = (hi - lo) as u64;
                 Ok(Value::Int(lo + (r % span) as i64))
@@ -2783,7 +2813,7 @@ impl<'a> Interp<'a> {
                 let i = *i;
                 ARGS.with(|a| {
                     let a = a.borrow();
-                    if i < 0 || i as usize >= a.len() {
+                    if i < 0 || i as u64 >= a.len() as u64 {
                         Err(RuntimeError {
                             span,
                             fn_name: "<builtin>".to_string(),
@@ -3226,7 +3256,7 @@ impl<'a> Interp<'a> {
                     let i = self.index_int(&i_val, idx, target)?;
                     if let Some(Value::Array(items)) = env.get_mut(name) {
                         let len = items.len();
-                        if i < 0 || (i as usize) >= len {
+                        if i < 0 || i as u64 >= len as u64 {
                             return Err(self.missed(target, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, len),
                             ));
                         }
@@ -3252,7 +3282,7 @@ impl<'a> Interp<'a> {
                 let i = self.index_value(idx, env)?;
                 let i = self.index_int(&i, idx, target)?;
                 let mut items = buf.borrow_mut();
-                if i < 0 || (i as usize) >= len {
+                if i < 0 || i as u64 >= len as u64 {
                     return Err(self.err(
                         target.span,
                         ErrorKind::Bounds,

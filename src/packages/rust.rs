@@ -3,8 +3,11 @@
 
 use crate::glue::{Glue, GlueFile};
 use crate::lsp::{self, Json};
+#[cfg(not(target_os = "wasi"))]
 use super::crates;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
+#[cfg(not(target_os = "wasi"))]
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{ErrorKind, Write};
@@ -85,13 +88,20 @@ pub fn derives(root: &Path) -> bool {
 }
 
 /// Gets what the lock names, and writes the modules for it.
+#[cfg(not(target_os = "wasi"))]
 fn restore(root: &Path, dir: &Path, offline: bool) -> Result<(), String> {
     cargo(tool(dir, offline).args(["fetch", "--locked"]), "fetch")?;
     bind(root, dir, &dependencies(dir, None)?)
 }
 
+#[cfg(target_os = "wasi")]
+fn restore(_: &Path, _: &Path, _: bool) -> Result<(), String> {
+    Err("installing Rust packages requires Cargo and rustdoc processes, which WASI does not provide".into())
+}
+
 /// Runs rustdoc for some crates at once. Its JSON is not stable yet, so stable compilers
 /// want to be told that this is known, and only rustdoc is told.
+#[cfg(not(target_os = "wasi"))]
 fn describe(dir: &Path, deps: &[&Dependency]) -> Result<(), String> {
     let shared = dir.join("target/saanru");
     directory(&shared)?;
@@ -114,6 +124,7 @@ fn describe(dir: &Path, deps: &[&Dependency]) -> Result<(), String> {
 }
 
 /// Writes the modules of Saanru for the crates that the project names.
+#[cfg(not(target_os = "wasi"))]
 fn bind(root: &Path, dir: &Path, graph: &Graph) -> Result<(), String> {
     let docs = dir.join("target/saanru/doc/doc");
     let mut texts: Vec<(String, Json)> = Vec::new();
@@ -186,9 +197,11 @@ fn bind(root: &Path, dir: &Path, graph: &Graph) -> Result<(), String> {
 }
 
 /// Part of what the modules depend on.
+#[cfg(not(target_os = "wasi"))]
 const CRATES: &str = include_str!("crates.rs");
 
 /// Writes the modules, and nothing else is there.
+#[cfg(not(target_os = "wasi"))]
 fn put(root: &Path, files: &[(Vec<String>, String)]) -> Result<(), String> {
     let out = root.join(crate::loader::CRATES);
     let _ = fs::remove_dir_all(&out);
@@ -201,6 +214,7 @@ fn put(root: &Path, files: &[(Vec<String>, String)]) -> Result<(), String> {
 }
 
 /// Has rustc look at every function of the modules. The names of those that do not build.
+#[cfg(not(target_os = "wasi"))]
 fn look(root: &Path, dir: &Path, files: &[(Vec<String>, String)]) -> Result<Vec<String>, String> {
     let mut source = "mod std;\n".to_string();
     for (i, (path, _)) in files.iter().enumerate() {
@@ -241,6 +255,7 @@ fn look(root: &Path, dir: &Path, files: &[(Vec<String>, String)]) -> Result<Vec<
 }
 
 /// The function or type of a module that is declared at a line of `file`.
+#[cfg(not(target_os = "wasi"))]
 fn named_at(root: &Path, file: &str, line: usize) -> Option<String> {
     let (_, path) = file.split_once(crate::loader::CRATES)?;
     let module: Vec<&str> = path.trim_end_matches("mod.snru").split('/').filter(|p| !p.is_empty()).collect();
@@ -490,6 +505,7 @@ struct Dependency {
     /// What the project calls it.
     name: String,
     /// What it calls itself.
+    #[cfg(not(target_os = "wasi"))]
     lib: String,
     id: String,
     needs_rlib: bool,
@@ -536,6 +552,7 @@ impl Graph {
     }
 
     /// The package with the library `lib` that is next to the package `from`.
+    #[cfg(not(target_os = "wasi"))]
     fn nearest(&self, from: &str, lib: &str) -> Option<Dependency> {
         let mut seen = HashSet::from([from]);
         let mut open = VecDeque::from([from]);
@@ -575,7 +592,14 @@ fn dependencies(dir: &Path, target: Option<&str>) -> Result<Graph, String> {
             let has_rlib = types.iter().any(|s| matches!(*s, "lib" | "rlib"));
             if has_rlib || types.iter().any(|s| matches!(*s, "staticlib" | "cdylib" | "dylib")) {
                 let dylib_only = !has_rlib && types.contains(&"dylib");
-                deps.push(Dependency { name: field(edge, "name")?.into(), lib: field(t, "name")?.replace('-', "_"), id: id.into(), needs_rlib: !has_rlib && !dylib_only, dylib_only });
+                deps.push(Dependency {
+                    name: field(edge, "name")?.into(),
+                    #[cfg(not(target_os = "wasi"))]
+                    lib: field(t, "name")?.replace('-', "_"),
+                    id: id.into(),
+                    needs_rlib: !has_rlib && !dylib_only,
+                    dylib_only,
+                });
                 break;
             }
         }

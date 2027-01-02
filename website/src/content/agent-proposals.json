@@ -1,0 +1,20 @@
+[
+  {
+    "id": "rejected",
+    "label": "Shift the index",
+    "body": "{\n    values[index + 1]\n}",
+    "summary": "Rejected by policy",
+    "warning": true,
+    "result": "E_UNPROVED_TRAP · bounds\n{ \"ok\": false, \"code\": \"policy\" }",
+    "description": "Index 3 would become 4, outside the array. The candidate still needs a bounds check, so --no-traps rejects the edit."
+  },
+  {
+    "id": "accepted",
+    "label": "Use the original index",
+    "body": "{\n    values[index]\n}",
+    "summary": "Accepted preview",
+    "warning": false,
+    "result": "{ \"ok\": true, \"applied\": false, \"changed\": true }",
+    "description": "The precondition proves the index is in range, so the native backend can remove the bounds check. The dry run leaves the file untouched."
+  }
+]

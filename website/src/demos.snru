@@ -1,0 +1,136 @@
+//! The examples shown in the contract, agent, interoperability, and installation tabs.
+
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+fn verdict(label: str, status: str, warning: bool) {
+    let text = html::escape(label);
+    let result = html::escape(status);
+    let classes = if warning { "verdict warning" } else { "verdict" };
+    println(f"<li><span>{text}</span><span class='{classes}'>{result}</span></li>");
+}
+
+fn contracts(signal: str) {
+    html::tabs_open("contract-tabs", "tab-list inner-tabs", "Contract walkthrough");
+    html::tab("contract-tabs", "check", "Check");
+    html::tab("contract-tabs", "run", "Run");
+    html::tab("contract-tabs", "proof", "Replay evidence");
+    println("</div><div id='contract-panel' class='action-content'>");
+
+    html::panel_open("contract-tabs", "check", "", "div");
+    println("<p class='small-label' data-panel-heading>Check</p>");
+    html::source(signal, "signal-check-source", " data-source hidden", &[5, 6, 0], &[14, 0, 0]);
+    html::code("saanru contracts signal.snru", "command");
+    println("<ul class='verdict-list'>");
+    verdict("clamp · result ≥ lo", "Proved · interval", false);
+    verdict("clamp · result ≤ hi", "Proved · interval", false);
+    verdict("percentage · result in 0…100", "Run-time check", true);
+    println("</ul>");
+    html::paragraph("The branches establish both bounds. The command-line input is known only when the program runs.", "");
+    println("</div>");
+
+    html::panel_open("contract-tabs", "run", "", "div");
+    println("<p class='small-label' data-panel-heading>Run</p>");
+    html::source(signal, "signal-run-source", " data-source hidden", &[20, 0, 0], &[14, 21, 0]);
+    println("<div class='action-bar' hidden><button type='button' data-contract-input='85'>Input 85</button><button type='button' data-contract-input='120'>Input 120</button></div>");
+    println("<div aria-live='polite'>");
+    contract_result(85, "100\n85");
+    contract_result(120, "100\nE_RUNTIME_CONTRACT\npostcondition violated in percentage");
+    println("</div>");
+    html::paragraph("Output excerpt from Saanru 0.7.1. Input 120 triggers the retained check.", "");
+    println("</div>");
+
+    html::panel_open("contract-tabs", "proof", "", "div");
+    println("<p class='small-label' data-panel-heading>Replay evidence</p>");
+    html::source(signal, "signal-proof-source", " data-source hidden", &[5, 6, 9], &[0, 0, 0]);
+    html::code("saanru proofs signal.snru -o evidence.json\nsaanru proofs signal.snru --verify evidence.json", "command");
+    html::code("signal.snru: 3 proofs hold", "result-block");
+    html::paragraph("The verifier checks the recorded evidence against the source obligations. Proof steps in the file can also be replayed by the standalone checker.", "");
+    println("</div></div>");
+}
+
+fn contract_result(input: i64, result: str) {
+    println(f"<div data-contract-result='{input}'>");
+    html::code(f"saanru run signal.snru -- {input}", "command");
+    html::code(result, "result-block runtime-result");
+    println("</div>");
+}
+
+fn agent(items: &Vec<json::Value>) -> Result<(), String> {
+    html::item_tabs("agent-tabs", "tab-list inner-tabs", "Agent edit proposals", items)?;
+    println("<div id='agent-panel' class='action-content'>");
+    for i in 0..items.len() {
+        let item = items[i];
+        let id = html::escape(item.get_text("id")?);
+        let label = item.get_text("summary")?;
+        let body = item.get_text("body")?;
+        let warning = item.get_bool("warning")?;
+        html::panel_open("agent-tabs", id, "", "div");
+        if warning { html::source(body, f"agent-{id}-source", " data-source hidden", &[0, 0, 0], &[2, 0, 0]); }
+        else { html::source(body, f"agent-{id}-source", " data-source hidden", &[2, 0, 0], &[0, 0, 0]); }
+        let revision = "rev=$(saanru agent symbol sample.snru sample | jq -ser 'last | select(.ok) | .revision')";
+        let command = "saanru agent edit sample.snru sample --revision \"$rev\" \\";
+        html::code(f"{revision}\n{command}\n    --body '{body}' --dry-run --no-traps", "command");
+        println("<ul class='verdict-list'>");
+        verdict(label, if warning { "Policy failure" } else { "Bounds proved" }, warning);
+        println("</ul>");
+        html::code(item.get_text("result")?, "result-block");
+        html::paragraph(item.get_text("description")?, "");
+        println("</div>");
+    }
+    println("</div>");
+    Result::Ok(())
+}
+
+fn interop() -> Result<(), String> {
+    let entries = catalog::data("interop")?;
+    html::item_tabs("interop-tabs", "tab-list interop-tabs", "Interoperability examples", &entries)?;
+    println("<div id='interop-panel'>");
+    for i in 0..entries.len() {
+        let entry = entries[i];
+        let id = html::escape(entry.get_text("id")?);
+        let filename = html::escape(entry.get_text("file")?);
+        let source = match entry.get("sourcePath").as_text() {
+            Maybe::Yes(path) => html::example(path),
+            Maybe::No => entry.get_text("source")?,
+        };
+        let title = html::escape(entry.get_text("title")?);
+        let has_live_map = id == "wasm";
+        let pane = if has_live_map { "Live WebAssembly" } else { "Build and run" };
+        html::panel_open("interop-tabs", id, "lab interop-panel", "div");
+        println(f"<div class='lab-source'><div class='pane-head'>{filename}</div>");
+        html::source(source, f"interop-{id}-source", "", &[0, 0, 0], &[0, 0, 0]);
+        println(f"</div><div class='lab-output'><div class='pane-head'>{pane}</div><div class='action-content'><h3>{title}</h3>");
+        html::paragraph(entry.get_text("description")?, "");
+        html::code(entry.get_text("command")?, "command");
+        if let Maybe::Yes(expected) = entry.get("result").as_text() { html::code(expected, "result-block"); }
+        if has_live_map {
+            println("<div class='pixel-demo' data-pixel-demo hidden>
+<span class='pixel-swatch' data-pixel-swatch aria-hidden='true'></span>
+<input type='range' min='0' max='255' value='86' data-pixel-input aria-label='Green channel' disabled>
+<output data-pixel-output aria-live='polite'>…</output>
+</div>");
+        }
+        html::link(entry.get_text("link")?, "Read the guide", "text-link");
+        println("</div></div></div>");
+    }
+    println("</div>");
+    Result::Ok(())
+}
+
+fn install() -> Result<(), String> {
+    let entries = catalog::data("install")?;
+    html::item_tabs("start-tabs", "tab-list inner-tabs", "Install platform", &entries)?;
+    println("<div id='start-panel'>");
+    for i in 0..entries.len() {
+        let entry = entries[i];
+        let id = html::escape(entry.get_text("id")?);
+        let title = html::escape(entry.get_text("label")?);
+        html::panel_open("start-tabs", id, "", "div");
+        println(f"<p class='small-label' data-panel-heading>{title}</p>");
+        html::code(entry.get_text("command")?, "");
+        println("</div>");
+    }
+    println("</div>");
+    Result::Ok(())
+}

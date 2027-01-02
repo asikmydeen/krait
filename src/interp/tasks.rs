@@ -1145,7 +1145,12 @@ impl<'a> Walk<'_, '_, 'a> {
     async fn task_fn(&self, decl: &'a FnDecl, args: Vec<Value>, at: Span) -> Result<Value, RuntimeError> {
         let args: Vec<Value> = args.into_iter().map(deref_value).collect();
         Ok(match (decl.c_symbol.as_deref().unwrap_or(&decl.name), args.as_slice()) {
-            ("saanru_task_join" | "saanru_task_join_for", [Value::Task(t), Value::Int(ms)]) => Value::Bool(self.join(&t.task, *ms).await?),
+            ("saanru_task_join" | "saanru_task_join_for", [Value::Task(t), Value::Int(ms)]) => {
+                if cfg!(target_os = "wasi") && *ms > 0 && !t.task.done.get() {
+                    return Err(self.with(|it| it.err(at, ErrorKind::Unsupported, NO_WASI_TIMER)));
+                }
+                Value::Bool(self.join(&t.task, *ms).await?)
+            }
             ("saanru_task_cancel_input", [Value::Task(t)]) => {
                 self.turns.cancel_input(&t.task);
                 Value::Unit
@@ -1170,7 +1175,7 @@ impl<'a> Walk<'_, '_, 'a> {
                 Value::Unit
             }
             ("saanru_input_line", [Value::Input(from)]) => self.read(from, Ask::Line).await?,
-            ("saanru_input_chunk", [Value::Input(from), Value::Int(most)]) => self.read(from, Ask::Chunk((*most).max(1) as usize)).await?,
+            ("saanru_input_chunk", [Value::Input(from), Value::Int(most)]) => self.read(from, Ask::Chunk(usize::try_from((*most).max(1)).unwrap_or(usize::MAX))).await?,
             _ => return self.with(|it| it.call_decl(decl, args, at)),
         })
     }
@@ -1179,6 +1184,9 @@ impl<'a> Walk<'_, '_, 'a> {
     async fn builtin(&self, name: &str, mut args: Vec<Value>, e: &'a Expr) -> Result<Value, RuntimeError> {
         match (name, args.as_slice()) {
             ("sleep_ms", [Value::Int(ms)]) => {
+                if cfg!(target_os = "wasi") && *ms > 0 {
+                    return Err(self.with(|it| it.err(e.span, ErrorKind::Unsupported, NO_WASI_TIMER)));
+                }
                 self.sleep(*ms).await?;
                 Ok(Value::Unit)
             }
