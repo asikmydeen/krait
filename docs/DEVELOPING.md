@@ -148,7 +148,7 @@ saanru/
     cli_test.py         flags, arguments of the program, and notes about the interpreter
     parts_test.py       programs whose C is compiled in parts, and what an edit compiles again
     bundle_test.py      what users install: its files, libraries, signature, and how it starts; also for a phone
-    mobile/             programs on an iPhone of Xcode's simulator, used by XCUITest, and with the plays of ui/window
+    mobile/             programs on an iPhone of Xcode's simulator, used by XCUITest, and with the plays of ui/window; device.py for a real one
     link_fuzz.py        random changes of the files that a program with `[link]` is made of
     names_test.py       what wrong names and uses that disagree are answered with
     net_test.py net/    sockets, TLS, web server and clients against those of Python

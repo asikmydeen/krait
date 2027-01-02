@@ -1,0 +1,86 @@
+// What no simulator can say about a phone: `device.py` starts this twice and reads what it prints.
+mod std;
+use std::result::{Maybe, Result};
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+/// How long it measures frames. The first ones do not count, as the phone is still opening the program.
+const QUIET: i64 = 1000;
+const LONG: i64 = 4000;
+
+struct Model { begun: i64, last: i64, gaps: Vec<i64>, web: String, is_over: bool }
+enum Msg { Frame, Web(String) }
+
+/// One line for each address: what came, or why nothing did.
+async fn web() -> Msg {
+    let mut said: Vec<String> = Vec::new();
+    for address in ["https://example.com/", "https://expired.badssl.com/", "https://wrong.host.badssl.com/", "https://self-signed.badssl.com/"] {
+        said.push(match std::http::request("GET", address).timeout(15_000).send() {
+            Result::Ok(reply) => f"web {address} status {reply.status()}, {reply.body().len()} bytes",
+            Result::Err(why) => f"web {address} refused: {why}",
+        });
+    }
+    Msg::Web(said.join("\n"))
+}
+
+/// What was kept since the last start, and a file that is written, moved and read.
+fn kept() -> Result<String, String> {
+    let app = std::ui::app::id();
+    let mut s = std::settings::open(app);
+    let starts = s.get_int("starts").unwrap_or(0) + 1;
+    s.set_int("starts", starts);
+    s.save()?;
+    let folder = std::dirs::data(app)?;
+    let (one, two) = (f"{folder}/one.txt", f"{folder}/two.txt");
+    file_write(one, f"start {starts}: süß 👋🏽");
+    std::fs::rename(one, two)?;
+    Result::Ok(f"start {starts}, problem: '{s.problem}', file: {file_read(two)}, the other one is {if file_exists(one) { "still there" } else { "gone" }}")
+}
+
+/// How many frames came in a second, and how long the worst gap was.
+fn frames(m: &Model) -> String {
+    let mut all = m.gaps.clone();
+    all.sort();
+    let n = all.len();
+    if n == 0 { return str_from("frames none"); }
+    let mut sum = 0;
+    let mut late = 0;
+    for g in &all { sum += g; if g > 20 { late += 1; } }
+    f"frames {n * 1000 / max(sum, 1)} in a second, half of them within {all[n / 2]} ms, the longest gap {all[n - 1]} ms, {late} of {n} over 20 ms"
+}
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Frame => {
+            let now = monotonic_ms();
+            if m.begun == 0 { m.begun = now; inbox.send_later(web()); }
+            if now - m.begun > QUIET && now - m.begun <= QUIET + LONG { m.gaps.push(now - m.last); }
+            m.last = now;
+        }
+        Msg::Web(s) => { m.web = s; }
+    }
+    if !m.is_over && m.web != "" && monotonic_ms() - m.begun > QUIET + LONG {
+        m.is_over = true;
+        println(frames(m));
+        println(m.web);
+        std::ui::app::quit(inbox);
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    // There and back in two seconds.
+    let part = (m.last - m.begun) % 2000;
+    let way = if part < 1000 { part } else { 2000 - part };
+    ui {
+        column(class = "all", on_frame = |ms: i64| -> Msg { Msg::Frame }) {
+            text("Saanru measures", class = "title")
+            for i in 0..24 { text(f"Line {i} of what is behind the pane, {way * (i + 1) / 24}", class = "line") }
+            column(class = "pane", top = 90 + way * 3 / 10) { text("It moves for five seconds and ends by itself.", class = "title") }
+        }
+    }
+}
+
+fn main() {
+    match kept() { Result::Ok(said) => println("kept", said), Result::Err(why) => println("kept nothing:", why) }
+    std::ui::run_as(std::ui::options("Check"), Model { begun: 0, last: 0, gaps: Vec::new(), web: str_new(), is_over: false }, Inbox::new<Msg>(), update, view);
+}

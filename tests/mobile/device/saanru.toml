@@ -1,0 +1,11 @@
+[package]
+name = "check"
+version = "0.1.0"
+entry = "main.snru"
+
+[app]
+id = "org.saanrulang.tests.device"
+name = "Saanru check"
+
+[ui]
+styles = ["app.css"]

@@ -192,8 +192,8 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 - **`CC` names one program.** With flags in it `build` fails and `run` interprets. Use `--cc-flags`.
 - **A generic function that nobody calls is not checked.** Its test has to call it.
 - `check` wants a `main`. For a file without one, use `check f.snru --lib`.
-- **A simulator that is new** tells no program when it turns dark for the first time, also none of UIKit. XCUITest needs a while until it sees what is new on the screen, so a
-  test waits for a text and not for a time.
+- **A simulator that is new** tells no program when it turns dark for the first time, also none of UIKit, and if one runs then, it never does. So turn it dark and light before, as `phone()` in
+  `tests/mobile/simulator.py` does. XCUITest needs a while until it sees what is new on the screen, so a test waits for a text and not for a time.
 - **`@available` is not enough** for what only the newest SDK of iOS has: with an older Xcode the call does not compile. Put it in `#if __IPHONE_OS_VERSION_MAX_ALLOWED` as well.
   CI bundles with Xcode 26 and runs the simulator of 27.
 
@@ -390,6 +390,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `runtime/window/{ios,typing,device,voice}.m`, what is for `PHONE` in `std/ui/window.snru` | `tests/mobile/simulator.py $K --touch` (3 min): XCUITest taps, types, scrolls and turns a phone that it makes for itself. What once went wrong is in `tests/mobile/touch/hard.snru` |
 | `runtime/window/{apple,steps}.m` and `metal.m` on a phone | `tests/mobile/simulator.py $K --plays` (4 min, or with a name such as `edit`): what programs print and show there is the same as on a Mac |
 | `runtime/tls_phone.{c,m}` | `tests/net_test.py --short --simulator DEVICE tls client websocket` with a simulator that is on: the clients run there, and the servers here |
+| What only a real phone can say | `tests/mobile/device.py $K` with one that is connected (10 min): files, `https`, frames, pictures of its looks and the plays, with a report. `--device` also takes a simulator, to try the script |
 | `std/ui/app.snru`, `tray`, `runtime/window/{told,session}.c`, `system.m` | `tests/pass/ui_app.snru`, `tests/fail/ui_tray.snru`; `tests/ui/window/told/` on macOS and Linux; `tests/ui/window/told.py $K` on both, which is the desktop on Linux; `tests/web/ui.py $K --only told`. A play shows no notification and no icon: look at those by hand, and at the question of macOS before the first notification |
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `parts.rs`, `Sites` in `ast.rs`, names in `codegen_c.rs` | `cargo test --release parts`; `tests/parts_test.py $K`; what a program does at all also with `--all` (4 min), on Linux with `CC=gcc` and `CC=clang` |
