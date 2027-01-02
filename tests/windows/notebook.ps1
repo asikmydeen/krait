@@ -10,6 +10,14 @@ $editType = [System.Windows.Automation.PropertyCondition]::new($automation::Cont
 $editCondition = [System.Windows.Automation.AndCondition]::new($editorName, $editType)
 $listCondition = [System.Windows.Automation.PropertyCondition]::new($automation::NameProperty, "Notes")
 $noteCondition = [System.Windows.Automation.PropertyCondition]::new($automation::NameProperty, "Blue jay")
+# A busy machine is late with everything, so nothing is looked at just once.
+function Wait-Until([scriptblock]$Test, [string]$Otherwise) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    while (!(& $Test)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw $Otherwise }
+        Start-Sleep -Milliseconds 100
+    }
+}
 $process = Start-Process -PassThru -FilePath (Join-Path $AppFolder "SaanruApp.exe")
 try {
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
@@ -24,17 +32,17 @@ try {
         if (!$editor) { Start-Sleep -Milliseconds 200 }
     }
     if (!$editor) { throw "Notebook did not expose its edit field" }
-    $editor.SetFocus()
-    [System.Windows.Forms.SendKeys]::SendWait("Blue jay{ENTER}")
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
-    do {
-        $list = $window.FindFirst($descendants, $listCondition)
-        $note = if ($list) { $list.FindFirst($descendants, $noteCondition) }
-        if (!$note) { Start-Sleep -Milliseconds 150 }
-    } until ($note -or [DateTime]::UtcNow -ge $deadline)
-    if (!$note) { throw "Submitted note did not appear in the Notes list" }
     $value = $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-    if ($value.Current.Value -ne "") { throw "Submitting the note did not clear the editor" }
+    # Keys go to what has the focus, and the page in the window hears of that a while later.
+    Wait-Until { if ($editor.Current.HasKeyboardFocus) { $true } else { $editor.SetFocus(); $false } } "The edit field did not get the focus"
+    [System.Windows.Forms.SendKeys]::SendWait("Blue jay")
+    Wait-Until { $value.Current.Value -eq "Blue jay" } "The edit field does not have what was typed"
+    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+    Wait-Until {
+        $list = $window.FindFirst($descendants, $listCondition)
+        $list -and $list.FindFirst($descendants, $noteCondition)
+    } "Submitted note did not appear in the Notes list"
+    Wait-Until { $value.Current.Value -eq "" } "Submitting the note did not clear the editor"
     Write-Host "WebView2 notebook accepted a note through Windows UI Automation"
 } finally {
     if (!$process.HasExited) { $process.CloseMainWindow() | Out-Null; if (!$process.WaitForExit(5000)) { $process.Kill() } }
