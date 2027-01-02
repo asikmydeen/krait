@@ -19,8 +19,8 @@ failures = []
 checks = 0
 
 
-def saanru(*args, env=None, stdin=""):
-    r = subprocess.run([SAANRU, *args], capture_output=True, text=True, input=stdin, env={**os.environ, **(env or {})}, timeout=60)
+def saanru(*args, env=None, stdin="", timeout=60):
+    r = subprocess.run([SAANRU, *args], capture_output=True, text=True, input=stdin, env={**os.environ, **(env or {})}, timeout=timeout)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -880,6 +880,8 @@ def source_endings():
 
 def sizes_of_windows(f):
     """`saanru sizes` and `saanru preview`, as far as they need no window."""
+    # The first time it compiles all of `std::ui`, which takes a busy machine a minute.
+    at_work = lambda *args: saanru(*args, timeout=600)
     refused(["sizes", f, "--from", "900", "--to", "300"], "`--from 900` is more than `--to 300`")
     refused(["sizes", f, "--from", "small"], "`--from` takes a number from 100 to 20000, not `small`")
     refused(["sizes", f, "--text", "100,20"], "`--text` takes numbers from 50 to 1000 with `,` between them, 8 at most, not `100,20`")
@@ -889,7 +891,7 @@ def sizes_of_windows(f):
     if os.name == "nt":
         return
     Path("none.snru").write_text("mod std;\nfn main() { println(3); }\n")
-    expect("no window to look at", (1, "3\n", "error: the program ended without opening a window, so there is nothing to look at; `saanru sizes` is for programs that call `std::ui::run`\n"), saanru("sizes", "none.snru"))
+    expect("no window to look at", (1, "3\n", "error: the program ended without opening a window, so there is nothing to look at; `saanru sizes` is for programs that call `std::ui::run`\n"), at_work("sizes", "none.snru"))
     Path("wide.snru").write_text("""mod std;
 use std::ui::Ui;
 fn view(m: &i64) -> Ui<i64> {
@@ -903,12 +905,12 @@ fn view(m: &i64) -> Ui<i64> {
 fn main() { std::ui::run("Wide", 0, |m: &mut i64, n: i64| { m = n; }, view); }
 """)
     words = "button \"wide\" sticks out of the column around it, 80 px to the right"
-    status, out, err = saanru("sizes", "wide.snru", "--text", "100", "--height", "500")
+    status, out, err = at_work("sizes", "wide.snru", "--text", "100", "--height", "500")
     expect("what does not fit", (1, [f"wide.snru:7:38: {words}", "  100 % letters: up to 398 px wide", "", "1 thing does not fit in windows 320 to 2200 px wide and 500 px high. Everything fits with",
                                      "  100 % letters: from 399 px wide on"], ""), (status, out.splitlines(), err))
-    status, out, err = saanru("sizes", "wide.snru", "--json", "--text", "100", "--height", "500")
+    status, out, err = at_work("sizes", "wide.snru", "--json", "--text", "100", "--height", "500")
     expect("what does not fit, as JSON", (1, [{"file": "wide.snru", "line": 7, "column": 38, "message": words, "text_size": 100, "height": 500, "from": 320, "to": 398}], ""), (status, [json.loads(line) for line in out.splitlines()], err))
-    expect("what fits", (0, "Everything fits in windows 400 to 900 px wide and 500 and 300 px high, with 100 and 200 % letters.\n", ""), saanru("sizes", "wide.snru", "--from", "400", "--to", "900", "--height", "500,300", "--text", "100,200"))
+    expect("what fits", (0, "Everything fits in windows 400 to 900 px wide and 500 and 300 px high, with 100 and 200 % letters.\n", ""), at_work("sizes", "wide.snru", "--from", "400", "--to", "900", "--height", "500,300", "--text", "100,200"))
 
 
 def main():

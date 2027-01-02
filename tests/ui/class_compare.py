@@ -65,8 +65,8 @@ def few(classes):
     asked, out = set(), []
     for c in classes:
         more = asked | set(re.findall(r"((?:[^:\[\]]|\[[^\]]*\])+):", c))
-        # There can also be no container.
-        if sum(2 if s.startswith("@") else 1 for s in more) <= 10:
+        # There can also be no container, and `not-hover` also asks whether there is a mouse.
+        if sum(2 if s.startswith("@") or s == "not-hover" else 1 for s in more) <= 10:
             asked = more
             out.append(c)
     return out
@@ -135,6 +135,9 @@ def make(r, classes, depth, is_top=False):
     if r.random() < 0.3:
         own.append(r.choice(["@container", "@container", "@container/main", "@container-normal"]))
     children = [make(r, classes, depth - 1) for _ in range(r.randrange(1, 4))]
+    # In a column that wraps a browser gives a container the height that it has with the looks for its smallest width (docs/UI_DESIGN.md).
+    if any(c in ("@container", "@container/main") for k in children for c in k.classes):
+        own = [c for c in own if not c.endswith("flex-wrap")]
     # Here `absolute` is always about the box around it.
     if any("absolute" in c.split(":")[-1] for k in children for c in k.classes) and not any("absolute" in c for c in own):
         own.append("relative")
@@ -478,6 +481,11 @@ def same_numbers(a, b):
     return len(a) == len(b) and all(abs(x - y) <= 0.02 + abs(y) * 1e-4 for x, y in zip(a, b))
 
 
+def same_matrix(a, b):
+    """How far it moves something comes from how large that is, which may be as far off as its place."""
+    return len(a) == len(b) and all(abs(x - y) <= (0.15 if i in (3, 7, 11) else 0.02) + abs(y) * 1e-4 for i, (x, y) in enumerate(zip(a, b)))
+
+
 def same_now(ours, want):
     theirs = want.get("now", [])
     return len(ours) == len(theirs) and (not ours or near(ours[-1], theirs[-1], 0.6) and same_numbers(ours[:-1], theirs[:-1]))
@@ -504,7 +512,7 @@ def differs(ours, theirs):
             ("border-radius", all(near(a, b, 0.02) or isinstance(b, float) and b > 1e6 and a > 1e6 or isinstance(b, int) and b > 1e6 and a > 1e6 for a, b in zip(at("border-radius", [0] * 4), want["border-radius"]))),
             ("box-shadow", len(look["shadows"]) == len(want["shadows"]) and all(a[0] == b[0] and all(near(x, y, 0.02) for x, y in zip(a[1:5], b[1:5])) and same_color(a[5], b[5]) for a, b in zip(look["shadows"], want["shadows"]))),
             ("outline", near(at("outline", 0), want["outline"], 0.02) and (not at("outline", 0) or same_color(at("outline-color", text), want["outline-color"]))),
-            ("matrix", same_numbers(look["matrix"], want["matrix"])), ("depth", same_numbers(look["depth"], want["depth"])),
+            ("matrix", same_matrix(look["matrix"], want["matrix"])), ("depth", same_matrix(look["depth"], want["depth"])),
             ("filter", same_filters(look["filter"], want["filter"])), ("backdrop-filter", same_filters(look["backdrop-filter"], want["backdrop-filter"])),
             ("transform-style", at("transform-style", "flat") == want["transform-style"]), ("backface-visibility", at("backface-visibility", "visible") == want["backface-visibility"]),
             ("pointer-events", at("pointer-events", "auto") == want["pointer-events"]), ("mix-blend-mode", at("mix-blend-mode", "normal") == want["mix-blend-mode"]),

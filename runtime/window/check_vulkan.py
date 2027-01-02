@@ -30,7 +30,7 @@ if structs < 60 or len(values) < 120 or len(functions) < 70:
 
 program = '#define _GNU_SOURCE\n#include <stdio.h>\n#ifdef REAL\n#include <vulkan/vulkan.h>\n#endif\n#include "shared.h"\n#include "events.c"\n#include "shaders/shaders.h"\n#include "vulkan.c"\n#ifdef REAL\n' + types + '#endif\n#define P(name, x) printf("%s %lld\\n", name, (long long)(x));\nint main(void) {\n' + "\n".join(rows) + "\n}\n"
 # What the system and draw.c would have.
-program = program.replace('#include "vulkan.c"', '#include "vulkan.c"\nstatic void kw_say_pictures(void) {}\nstatic void sys_next(void) {}\nstatic void sys_own(kw_event* e) { (void)e; }\nstatic void sys_open(kw_win* w, const char* t, double x, double y) { (void)w; (void)t; (void)x; (void)y; }\nstatic void sys_close(kw_win* w) { (void)w; }\nstatic void sys_title(kw_win* w, const char* t) { (void)w; (void)t; }\nstatic void kw_window_gone(kw_win* w) { (void)w; }\nstatic void kw_again_at(kw_win* w, double at) { (void)w; (void)at; }')
+program = program.replace('#include "vulkan.c"', '#include "vulkan.c"\nstatic void kw_say_pictures(void) {}\nstatic void sys_next(void) {}\nstatic void sys_play(char* step) { (void)step; }\nstatic void sys_own(kw_event* e) { (void)e; }\nstatic void sys_open(kw_win* w, const char* t, double x, double y) { (void)w; (void)t; (void)x; (void)y; }\nstatic void sys_close(kw_win* w) { (void)w; }\nstatic void sys_title(kw_win* w, const char* t) { (void)w; (void)t; }\nstatic void kw_window_gone(kw_win* w) { (void)w; }\nstatic void kw_again_at(kw_win* w, double at) { (void)w; (void)at; }')
 out = []
 with tempfile.TemporaryDirectory() as folder:
     c, to = os.path.join(folder, "check.c"), os.path.join(folder, "check")

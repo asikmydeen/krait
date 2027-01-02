@@ -501,6 +501,7 @@ Phones do the same. In a page the CSS has `calc(14px + 1rem)` for a `font-size` 
 
 **`@container`** asks for the width of the nearest element around it that has a `container-type`. Nobody knows that before the element is in its place. So everything is laid out with the width that it had the last time, and what is in a container that came out
 in another class of widths is dressed and laid out again. A container is never as wide as what is in it, so this ends after one round for each container in a container.
+One thing is not as in a browser: a container in a `column` with `flex-wrap`. Chrome first makes it as narrow as can be, and it keeps the height that it has with the looks for that width.
 
 **`position: sticky`** stays in sight of the nearest element around it that scrolls or cuts off, at the distance that `top`, `bottom`, `left` and `right` say, and within the
 element that it is in. As browsers do it, the distance counts from within the padding of what scrolls. An element is above others then, as if it were `relative`. Layout knows nothing of it: `std/ui/stuck.snru`
