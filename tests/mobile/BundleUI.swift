@@ -1,11 +1,32 @@
 import XCTest
 
+/// By itself XCTest waits for the thread of UIKit. A program of Saanru computes on another one, and on a busy Mac that shows
+/// only later what a finger or a key has done. So nothing here is looked at just once.
 @MainActor
 final class BundleUI: XCTestCase {
-    private func wait(_ e: XCUIElement, _ seconds: TimeInterval = 10, line: UInt = #line) -> XCUIElement {
-        XCTAssertTrue(e.waitForExistence(timeout: seconds), "there is no \(e)", line: line)
+    private let patience: TimeInterval = 60
+
+    private func wait(_ e: XCUIElement, line: UInt = #line) -> XCUIElement {
+        XCTAssertTrue(e.waitForExistence(timeout: patience), "there is no \(e)", line: line)
         return e
     }
+
+    private func gone(_ e: XCUIElement, line: UInt = #line) {
+        XCTAssertTrue(e.waitForNonExistence(timeout: patience), "there still is \(e)", line: line)
+    }
+
+    private func wait(_ e: XCUIElement, has what: String, _ value: NSObject, line: UInt = #line) {
+        let it = XCTNSPredicateExpectation(predicate: NSPredicate(format: "%K == %@", what, value), object: e)
+        XCTAssertEqual(XCTWaiter.wait(for: [it], timeout: patience), .completed, "\(what) is \(e.value(forKey: what) ?? "nothing")", line: line)
+    }
+
+    /// Taps a field, which then has the keyboard.
+    private func focus(_ e: XCUIElement, line: UInt = #line) {
+        e.tap()
+        wait(e, has: "hasKeyboardFocus", true as NSNumber, line: line)
+    }
+
+    private func wait(_ e: XCUIElement, says text: String, line: UInt = #line) { wait(e, has: "value", text as NSString, line: line) }
 
     /// Signs of the keyboard without a name are not those of the program.
     private func audit(_ app: XCUIApplication) throws {
@@ -18,11 +39,11 @@ final class BundleUI: XCTestCase {
     func testNotebook() throws {
         let app = XCUIApplication(bundleIdentifier: "com.example.notebook")
         app.launch()
-        let editor = wait(app.textFields["New note"], 25)
-        editor.tap()
+        let editor = wait(app.textFields["New note"])
+        focus(editor)
         editor.typeText("Red kite")
         let add = app.buttons["Add note"]
-        XCTAssertTrue(add.isEnabled)
+        wait(add, has: "isEnabled", true as NSNumber)
         add.tap()
         _ = wait(app.staticTexts["Red kite"])
         XCUIDevice.shared.press(.home)
@@ -36,36 +57,37 @@ final class BundleUI: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "org.saanrulang.tests.touch")
         app.activate()
-        let tap = wait(app.buttons["Tap me"], 25)
+        let tap = wait(app.buttons["Tap me"])
         tap.tap()
         tap.tap()
         _ = wait(app.staticTexts["2 taps"])
 
         // The keyboard of the system, with what it corrects, and its key that ends a line.
         let name = app.textFields["Name"]
-        name.tap()
+        focus(name)
         name.typeText("Ada")
-        XCTAssertEqual(name.value as? String, "Ada")
+        wait(name, says: "Ada")
         name.typeText(XCUIKeyboardKey.delete.rawValue + "é👋🏽")
-        XCTAssertEqual(name.value as? String, "Adé👋🏽")
+        wait(name, says: "Adé👋🏽")
         name.typeText("\n")
         let notes = app.textViews["Notes"]
-        notes.tap()
+        focus(notes)
         notes.typeText("one\ntwo\nthree")
-        XCTAssertEqual(notes.value as? String, "one\ntwo\nthree")
+        wait(notes, says: "one\ntwo\nthree")
+        _ = wait(app.staticTexts["13 bytes"])
         // Twice on a word selects it, and the menu of the system has what can be done with it.
         notes.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.2)).doubleTap()
         wait(app.menuItems["Cut"].firstMatch).tap()
-        XCTAssertEqual(notes.value as? String, "\ntwo\nthree")
+        wait(notes, says: "\ntwo\nthree")
 
         // A finger that rests on a word of any text selects it, and what is copied there can be pasted.
         app.staticTexts["2 taps"].press(forDuration: 1)
         wait(app.menuItems["Select All"].firstMatch).tap()
         wait(app.menuItems["Copy"].firstMatch).tap()
-        name.tap()
+        focus(name)
         name.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         wait(app.menuItems["Paste"].firstMatch).tap()
-        XCTAssertEqual(name.value as? String, "Adé👋🏽2 taps")
+        wait(name, says: "Adé👋🏽2 taps")
 
         // A dropdown, a question and a menu are those of the system.
         app.descendants(matching: .any)["Size"].firstMatch.tap()
@@ -81,12 +103,12 @@ final class BundleUI: XCTestCase {
         let rows = app.descendants(matching: .any)["Rows"].firstMatch
         rows.swipeUp(velocity: .fast)
         rows.swipeUp(velocity: .fast)
-        var row = "", top = CGFloat.nan
-        for _ in 0..<40 {
+        var row = "", top = CGFloat.nan, rests = 0
+        for _ in 0..<160 where rests < 3 {
             usleep(250_000)
             let all = rows.buttons, middle = all.element(boundBy: all.count / 2)
             guard let now = try? middle.snapshot() else { continue }
-            if now.label == row && now.frame.minY == top { break }
+            rests = now.label == row && now.frame.minY == top ? rests + 1 : 0
             (row, top) = (now.label, now.frame.minY)
         }
         XCTAssertGreaterThan(Int(row.dropFirst(4)) ?? 0, 20, row)
@@ -98,18 +120,18 @@ final class BundleUI: XCTestCase {
         wait(app.buttons["Again"]).tap()
         let sheet = wait(app.staticTexts["In a sheet"])
         sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 30)))
-        XCTAssertTrue(app.buttons["Again"].waitForNonExistence(timeout: 10))
+        gone(app.buttons["Again"])
 
         // Turned, in the dark, and after another program.
         XCTAssertFalse(app.staticTexts["Sideways"].exists)
         XCUIDevice.shared.orientation = .landscapeLeft
         _ = wait(app.staticTexts["Sideways"])
         XCUIDevice.shared.orientation = .portrait
-        XCTAssertTrue(app.staticTexts["Sideways"].waitForNonExistence(timeout: 10))
+        gone(app.staticTexts["Sideways"])
         XCUIDevice.shared.appearance = .dark
         _ = wait(app.staticTexts["Dark"])
         XCUIDevice.shared.appearance = .light
-        XCTAssertTrue(app.staticTexts["Dark"].waitForNonExistence(timeout: 10))
+        gone(app.staticTexts["Dark"])
         XCUIDevice.shared.press(.home)
         app.activate()
         _ = wait(app.staticTexts["2 taps"])
@@ -122,7 +144,7 @@ final class BundleUI: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "org.saanrulang.tests.touch")
         app.activate()
         // Who misses a button that is off does not mean the one beside it.
-        let off = wait(app.buttons["Off"], 25), on = app.buttons["On"]
+        let off = wait(app.buttons["Off"]), on = app.buttons["On"]
         off.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -2, dy: 0)).tap()
         on.tap()
         _ = wait(app.staticTexts["1 on, 0 slow"])
@@ -153,7 +175,7 @@ final class BundleUI: XCTestCase {
         XCTAssertEqual(on.frame, place)
 
         // Who goes on to the next field goes on typing at once.
-        app.textFields["Name"].tap()
+        focus(app.textFields["Name"])
         app.textFields["Name"].typeText("kite\tred")
         app.buttons["Send"].tap()
 

@@ -112,7 +112,7 @@ def pixels(tmp, saanru, udid):
 
 def xcuitest(udid, tmp, name):
     run("xcodebuild", "-project", repo / "tests/mobile/BundleUI.xcodeproj", "-scheme", "BundleUI", "-destination", f"id={udid}", "-derivedDataPath", tmp / "xcode",
-        "-parallel-testing-enabled", "NO", f"-only-testing:BundleUI/BundleUI/{name}", "test", timeout=480)
+        "-parallel-testing-enabled", "NO", f"-only-testing:BundleUI/BundleUI/{name}", "test", timeout=1200)
 
 
 OPENS = """mod std;
@@ -156,7 +156,7 @@ def bundle(tmp, saanru, udid):
     with started(saanru, udid, opens, said):
         time.sleep(2)
         sim("openurl", udid, (opens / "a.krt").as_uri())
-        for _ in range(50):
+        for _ in range(300):
             if said.read_text():
                 break
             time.sleep(0.2)
@@ -182,7 +182,7 @@ def started(saanru, udid, name, said):
             yield found[0]
         finally:
             subprocess.run(["xcrun", "simctl", "terminate", udid, "org.saanrulang.tests.touch"], capture_output=True)
-            program.wait(30)
+            program.wait(120)
 
 
 def touch(tmp, saanru, udid):

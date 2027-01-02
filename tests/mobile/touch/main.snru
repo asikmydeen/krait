@@ -32,6 +32,8 @@ fn view(m: &Model) -> Ui<Msg> {
             row(class = "line") {
                 button(on_click = Msg::Tap, class = "press") { text("Tap me") }
                 text(f"{m.taps} taps")
+                // What has arrived here. The field shows at once what is typed, but where its letters are only this program knows.
+                text(f"{m.notes.len()} bytes")
                 text("Sideways", class = "sideways")
                 if std::ui::is_dark() { text("Dark") }
                 if m.row >= 0 { text(f"Row {m.row} pressed") }
