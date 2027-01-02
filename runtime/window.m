@@ -1207,6 +1207,13 @@ static void sys_play(char* step) {
     });
 }
 
+/* The system makes a window lower that is higher than the screen. One that is played has the size that it is told, as its pictures have. */
+@interface KWWindow : NSWindow
+@end
+@implementation KWWindow
+- (NSRect)constrainFrameRect:(NSRect)r toScreen:(NSScreen*)s { return getenv("SAANRU_UI_PLAY") ? r : [super constrainFrameRect:r toScreen:s]; }
+@end
+
 /* On the main thread: makes a window, which is not shown yet. */
 static void kw_make(kw_win* w, const char* title, NSSize size) {
     KWOwn* o = [KWOwn new];
@@ -1222,7 +1229,7 @@ static void kw_make(kw_win* w, const char* title, NSSize size) {
     w->sys->it = o;
     NSRect r = NSMakeRect(0, 0, size.width, size.height);
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskMiniaturizable | (w->how.can_close ? NSWindowStyleMaskClosable : 0) | (w->how.can_resize ? NSWindowStyleMaskResizable : 0);
-    NSWindow* window = o->window = [[NSWindow alloc] initWithContentRect:r styleMask:style backing:NSBackingStoreBuffered defer:NO];
+    NSWindow* window = o->window = [[KWWindow alloc] initWithContentRect:r styleMask:style backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
     window.title = @(title);
     window.delegate = kw_delegate;
