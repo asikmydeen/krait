@@ -138,6 +138,7 @@ static void kw_settle(KWOwn* o);
 - (void)beginsAt:(CGPoint)p taps:(int)n;
 - (void)movesTo:(CGPoint)p;
 - (void)endsAt:(CGPoint)p;
+- (void)tapsNow;
 - (void)lost;
 - (void)answered:(int64_t)number;
 - (void)awaitAnswer;
@@ -332,9 +333,16 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
     [self push:EV_UP at:p key:0 clicks:0];
     [self push:EV_LEAVE at:p key:0 clicks:0];
 }
+/* A finger is up again, and the program is busy and has not yet said what it was for. If it did not move, all it can have been is a tap. Another finger comes after that, and so does a letter. */
+- (void)tapsNow {
+    if (!is_down || !is_up || has_moved || stops || is_over_text) return;
+    settled = finger;
+    is_down = false;
+    [self wait:false];
+    [self tapsAt:from];
+}
 - (void)beginsAt:(CGPoint)p taps:(int)n {
-    /* The program is busy, and has not yet said what the last finger was for, which is up again. If it did not move, all it can have been is a tap. */
-    if (is_down && !has_moved && !stops && !is_over_text) { settled = finger; [self tapsAt:from]; }
+    [self tapsNow];
     /* One that stops what still glides does nothing else. */
     stops = [own->scroller halt];
     [self asksAt:p taps:n];
@@ -409,7 +417,12 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
 - (void)endsAt:(CGPoint)p {
     if (!is_down) return;
     now = p;
-    if (means & FINGER_ASKED) { is_up = true; return; }
+    if (means & FINGER_ASKED) {
+        is_up = true;
+        /* What is typed from now on does not belong to the word that is being put together. */
+        if (!has_moved && !stops && !is_over_text) kw_settle(own);
+        return;
+    }
     [self wait:false];
     is_down = false;
     if ((means & FINGER_KINDS) == FINGER_TAKEN) {
@@ -515,6 +528,7 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
 /* Those for letters go to the keyboard of the system while somebody types, which combines them. Returns whether the program has all of them. */
 - (bool)keys:(NSSet<UIPress*>*)all isText:(bool)is_text {
     bool has_all = true;
+    [self tapsNow];
     for (UIPress* p in all) {
         UIKey* k = p.key;
         int64_t code = k ? kw_code(k.keyCode) : 0, mods = k ? kw_mods(k.modifierFlags) : 0;

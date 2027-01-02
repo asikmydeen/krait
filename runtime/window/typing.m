@@ -109,7 +109,8 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
     return is_done;
 }
 
-/* ---- What changes the text. The program does the same with its own, if this is still the element with the focus. */
+/* ---- What changes the text. The program does the same with its own, if this is still the element with the focus. Who taps a button and types on means the text as it was for the button,
+   so the tap goes first: `tapsNow` in ios.m. */
 - (void)tell:(kw_event)e {
     e.edit = heard = ++kw_edits;
     /* Which text it is for, as the focus can be elsewhere by then. Who types means the one that has it then, so that is below 0. */
@@ -139,6 +140,7 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
 }
 - (BOOL)hasText { return text.length > 0; }
 - (void)insertText:(NSString*)t {
+    [self.host tapsNow];
     bool is_return = [t isEqualToString:@"\n"] || [t isEqualToString:@"\r"];
     if (is_return && marked.length) { [self unmarkText]; return; }
     is_typed = true;
@@ -150,6 +152,7 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
     is_typed = false;
 }
 - (void)deleteBackward {
+    [self.host tapsNow];
     if (marked.length) { [self setMarkedText:@"" selectedRange:NSMakeRange(0, 0)]; return; }
     NSRange r = chosen;
     if (!r.length && r.location) r = [text rangeOfComposedCharacterSequenceAtIndex:r.location - 1];
@@ -159,6 +162,7 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
     is_typed = false;
 }
 - (void)replaceRange:(UITextRange*)range withText:(NSString*)t {
+    [self.host tapsNow];
     NSRange r = [self of:range];
     if (marked.length) [self unmarkText];
     r = [self fitting:r];
@@ -166,6 +170,7 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
     [self write:t];
 }
 - (void)setMarkedText:(NSString*)t selectedRange:(NSRange)r {
+    [self.host tapsNow];
     t = t ?: @"";
     if (!marked.length && !t.length) return;
     /* What is selected gives way first. */
@@ -214,7 +219,13 @@ static KWRange* kw_range(NSRange is) { KWRange* r = [KWRange new]; r->is = is; r
     if (t->heard < heard) return;
     /* While something is marked, where the caret is in it only matters here. */
     bool is_marked = marked.length && t->has_mark, is_text = ![text isEqualToString:t->text], is_other = is_text || (!is_marked && !NSEqualRanges(t->chosen, chosen));
-    if (is_new || is_other) {
+    NSUInteger end = NSMaxRange(t->chosen), from = end - MIN(end, marked.length);
+    if (!is_new && is_marked && is_text && [[t->text substringWithRange:NSMakeRange(from, end - from)] isEqualToString:[text substringWithRange:marked]]) {
+        /* The program has the same word, which is still being put together, but something else before it: it was busy, and what was typed into this field came after the word had begun here. */
+        chosen.location = from + (chosen.location - marked.location);
+        marked.location = from;
+        [text setString:t->text];
+    } else if (is_new || is_other) {
         [self.inputDelegate textWillChange:self];
         [self.inputDelegate selectionWillChange:self];
         [text setString:t->text];

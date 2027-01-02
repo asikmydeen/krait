@@ -179,9 +179,11 @@ final class BundleUI: XCTestCase {
         app.textFields["Name"].typeText("kite\tred")
         app.buttons["Send"].tap()
 
+        // That was sent as it was then, also if the program is busy and hears of it while the next word is typed.
         // A word that is still being put together is there for the button that is tapped then.
         wait(app.buttons["Next keyboard"]).tap()
         for sign in ["k", "a", "t", "a"] { wait(app.keys[sign]).tap() }
         app.buttons["Send"].tap()
+        _ = wait(app.staticTexts["2 sent"])
     }
 }

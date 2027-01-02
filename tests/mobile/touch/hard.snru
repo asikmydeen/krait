@@ -3,7 +3,7 @@
 mod std;
 use std::ui::{Inbox, Ui};
 
-struct Model { ons: i64, count: i64, name: String, kind: String, has_sheet: bool, has_dialog: bool }
+struct Model { ons: i64, count: i64, sent: i64, name: String, kind: String, has_sheet: bool, has_dialog: bool }
 enum Msg { On, Off, Slow, Name(String), Kind(String), Send, Sheet, Close, Leave, Left(bool), Twice, First(bool), Second(bool), Dialog, Fine }
 
 fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
@@ -14,8 +14,9 @@ fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
         Msg::Slow => { m.count += 1; println("slow", m.count); sleep_ms(400); }
         // Who types is faster than this.
         Msg::Name(s) => { m.name = s; sleep_ms(80); }
-        Msg::Kind(s) => { m.kind = s; }
-        Msg::Send => println("send", m.name, m.kind),
+        // And who taps `Send` meanwhile does not send what comes after that.
+        Msg::Kind(s) => { m.kind = s; if m.sent == 0 { sleep_ms(1500); } }
+        Msg::Send => { m.sent += 1; println("send", m.name, m.kind); }
         Msg::Sheet => { m.has_sheet = true; }
         Msg::Close => { m.has_sheet = false; }
         Msg::Leave => { m.has_sheet = false; inbox.confirm("Left?", "", "Yes", "No", |yes: bool| -> Msg { Msg::Left(yes) }); }
@@ -49,6 +50,7 @@ fn view(m: &Model) -> Ui<Msg> {
             input(label = "Name", placeholder = "Name", value = m.name, on_input = Msg::Name, class = "field")
             input(label = "Kind", placeholder = "Kind", value = m.kind, on_input = Msg::Kind, class = "field")
             button(on_click = Msg::Send, class = "press") { text("Send") }
+            text(f"{m.sent} sent")
             for i in 0..40 { text(f"Line {i}") }
             if m.has_dialog { dialog(label = "Notice", on_close = Msg::Fine) { text("In a dialog") button(on_click = Msg::Fine, class = "press") { text("Fine") } } }
         }
@@ -56,4 +58,4 @@ fn view(m: &Model) -> Ui<Msg> {
     }
 }
 
-fn main() { std::ui::run_as(std::ui::options("Hard"), Model { ons: 0, count: 0, name: str_new(), kind: str_new(), has_sheet: false, has_dialog: false }, Inbox::new<Msg>(), update, view); }
+fn main() { std::ui::run_as(std::ui::options("Hard"), Model { ons: 0, count: 0, sent: 0, name: str_new(), kind: str_new(), has_sheet: false, has_dialog: false }, Inbox::new<Msg>(), update, view); }
