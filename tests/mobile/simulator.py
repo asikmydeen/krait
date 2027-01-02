@@ -1,10 +1,11 @@
 """Programs of Saanru on an iPhone of Xcode's simulator, which this makes for itself and takes away again.
-usage: python3 -B tests/mobile/simulator.py SAANRU [--bundle | --touch | --plays [NAME ..]]
+usage: python3 -B tests/mobile/simulator.py SAANRU [--bundle | --touch | --plays [NAME ..] | --all]
 Without more, the library of pixels in an app of UIKit. --bundle: what `saanru new --ui` makes, bundled and installed. --touch: XCUITest uses
 `touch/main.snru` as fingers do. --plays: programs of `tests/ui/window` with the same steps as in a window of a Mac print the same, and their
-pictures are right."""
+pictures are right. --all: one after the other on one phone, since a Mac of CI needs minutes to turn on a new one."""
 import argparse
 import contextlib
+import functools
 import json
 import os
 import platform
@@ -76,35 +77,37 @@ def phone():
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_bytes(plistlib.dumps({"AppleKeyboards": ["en_US@sw=QWERTY;hw=Automatic", "ja_JP-Romaji@sw=QWERTY-Japanese;hw=Automatic"], "AppleKeyboardsExpanded": 1}))
     try:
-        sim("boot", udid)
-        sim("bootstatus", udid, "-b", timeout=300)
+        # A busy Mac still has much to do for a new phone when that says that it is on, and answers late.
+        sim("boot", udid, timeout=600)
+        sim("bootstatus", udid, "-b", timeout=900)
         # No program hears of the first change of this on a new phone, also none that is only UIKit.
         for look in ("dark", "light"):
-            sim("ui", udid, "appearance", look)
+            sim("ui", udid, "appearance", look, timeout=600)
             time.sleep(1)
         yield udid, f"{device['name']}, iOS {runtime['version']}"
     finally:
-        subprocess.run(["xcrun", "simctl", "shutdown", udid], capture_output=True, timeout=90)
-        sim("delete", udid)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run(["xcrun", "simctl", "shutdown", udid], capture_output=True, timeout=300)
+        sim("delete", udid, timeout=300)
 
 
-def pixels(tmp, saanru):
-    app = build(tmp, saanru)
-    with phone() as (udid, what):
-        sim("install", udid, app)
-        log = tmp / "simulator.log"
-        sim("launch", f"--stderr={log}", udid, bundle_id)
-        result = Path(sim("get_app_container", udid, bundle_id, "data")) / "Documents/result.json"
-        for _ in range(180):
-            if result.exists():
-                break
-            time.sleep(0.5)
-        if not result.exists():
-            raise RuntimeError("UIKit host produced no report: " + (log.read_text() if log.exists() else "no console output"))
-        report = json.loads(result.read_text())
-        assert report["events"] == [[s, "Green channel", s, True] for s in ("86", "255", "Invalid pixel")], report
-        assert report["disposed"], report
-        print(f"{what}: UIKit input, text, accessibility and disposal passed")
+# Each of these tests one part on the phone `udid`, and returns what it has shown.
+
+def pixels(tmp, saanru, udid):
+    sim("install", udid, build(tmp, saanru))
+    log = tmp / "simulator.log"
+    sim("launch", f"--stderr={log}", udid, bundle_id)
+    result = Path(sim("get_app_container", udid, bundle_id, "data")) / "Documents/result.json"
+    for _ in range(180):
+        if result.exists():
+            break
+        time.sleep(0.5)
+    if not result.exists():
+        raise RuntimeError("UIKit host produced no report: " + (log.read_text() if log.exists() else "no console output"))
+    report = json.loads(result.read_text())
+    assert report["events"] == [[s, "Green channel", s, True] for s in ("86", "255", "Invalid pixel")], report
+    assert report["disposed"], report
+    return "UIKit input, text, accessibility and disposal passed"
 
 
 def xcuitest(udid, tmp, name):
@@ -131,7 +134,7 @@ fn main() {
 """
 
 
-def bundle(tmp, saanru):
+def bundle(tmp, saanru, udid):
     project = tmp / "notebook"
     run(saanru, "new", "--ui", project)
     app, = json.loads(run(saanru, "bundle", project, "--target", "ios-simulator", "-o", tmp / "dist", "--json"))["made"]
@@ -146,22 +149,21 @@ def bundle(tmp, saanru):
     (opens / "saanru.toml").write_text('[package]\nname = "opens"\nentry = "main.snru"\n\n[app]\nid = "org.saanrulang.tests.touch"\nopens = ["krt"]\n')
     (opens / "main.snru").write_text(OPENS)
     (opens / "a.krt").write_text("what is in it\n")
-    with phone() as (udid, what):
-        r = subprocess.run([saanru, "run", plain, "--target", "ios-simulator", "--device", udid, "--", "two words"], capture_output=True, text=True, timeout=180)
-        assert (r.returncode, r.stdout) == (3, "two words\n"), r
-        # A kind of files that the system does not know is opened with the program that says so.
-        said = tmp / "said.txt"
-        with started(saanru, udid, opens, said):
-            time.sleep(2)
-            sim("openurl", udid, (opens / "a.krt").as_uri())
-            for _ in range(50):
-                if said.read_text():
-                    break
-                time.sleep(0.2)
-        assert said.read_text() == "what is in it\n", said.read_text()
-        sim("install", udid, app)
-        xcuitest(udid, tmp, "testNotebook")
-        print(f"{what}: installed notebook accepted input, added a note, resumed and passed the accessibility audit")
+    r = subprocess.run([saanru, "run", plain, "--target", "ios-simulator", "--device", udid, "--", "two words"], capture_output=True, text=True, timeout=180)
+    assert (r.returncode, r.stdout) == (3, "two words\n"), r
+    # A kind of files that the system does not know is opened with the program that says so.
+    said = tmp / "said.txt"
+    with started(saanru, udid, opens, said):
+        time.sleep(2)
+        sim("openurl", udid, (opens / "a.krt").as_uri())
+        for _ in range(50):
+            if said.read_text():
+                break
+            time.sleep(0.2)
+    assert said.read_text() == "what is in it\n", said.read_text()
+    sim("install", udid, app)
+    xcuitest(udid, tmp, "testNotebook")
+    return "installed notebook accepted input, added a note, resumed and passed the accessibility audit"
 
 
 @contextlib.contextmanager
@@ -183,21 +185,20 @@ def started(saanru, udid, name, said):
             program.wait(30)
 
 
-def touch(tmp, saanru):
+def touch(tmp, saanru, udid):
     said = tmp / "said.txt"
-    with phone() as (udid, what):
-        for name, test, want in (("main.snru", "testTouch", "expected.txt"), ("hard.snru", "testHard", "hard.txt")):
-            with started(saanru, udid, name, said):
-                xcuitest(udid, tmp, test)
-            want = (repo / "tests/mobile/touch" / want).read_text()
-            assert said.read_text() == want, f"{name} heard\n{said.read_text()}"
-        # Nothing is left of windows that are closed. The last one may still be on its way.
-        with started(saanru, udid, "windows.snru", said) as number:
-            while said.read_text().count("\n") < 16:
-                time.sleep(0.2)
-            left = [l.split() for l in run("heap", number, stderr=subprocess.DEVNULL).splitlines() if " KWView " in l]
-            assert len(left) == 1 and int(left[0][0]) <= 2, f"after eight windows there are {left}"
-        print(f"{what}: fingers, the keyboard, menus, questions, sheets, rotation and the accessibility audit passed")
+    for name, test, want in (("main.snru", "testTouch", "expected.txt"), ("hard.snru", "testHard", "hard.txt")):
+        with started(saanru, udid, name, said):
+            xcuitest(udid, tmp, test)
+        want = (repo / "tests/mobile/touch" / want).read_text()
+        assert said.read_text() == want, f"{name} heard\n{said.read_text()}"
+    # Nothing is left of windows that are closed. The last one may still be on its way.
+    with started(saanru, udid, "windows.snru", said) as number:
+        while said.read_text().count("\n") < 16:
+            time.sleep(0.2)
+        left = [l.split() for l in run("heap", number, stderr=subprocess.DEVNULL).splitlines() if " KWView " in l]
+        assert len(left) == 1 and int(left[0][0]) <= 2, f"after eight windows there are {left}"
+    return "fingers, the keyboard, menus, questions, sheets, rotation and the accessibility audit passed"
 
 
 def play_of(steps, shot=None):
@@ -208,34 +209,33 @@ def play_of(steps, shot=None):
     return ";".join(l.replace("SHOT", str(shot)) for l in lines if shot or not l.startswith("shot "))
 
 
-def plays(tmp, saanru, names):
+def plays(tmp, saanru, udid, names=()):
     windows = repo / "tests/ui/window"
     (tmp / "pictures").mkdir()
     run("python3", "-B", windows / "graphics.py", "make", tmp / "pictures")
     wrong = []
-    with phone() as (udid, what):
-        for name in names or PLAYS:
-            steps, other, check, pictures = (*PLAYS[name], None, None, None)[:4]
-            shot = tmp / steps.replace("/", "-")
-            r = subprocess.run([saanru, "run", windows / f"{name}.snru", "--target", "ios-simulator", "--device", udid, "--", *([tmp / "pictures"] if name == "graphics" else [])],
-                               capture_output=True, text=True, timeout=180, env={**os.environ, "SAANRU_UI_PLAY": play_of(steps, shot), "SAANRU_UI_DESKTOP": "1"})
-            want = (windows / (other or f"{steps}_expected.txt")).read_text()
-            if r.stdout != want or r.returncode:
-                wrong.append(f"{name}: status {r.returncode}\n{r.stdout}{r.stderr[-1000:]}")
-            elif check:
-                of = [f"{shot}{i + 1}.png" for i in range(pictures)] or [shot]
-                c = subprocess.run(["python3", "-B", windows / check.split()[0], *check.split()[1:], *of], capture_output=True, text=True)
-                if c.returncode:
-                    wrong.append(f"{name}: its pictures\n{c.stdout}{c.stderr}")
-        if not names:
-            # Without SAANRU_UI_DESKTOP all is as a user has it: the whole screen, what lies over it, and fingers.
-            shot, screen = tmp / "own.png", tmp / "screen.png"
-            r = subprocess.run([saanru, "run", repo / "tests/mobile/touch/main.snru", "--target", "ios-simulator", "--device", udid], capture_output=True, text=True, timeout=180, env={**os.environ, "SAANRU_UI_PLAY": f"{TAPS};shot {shot};quit"})
-            sim("io", udid, "screenshot", screen)
-            if (r.returncode, r.stdout) != (0, TAPPED) or shot.read_bytes()[16:24] != screen.read_bytes()[16:24]:
-                wrong.append(f"a play on the whole screen: status {r.returncode}\n{r.stdout}{r.stderr[-1000:]}")
-        assert not wrong, "\n".join(wrong)
-        print(f"{what}: {len(names or PLAYS)} programs print and show what they do on a Mac")
+    for name in names or PLAYS:
+        steps, other, check, pictures = (*PLAYS[name], None, None, None)[:4]
+        shot = tmp / steps.replace("/", "-")
+        r = subprocess.run([saanru, "run", windows / f"{name}.snru", "--target", "ios-simulator", "--device", udid, "--", *([tmp / "pictures"] if name == "graphics" else [])],
+                           capture_output=True, text=True, timeout=180, env={**os.environ, "SAANRU_UI_PLAY": play_of(steps, shot), "SAANRU_UI_DESKTOP": "1"})
+        want = (windows / (other or f"{steps}_expected.txt")).read_text()
+        if r.stdout != want or r.returncode:
+            wrong.append(f"{name}: status {r.returncode}\n{r.stdout}{r.stderr[-1000:]}")
+        elif check:
+            of = [f"{shot}{i + 1}.png" for i in range(pictures)] or [shot]
+            c = subprocess.run(["python3", "-B", windows / check.split()[0], *check.split()[1:], *of], capture_output=True, text=True)
+            if c.returncode:
+                wrong.append(f"{name}: its pictures\n{c.stdout}{c.stderr}")
+    if not names:
+        # Without SAANRU_UI_DESKTOP all is as a user has it: the whole screen, what lies over it, and fingers.
+        shot, screen = tmp / "own.png", tmp / "screen.png"
+        r = subprocess.run([saanru, "run", repo / "tests/mobile/touch/main.snru", "--target", "ios-simulator", "--device", udid], capture_output=True, text=True, timeout=180, env={**os.environ, "SAANRU_UI_PLAY": f"{TAPS};shot {shot};quit"})
+        sim("io", udid, "screenshot", screen)
+        if (r.returncode, r.stdout) != (0, TAPPED) or shot.read_bytes()[16:24] != screen.read_bytes()[16:24]:
+            wrong.append(f"a play on the whole screen: status {r.returncode}\n{r.stdout}{r.stderr[-1000:]}")
+    assert not wrong, "\n".join(wrong)
+    return f"{len(names or PLAYS)} programs print and show what they do on a Mac"
 
 
 if __name__ == "__main__":
@@ -244,14 +244,9 @@ if __name__ == "__main__":
     parser.add_argument("--bundle", action="store_true")
     parser.add_argument("--touch", action="store_true")
     parser.add_argument("--plays", nargs="*", metavar="NAME")
+    parser.add_argument("--all", action="store_true")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="saanru mobile ") as folder:
-        tmp, saanru = Path(folder).resolve(), args.compiler.resolve()
-        if args.bundle:
-            bundle(tmp, saanru)
-        elif args.touch:
-            touch(tmp, saanru)
-        elif args.plays is not None:
-            plays(tmp, saanru, args.plays)
-        else:
-            pixels(tmp, saanru)
+    chosen = [part for part, is_asked in ((bundle, args.bundle), (touch, args.touch), (functools.partial(plays, names=args.plays), args.plays is not None)) if is_asked]
+    with tempfile.TemporaryDirectory(prefix="saanru mobile ") as folder, phone() as (udid, what):
+        for part in [pixels, bundle, touch, plays] if args.all else chosen or [pixels]:
+            print(f"{what}: {part(Path(folder).resolve(), args.compiler.resolve(), udid)}", flush=True)

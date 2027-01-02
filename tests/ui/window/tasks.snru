@@ -1,5 +1,6 @@
 // Tasks go on while the window waits for its user, and while there is always something new to
-// draw. tests/run.sh plays `tasks.txt`.
+// draw. tests/run.sh plays `tasks.txt`, which waits much longer than this takes: each tick makes a frame, and a busy Mac
+// of CI had not made twenty in 600 ms.
 mod std;
 use std::result::{Maybe, Result};
 use std::ui::{Inbox, Ui};

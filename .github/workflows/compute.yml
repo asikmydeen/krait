@@ -71,7 +71,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --release --locked
-      - run: python3 -B tests/mobile/simulator.py target/release/saanru
-      - run: python3 -B tests/mobile/simulator.py target/release/saanru --bundle
-      - run: python3 -B tests/mobile/simulator.py target/release/saanru --touch
-      - run: python3 -B tests/mobile/simulator.py target/release/saanru --plays
+      - run: python3 -B tests/mobile/simulator.py target/release/saanru --all

@@ -275,7 +275,13 @@ def many(exe, tmp):
 def ends(exe, tmp, is_watched):
     """No thread, no open file and no memory of a watcher that is gone."""
     folder = tmp / "ends"
+    folder.mkdir()
+    # A Mac can tell a new watcher of what was made a moment before it. The system tells all in order, so once this one has
+    # heard of the folders, the next ones do not.
+    w = Watched(exe, folder)
     (folder / "a/b").mkdir(parents=True)
+    w.settles("before watchers end")
+    w.close()
     p = subprocess.Popen([exe, str(folder), "ends"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     expect("watchers that end", "done", p.stdout.readline().strip())
 
