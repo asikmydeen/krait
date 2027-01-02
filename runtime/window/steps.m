@@ -53,6 +53,12 @@ static void kw_play(void) {
         /* `clicks x y 2` is a double one, and `up` is for the button that went down last. */
         bool is_click = is(@"click") || is(@"clicks");
         int64_t shift = w.count > 3 && !is(@"clicks"), times = is(@"clicks") && w.count > 3 ? w[3].longLongValue : 1;
+        if (is_click && !kw_is_desk) {
+            o->view->taps = (int)times;
+            o->view->is_pressed = false;
+            [o->view tapsAt:CGPointMake(x, y)];
+            is_click = false;
+        }
         if (is_click || is(@"move")) push((kw_event){ .kind = EV_MOVE, .x = x, .y = y });
         if (is(@"drag")) push((kw_event){ .kind = EV_MOVE, .x = x, .y = y, .mods = shift });
         if (is_click || is(@"down")) { button = 0; push((kw_event){ .kind = EV_DOWN, .x = x, .y = y, .mods = shift, .clicks = times }); }
@@ -111,9 +117,10 @@ static void kw_play(void) {
     } else if (is(@"hang")) { usleep((useconds_t)(x * 1000));
     } else if (is(@"settle")) { if (!kw_is_settled()) { kw_play_after(0.02); return; }
     } else if (is(@"shot")) {
-        /* A program on a phone is in no folder that somebody knows, but `saanru run` says where it was called. */
+        /* A program in the simulator is in no folder that somebody knows, but `saanru run` says where it was called. */
         NSString* folder = @(getenv("SAANRU_UI_FOLDER") ?: "");
-        push((kw_event){ .kind = EV_SHOT, .text = strdup((rest.isAbsolutePath ? rest : [folder stringByAppendingPathComponent:rest]).fileSystemRepresentation ?: "") });
+        if (!folder.length && !rest.isAbsolutePath) printf("shot: a phone cannot write to your Mac; `xcrun devicectl device capture screenshot` makes a picture there\n");
+        else push((kw_event){ .kind = EV_SHOT, .text = strdup((rest.isAbsolutePath ? rest : [folder stringByAppendingPathComponent:rest]).fileSystemRepresentation ?: "") });
         wait = 0.2;
     } else if (is(@"quit")) { kw_push((kw_event){ .kind = EV_QUIT });
     } else printf("%s: a phone has no such thing\n", what.UTF8String);

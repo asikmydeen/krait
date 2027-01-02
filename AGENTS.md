@@ -289,6 +289,7 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 | `SAANRU_PATH` | more directories with modules, separated by `:` |
 | `SAANRU_SMT` | the solver to use |
 | `SAANRU_UI_PLAY`, `SAANRU_UI_KEYS=linux`, `SAANRU_UI_TIMES=1` | in programs with a window: events to play, as in `tests/ui/window/events.txt`, and these with the keys of Linux; how long frames took |
+| `SAANRU_UI_DESKTOP=1` | on a phone a play has a window and a mouse as on a Mac, and not the whole screen |
 | `SAANRU_PREVIEW_PLAY` | events for the small window of `saanru preview`, as `tests/preview_test.py` has them: then no window comes to the front |
 | `SAANRU_UI_SYSTEM`, `SAANRU_UI_FONT`, `SAANRU_VULKAN_DEVICE` | in the same on Linux: `wayland` or `x11`; the font; a part of the name of the device |
 | `SAANRU_THREADS` | in built programs and in the compiler: number of threads |

@@ -23,6 +23,9 @@ PLAYS = {
     "surfaces/main": ("surfaces/events", None, "surfaces/surfaces.py check", 0), "graphics": ("graphics", None, "graphics.py check", 4), "canvas": ("canvas", None, "canvas.py", 2),
 }
 
+# Two taps, a name and the key that ends it, with the touch program on a phone as it is, and what that prints.
+TAPS, TAPPED = "wait 300;click 50 100;click 50 100;click 100 160;type Ada;key 1;wait 900", "tap 1\ntap 2\nname Ada\ndone Ada\n"
+
 
 def run(*args, timeout=120, **more):
     result = subprocess.run(list(map(str, args)), text=True, stdout=subprocess.PIPE, timeout=timeout, **more)
@@ -197,6 +200,14 @@ def touch(tmp, saanru):
         print(f"{what}: fingers, the keyboard, menus, questions, sheets, rotation and the accessibility audit passed")
 
 
+def play_of(steps, shot=None):
+    """The steps for SAANRU_UI_PLAY, as `play_of` in tests/run.sh has them. Pictures go to `shot`, or there are none."""
+    lines = (repo / f"tests/ui/window/{steps}.txt").read_text().split("\n")
+    if not steps.startswith("controls/") and steps != "worker" and not any(l.startswith("settle") for l in lines):
+        lines = [x for l in lines if l for x in ([l] if l == "quit" else [l, "settle"])]
+    return ";".join(l.replace("SHOT", str(shot)) for l in lines if shot or not l.startswith("shot "))
+
+
 def plays(tmp, saanru, names):
     windows = repo / "tests/ui/window"
     (tmp / "pictures").mkdir()
@@ -205,14 +216,9 @@ def plays(tmp, saanru, names):
     with phone() as (udid, what):
         for name in names or PLAYS:
             steps, other, check, pictures = (*PLAYS[name], None, None, None)[:4]
-            lines = (windows / f"{steps}.txt").read_text().split("\n")
             shot = tmp / steps.replace("/", "-")
-            # As `play_of` in tests/run.sh has it.
-            if not steps.startswith("controls/") and steps != "worker" and not any(l.startswith("settle") for l in lines):
-                lines = [x for l in lines if l for x in ([l] if l == "quit" else [l, "settle"])]
-            play = ";".join(lines).replace("SHOT", str(shot))
             r = subprocess.run([saanru, "run", windows / f"{name}.snru", "--target", "ios-simulator", "--device", udid, "--", *([tmp / "pictures"] if name == "graphics" else [])],
-                               capture_output=True, text=True, timeout=180, env={**os.environ, "SAANRU_UI_PLAY": play})
+                               capture_output=True, text=True, timeout=180, env={**os.environ, "SAANRU_UI_PLAY": play_of(steps, shot), "SAANRU_UI_DESKTOP": "1"})
             want = (windows / (other or f"{steps}_expected.txt")).read_text()
             if r.stdout != want or r.returncode:
                 wrong.append(f"{name}: status {r.returncode}\n{r.stdout}{r.stderr[-1000:]}")
@@ -221,23 +227,31 @@ def plays(tmp, saanru, names):
                 c = subprocess.run(["python3", "-B", windows / check.split()[0], *check.split()[1:], *of], capture_output=True, text=True)
                 if c.returncode:
                     wrong.append(f"{name}: its pictures\n{c.stdout}{c.stderr}")
+        if not names:
+            # Without SAANRU_UI_DESKTOP all is as a user has it: the whole screen, what lies over it, and fingers.
+            shot, screen = tmp / "own.png", tmp / "screen.png"
+            r = subprocess.run([saanru, "run", repo / "tests/mobile/touch/main.snru", "--target", "ios-simulator", "--device", udid], capture_output=True, text=True, timeout=180, env={**os.environ, "SAANRU_UI_PLAY": f"{TAPS};shot {shot};quit"})
+            sim("io", udid, "screenshot", screen)
+            if (r.returncode, r.stdout) != (0, TAPPED) or shot.read_bytes()[16:24] != screen.read_bytes()[16:24]:
+                wrong.append(f"a play on the whole screen: status {r.returncode}\n{r.stdout}{r.stderr[-1000:]}")
         assert not wrong, "\n".join(wrong)
         print(f"{what}: {len(names or PLAYS)} programs print and show what they do on a Mac")
 
 
-parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-parser.add_argument("compiler", type=Path)
-parser.add_argument("--bundle", action="store_true")
-parser.add_argument("--touch", action="store_true")
-parser.add_argument("--plays", nargs="*", metavar="NAME")
-args = parser.parse_args()
-with tempfile.TemporaryDirectory(prefix="saanru mobile ") as folder:
-    tmp, saanru = Path(folder).resolve(), args.compiler.resolve()
-    if args.bundle:
-        bundle(tmp, saanru)
-    elif args.touch:
-        touch(tmp, saanru)
-    elif args.plays is not None:
-        plays(tmp, saanru, args.plays)
-    else:
-        pixels(tmp, saanru)
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("compiler", type=Path)
+    parser.add_argument("--bundle", action="store_true")
+    parser.add_argument("--touch", action="store_true")
+    parser.add_argument("--plays", nargs="*", metavar="NAME")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="saanru mobile ") as folder:
+        tmp, saanru = Path(folder).resolve(), args.compiler.resolve()
+        if args.bundle:
+            bundle(tmp, saanru)
+        elif args.touch:
+            touch(tmp, saanru)
+        elif args.plays is not None:
+            plays(tmp, saanru, args.plays)
+        else:
+            pixels(tmp, saanru)

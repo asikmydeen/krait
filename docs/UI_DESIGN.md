@@ -756,7 +756,8 @@ program looks the same: `tests/mobile/simulator.py --plays` plays the tests of t
 - **The clock** of the system is over what the program paints. `sys_over` looks at the shapes of the frame that are behind it and asks for dark or light signs, so nobody has to say that in the program.
 - **Encrypted connections** (`runtime/tls_phone.c` and `tls_phone.m`): Apple wants them made with its own library, which has no socket. So the program has one end of a pair of sockets, which it reads and writes as any other, and the other end goes to an `nw_connection_t`.
   That library does not say whether the other side has said goodbye or the connection was only cut. A framer below TLS looks at the kind and the size of the last record for that, so an answer that is cut off is an error as elsewhere.
-- **`SAANRU_UI_PLAY`** (`steps.m`): nobody can touch a phone from outside, so there is a mouse then, and the window has the size that the program asks for. What fingers do is tested by XCUITest (`tests/mobile/touch`).
+- **`SAANRU_UI_PLAY`** (`steps.m`) plays on the phone as it is, and a `click` is a tap. With `SAANRU_UI_DESKTOP=1` the window has the size that the program asks for, and there is a mouse. So a test prints the same there as on a Mac. Fingers that move are tested by XCUITest (`tests/mobile/touch`).
+- **What it prints** in the simulator goes straight to `saanru run`, through two pipes with names. The tool that starts it there ends with the program, and sometimes before it has handed on the last lines. On a phone the program waits until they are read (`kw_ends`).
 - **Apps of others**: the view needs nothing of the app around it but a place. To put one into an app in Swift is a next step.
 
 ## In a page

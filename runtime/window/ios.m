@@ -8,6 +8,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
 #include <crt_externs.h>
+#include <termios.h>
 #include "shared.h"
 #include "events.c"
 #include "draw.c"
@@ -21,7 +22,8 @@ static bool kw_opened;                          /* with the lock */
 /* Only for the main thread. */
 static NSString* kw_title;                      /* of the main window */
 static CGSize kw_first_size;                    /* what the program wants, which only a play gives it */
-static bool kw_is_play;                         /* steps of a test come from SAANRU_UI_PLAY. Then the window has the size that the program wants, and the system says nothing */
+static bool kw_is_play;                         /* steps come from SAANRU_UI_PLAY. The system is asked nothing then, and its menus and questions do not come up */
+static bool kw_is_desk;                         /* for a test, with SAANRU_UI_DESKTOP: the window has the size that the program wants, there is a mouse, and the system says nothing. So all is as on a Mac */
 @class KWView, KWPage, KWScroller, KWField, KWReader, KWSheet, KWItem, KWElement;
 /* What the system has of one window. All is of the main thread, unless it says something else. */
 @interface KWOwn : NSObject { @public
@@ -440,7 +442,7 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
     kw_win* w = own ? own->of : NULL;
     CGSize s = self.bounds.size;
     if (!w || s.width < 1 || s.height < 1) return;
-    double scale = kw_is_play ? 2 : self.traitCollection.displayScale > 0 ? self.traitCollection.displayScale : 3;
+    double scale = kw_is_desk ? 2 : self.traitCollection.displayScale > 0 ? self.traitCollection.displayScale : 3;
     pthread_mutex_lock(&kw_lock);
     if (s.width == w->w && s.height == w->h && scale == w->scale) { pthread_mutex_unlock(&kw_lock); return; }
     w->w = s.width; w->h = s.height; w->scale = scale;
@@ -460,7 +462,7 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
 /* What lies over it: a camera and a clock, the bar at its lower edge, and a keyboard. */
 - (void)covers {
     kw_win* w = own ? own->of : NULL;
-    if (!w || kw_is_play) return;
+    if (!w || kw_is_desk) return;
     UIEdgeInsets s = self.safeAreaInsets;
     double all[5] = { s.left, s.top, s.right, s.bottom, keyboard };
     pthread_mutex_lock(&kw_lock);
@@ -471,7 +473,7 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
 }
 /* It comes up or goes, and what is above it goes with it. */
 - (void)keyboard:(NSNotification*)n {
-    if (!self.window || kw_is_play) return;
+    if (!self.window || kw_is_desk) return;
     CGRect over = [self convertRect:[n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromCoordinateSpace:self.window.screen.coordinateSpace], mine = self.bounds;
     /* One that floats covers nothing that the program could leave free. */
     bool is_there = CGRectIntersectsRect(over, mine) && CGRectGetMaxY(over) >= CGRectGetMaxY(mine) - 1;
@@ -498,8 +500,8 @@ static bool kw_is_mouse(UITouch* t) { return t.type == UITouchTypeIndirectPointe
     if (!own || own->number) return;
     pthread_mutex_lock(&kw_lock);
     kw_is_dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    /* A play is the same everywhere: there only steps say such things. */
-    if (!kw_is_play) {
+    /* There only steps say such things. */
+    if (!kw_is_desk) {
         kw_less_motion = UIAccessibilityIsReduceMotionEnabled();
         kw_letters = round(100 * [UIFont preferredFontForTextStyle:UIFontTextStyleBody compatibleWithTraitCollection:self.traitCollection].pointSize / 17);
     }
@@ -564,7 +566,7 @@ static float kw_bright_at(const kw_layer_of* l, float x, float y, float is) {
 }
 static void sys_over(void) {
     static int was;
-    if (kw_on->number || kw_is_play) return;
+    if (kw_on->number || kw_is_desk) return;
     pthread_mutex_lock(&kw_lock);
     double left = kw_on->covered[0], above = kw_on->covered[1], right = kw_on->covered[2];
     pthread_mutex_unlock(&kw_lock);
@@ -584,8 +586,7 @@ static void sys_over(void) {
 @end
 @implementation KWPage
 - (void)loadView {
-    if (!kw_is_play) { self.view = own->view; return; }
-    /* In a test the window has its own size, whatever the screen is. */
+    if (!kw_is_desk) { self.view = own->view; return; }
     self.view = [UIView new];
     self.view.backgroundColor = UIColor.grayColor;
     own->view.frame = CGRectMake(0, 0, kw_first_size.width, kw_first_size.height);
@@ -600,7 +601,7 @@ static void sys_over(void) {
 void kw_drag(void) {}
 void kw_cursor(int64_t c) {}
 void kw_cancel_quit(void) {}
-int64_t kw_kind(void) { return getenv("SAANRU_UI_PLAY") ? 0 : 2; }
+int64_t kw_kind(void) { return kw_is_desk ? 0 : 2; }
 /* What the middle button pastes, which is only for a test with the keys of Linux. */
 static char* kw_held;
 void kw_primary(const char* p, int64_t n) { free(kw_held); kw_held = strndup(p, (size_t)n); }
@@ -654,8 +655,8 @@ void kw_open(const char* title, int64_t n, int64_t w, int64_t h) {
 /* After the first frame: a window that is not the main one comes up with something in it. */
 void kw_show(void) {
     KWOwn* o = kw_own();
-    if (kw_is_play) { kw_play_shown(o); return; }
-    if (!o->number) return;
+    if (kw_is_play) kw_play_shown(o);
+    if (kw_is_desk || !o->number) return;
     kw_later(^{ if (o->of && !o->sheet) { o->sheet = kw_sheet_for(o, o->wished.width, o->wished.height); kw_stack(); } });
 }
 
@@ -706,8 +707,8 @@ static void sys_open(kw_win* w, const char* title, double wide, double high) {
             CGSize most = kw_owns[0]->view.bounds.size;
             o->wished = CGSizeMake(wide, high);
             /* About as large as its sheet will be. */
-            bool is_wide = kw_is_play || most.width >= 600;
-            o->view.frame = CGRectMake(0, 0, is_wide ? wide : most.width, kw_is_play ? high : MIN(high, most.height - 110));
+            bool is_wide = kw_is_desk || most.width >= 600;
+            o->view.frame = CGRectMake(0, 0, is_wide ? wide : most.width, kw_is_desk ? high : MIN(high, most.height - 110));
             [o->view measure];
         }
     });
@@ -750,9 +751,20 @@ static void sys_close(kw_win* w) {
 
 /* The program ends with an error. */
 void kw_rest(void) {}
+/* In the simulator `saanru run` says where the program writes what it prints. The tool between them can end before it has handed on all of it. */
+static void kw_prints_to(const char* name, int to) {
+    const char* path = getenv(name);
+    int way = path ? open(path, O_WRONLY | O_CLOEXEC) : -1;
+    if (way < 0) return;
+    dup2(way, to);
+    close(way);
+}
 /* Tells `saanru run` with what status it ends. Only what can be called while a signal is handled is in this. */
 static int kw_status = -1;
 void kw_ends(int code) {
+    /* On a phone both are a terminal, and what nobody has read from it by the end is lost. */
+    tcdrain(STDOUT_FILENO);
+    tcdrain(STDERR_FILENO);
     if (kw_status < 0) return;
     char text[4] = { '0' + code / 100 % 10, '0' + code / 10 % 10, '0' + code % 10, '\n' };
     if (write(kw_status, text, 4) == 4) close(kw_status);
@@ -844,13 +856,16 @@ static void* kw_program(void* arg) {
 @end
 
 int kw_main(int (*run)(void), size_t stack) {
+    kw_prints_to("SAANRU_UI_OUT", STDOUT_FILENO);
+    kw_prints_to("SAANRU_UI_ERRORS", STDERR_FILENO);
     const char* status = getenv("SAANRU_UI_STATUS");
     if (status) kw_status = open(status, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     kw_wanted = dispatch_semaphore_create(0);
     kw_ready = dispatch_semaphore_create(0);
     kw_owns = [NSMutableArray new];
     kw_is_play = getenv("SAANRU_UI_PLAY") != NULL;
-    kw_has_fingers = !kw_is_play;
+    kw_is_desk = kw_is_play && getenv("SAANRU_UI_DESKTOP");
+    kw_has_fingers = !kw_is_desk;
     pthread_attr_t attr;
     pthread_t t;
     pthread_attr_init(&attr);

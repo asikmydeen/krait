@@ -17,6 +17,9 @@ pub const SIMULATOR: &str = if cfg!(target_arch = "aarch64") { "aarch64-apple-io
 /// How a program that `saanru run` has started says with what status it ends: nothing of the system hands that on.
 const STATUS: &str = "SAANRU_UI_STATUS";
 
+/// Where such a program in the simulator writes what it prints, and its errors. The tool that starts it there can end before it has handed on all of that.
+const WAYS: [&str; 2] = ["SAANRU_UI_OUT", "SAANRU_UI_ERRORS"];
+
 /// Whether this is the target of a phone, or of the simulator of one.
 pub fn is_target(target: &str) -> bool { matches!(target, DEVICE | "aarch64-apple-ios-sim" | "x86_64-apple-ios") }
 
@@ -143,7 +146,19 @@ fn in_simulator(line: &Line, wanted: Option<&str>) -> Result<ExitCode, String> {
     // It reads and writes files of this machine.
     c.env(format!("SIMCTL_CHILD_{STATUS}"), &said);
     if let Ok(here) = std::env::current_dir() { c.env("SIMCTL_CHILD_SAANRU_UI_FOLDER", here); }
-    hand_on(stay.start({ c.stdout(Stdio::piped()); c })?, &made.id)?;
+    let ways = WAYS.map(|name| stay.folder.join(name));
+    output(Command::new("mkfifo").args(&ways))?;
+    // While these are open nobody waits for the other end, also if the program never begins.
+    let held: Vec<_> = ways.iter().map(|way| std::fs::OpenOptions::new().read(true).write(true).open(way)).collect();
+    WAYS.iter().zip(&ways).for_each(|(name, way)| { c.env(format!("SIMCTL_CHILD_{name}"), way); });
+    let tool = stay.start({ c.stdout(Stdio::piped()); c })?;
+    std::thread::scope(|s| {
+        s.spawn(|| listen(&ways[0], crate::output::Stdout));
+        s.spawn(|| listen(&ways[1], std::io::stderr()));
+        let ended = hand_on(tool, &made.id);
+        drop(held);
+        ended
+    })?;
     // Without that something else ended it: an error of the system in it, its user, or the next start.
     Ok(std::fs::read_to_string(said).ok().and_then(|s| s.trim().parse::<u8>().ok()).map_or(ExitCode::FAILURE, ExitCode::from))
 }
@@ -299,7 +314,15 @@ impl Sieve {
     }
 }
 
-/// Hands on what the program in the simulator prints, as long as it runs.
+/// Hands on what comes from there until nobody can write to it any more.
+fn listen(way: &Path, mut to: impl std::io::Write) {
+    use std::io::Read;
+    let Ok(mut from) = std::fs::File::open(way) else { return };
+    let mut room = [0; 65536];
+    while let Ok(n @ 1..) = from.read(&mut room) { let _ = to.write_all(&room[..n]).and_then(|()| to.flush()); }
+}
+
+/// Hands on what the tool says, and a program in the simulator before its own code runs, until that has ended.
 fn hand_on(mut tool: Started, id: &str) -> Result<(), String> {
     use std::io::{Read, Write};
     let mut from = tool.child.stdout.take().ok_or("`xcrun` has no output")?;
