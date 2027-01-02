@@ -787,7 +787,7 @@ class Tester:
 
     def run(self, *command):
         try:
-            p = subprocess.run(command, capture_output=True, text=True, timeout=120, env=self.env, cwd=self.directory)
+            p = subprocess.run(command, capture_output=True, text=True, timeout=600, env=self.env, cwd=self.directory)
         except subprocess.TimeoutExpired:
             return "timeout", "", ""
         return p.returncode, p.stdout, p.stderr

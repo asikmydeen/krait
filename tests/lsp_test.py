@@ -327,7 +327,7 @@ check("shutdown", r and r.get("id") == 9, r)
 send({"jsonrpc": "2.0", "method": "exit", "params": {}})
 proc.stdin.close()
 try:
-    proc.wait(timeout=5)
+    proc.wait(timeout=60)
 except subprocess.TimeoutExpired:
     proc.kill()
 
@@ -339,7 +339,7 @@ def talk(init, messages, cwd=None):
     """Answers of a new server to `messages`, by id, and what it published, by URI."""
     data = [{"id":0, "method":"initialize", "params":init}, *messages, {"id":"end", "method":"shutdown"}, {"method":"exit"}]
     ran = subprocess.run([BIN, "lsp"], input=b"".join(m if isinstance(m, bytes) else frame({"jsonrpc":"2.0", **m}) for m in data),
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, cwd=cwd)
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600, cwd=cwd)
     check("server survives", ran.returncode == 0, ran.stderr[-300:])
     answers, published = {}, {}
     out = io.BytesIO(ran.stdout)

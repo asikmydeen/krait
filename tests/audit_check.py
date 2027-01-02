@@ -28,7 +28,7 @@ KINDS = {
 
 
 def lines(args):
-    r = subprocess.run([str(BIN), *args], cwd=ROOT, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+    r = subprocess.run([str(BIN), *args], cwd=ROOT, capture_output=True, stdin=subprocess.DEVNULL, timeout=900)
     out = []
     for text in r.stdout.decode(errors="replace").splitlines():
         if text.startswith("{") and '"' in text:

@@ -69,7 +69,7 @@ module.exports = Object.assign(echo, {
 '''
 
 def run(args, cwd, env, *, check=True):
-    result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, timeout=90)
+    result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, timeout=600)
     if check and result.returncode:
         raise AssertionError(f"{args} exited {result.returncode}\n{result.stdout}{result.stderr}")
     return result

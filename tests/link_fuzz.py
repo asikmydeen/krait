@@ -91,7 +91,7 @@ class Program:
         """What it prints, and how often the C compiler was called."""
         self.calls.write_text("")
         flags = f"-DDEFINE={self.now['define']} extra.c"
-        r = subprocess.run([self.saanru, "run", "--cc-flags", flags], cwd=self.app, env=self.env, capture_output=True, text=True, timeout=120)
+        r = subprocess.run([self.saanru, "run", "--cc-flags", flags], cwd=self.app, env=self.env, capture_output=True, text=True, timeout=600)
         return r.stdout + r.stderr, len(self.calls.read_text().split())
 
 

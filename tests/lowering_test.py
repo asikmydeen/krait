@@ -15,7 +15,7 @@ saanru = Path(sys.argv[1]).resolve()
 
 
 def run(*args):
-    return subprocess.check_output(args, text=True, timeout=60)
+    return subprocess.check_output(args, text=True, timeout=600)
 
 
 with tempfile.TemporaryDirectory() as work:
@@ -152,8 +152,8 @@ with tempfile.TemporaryDirectory() as work:
     for left, right, mode in [(low + 1, -1, []), (high - 1, 1, []), (0, 0, []),
                               (low, high, ["open"]), (high, 1, ["open"]), (low, -1, ["open"])]:
         args = [str(left), str(right), *mode]
-        native = subprocess.run([app, *args], capture_output=True, timeout=10)
-        interp = subprocess.run([saanru, "run", "--interp", src, "--", *args], capture_output=True, timeout=10)
+        native = subprocess.run([app, *args], capture_output=True, timeout=120)
+        interp = subprocess.run([saanru, "run", "--interp", src, "--", *args], capture_output=True, timeout=120)
         assert (native.returncode, native.stdout) == (interp.returncode, interp.stdout)
         if low <= left + right <= high:
             assert native.returncode == 0 and native.stdout == f"{left + right}\n".encode()

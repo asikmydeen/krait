@@ -12,7 +12,7 @@ version = subprocess.check_output([saanru, "version"], text=True).split()[1]
 
 
 def run(cwd, *args, status=0):
-    result = subprocess.run([saanru, *args], cwd=cwd, capture_output=True, text=True, timeout=45,
+    result = subprocess.run([saanru, *args], cwd=cwd, capture_output=True, text=True, timeout=600,
                             env={**os.environ, "SAANRU_OFFLINE": "1", "SAANRU_CACHE": str(cwd / ".cache")})
     assert result.returncode == status, (args, result.returncode, result.stdout, result.stderr)
     return result.stdout + result.stderr

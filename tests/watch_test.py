@@ -102,7 +102,7 @@ def package_alias():
         with (root / "log").open("w") as log, (root / "out").open("w") as out:
             p = subprocess.Popen([*args, "--watch", "--max-checks", "2"], cwd=root, stdout=out, stderr=log)
             try:
-                end = time.monotonic() + 5
+                end = time.monotonic() + 60
                 while "[saanru watch] checked" not in (root / "log").read_text():
                     if time.monotonic() >= end:
                         raise AssertionError("no initial result for package aliases")
@@ -115,7 +115,7 @@ def package_alias():
                 replacement.replace(root / "alias")
                 changed = subprocess.run(args, cwd=root, capture_output=True, text=True)
                 assert changed.returncode == 1 and "bool" in changed.stdout, changed
-                assert p.wait(timeout=5) == changed.returncode
+                assert p.wait(timeout=60) == changed.returncode
                 assert (root / "out").read_text() == initial.stdout + changed.stdout
             finally:
                 if p.poll() is None:
@@ -156,7 +156,7 @@ def content_edits():
             p = subprocess.Popen([SAANRU, "check", "main.snru", "--watch", "--json", "--timings", "--max-checks", "2"],
                                  cwd=root, stdout=out, stderr=log)
             try:
-                deadline = time.monotonic() + 10
+                deadline = time.monotonic() + 60
                 while "[saanru watch] checked" not in (root / "log").read_text():
                     if time.monotonic() >= deadline:
                         raise AssertionError("no initial watch result")
@@ -173,7 +173,7 @@ def content_edits():
                 update.write_text(good.replace("42", "xx"))
                 os.utime(update, ns=(saved.st_atime_ns, saved.st_mtime_ns))
                 update.replace(part)
-                assert p.wait(5) == 1, "missed changed bytes having the same length and timestamp"
+                assert p.wait(60) == 1, "missed changed bytes having the same length and timestamp"
                 once = subprocess.run([SAANRU, "check", "main.snru", "--json"], cwd=root, capture_output=True, text=True)
                 assert once.returncode == 1
                 actual = (root / "out").read_text().splitlines(keepends=True)
@@ -199,7 +199,7 @@ def compare_revisions(root, args, edits, env=None):
                 edit()
                 fresh = subprocess.run(args, cwd=root, capture_output=True, text=True, env=env)
                 assert fresh.returncode == status, fresh
-                end = time.monotonic() + 5
+                end = time.monotonic() + 60
                 while (root / "log").read_text().count("[saanru watch] checked") <= i:
                     if time.monotonic() >= end:
                         raise AssertionError(f"no check after edit {i}")
@@ -207,7 +207,7 @@ def compare_revisions(root, args, edits, env=None):
                 output = (root / "out").read_text()
                 assert output[length:] == fresh.stdout, (i, output[length:], fresh.stdout)
                 length = len(output)
-            assert p.wait(5) == status
+            assert p.wait(60) == status
         finally:
             if p.poll() is None:
                 p.kill()
@@ -238,10 +238,10 @@ def nothing_to_watch():
     """A mistake in the command ends it, as it does without `--watch`."""
     with tempfile.TemporaryDirectory() as tmp:
         for args, status, said in [(["nofile.snru"], 1, "cannot read nofile.snru"), ([], 2, "no saanru.toml found")]:
-            r = subprocess.run([SAANRU, "check", *args, "--watch"], cwd=tmp, capture_output=True, text=True, timeout=10)
+            r = subprocess.run([SAANRU, "check", *args, "--watch"], cwd=tmp, capture_output=True, text=True, timeout=120)
             assert r.returncode == status and said in r.stderr, r
         Path(tmp, "saanru.toml").write_text('[toolchain]\nversion = "9999.0.0"\n')
-        r = subprocess.run([SAANRU, "check", "--watch"], cwd=tmp, capture_output=True, text=True, timeout=10)
+        r = subprocess.run([SAANRU, "check", "--watch"], cwd=tmp, capture_output=True, text=True, timeout=120)
         assert r.returncode == 1 and "requires Saanru 9999.0.0" in r.stderr, r
 
 
@@ -297,7 +297,7 @@ def main():
             last_codes = []
             for i, (what, change) in enumerate([("the start", lambda: None)] + STEPS):
                 change()
-                end = time.time() + 10
+                end = time.time() + 60
                 while True:
                     # Without the last piece: a line may be half written.
                     lines = open("log").read().split("\n")[:-1]
@@ -322,7 +322,7 @@ def main():
                 checks += 1
             if not flags:
                 assert last_codes[-7:] == [0, 1, 0, 1, 0, 1, 1], last_codes[-7:]
-            if p.wait(10) != code:
+            if p.wait(60) != code:
                 sys.exit(f"FAIL {flags}: watch ended with {p.returncode}, check with {code}")
             os.chdir("/")
     if not {(0, 0), (0, 1), (1, 1), (7, 0)} <= codes:

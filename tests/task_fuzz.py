@@ -451,7 +451,7 @@ class Maker:
 def run(src, how, tmp):
     env = dict(os.environ, SAANRU_CACHE=str(Path(tmp) / "cache"), SAANRU_TEST_CLOCK="1")
     try:
-        p = subprocess.run([BIN, "run", *how, src], capture_output=True, text=True, timeout=120, env=env)
+        p = subprocess.run([BIN, "run", *how, src], capture_output=True, text=True, timeout=600, env=env)
     except subprocess.TimeoutExpired:
         return "no end", "", ""
     return p.returncode, p.stdout, p.stderr

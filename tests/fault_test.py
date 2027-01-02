@@ -393,7 +393,7 @@ def try_program(saanru, name, source, flags, seconds, seed, keep):
         if built.returncode:
             return name, "FAIL", "does not compile: " + built.stderr[:2000]
         try:
-            ran = subprocess.run([out, str(seconds), str(seed)], capture_output=True, text=True, errors="replace", cwd=tmp, timeout=60 + 10 * seconds,
+            ran = subprocess.run([out, str(seconds), str(seed)], capture_output=True, text=True, errors="replace", cwd=tmp, timeout=600 + 10 * seconds,
                                  env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0:allocator_may_return_null=1", "UBSAN_OPTIONS": "print_stacktrace=1"})
         except subprocess.TimeoutExpired:
             return name, "FAIL", "does not end"

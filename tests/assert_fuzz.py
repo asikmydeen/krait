@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
             if m[3] == 'assert':
                 checked += 1
                 found += m[4] == 'proved'
-        t = subprocess.run([saanru, 'test', path, '--interp'], capture_output=True, text=True, timeout=100)
+        t = subprocess.run([saanru, 'test', path, '--interp'], capture_output=True, text=True, timeout=600)
         for m in re.finditer(r'assertion failed: [^\n]*\n\s*--> [^\n]*p\.snru:(\d+):(\d+)', t.stdout + t.stderr):
             at = (int(m[1]), int(m[2]))
             failed += 1

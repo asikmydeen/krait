@@ -49,7 +49,7 @@ def has(what, part, got):
 
 
 def saanru(cwd, *args, **env):
-    r = subprocess.run([SAANRU, *args], cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL, env={k: v for k, v in {**ENV, **env}.items() if v is not None}, timeout=120)
+    r = subprocess.run([SAANRU, *args], cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL, env={k: v for k, v in {**ENV, **env}.items() if v is not None}, timeout=900)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -121,7 +121,7 @@ def diagnostics(path, text):
     """What an editor that has `text` in the file hears about it."""
     said = {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": f"file://{path}", "text": text}}}
     messages = "".join(f"Content-Length: {len(m.encode())}\r\n\r\n{m}" for m in (json.dumps({"jsonrpc": "2.0", **m}) for m in (said, {"method": "exit"})))
-    r = subprocess.run([SAANRU, "lsp"], input=messages.encode(), capture_output=True, env=ENV, timeout=60)
+    r = subprocess.run([SAANRU, "lsp"], input=messages.encode(), capture_output=True, env=ENV, timeout=600)
     for part in r.stdout.decode().split("Content-Length: ")[1:]:
         answer = json.loads(part.split("\r\n\r\n", 1)[1])
         if answer.get("method") == "textDocument/publishDiagnostics":
@@ -679,7 +679,7 @@ def together():
     others = [project(f"together {i}", 'z = "1"', show("z"), "../../bare/busy.git") for i in range(3)]
     jobs = [(one, ["install", name]) for name in "abcdef"] + [(p, ["install"]) for p in others]
     running = [subprocess.Popen([SAANRU, *args], cwd=p, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL) for p, args in jobs]
-    results = [(r.communicate(timeout=120), r.returncode) for r in running]
+    results = [(r.communicate(timeout=900), r.returncode) for r in running]
     expect("all of them worked", [0] * len(jobs), [code for _, code in results])
     noise = [line for (_, err), _ in results for line in err.splitlines() if line != "note: waiting for another `saanru` to finish"]
     expect("and said nothing else", [], noise)
@@ -712,7 +712,7 @@ def watching():
             time.sleep(0.01)
         ok("install while somebody watches", "installed seen 1.0.0\n", p, "install")
         try:
-            expect("check --watch after it", 0, watch.wait(20))
+            expect("check --watch after it", 0, watch.wait(60))
         except subprocess.TimeoutExpired:
             watch.kill()
             failures.append("check --watch did not notice the install")

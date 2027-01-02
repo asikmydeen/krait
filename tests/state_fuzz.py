@@ -272,14 +272,14 @@ def one(seed, tmp):
     out = os.path.join(tmp, "s%d" % seed)
     with open(src, "w") as f:
         f.write(text)
-    run = subprocess.run([BIN, "run", "--interp", src], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([BIN, "run", "--interp", src], capture_output=True, text=True, timeout=600)
     if run.returncode == 1:
         return "rejected", run.stderr
     flags = "-fsanitize=address,undefined -fno-sanitize-recover=all -g"
-    build = subprocess.run([BIN, "build", src, "-o", out, "--opt-level", "1", "--cc-flags", flags], capture_output=True, text=True, timeout=120)
+    build = subprocess.run([BIN, "build", src, "-o", out, "--opt-level", "1", "--cc-flags", flags], capture_output=True, text=True, timeout=600)
     if build.returncode != 0:
         return "bug", "native build failed:\n%s\n%s" % (build.stderr, text)
-    nat = subprocess.run([out], capture_output=True, text=True, timeout=60)
+    nat = subprocess.run([out], capture_output=True, text=True, timeout=600)
     if (run.returncode, run.stdout) != (nat.returncode, nat.stdout):
         return "bug", "seed %d: interpreter exit %d, native exit %d\n%s%s\n%s" % (
             seed, run.returncode, nat.returncode, run.stderr, nat.stderr[:1500], text)

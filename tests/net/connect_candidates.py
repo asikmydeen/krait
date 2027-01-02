@@ -40,4 +40,4 @@ with tempfile.TemporaryDirectory() as tmp:
     source.write_text(c + (Path(__file__).with_suffix(".c")).read_text())
     subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-O1", "-D_GNU_SOURCE", source,
                     "-pthread", "-ldl", "-lm", "-o", exe], check=True)
-    subprocess.run([exe], timeout=10, check=True)
+    subprocess.run([exe], timeout=120, check=True)

@@ -147,7 +147,7 @@ class Watched:
 
     def ends(self, what, why):
         try:
-            self.p.wait(30)
+            self.p.wait(60)
         except subprocess.TimeoutExpired:
             pass
         time.sleep(0.05)
@@ -222,7 +222,7 @@ def at_random(exe, tmp, seed):
         w.told.clear()
     with open(folder / "last", "a") as out:
         out.write("more")
-    until = time.monotonic() + 20
+    until = time.monotonic() + 60
     while "~" not in w.told.get(str(folder / "last"), "") and time.monotonic() < until:
         time.sleep(0.02)
     expect(f"seed {seed}: a write", True, "~" in w.told.get(str(folder / "last"), ""))
@@ -301,7 +301,7 @@ def ends(exe, tmp, is_watched):
     if MAC and shutil.which("leaks"):
         r = subprocess.run(["leaks", str(p.pid)], capture_output=True, text=True)
         expect("leaks", True, " 0 leaks for 0 total leaked bytes" in r.stdout or r.stdout[-1500:])
-    p.communicate("\n", 30)
+    p.communicate("\n", 60)
     expect("status", 0, p.returncode)
     w = Watched(exe, folder / "no", folder / "no")
     expect("no such folder", f'! "cannot watch {folder}/no: No such file or directory (os error 2)"', w.first)

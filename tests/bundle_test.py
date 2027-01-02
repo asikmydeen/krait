@@ -63,7 +63,7 @@ def expect(what, want, got):
 
 
 def run(*command, env=None, cwd=None):
-    r = subprocess.run([str(c) for c in command], capture_output=True, text=True, env=env, cwd=cwd, timeout=600)
+    r = subprocess.run([str(c) for c in command], capture_output=True, text=True, env=env, cwd=cwd, timeout=1200)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -358,7 +358,7 @@ def phone(at, tools):
 
     # Nothing of a run is left, also if something else ends it without a word.
     def soon(test):
-        until = time.monotonic() + 20
+        until = time.monotonic() + 60
         while not test() and time.monotonic() < until:
             time.sleep(0.05)
         return test()

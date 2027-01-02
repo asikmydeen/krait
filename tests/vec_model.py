@@ -233,7 +233,7 @@ def main():
             want = "\n".join(case.out + ([] if case.error else [str(len(case.model))])) + "\n"
             trapped += case.error is not None
             for how in ([], ["--interp"]):
-                r = subprocess.run([str(BIN), "run", str(path), *how], capture_output=True, text=True, timeout=60)
+                r = subprocess.run([str(BIN), "run", str(path), *how], capture_output=True, text=True, timeout=600)
                 got = r.stdout if r.stdout or not want.strip() else "\n"
                 ok = (r.returncode, got if want.strip() else "") == (2 if case.error else 0, want if want.strip() else "")
                 if not ok or (case.error or "") not in r.stderr:

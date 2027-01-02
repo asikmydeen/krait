@@ -148,7 +148,7 @@ def main():
             text, want = case(seed)
             path.write_text(text)
             for how in ([], ["--interp"]):
-                r = subprocess.run([str(BIN), "run", str(path), *how], capture_output=True, text=True, timeout=60)
+                r = subprocess.run([str(BIN), "run", str(path), *how], capture_output=True, text=True, timeout=600)
                 if (r.returncode, r.stdout) != (0, want):
                     print(f"FAIL (map model) seed {seed} {how}: {r.stderr[:500]}\n{text}\nwanted {want}\ngot {r.stdout}")
                     return 1

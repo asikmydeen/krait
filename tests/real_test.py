@@ -188,7 +188,7 @@ def versions(name, tmp):
 
 
 def run(command, path, *more):
-    p = subprocess.run([*command, str(path), *more], capture_output=True, timeout=60)
+    p = subprocess.run([*command, str(path), *more], capture_output=True, timeout=600)
     return p.returncode, p.stdout, p.stderr.decode(errors="replace")
 
 
@@ -438,7 +438,7 @@ def test_server(r, tmp):
         check("workers", len(workers), 3)
         for pid in workers:
             os.kill(pid, signal.SIGKILL)
-        limit = time.time() + 10
+        limit = time.time() + 60
         while len(set(children(server.pid)) - set(workers)) < 3 and time.time() < limit:
             time.sleep(0.02)
         check("after all workers were killed", status(port, get), (200, False))
@@ -446,7 +446,7 @@ def test_server(r, tmp):
         workers = children(server.pid)
         server.kill()
         server.wait()
-    limit = time.time() + 10
+    limit = time.time() + 60
     alive = workers
     while alive and time.time() < limit:
         time.sleep(0.05)

@@ -57,7 +57,7 @@ class Saanru:
         log.write_text("")
         env = dict(os.environ, CC=str(self.compiler), SAANRU_CACHE=str(self.temp / cache), SAANRU_PARTS=parts, SAANRU_TEST_LOG=str(log), SAANRU_TEST_REFUSED=refused)
         if "CC" in os.environ: env["SAANRU_TEST_CC"] = os.environ["CC"]
-        p = subprocess.run([self.binary, "run", *args, str(file)], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
+        p = subprocess.run([self.binary, "run", *args, str(file)], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=1200)
         # An object is moved to the cache once it is there, so those that still are where they were said to be have been linked.
         files = log.read_text().split("\n")[:-1]
         compiled = sorted(Path(f).stem for f in files if f.endswith(".c"))

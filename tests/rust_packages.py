@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(cwd, *args, success=True):
-    result = subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=120,
+    result = subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=900,
                             env={**os.environ, "CARGO_NET_OFFLINE": "true"})
     if success != (result.returncode == 0):
         raise AssertionError(f"{args!r} returned {result.returncode}\n{result.stdout}{result.stderr}")

@@ -320,6 +320,7 @@ cargo test --release --locked    # 27 unit tests: intervals, linear prover, kern
 - The whole of `tests/run.sh` took 25 min with `-j 12` on a Mac with 18 cores that had other work too (one
   run). One case after the other, version 0.4.0 took 67 min on the Mac of CI and 103 on its Linux, so
   CI gives each system four machines, one part for each, and the sanitizers one of their own.
+- A time limit in a test is only there to end what hangs. The Macs of CI can be ten times slower than yours, so give a command 600 s, and what you wait for 60 s.
 - `tests/run.sh` prints `FAIL (...)` lines, then what this machine cannot test, then `N/M tests
   passed`. Work with single cases, `tests/run.sh pass/hello.snru`, and run it all once at the end. With
   `-j` the lines come in the order in which the cases end. `--part I/N` runs one of N parts, as CI

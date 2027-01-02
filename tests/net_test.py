@@ -101,7 +101,7 @@ class App:
         self.log.seek(0)
         return self.log.read()
 
-    def stop(self, sign=signal.SIGTERM, within=8):
+    def stop(self, sign=signal.SIGTERM, within=60):
         """Ends it, and gives its exit status and how long that took."""
         start = time.monotonic()
         self.process.send_signal(sign)
@@ -129,7 +129,7 @@ class App:
 
 def why_not(*args, path="tests/net/app.snru", env=None):
     """What a server says that cannot start."""
-    r = subprocess.run([build(path), *args], cwd=ROOT, capture_output=True, text=True, timeout=20, env={**os.environ, **(env or {})})
+    r = subprocess.run([build(path), *args], cwd=ROOT, capture_output=True, text=True, timeout=120, env={**os.environ, **(env or {})})
     return r.stderr if r.returncode == 1 else f"exit status {r.returncode}: {r.stdout}{r.stderr}"
 
 
@@ -998,7 +998,7 @@ def command(*args):
 
 
 def client(*args, env=None):
-    r = subprocess.run(command(*args), cwd=ROOT, capture_output=True, text=True, timeout=60, env={**os.environ, **(env or {})})
+    r = subprocess.run(command(*args), cwd=ROOT, capture_output=True, text=True, timeout=300, env={**os.environ, **(env or {})})
     sane("the client", r.stderr)
     return r.stdout + (f"<status {r.returncode}> {r.stderr}" if r.returncode else "")
 
@@ -1648,7 +1648,7 @@ def part_websocket():
         w.receive()
         app.process.send_signal(signal.SIGTERM)
         same("a server that stops says so", w.end(), 1001)
-        same("and ends", app.process.wait(8), 0)
+        same("and ends", app.process.wait(60), 0)
 
 
 class Meets:
@@ -1775,7 +1775,7 @@ def part_workers():
             app.process.send_signal(sign)
             text = rest(crowd[0])
             check("a request that runs is finished", text.endswith(b"slept") and b"\r\nConnection: close\r\n" in text, text)
-            same("the server ends", app.process.wait(8), 0)
+            same("the server ends", app.process.wait(60), 0)
             check("in time", time.monotonic() - start < 14, time.monotonic() - start)
             check("and its workers too", gone(pids), pids)
             check("connections that wait are ended", rest(crowd[2]) in (b"", b"<no end>"))
@@ -1840,7 +1840,7 @@ def part_workers():
             app.process.send_signal(signal.SIGTERM)
             got = answers(rest(s))
             same("after the running request the connection ends", (got[0].body, len(got)), (b"slept", 1))
-        same("one process", app.process.wait(8), 0)
+        same("one process", app.process.wait(60), 0)
         check("nobody listens any more", client("ask", "GET", f"http://127.0.0.1:{app.port}/").startswith("error cannot connect"))
     path = os.path.join(TMP, "server.sock")
     with subprocess.Popen([build("tests/net/app.snru"), "address=unix:" + path, "workers=2"], stdout=subprocess.PIPE, text=True) as process:
@@ -1850,7 +1850,7 @@ def part_workers():
             s.sendall(get("/hello", "Connection: close"))
             same("a server on a unix socket", rest(s)[-5:], b"hello")
         process.terminate()
-        same("ends", process.wait(8), 0)
+        same("ends", process.wait(60), 0)
     check("and takes its name away", not os.path.exists(path))
     if shutil.which("openssl"):
         c = certificates()
@@ -1923,7 +1923,7 @@ def part_js():
             said = app.process.stdout.readline()
             status, took = app.stop(sign, within=5)
             check("js: a second signal ends it at once", said == "ended\n" and status == -sign and took < 1, (said, status, took))
-    r = subprocess.run([build("tests/net/js.snru"), "workers=2"], capture_output=True, text=True, timeout=20)
+    r = subprocess.run([build("tests/net/js.snru"), "workers=2"], capture_output=True, text=True, timeout=120)
     check("js: workers are refused", r.returncode == 1 and "Node.js cannot be copied; leave out `workers`" in r.stderr, r)
 
 
@@ -1982,7 +1982,7 @@ def with_language(path, error):
             app.process.send_signal(signal.SIGTERM)
             same(f"{name}: a request that runs is finished", answers(rest(s))[0].body, b"later 7")
             same(f"{name}: and who only waits is not kept", rest(quiet), b"")
-        app.process.wait(8)
+        app.process.wait(60)
         same(f"{name}: SIGTERM ends it", (app.process.returncode, app.process.stdout.read()), (0, "ended\n"))
     with App("stop_ms=500", path=path, keeps=True) as app:
         with connect(app.port) as s:

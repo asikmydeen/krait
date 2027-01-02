@@ -471,7 +471,7 @@ def accepted(saanru, seed, src):
     for _ in range(6):
         lines = list(cases)
         src.write_text(programs(seed, cases)[0])
-        checked = subprocess.run([saanru, "check", "--json", src], capture_output=True, text=True, timeout=120)
+        checked = subprocess.run([saanru, "check", "--json", src], capture_output=True, text=True, timeout=600)
         if checked.returncode == 0:
             return cases
         at = {json.loads(l)["line"] - first for l in checked.stdout.splitlines() if '"code"' in l}
@@ -484,7 +484,7 @@ def accepted(saanru, seed, src):
 
 
 def ran(command):
-    p = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    p = subprocess.run(command, capture_output=True, text=True, timeout=600)
     # `saanru` shows the line of the program as well.
     error = re.findall(r"^(?:runtime error.*|  --> .*)$", p.stderr, re.M)
     return p.returncode, p.stdout, "\n".join(error) or p.stderr

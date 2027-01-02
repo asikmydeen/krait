@@ -28,7 +28,7 @@ def errors(text, what="message"):
     """The messages or hints of a program, by line."""
     with open("case.snru", "w") as f:
         f.write(text)
-    out = subprocess.run([SAANRU, "check", "--json", "case.snru"], capture_output=True, text=True, timeout=60).stdout
+    out = subprocess.run([SAANRU, "check", "--json", "case.snru"], capture_output=True, text=True, timeout=600).stdout
     found = {}
     for line in out.splitlines():
         e = json.loads(line)
@@ -710,7 +710,7 @@ def paths():
     for module, text, want in PATHS:
         Path("python.snru").write_text(module)
         Path("case.snru").write_text(text + "\n")
-        run = subprocess.run([SAANRU, "run", "--interp", "case.snru"], capture_output=True, text=True, timeout=60)
+        run = subprocess.run([SAANRU, "run", "--interp", "case.snru"], capture_output=True, text=True, timeout=600)
         why = re.search(r"the interpreter has no \w+", run.stderr)
         expect(text, want, why.group() if why else (run.stdout + run.stderr).strip())
     Path("python.snru").unlink()

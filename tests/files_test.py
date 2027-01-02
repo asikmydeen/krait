@@ -326,7 +326,7 @@ def crashes(saanru, backends, tmp):
         for _ in range(25):
             env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
             p = subprocess.Popen(command + [str(size), "100000"], env={**env, "HOME": str(at)}, stdout=subprocess.DEVNULL)
-            was, until = file.stat().st_ino, time.monotonic() + 30
+            was, until = file.stat().st_ino, time.monotonic() + 120
             while file.stat().st_ino == was and time.monotonic() < until:
                 time.sleep(0.001)
             time.sleep(random.random() * 0.05)

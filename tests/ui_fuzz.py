@@ -661,9 +661,9 @@ def attempt(rng, steps):
 
 def run(cmd):
     try:
-        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1200)
     except subprocess.TimeoutExpired:
-        return -1, "it did not end within 240 s"
+        return -1, "it did not end within 1200 s"
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 

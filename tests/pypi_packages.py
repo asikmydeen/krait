@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix='saanru python packages ') as tmp:
     env = dict(os.environ, PIP_NO_INDEX='1', PIP_FIND_LINKS=local.parent.as_uri(), PIP_CONFIG_FILE=os.devnull)
 
     def saanru(*args, ok=True, cwd=root):
-        proc = subprocess.run([SAANRU, *args], cwd=cwd, env=env, text=True, capture_output=True, timeout=90)
+        proc = subprocess.run([SAANRU, *args], cwd=cwd, env=env, text=True, capture_output=True, timeout=600)
         assert (proc.returncode == 0) == ok, (args, proc.returncode, proc.stdout, proc.stderr)
         return proc
 
@@ -144,7 +144,7 @@ with tempfile.TemporaryDirectory(prefix='saanru python packages ') as tmp:
     assert saanru('run').stdout == EXPECTED
     saanru('test')
     saanru('build', '-o', str(root / 'app'))
-    app = subprocess.run([root / 'app'], cwd=root.parent, capture_output=True, text=True, timeout=30)
+    app = subprocess.run([root / 'app'], cwd=root.parent, capture_output=True, text=True, timeout=120)
     assert (app.returncode, app.stdout) == (0, EXPECTED), (app.stdout, app.stderr)
     interp = saanru('run', '--interp', ok=False)
     assert interp.returncode == 2 and 'extern' in interp.stderr, interp

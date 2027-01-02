@@ -300,7 +300,7 @@ def one(seed, tmp, binary):
     r = random.Random(seed)
     lines = Gen(r).program().split("\n")
     src, out = Path(tmp) / f"d{seed}.snru", Path(tmp) / f"d{seed}.json"
-    run = lambda *a: subprocess.run([str(binary), *map(str, a)], capture_output=True, text=True, timeout=120)
+    run = lambda *a: subprocess.run([str(binary), *map(str, a)], capture_output=True, text=True, timeout=900)
     for _ in range(12):
         src.write_text(with_messages(lines))
         got = run("contracts", src, "--json")

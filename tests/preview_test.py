@@ -139,13 +139,13 @@ def played(program, tmp):
     log = os.path.join(tmp, "log")
     with open(log, "w") as out:
         p = subprocess.Popen([SAANRU, "preview", program, "--text", "130", "--", "x"], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=dict(os.environ, SAANRU_PREVIEW_PLAY=";".join(play)))
-        until = time.monotonic() + 60
+        until = time.monotonic() + 300
         while time.monotonic() < until and "started 2" not in open(log).read():
             time.sleep(0.1)
         time.sleep(1)
         with open(program, "w") as f:
             f.write(text.replace("TITLE", "ANOTHER"))
-        code = p.wait(200)
+        code = p.wait(900)
     said = open(log).read()
     check("the preview ends with its small window", code == 0, said[-3000:])
     check("the program got its argument and started anew after a change", said.count("started 2") == 2, said[-3000:])

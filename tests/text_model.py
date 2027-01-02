@@ -140,7 +140,7 @@ def case_of_bytes(r):
 
 
 def run(path, how, **more):
-    return subprocess.run([str(BIN), "run", str(path), *how], capture_output=True, text=True, timeout=120, **more)
+    return subprocess.run([str(BIN), "run", str(path), *how], capture_output=True, text=True, timeout=600, **more)
 
 
 def main():
