@@ -86,6 +86,10 @@ fn shortcut(k: Key) -> Maybe<Msg> {
     }
 }
 
+fn recordings(m: &Model) -> Ui<Msg> {
+    ui { ui_kit::table_with(if std::ui::has_mouse() { 38 } else { 44 }, "Recordings", "Recording", "Habitat", &m.rows, &m.shown, m.selected, Msg::Select) }
+}
+
 fn view(m: &Model) -> Ui<Msg> {
     ui {
         column(width = "100%", height = "100%", on_key = shortcut) {
@@ -99,7 +103,8 @@ fn view(m: &Model) -> Ui<Msg> {
                 }
                 input(label = "Search recordings", placeholder = "Search recordings", value = m.query, on_input = Msg::Query, class = "search")
                 text(if m.shown.len() == 1 { str_from("1 recording") } else { f"{m.shown.len()} recordings" }, class = "muted")
-                ui_kit::table_with(if std::ui::has_mouse() { 38 } else { 44 }, "Recordings", "Recording", "Habitat", &m.rows, &m.shown, m.selected, Msg::Select)
+                // Each page has a table of its own, so that one begins at its top when it comes.
+                if m.page == 0 { recordings(m) } else { recordings(m) }
                 if m.selected >= 0 {
                     row(class = "inspector") {
                         text(m.rows[m.selected].name)
@@ -155,4 +160,6 @@ fn test_last_virtual_record() {
     w.scroll("Recordings", 380000);
     w.click("Harbor bells 10000");
     assert(w.model.selected == 9999, "the final row can be brought into view and selected");
+    w.click("Saved");
+    assert(w.has_text("Rain on slate 19") && !w.has_text("Birch grove 9981"), "another page begins at its top");
 }
