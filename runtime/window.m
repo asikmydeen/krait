@@ -936,6 +936,16 @@ static void kw_play_seen(NSWindow* window, double x, double y) {
    closes the one that is chosen. */
 static void kw_play_files(KWView* view, NSString* step);     /* system.m */
 static void sys_begin(void);
+static void kw_play(NSArray<NSString*>* steps, NSUInteger i);
+/* A slow computer does first what came before, and a picture is there before the program ends. */
+static void kw_play_once_done(NSArray<NSString*>* steps, NSUInteger i, double since) {
+    if (kw_has_done() || kw_real_clock() - since > 10) kw_play(steps, i);
+    else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ kw_play_once_done(steps, i, since); });
+}
+static void kw_play_after(double wait, NSArray<NSString*>* steps, NSUInteger i) {
+    double since = kw_real_clock() + wait;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ kw_play_once_done(steps, i, since); });
+}
 static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     if (i >= steps.count) return;
     NSArray<NSString*>* w = [[steps[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] componentsSeparatedByString:@" "];
@@ -950,7 +960,7 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     double wait = 0.03;
     const char* step = [steps[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].UTF8String;
     if (kw_play_app(step) || kw_play_look(step, number)) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ kw_play(steps, i + 1); });
+        kw_play_after(wait, steps, i + 1);
         return;
     }
     NSPoint p = w.count > 2 ? [view convertPoint:NSMakePoint(w[1].doubleValue, w[2].doubleValue) toView:nil] : NSZeroPoint;
@@ -1017,7 +1027,7 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
         pthread_mutex_unlock(&kw_lock);
         kw_push((kw_event){ .kind = EV_LOOK });
     } else if ([what isEqualToString:@"read"]) {
-        kw_play_reader(w, ^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20), dispatch_get_main_queue(), ^{ kw_play(steps, i + 1); }); });
+        kw_play_reader(w, ^{ kw_play_after(0.05, steps, i + 1); });
         return;
     } else if ([what isEqualToString:@"stop"] || [what isEqualToString:@"pass"]) {
         /* `stop`: the time stands still. `pass 100`: so many milliseconds go by at once. */
@@ -1066,7 +1076,7 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
         if (!kw_is_settled()) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 50), dispatch_get_main_queue(), ^{ kw_play(steps, i); }); return; }
     } else if ([what isEqualToString:@"shot"]) { kw_push((kw_event){ .kind = EV_SHOT, .window = number, .text = strdup(w[1].UTF8String) }); wait = 0.2;
     } else if ([what isEqualToString:@"quit"]) { [NSApp terminate:nil]; }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ kw_play(steps, i + 1); });
+    kw_play_after(wait, steps, i + 1);
 }
 
 /* ---- What a program says to the window. */

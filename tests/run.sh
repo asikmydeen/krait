@@ -1435,7 +1435,7 @@ case "$BIN" in /*) FULL="$BIN" ;; *) FULL="$PWD/$BIN" ;; esac
 # comes meanwhile, or where the play says itself when to wait for that.
 play_of() { # a play
     case $1 in
-        controls/* | worker | newest | port) cat "$W/$1.txt" ;;
+        controls/* | worker | newest | port | late) cat "$W/$1.txt" ;;
         *) if grep -q '^settle' "$W/$1.txt"; then cat "$W/$1.txt"; else awk '{ print } $1 != "quit" { print "settle" }' "$W/$1.txt"; fi ;;
     esac | sed "s#SHOT#$TMP/shot#" | tr '\n' ';'
 }
@@ -1564,6 +1564,12 @@ if [ "$windows" != no ]; then
     window "selecting in a window" select select
     SAANRU_UI_KEYS=linux window "selecting with the keys of Linux" select select_linux
     window "window with tasks" tasks tasks
+    # A program that is slow with what it hears, and a picture just before the end.
+    if LANE=screen on "slow program in a window" "picture of a slow program"; then
+        rm -f "$TMP/shot1.png"
+        window "slow program in a window" late late
+        seen "picture of a slow program" [ -s "$TMP/shot1.png" ]
+    fi
     # A call of C that takes 3 s, on a thread that a task waits for: input arrives and is shown meanwhile.
     window "window with a worker" worker worker
     # A thread of C sends to a port: the messages come at once, and between them nothing computes.

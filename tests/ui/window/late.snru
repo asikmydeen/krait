@@ -1,0 +1,13 @@
+// A program that takes long for what it hears. Each step of a play waits until it is done with the one before, so the picture is
+// there when it ends. tests/run.sh plays `late.txt`.
+mod std;
+use std::ui::{Inbox, Ui};
+
+struct Model { count: i64 }
+enum Msg { Press }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) { match msg { Msg::Press => { m.count += 1; println("pressed", m.count); sleep_ms(600); } } }
+
+fn view(m: &Model) -> Ui<Msg> { ui { button(label = "Press", on_click = Msg::Press, height = 40, width = 100) {} text(f"{m.count}") } }
+
+fn main() { std::ui::run_with("Late", Model { count: 0 }, Inbox::new(), update, view); }

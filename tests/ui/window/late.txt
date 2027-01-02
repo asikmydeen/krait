@@ -1,0 +1,5 @@
+wait 300
+click 50 20
+click 50 20
+shot SHOT1.png
+quit
