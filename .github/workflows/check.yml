@@ -19,14 +19,15 @@ concurrency:
 jobs:
   # What a machine cannot test is a failure here (SAANRU_REQUIRE_ALL), so a
   # missing dependency does not look like a pass.
-  # The cases of `tests/run.sh` are dealt out to four machines. Each other step runs on one of them.
+  # The cases of `tests/run.sh` are dealt out to four machines. Each other step runs on one of them, but for
+  # the sanitizers: they take longer than a part, so they have a machine of their own.
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, sanitizers]
     env:
       SAANRU_REQUIRE_ALL: "1"
     steps:
@@ -50,11 +51,12 @@ jobs:
       # The release has a build for Windows, which no other job compiles.
       - if: matrix.part == 2
         run: rustup target add x86_64-pc-windows-msvc && cargo check --release --locked --target x86_64-pc-windows-msvc
-      - run: tests/run.sh -j "$(nproc)" --part ${{ matrix.part }}/4
+      - if: matrix.part != 'sanitizers'
+        run: tests/run.sh -j "$(nproc)" --part ${{ matrix.part }}/4
       # The shaders that a window has are made of these sources, and what it says of Vulkan is in its headers.
       - if: matrix.part == 2
         run: python3 -B runtime/window/shaders/make.py --check && python3 -B runtime/window/check_vulkan.py
-      - if: matrix.part == 3
+      - if: matrix.part == 'sanitizers'
         run: bash tests/sanitize_check.sh
       - name: Run native package examples
         if: matrix.part == 2
