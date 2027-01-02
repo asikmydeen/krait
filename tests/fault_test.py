@@ -152,31 +152,33 @@ static long saanru_fault_used(void) {
 #endif
 }
 #if SAANRU_FAULT_PY
-static long long saanru_fault_python(const char* path) {
+static void* saanru_fault_named(const char* path) {
+    void *f = py.PyObject_GetAttrString(py.help, "module"), *a[] = { py.PyUnicode_InternFromString(path) }, *it = py.PyObject_Vectorcall(f, a, 1, NULL);
+    py.Py_DecRef(f); py.Py_DecRef(a[0]);
+    if (!it) py.PyErr_Clear();
+    return it;
+}
+static long long saanru_fault_python(void* f) {
     int over;
-    void *f = py.PyObject_GetAttrString(py.help, "module"), *a[] = { py.PyUnicode_InternFromString(path) };
-    void *it = py.PyObject_Vectorcall(f, a, 1, NULL), *n = py.PyObject_Vectorcall(it, NULL, 0, NULL);
-    long long value = py.PyLong_AsLongLongAndOverflow(n, &over);
-    py.Py_DecRef(f); py.Py_DecRef(a[0]); py.Py_DecRef(it); py.Py_DecRef(n);
+    void* n = f ? py.PyObject_Vectorcall(f, NULL, 0, NULL) : NULL;
+    long long value = n ? py.PyLong_AsLongLongAndOverflow(n, &over) : 0;
+    if (n) py.Py_DecRef(n);
+    if (py.PyErr_Occurred()) py.PyErr_Clear();
     return value;
 }
 static void saanru_fault_blocks(void* to) {
+    /* CPython keeps the names that were looked up last, and how many of them depends on where they lie in memory. So these are found once, and between the last two nothing is looked up. */
+    static void *collect, *clear, *blocks;
     saanru_py_enter();
-    /* CPython's internal caches change the block count according to what has run. */
-    void* sys = py.PyImport_AddModule("sys");
-    void* clear = py.PyObject_GetAttrString(sys, "_clear_internal_caches");
-    if (!clear) {
-        py.PyErr_Clear();
-        clear = py.PyObject_GetAttrString(sys, "_clear_type_cache");
+    if (!blocks) {
+        collect = saanru_fault_named("gc.collect");
+        clear = saanru_fault_named("sys._clear_internal_caches");
+        if (!clear) clear = saanru_fault_named("sys._clear_type_cache");
+        blocks = saanru_fault_named("sys.getallocatedblocks");
     }
-    if (clear) {
-        void* result = py.PyObject_Vectorcall(clear, NULL, 0, NULL);
-        py.Py_DecRef(clear);
-        if (result) py.Py_DecRef(result);
-    }
-    if (py.PyErr_Occurred()) py.PyErr_Clear();
-    saanru_fault_python("gc.collect");
-    *(long*)to = (long)saanru_fault_python("sys.getallocatedblocks");
+    saanru_fault_python(collect);
+    saanru_fault_python(clear);
+    *(long*)to = (long)saanru_fault_python(blocks);
     saanru_py_leave();
 }
 #endif
