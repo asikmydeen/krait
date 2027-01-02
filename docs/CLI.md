@@ -265,7 +265,7 @@ first one a system for its simulator, from the settings of Xcode under Component
 - **A program without a window** runs in the simulator as in a terminal.
 - **A coding agent** can use a program there: `SAANRU_UI_PLAY='click 200 90;type tea;shot tea.png;quit' saanru run --target ios-simulator` presses, types and makes a picture, as on a desktop. The window has the size that the program asks for then, and there is a
   mouse. Without it, `xcrun simctl io booted screenshot all.png` makes one of the whole screen.
-- **On a phone** Apple lets only signed programs run. Xcode makes the signature: add your Apple account in its settings under Apple Accounts. One that costs nothing is enough for your own phone. On the phone, turn on Developer Mode in its settings under Privacy & Security.
+- **On a phone** Apple lets only signed programs run. Xcode makes the signature: add your Apple account in its settings under Apple Accounts. One that costs nothing is enough for your own phone. The first time, Xcode makes a certificate and a profile for it in that account. On the phone, turn on Developer Mode in its settings under Privacy & Security.
   If Xcode knows several teams, `team` in [`[app.ios]`](#on-the-phones-of-others) says which one signs.
 - **What no phone has** is refused: `exec`, Python and JavaScript. `--interp` and `--stats` are for here.
 

@@ -204,6 +204,12 @@ def linux(at, flags):
 # Of Xcode only the signature is left out, for which it wants an account of Apple.
 XCODEBUILD = r"""#!/bin/bash
 echo "xcodebuild $*" >>"$CALLS"
+# The teams of an account that is new are written down when one is to sign that Xcode does not know.
+if [ "$1" = -project ] && grep -q "DEVELOPMENT_TEAM = 0000000000;" "$2/project.pbxproj"; then
+    printf %s "$LEARNS" >"$TEAMS"
+    echo "/x/p.xcodeproj: error: No Account for Team \"0000000000\". (in target 'p' from project 'p')"
+    exit 65
+fi
 if [ "$REFUSES" ]; then
     echo "/x/p.xcodeproj: error: No Accounts: Add a new account in Accounts settings. (in target 'p' from project 'p')"
     exit 65
@@ -291,8 +297,11 @@ def phone(at, tools):
     manifest = at / "saanru.toml"
     manifest.write_text(whole)
     refused("nobody signs", "Apple has to know who signs a program for a phone, and Xcode has no account", "bundle", "--target", "ios")
-    teams.write_text(one % ", {\n teamID = F6G7H8I9J0;\n teamName = Robin;\n }")
-    refused("several could sign", "Xcode has accounts of several teams: `A1B2C3D4E5` (My Company), `F6G7H8I9J0` (Robin); name the one that signs with `team`", "bundle", "--target", "ios")
+    both, several = one % ", {\n teamID = F6G7H8I9J0;\n teamName = Robin;\n }", "Xcode has accounts of several teams: `A1B2C3D4E5` (My Company), `F6G7H8I9J0` (Robin); name the one that signs with `team`"
+    refused("the teams of a new account", several, "bundle", "--target", "ios", LEARNS=both)
+    expect("those of a new account are asked for once", 1, calls.read_text().count("xcodebuild "))
+    refused("several could sign", several, "bundle", "--target", "ios")
+    expect("those that are known are not asked for", 0, calls.read_text().count("xcodebuild "))
     teams.write_text(one % "")
     refused("Xcode does not", "Xcode cannot sign it: No Accounts: Add a new account in Accounts settings.\nadd your Apple account", "bundle", "--target", "ios", REFUSES="1")
     refused("a flag of macOS", "`--universal` and `--notarize` are for a Mac", "bundle", "--target", "ios", "--universal")

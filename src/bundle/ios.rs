@@ -120,7 +120,28 @@ pub(super) fn simulator(wish: &Wish, entry: &Path, work: &Path, folder: &Path) -
     replace(&app, &folder.join(format!("{}.app", wish.name)))
 }
 
-/// The teams that Xcode knows from the accounts in its settings, with their names.
+/// A team that nobody has.
+const NOBODY: &str = "0000000000";
+
+/// The teams of the accounts in the settings of Xcode, with their names. `xcodebuild` writes them down for itself whenever it may ask Apple, and Xcode when it shows a project.
+fn known() -> Vec<(String, String)> {
+    let places = ["com.apple.dt.xcodebuild", "com.apple.dt.Xcode"].into_iter().flat_map(|of| ["IDEProvisioningTeamByIdentifier", "IDEProvisioningTeams"].map(|key| [of, key]));
+    places.filter_map(|place| tool("defaults", |c| { c.arg("read").args(place); }).ok()).map(|said| teams(&said)).find(|all| !all.is_empty()).unwrap_or_default()
+}
+
+/// Has Xcode look for the teams of an account that is new, which it has not written down yet: it asks Apple for all of them when one is to sign that it does not know.
+fn learn(wish: &Wish, work: &Path) -> Result<(), String> {
+    let work = work.join("learn");
+    let app = work.join(APP);
+    std::fs::create_dir_all(&app).map_err(|e| format!("cannot make the folder {}: {e}", app.display()))?;
+    let project = project(wish, &app, &work, NOBODY)?;
+    let _ = xcodebuild(|c| {
+        with_project(c, &project, &work);
+        c.args(["-destination", "generic/platform=iOS", "build"]);
+    });
+    Ok(())
+}
+
 fn teams(said: &str) -> Vec<(String, String)> {
     let value = |line: &str, key: &str| Some(line.trim().strip_prefix(key)?.trim_start().strip_prefix('=')?.trim().trim_end_matches(';').trim_matches('"').to_string());
     let mut found: Vec<(String, String)> = Vec::new();
@@ -133,15 +154,19 @@ fn teams(said: &str) -> Vec<(String, String)> {
 }
 
 /// Who signs: the team that the project names, or else the only one that Xcode knows.
-fn team(wish: &Wish) -> Result<String, String> {
+fn team(wish: &Wish, work: &Path) -> Result<String, String> {
     if let Some(t) = wish.sign.filter(|t| !is_team(t)) {
         return Err(format!("for a phone `--sign` takes the ten letters and numbers that Apple has for a team, as in `--sign A1B2C3D4E5`, and not `{t}`; they are at developer.apple.com under Membership"));
     }
     if let Some(t) = wish.sign.or(wish.app.ios.team.as_deref()) { return Ok(t.to_string()); }
-    let said = ["IDEProvisioningTeamByIdentifier", "IDEProvisioningTeams"].iter().find_map(|key| tool("defaults", |c| { c.args(["read", "com.apple.dt.Xcode", key]); }).ok());
-    match teams(&said.unwrap_or_default()).as_slice() {
+    let mut all = known();
+    if all.is_empty() {
+        learn(wish, work)?;
+        all = known();
+    }
+    match all.as_slice() {
         [one] => Ok(one.0.clone()),
-        [] => Err("Apple has to know who signs a program for a phone, and Xcode has no account; add yours in the settings of Xcode under Apple Accounts".into()),
+        [] => Err("Apple has to know who signs a program for a phone, and Xcode has no account that is signed in; add yours in the settings of Xcode under Apple Accounts".into()),
         all => {
             let all: Vec<String> = all.iter().map(|(id, name)| format!("`{id}` ({name})")).collect();
             Err(format!("Xcode has accounts of several teams: {}; name the one that signs with `team` in `[app.ios]` of saanru.toml", all.join(", ")))
@@ -165,7 +190,7 @@ fn refused(said: &str) -> String {
     let mut errors: Vec<String> = Vec::new();
     for l in said.lines() {
         let Some((_, error)) = l.split_once("error: ") else { continue };
-        let error = error.split(" (in target ").next().unwrap_or_default().trim().to_string();
+        let error = error.split(" (in target ").next().unwrap_or_default().trim_start_matches("exportArchive ").trim().to_string();
         if !errors.contains(&error) { errors.push(error); }
     }
     if errors.is_empty() {
@@ -173,7 +198,7 @@ fn refused(said: &str) -> String {
         return format!("Xcode cannot sign it:\n{}", last[last.len().saturating_sub(12)..].join("\n"));
     }
     let says = |what: &str| errors.iter().any(|e| e.contains(what));
-    let hint = if says("cannot be registered") {
+    let hint = if says("cannot be registered") || says("Failed Registering Bundle Identifier") {
         "\nsomebody else has this identifier already; choose another `id` in `[app]` of saanru.toml"
     } else if says("Account") {
         "\nadd your Apple account in the settings of Xcode under Apple Accounts, or look there whether it is still signed in"
@@ -232,7 +257,7 @@ fn with_project(c: &mut Command, project: &Path, work: &Path) {
 
 /// Makes an app that runs on the phone with this identifier, which Apple learns of.
 pub(super) fn device(wish: &Wish, entry: &Path, work: &Path, phone: &str) -> Result<PathBuf, String> {
-    let team = team(wish)?;
+    let team = team(wish, work)?;
     let app = app(wish, entry, work, false)?;
     let project = project(wish, &app, work, &team)?;
     xcodebuild(|c| {
@@ -258,7 +283,7 @@ pub(super) fn store(wish: &Wish, entry: &Path, work: &Path, to: &Path) -> Result
     if wish.app.build.is_none() && wish.numbers() != wish.version {
         return Err(format!("Apple sees only {} of the version `{}`, and takes each only once; add `build = 1` to `[app]`, and count it up with each upload", wish.numbers(), wish.version));
     }
-    let team = team(wish)?;
+    let team = team(wish, work)?;
     let app = app(wish, entry, work, false)?;
     let project = project(wish, &app, work, &team)?;
     let (archive, how, out) = (work.join("xcode/app.xcarchive"), work.join("xcode/how.plist"), work.join("xcode/out"));
@@ -293,5 +318,7 @@ mod tests {
         assert_eq!(refused("one\n\ntwo\n"), "Xcode cannot sign it:\none\ntwo");
         let said = refused("x: error: The app identifier \"com.example.notes\" cannot be registered to your development team because it is not available. (in target 'App' from project 'App')\n");
         assert!(said.ends_with("choose another `id` in `[app]` of saanru.toml"), "{said}");
+        let said = "error: exportArchive Failed Registering Bundle Identifier\n\nerror: exportArchive No profiles for 'com.example.notes' were found\n";
+        assert_eq!(refused(said), "Xcode cannot sign it: Failed Registering Bundle Identifier\nNo profiles for 'com.example.notes' were found\nsomebody else has this identifier already; choose another `id` in `[app]` of saanru.toml");
     }
 }
